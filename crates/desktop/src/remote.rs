@@ -569,6 +569,7 @@ pub(super) fn history(snapshot: &Value) -> Result<History, String> {
             .to_owned();
         match row["role"].as_str() {
             Some("user") if !hidden => history.turns.push(Turn {
+                message_times: vec![],
                 context: String::new(),
                 attachments: vec![],
                 prompt: text,

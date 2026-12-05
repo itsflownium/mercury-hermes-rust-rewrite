@@ -35,7 +35,7 @@ mod profile_settings;
 mod notifications;
 mod billing;
 mod capabilities;
-#[cfg(target_os="macos")] mod window_bounds;
+mod window_bounds;
 mod scheduled;
 mod local_gateway;
 mod checkpoint_ui;
@@ -179,11 +179,12 @@ pub fn run() -> iced::Result {
         .run()
 }
 
-fn window_settings() -> iced::window::Settings {
-    #[cfg(target_os="macos")]
-    let (size,position)=window_bounds::initial(Session::default_dir().ok().as_deref());
-    #[cfg(not(target_os="macos"))]
-    let (size,position)=(iced::Size::new(1280.0,820.0),iced::window::Position::Centered);
+fn window_settings(ui_scale: f32) -> iced::window::Settings {
+    #[cfg(target_os = "macos")]
+    let root = Session::default_dir().ok();
+    #[cfg(not(target_os = "macos"))]
+    let root: Option<std::path::PathBuf> = None;
+    let (size, position) = window_bounds::initial(root.as_deref(), ui_scale);
     let settings = iced::window::Settings {
         size, min_size: Some(iced::Size::new(400.0, 620.0)),
         exit_on_close_request: false, position, ..Default::default()
@@ -557,7 +558,7 @@ impl Hermes {
         // the composer cannot tell the model takes an effort level, so the reasoning control is hidden.
         if app.ready() || app.is_portal() {initial.push(Task::done(Message::Models(models::Action::Refresh)));}
         if !app.secondary { app.quick_entry.register(); initial.push(updates::at_startup(&mut app)); initial.push(capabilities::at_launch(&app)); }
-        let (main_window, open) = iced::window::open(window_settings());
+        let (main_window, open) = iced::window::open(window_settings(app.appearance.preferences.ui_scale as f32 / 100.0));
         app.webview.window = Some(main_window);
         initial.insert(0, open.map(|id| Message::WindowId(Some(id))));
         #[cfg(feature = "ui-test")]
@@ -839,10 +840,14 @@ impl Hermes {
     }
     fn send(&mut self) -> Task<Message> {
         let prompt = self.composer.text().trim().to_owned();
-        if let Some(task) = slash::run(self, &prompt) { return task; }
-        if self.draft_files.files.is_empty() && starter::hold(self, &prompt) { return Task::none(); }
-        if self.draft_files.pending>0 || (prompt.is_empty() && self.draft_files.files.is_empty()) { return Task::none(); }
-        self.submit_gateway(prompt)
+        self.send_prompt(prompt, true)
+    }
+    fn send_prompt(&mut self, prompt: String, from_composer: bool) -> Task<Message> {
+        if let Some(task) = slash::run_with_origin(self, &prompt, from_composer) { return task; }
+        let no_files = !from_composer || self.draft_files.files.is_empty();
+        if no_files && starter::hold(self, &prompt, from_composer) { return Task::none(); }
+        if (from_composer && self.draft_files.pending > 0) || (prompt.is_empty() && no_files) { return Task::none(); }
+        self.submit_gateway_prompt(prompt, from_composer)
     }
     fn palette_context(&self) -> commands::Context {
         commands::Context { running: self.running, composer_has_text: !self.composer.text().trim().is_empty(), queued: self.chat.pending_queue.iter().any(|entry| entry.status == "parked"), terminal_visible: self.right_pane == Some(RightPane::Terminal) }
