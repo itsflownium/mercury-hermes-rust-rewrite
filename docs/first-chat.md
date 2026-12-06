@@ -49,6 +49,10 @@ Open **Settings → Keyboard Shortcuts** to view or customize the available bind
 
 ![The Keyboard Shortcuts settings page with bindings grouped by task](../assets/docs/keyboard-shortcuts.png)
 
+## Move and resize the window on Linux
+
+On Linux the window has no desktop title bar. Use the Minimize, Maximize and Close buttons at its top right. Drag an empty part of the header or of a side rail to move the window, and double-click there to maximize or restore it. Drag any edge or corner to resize it. On a touchscreen, drag an empty part of a side rail or of the header once with a finger, or touch an edge of the window, to bring back the desktop's title bar and edges, then move and resize the window by those. The row of chat tabs scrolls instead.
+
 ## KDE Plasma on Wayland
 
 Right-click the composer to paste, or select text and right-click to copy or cut. Opening the menu keeps the composer’s selection.
