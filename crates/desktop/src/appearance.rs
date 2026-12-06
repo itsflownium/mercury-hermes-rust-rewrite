@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fmt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
@@ -165,6 +165,103 @@ impl Preferences {
         let background = palette_for(self.skin, self.mode.dark(system)).background;
         background.r * 0.2126 + background.g * 0.7152 + background.b * 0.0722 < 0.4
     }
+}
+
+/// Resolve the OS theme. KDE's portal can report no preference, or the wrong
+/// value, while the session is still starting, so on KDE read the active color
+/// scheme directly and use the portal only as a fallback.
+pub(super) fn system_dark(mode: iced::theme::Mode) -> bool {
+    if let Some(dark) = kde_dark_mode() {
+        return dark;
+    }
+
+    mode == iced::theme::Mode::Dark
+}
+
+/// Whether this process runs inside a KDE session.
+pub(super) fn kde_session() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.to_ascii_lowercase().contains("kde"))
+        || std::env::var_os("KDE_FULL_SESSION").is_some()
+}
+
+pub(super) fn kde_dark_mode() -> Option<bool> {
+    if !kde_session() {
+        return None;
+    }
+
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".config")))?;
+    let contents = std::fs::read_to_string(base.join("kdeglobals")).ok()?;
+    parse_kde_dark(&contents)
+}
+
+/// Read the active scheme from `kdeglobals`. `BackgroundNormal` is the
+/// materialized window color; the scheme name covers files that omit it.
+fn parse_kde_dark(contents: &str) -> Option<bool> {
+    let mut section = "";
+    let mut background = None;
+    let mut scheme = None;
+
+    for line in contents.lines() {
+        let line = line.trim();
+        if line.starts_with('#') {
+            continue;
+        }
+
+        if let Some(name) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            section = name.trim();
+            continue;
+        }
+
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+
+        if section.eq_ignore_ascii_case("Colors:Window") && key.eq_ignore_ascii_case("BackgroundNormal") {
+            background = Some(value);
+        } else if section.eq_ignore_ascii_case("General") && key.eq_ignore_ascii_case("ColorScheme") {
+            scheme = Some(value);
+        }
+    }
+
+    if let Some(dark) = background.and_then(parse_kde_color_dark) {
+        return Some(dark);
+    }
+
+    let scheme = scheme?.to_ascii_lowercase();
+    match scheme.as_str() {
+        "breeze" | "breezeclassic" | "breezelight" => Some(false),
+        _ if scheme.contains("dark") => Some(true),
+        _ if scheme.contains("light") => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_kde_color_dark(value: &str) -> Option<bool> {
+    let value = value.trim();
+    let (r, g, b) = if let Some(hex) = value.strip_prefix('#') {
+        if hex.len() != 6 {
+            return None;
+        }
+
+        (
+            u8::from_str_radix(&hex[0..2], 16).ok()? as f32,
+            u8::from_str_radix(&hex[2..4], 16).ok()? as f32,
+            u8::from_str_radix(&hex[4..6], 16).ok()? as f32,
+        )
+    } else {
+        let mut channels = value.split(',').map(|part| part.trim().parse::<u8>().ok());
+        (
+            channels.next()?? as f32,
+            channels.next()?? as f32,
+            channels.next()?? as f32,
+        )
+    };
+
+    Some((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 < 0.5)
 }
 
 #[derive(Clone)]
@@ -452,6 +549,145 @@ pub(super) fn emoji_font(value: &str) -> Option<Font> {
         glyph.glyph_id != 0 && (!has_tags || glyph.glyph_id != u32::from(glyphs.map(base)))
     });
     supported.then_some(Font::with_name(EMOJI_FAMILY))
+}
+
+#[test]
+fn system_mode_follows_the_os_theme() {
+    let preferences = Preferences::default();
+    assert_eq!(preferences.mode, Mode::System);
+    assert!(!preferences.dark(false));
+    assert!(preferences.dark(true));
+
+    let light = Preferences { mode: Mode::Light, ..preferences.clone() };
+    assert!(!light.dark(false));
+    assert!(!light.dark(true));
+
+    let dark = Preferences { mode: Mode::Dark, ..preferences };
+    assert!(dark.dark(false));
+    assert!(dark.dark(true));
+}
+
+#[cfg(test)]
+fn isolated(run: impl FnOnce()) {
+    if super::interaction_tests::in_isolated_profile() {
+        run();
+    }
+}
+
+#[test]
+fn kde_color_scheme_reports_dark_and_light() {
+    assert_eq!(
+        parse_kde_dark("[General]\nColorScheme=BreezeDark\n[Colors:Window]\nBackgroundNormal=35,38,41\n"),
+        Some(true)
+    );
+    assert_eq!(
+        parse_kde_dark("[Colors:Window]\nBackgroundNormal = 239, 240, 241\n"),
+        Some(false)
+    );
+    assert_eq!(parse_kde_dark("[General]\nColorScheme=MyDarkScheme\n"), Some(true));
+    assert_eq!(parse_kde_dark("[General]\nColorScheme=MyLightScheme\n"), Some(false));
+    assert_eq!(parse_kde_dark("[General]\nColorScheme=Breeze\n"), Some(false));
+    assert_eq!(parse_kde_dark("[General]\nColorScheme=Coffee\n"), None);
+    assert_eq!(parse_kde_dark("[Colors:Window]\nBackgroundNormal=#f0f1f2\n"), Some(false));
+    assert_eq!(parse_kde_dark("[General]\nBackgroundNormal=0,0,0\n"), None, "the background key in another section is not a scheme");
+    assert_eq!(parse_kde_dark("[Colors:Window]\nColorScheme=BreezeDark\n"), None, "a scheme key in the window section is not a background");
+    assert_eq!(
+        parse_kde_dark("# [Colors:Window]\n# BackgroundNormal=0,0,0\n[General]\nColorScheme=Breeze\n"),
+        Some(false),
+        "comments and blank lines do not change the scheme"
+    );
+    assert_eq!(parse_kde_dark("not a config"), None);
+}
+
+#[test]
+fn kde_background_luminance_weighs_its_channels() {
+    for (value, dark) in [
+        ("#ff0000", true),
+        ("#ff6700", false),
+        ("#648200", true),
+        ("#649600", false),
+        ("#6496ff", false),
+        ("#5587ff", false),
+        ("#4b7dff", true),
+        ("#0da371", false),
+        ("13, 163, 113", false),
+    ] {
+        assert_eq!(parse_kde_color_dark(value), Some(dark), "{value}");
+    }
+}
+
+#[test]
+fn kde_session_recognizes_either_desktop_marker() {
+    isolated(|| {
+        unsafe {
+            std::env::remove_var("KDE_FULL_SESSION");
+            std::env::set_var("XDG_CURRENT_DESKTOP", "ubuntu:GNOME");
+        }
+        assert!(!kde_session());
+
+        unsafe { std::env::set_var("XDG_CURRENT_DESKTOP", "ubuntu:KDE") };
+        assert!(kde_session(), "the desktop name is matched regardless of case");
+
+        unsafe {
+            std::env::set_var("XDG_CURRENT_DESKTOP", "GNOME");
+            std::env::set_var("KDE_FULL_SESSION", "true");
+        }
+        assert!(kde_session(), "KDE_FULL_SESSION alone marks a KDE session");
+    });
+}
+
+#[test]
+fn kde_dark_mode_reads_the_active_scheme_from_kdeglobals() {
+    isolated(|| {
+        let config = tempfile::tempdir().unwrap();
+        unsafe {
+            std::env::set_var("XDG_CONFIG_HOME", config.path());
+            std::env::set_var("XDG_CURRENT_DESKTOP", "KDE");
+            std::env::remove_var("KDE_FULL_SESSION");
+        }
+        assert_eq!(kde_dark_mode(), None, "a missing kdeglobals has no scheme");
+
+        std::fs::write(config.path().join("kdeglobals"), "[General]\nColorScheme=BreezeDark\n").unwrap();
+        assert_eq!(kde_dark_mode(), Some(true));
+        std::fs::write(config.path().join("kdeglobals"), "[Colors:Window]\nBackgroundNormal=239,240,241\n").unwrap();
+        assert_eq!(kde_dark_mode(), Some(false));
+
+        unsafe { std::env::set_var("XDG_CURRENT_DESKTOP", "GNOME") };
+        assert_eq!(kde_dark_mode(), None, "only a KDE session reads the file");
+
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join(".config")).unwrap();
+        std::fs::write(home.path().join(".config/kdeglobals"), "[General]\nColorScheme=BreezeDark\n").unwrap();
+        unsafe {
+            std::env::remove_var("XDG_CONFIG_HOME");
+            std::env::remove_var("XDG_CURRENT_DESKTOP");
+            std::env::set_var("KDE_FULL_SESSION", "true");
+            std::env::set_var("HOME", home.path());
+        }
+        assert_eq!(kde_dark_mode(), Some(true), "HOME/.config is the fallback location");
+    });
+}
+
+#[test]
+fn system_dark_prefers_the_kde_scheme_over_the_portal() {
+    isolated(|| {
+        unsafe {
+            std::env::remove_var("KDE_FULL_SESSION");
+            std::env::remove_var("XDG_CURRENT_DESKTOP");
+            std::env::remove_var("XDG_CONFIG_HOME");
+        }
+        assert!(!system_dark(iced::theme::Mode::Light));
+        assert!(system_dark(iced::theme::Mode::Dark));
+
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join(".config")).unwrap();
+        std::fs::write(home.path().join(".config/kdeglobals"), "[Colors:Window]\nBackgroundNormal=0,0,0\n").unwrap();
+        unsafe {
+            std::env::set_var("XDG_CURRENT_DESKTOP", "KDE");
+            std::env::set_var("HOME", home.path());
+        }
+        assert!(system_dark(iced::theme::Mode::Light), "the KDE scheme wins over the portal");
+    });
 }
 
 #[test]
