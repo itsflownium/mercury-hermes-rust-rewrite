@@ -216,10 +216,7 @@ impl State {
             return Err("Enter a remote URL before saving.".into());
         }
         if self.selected_mode == Mode::Ssh {
-            let profile = self.draft_ssh.profile.trim();
-            if !profile.is_empty() && !super::ssh_tunnel::valid_profile(profile) {
-                return Err(format!("“{profile}” is not a profile name (letters, digits, - _ .)."));
-            }
+            super::ssh_tunnel::check_profile(&self.draft_ssh.profile)?;
         }
         if !self.token.trim().is_empty() {
             save_token(root, &self.draft_url, self.token.trim())?;
@@ -1112,6 +1109,14 @@ mod tests {
         let error = state.save_selected(root).unwrap_err();
         assert!(error.contains("not a profile name"), "{error}");
         state.draft_ssh.profile = "work-2".into();
+        state.save_selected(root).unwrap();
+        state.draft_ssh.profile = String::new();
+        state.save_selected(root).unwrap();
+        // A profile is an SSH detail: a remote row keeps one in its draft and
+        // still saves, which is what the check must not reject.
+        state.selected_mode = Mode::Remote;
+        state.draft_url = "https://work.example".into();
+        state.draft_ssh.profile = "not/a/profile".into();
         state.save_selected(root).unwrap();
     }
 

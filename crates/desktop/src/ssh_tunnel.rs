@@ -40,6 +40,25 @@ pub(super) fn valid_profile(name: &str) -> bool {
         && !matches!(name, ".." | ".")
 }
 
+/// The `-p <name>` prefix for a profile, empty for the default one and an error
+/// for a name Hermes would refuse.
+fn profile_flag(profile: &str) -> Result<String, String> {
+    let name = profile.trim();
+    if name.is_empty() { return Ok(String::new()); }
+    if !valid_profile(name) { return Err(format!("“{name}” is not a profile name.")); }
+    Ok(format!("-p {} ", quoted(name)))
+}
+
+/// Check a profile name without building the flag, so the form can refuse it
+/// before anything is saved.
+pub(super) fn check_profile(profile: &str) -> Result<(), String> {
+    match profile.trim() {
+        "" => Ok(()),
+        name if valid_profile(name) => Ok(()),
+        name => Err(format!("“{name}” is not a profile name (letters, digits, - _ .).")),
+    }
+}
+
 pub(super) fn quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -117,11 +136,7 @@ pub(super) fn connect(root: &Path, ssh: Ssh) -> Result<Tunnel, String> {
         else { quoted(ssh.hermes_path.trim()) };
     // A named profile runs that profile's own server on the far side, the way
     // `hermes -p <name> serve` does locally. The default profile passes no flag.
-    let profile = match ssh.profile.trim() {
-        "" => String::new(),
-        name if valid_profile(name) => format!("-p {} ", quoted(name)),
-        name => return Err(format!("“{name}” is not a profile name.")),
-    };
+    let profile = profile_flag(&ssh.profile)?;
     // From the first remote write on, giving up removes what was left there, even if the launch
     // or its PID reply fails.
     let guard = Guard { remote_pid: Mutex::new(None), files: format!("{dir}/{nonce}"), ssh: ssh.clone(), forward: Mutex::new(None) };
@@ -260,6 +275,15 @@ mod tests {
         assert!(serve_command("hermes", "", "$D", "n").contains("hermes serve --isolated"));
         assert!(serve_command("hermes", "-p 'work' ", "$D", "n").contains("hermes -p 'work' serve --isolated"));
         for name in ["work", "work-2", "team.eu", "a_b"] { assert!(valid_profile(name), "{name}"); }
+        assert!(valid_profile(&"a".repeat(64)));
+        assert!(!valid_profile(&"a".repeat(65)));
+        assert_eq!(profile_flag("").unwrap(), "");
+        assert_eq!(profile_flag("  ").unwrap(), "");
+        assert_eq!(profile_flag(" work ").unwrap(), "-p 'work' ");
+        assert!(profile_flag("-rf").is_err());
+        assert!(check_profile("").is_ok() && check_profile(" ").is_ok());
+        assert!(check_profile("work").is_ok());
+        assert!(check_profile("work/other").is_err());
         for name in ["", "-rf", "work/other", "a b", "..", "."] { assert!(!valid_profile(name), "{name}"); }
         let hostile = format!("-p {} ", quoted("work; echo hi"));
         assert!(serve_command("hermes", &hostile, "$D", "n").contains("-p 'work; echo hi' serve"), "a shell metacharacter stays inside the quoted argument");
