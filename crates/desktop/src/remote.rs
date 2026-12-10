@@ -107,6 +107,15 @@ impl Route {
     pub fn is_stock(&self) -> bool {
         matches!(self, Self::Remote { stock_base: Some(_), .. })
     }
+    /// The hosted agent this route names on every call; `None` for the host's default agent.
+    /// Its `/p/<name>` mount stays the route's identity, but that mount only admits a browser
+    /// session, so the host's own socket carries the agent's calls (the Electron desktop's rule).
+    pub(super) fn stock_profile(&self) -> Option<&str> {
+        match self {
+            Self::Remote { origin, stock_base: Some(base), .. } => origin.strip_prefix(base.as_str())?.strip_prefix("/p/"),
+            _ => None,
+        }
+    }
     fn for_stock_profile(mut self, profile: &str) -> Result<Self, String> {
         if let Self::Remote { origin, stock_base: Some(base), .. } = &mut self {
             if !valid_stock_profile(profile) {
@@ -167,6 +176,9 @@ pub(super) struct Connection {
     selection: AtomicU64,
     stop: CancellationToken,
 }
+
+/// The most rows a hosted gateway returns for one `session.list` call.
+const STOCK_LIST_PAGE: u64 = 200;
 
 struct StockSession {
     runtime: String,
@@ -255,8 +267,9 @@ impl Connection {
                         session.attached = false;
                     }
                 }
-                if origin.starts_with("https://") && tls_ca.is_none() {
-                    let certificate = hermes_gateway::client::probe_tls(origin)
+                let socket = auth_origin;
+                if socket.starts_with("https://") && tls_ca.is_none() {
+                    let certificate = hermes_gateway::client::probe_tls(socket)
                         .await
                         .map_err(|e| e.to_string())?;
                     if tls_pin.as_deref() != Some(certificate.der.as_slice()) {
@@ -274,10 +287,10 @@ impl Connection {
                 } else {
                     token.clone()
                 };
-                match self.client.connect_remote(origin, &bearer).await {
+                match self.client.connect_remote(socket, &bearer).await {
                     Err(error) if token.is_empty() && error.reason() == Some("unauthorized") => {
                         let fresh = super::gateway_oauth::refresh_rejected(&self.root, auth_origin, &bearer).await?;
-                        self.client.connect_remote(origin, &fresh).await.map_err(|e| e.to_string())
+                        self.client.connect_remote(socket, &fresh).await.map_err(|e| e.to_string())
                     }
                     result => result.map_err(|e| e.to_string()),
                 }
@@ -311,22 +324,49 @@ impl Connection {
         profiles.retain(|profile| valid_stock_profile(&profile.name));
         Ok(profiles)
     }
+    /// One gateway call. On a host's shared socket it names the agent it is for.
+    async fn call(&self, method: &str, mut params: Value) -> Result<Value, ClientError> {
+        if let (Some(profile), Some(input)) = (self.route.stock_profile(), params.as_object_mut()) {
+            input.insert("profile".into(), json!(profile));
+        }
+        self.client.request(method, params).await
+    }
+    /// A hosted agent's stored chats, a page at a time: the gateway serves at most
+    /// `STOCK_LIST_PAGE` rows per call and hands back a cursor for the rest.
+    async fn list_stock_sessions(&self, params: Value) -> Result<Value, ClientError> {
+        let wanted = params["limit"].as_u64().unwrap_or(STOCK_LIST_PAGE).max(1);
+        let mut sessions = Vec::new();
+        let mut cursor = None;
+        loop {
+            let mut page = json!({"scope": "stored", "limit": wanted.saturating_sub(sessions.len() as u64).min(STOCK_LIST_PAGE)});
+            if params["include_hidden"] == true { page["include_hidden"] = json!(true); }
+            if let Some(cursor) = cursor.take() { page["cursor"] = cursor; }
+            let mut reply = self.call("session.list", page).await?;
+            sessions.extend(reply["sessions"].as_array_mut().map(std::mem::take).unwrap_or_default());
+            match reply["next_cursor"].take() {
+                Value::String(next) if (sessions.len() as u64) < wanted => cursor = Some(json!(next)),
+                _ => return Ok(json!({"sessions": sessions, "scope": "stored"})),
+            }
+        }
+    }
     pub async fn request(&self, method: &str, mut params: Value) -> Result<Value, String> {
         self.connect().await?;
         if self.route.is_stock() {
             self.prepare_stock_request(method, &mut params).await?;
         }
         let result = if self.route.is_stock() && method == "session.create" && params.get("idempotency_key").is_some() {
-            let result = self.client.request(method, params.clone()).await;
+            let result = self.call(method, params.clone()).await;
             match result {
                 Err(error @ ClientError::Rpc { code: Some(-32602), .. }) if error.to_string().contains("idempotency_key") => {
                     params.as_object_mut().unwrap().remove("idempotency_key");
-                    self.client.request(method, params).await
+                    self.call(method, params).await
                 }
                 result => result,
             }
+        } else if self.route.is_stock() && method == "session.list" && params.get("title").is_none() {
+            self.list_stock_sessions(params).await
         } else {
-            self.client.request(method, params).await
+            self.call(method, params).await
         }.map_err(|e| format!("{method}: {e}"))?;
         if self.route.is_stock() && method == "session.create" {
             let stored = result["stored_session_id"].as_str()
@@ -356,6 +396,10 @@ impl Connection {
             "session.list" => {
                 let input = params.as_object_mut().ok_or("Invalid stock session list parameters")?;
                 input.retain(|key, _| matches!(key.as_str(), "limit" | "title" | "include_hidden"));
+                // A title lookup is one call; a stored listing pages past the cap itself.
+                if input.contains_key("title") && let Some(limit) = input.get("limit").and_then(Value::as_u64) {
+                    input.insert("limit".into(), json!(limit.clamp(1, STOCK_LIST_PAGE)));
+                }
             }
             "session.create" => {
                 let input = params.as_object_mut().ok_or("Invalid stock session creation parameters")?;
@@ -387,7 +431,7 @@ impl Connection {
     }
     pub async fn request_reason(&self, method: &str, params: Value) -> Result<Value, (String, Option<String>)> {
         self.connect().await.map_err(|error| (error, None))?;
-        self.client.request(method, params).await.map_err(|error| {
+        self.call(method, params).await.map_err(|error| {
             let reason = error.reason().map(str::to_owned);
             (format!("{method}: {error}"), reason)
         })
@@ -414,7 +458,7 @@ impl Connection {
                 let mutation = json!({"session_id":sid,"operation":"model","payload":desired,
                     "request_id":uuid::Uuid::new_v4().to_string(),
                     "expected_revision":snapshot["revision"],"expected_generation":snapshot["execution_generation"]});
-                match self.client.request("session.mutate", mutation).await {
+                match self.call("session.mutate", mutation).await {
                     Ok(receipt) => {
                         snapshot["revision"] = receipt["revision"].clone();
                         snapshot["execution_generation"] = receipt["execution_generation"].clone();
@@ -452,7 +496,7 @@ impl Connection {
                 "expected_revision":snapshot["revision"],
                 "expected_generation":snapshot["execution_generation"],
             });
-            match self.client.request("session.mutate", mutation).await {
+            match self.call("session.mutate", mutation).await {
                 Ok(_) => {
                     snapshot["info"]["generation_options"] = desired;
                     return Ok(snapshot);
@@ -487,7 +531,7 @@ impl Connection {
             }
             self.selection_is_current(selection)?;
             self.resume(sid, false).await?;
-            return self.client.request("prompt.submit", params).await.map_err(|e| format!("prompt.submit: {e}"));
+            return self.call("prompt.submit", params).await.map_err(|e| format!("prompt.submit: {e}"));
         }
         if text_only_endpoint.is_some_and(|endpoint| super::models::image_endpoint(provider).as_deref() == Some(endpoint))
             && let Ok(settings) = hermes_engine::settings::ProfileSettings::load(&self.root)
@@ -502,7 +546,7 @@ impl Connection {
         params["expected_generation"] = snapshot["execution_generation"].clone();
         // No reconnect between the acknowledged settings and admission. The
         // server also fences this request against another client's mutation.
-        self.client.request("prompt.submit", params).await.map_err(|e| format!("prompt.submit: {e}"))
+        self.call("prompt.submit", params).await.map_err(|e| format!("prompt.submit: {e}"))
     }
     async fn resume(&self, sid: &str, detach_others: bool) -> Result<Value, String> {
         if self.route.is_stock() {
@@ -513,7 +557,7 @@ impl Connection {
                         false => return Err("Gateway disconnected during replay".into()),
                     }
                 }
-                match self.client.request("session.activate", json!({"session_id":runtime})).await {
+                match self.call("session.activate", json!({"session_id":runtime})).await {
                     Ok(snapshot) => {
                         self.remember_stock_session(sid, &snapshot)?;
                         return Ok(snapshot);
@@ -522,7 +566,7 @@ impl Connection {
                     Err(error) => return Err(resume_error(error)),
                 }
             }
-            let snapshot = self.client.request("session.resume", json!({"session_id":sid}))
+            let snapshot = self.call("session.resume", json!({"session_id":sid}))
                 .await.map_err(resume_error)?;
             self.remember_stock_session(sid, &snapshot)?;
             return Ok(snapshot);
@@ -533,7 +577,7 @@ impl Connection {
             return Err("Gateway disconnected during replay".into());
         }
         if detach_others {
-            let reply = self.client.request("session.resume", json!({"session_id":sid,"detach_others":true})).await;
+            let reply = self.call("session.resume", json!({"session_id":sid,"detach_others":true})).await;
             // Older gateways may reject the optional parameter.
             if !matches!(&reply, Err(ClientError::Rpc { code: Some(-32602), .. })) {
                 return reply.map_err(resume_error);
@@ -1040,20 +1084,20 @@ mod tests {
                     {"name":"../other"},
                 ]}))
             }))
+            // A hosted agent's mount admits only a browser session (the Nous portal VM's rule);
+            // the host's socket serves every agent and each call names the one it is for.
+            .route("/p/worker/api/ws", get(|| async { axum::response::Redirect::to("/auth/login") }))
             .route("/api/ws", get(|ws: WebSocketUpgrade| async move {
-                ws.protocols(["hermes-gateway-v1"]).on_upgrade(|mut socket| async move {
-                    while socket.recv().await.is_some() {}
-                })
-            }))
-            .route("/p/worker/api/ws", get(|ws: WebSocketUpgrade| async move {
                 ws.protocols(["hermes-gateway-v1"]).on_upgrade(|mut socket| async move {
                     let mut unkeyed_attempts = 0;
                     while let Some(Ok(WsMessage::Text(text))) = socket.recv().await {
                         let request: Value = serde_json::from_str(&text).unwrap();
-                        let params = &request["params"];
+                        let mut params = request["params"].clone();
+                        assert_eq!(params.as_object_mut().unwrap().remove("profile"), Some(json!("worker")), "{request}");
+                        let params = &params;
                         let outcome = match request["method"].as_str().unwrap() {
                             "session.list" => {
-                                assert_eq!(params, &json!({"limit":10}));
+                                assert_eq!(params, &json!({"scope":"stored","limit":10}));
                                 json!({"sessions":[{"id":"saved-old","title":"Saved chat"}]})
                             }
                             "session.create" => {
@@ -1160,10 +1204,59 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_mounted_stock_socket_refreshes_only_a_rejected_dashboard_sign_in() {
+    async fn a_hosted_agent_lists_every_stored_chat_a_page_at_a_time() {
+        use axum::{Json, Router, extract::{WebSocketUpgrade, ws::Message as WsMessage}, routing::{get, post}};
+        let router = Router::new()
+            .route("/api/auth/ws-ticket", post(|| async { Json(json!({"ticket":"fixture"})) }))
+            .route("/api/ws", get(|ws: WebSocketUpgrade| async move {
+                ws.protocols(["hermes-gateway-v1"]).on_upgrade(|mut socket| async move {
+                    while let Some(Ok(WsMessage::Text(text))) = socket.recv().await {
+                        let request: Value = serde_json::from_str(&text).unwrap();
+                        let params = &request["params"];
+                        // The hosted gateway's own rule: stored scope, at most 200 rows a call.
+                        let limit = params["limit"].as_u64().unwrap_or(200);
+                        let reply = if request["method"] != "session.list" || params["scope"] != "stored" || !(1..=200).contains(&limit) {
+                            json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":4001,"message":"invalid_params"}})
+                        } else {
+                            let first = params.get("cursor").is_none();
+                            let start = if first { 0 } else { 200 };
+                            let rows: Vec<_> = (start..start + if first { 200 } else { 50 }).map(|n| json!({"id":format!("chat-{n}")})).collect();
+                            json!({"jsonrpc":"2.0","id":request["id"],"result":{"sessions":rows,"scope":"stored",
+                                "next_cursor": if first { json!("page-two") } else { Value::Null }}})
+                        };
+                        if socket.send(WsMessage::Text(reply.to_string().into())).await.is_err() { break; }
+                    }
+                })
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let root = tempfile::tempdir().unwrap();
+        super::super::gateway_oauth::save_stock_fixture_login(root.path(), &base);
+        let agent = Connection::new(root.path().to_owned(), Route::remote(root.path(), &base, "").unwrap(), Config::default());
+
+        let listed = agent.request("session.list", json!({"scope":"stored","query":"","archive":"active","limit":1000})).await.unwrap();
+        let ids: Vec<_> = listed["sessions"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap()).collect();
+        assert_eq!(ids.len(), 250, "both pages arrive");
+        assert_eq!((ids[0], ids[249]), ("chat-0", "chat-249"));
+        let probe = agent.request("session.list", json!({"scope":"stored","limit":1})).await.unwrap();
+        assert_eq!(probe["sessions"].as_array().unwrap().len(), 200, "a one-row probe stops after its first page");
+        agent.close();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_hosted_agent_socket_refreshes_only_a_rejected_dashboard_sign_in() {
         use axum::{Json, Router, extract::WebSocketUpgrade, http::{HeaderMap, StatusCode},
             response::IntoResponse, routing::{get, post}};
         use std::sync::atomic::AtomicUsize;
+
+        async fn ticket(headers: HeaderMap) -> axum::response::Response {
+            match headers["authorization"].to_str().unwrap() {
+                "Bearer renewed" => Json(json!({"ticket":"renewed-ticket"})).into_response(),
+                _ => StatusCode::UNAUTHORIZED.into_response(),
+            }
+        }
 
         let refreshes = Arc::new(AtomicUsize::new(0));
         let count = refreshes.clone();
@@ -1175,14 +1268,9 @@ mod tests {
                     Json(json!({"access_token":"renewed","expires_at":chrono::Utc::now().timestamp()+3600}))
                 }
             }))
-            .route("/p/worker/api/auth/ws-ticket", post(|headers: HeaderMap| async move {
-                match headers["authorization"].to_str().unwrap() {
-                    "Bearer renewed" => Json(json!({"ticket":"renewed-ticket"})).into_response(),
-                    _ => StatusCode::UNAUTHORIZED.into_response(),
-                }
-            }))
-            .route("/p/unavailable/api/auth/ws-ticket", post(|| async { StatusCode::SERVICE_UNAVAILABLE }))
-            .route("/p/worker/api/ws", get(|ws: WebSocketUpgrade| async move {
+            .route("/api/auth/ws-ticket", post(ticket))
+            .route("/p/worker/api/auth/ws-ticket", post(ticket))
+            .route("/api/ws", get(|ws: WebSocketUpgrade| async move {
                 ws.protocols(["hermes-gateway-v1"]).on_upgrade(|mut socket| async move {
                     while socket.recv().await.is_some() {}
                 })
@@ -1193,12 +1281,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         super::super::gateway_oauth::save_stock_fixture_login(root.path(), &base);
         let dashboard = Route::remote(root.path(), &base, "").unwrap();
-        let worker = dashboard.clone().for_stock_profile("worker").unwrap();
-        let unavailable = dashboard.for_stock_profile("unavailable").unwrap();
+        let worker = dashboard.for_stock_profile("worker").unwrap();
         let connection = |route| Connection::new(root.path().into(), route, Config::default());
-        let unavailable = connection(unavailable);
-        assert!(unavailable.connect().await.unwrap_err().contains("ticket was refused"));
-        assert_eq!(refreshes.load(Ordering::SeqCst), 0);
 
         let static_token = Route::Remote {
             origin: format!("{base}/p/worker"), stock_base: None, token: "static".into(),
