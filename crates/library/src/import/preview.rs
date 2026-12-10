@@ -88,9 +88,11 @@ pub fn preview_hermes_profile(root: &Path) -> Result<ImportPreview> {
     );
     for _ in 0..ATTEMPTS {
         let before = profile_stamps(&root)?;
-        let preview = read_preview(&root)?;
+        // A file read while Hermes rewrites it can fail to parse. Only a
+        // failure on inputs that stayed the same is reported.
+        let preview = read_preview(&root);
         if before == profile_stamps(&root)? {
-            return Ok(preview);
+            return preview;
         }
     }
     bail!(
@@ -162,33 +164,39 @@ fn conversation_items(history: &HermesHistory, projects: &[Project]) -> Result<V
         let origin = format!("hermes:session:{}", session.id);
         if continues.contains(&session.id) {
             let root = conversation_root(&session.id, &by_id, &continues)?;
-            items.push(PreviewItem {
-                kind: PreviewKind::Continuation,
-                origin,
-                label: session_label(session),
-                disposition: Disposition::Transform,
-                destination: Some(format!("hermes:session:{root}")),
-                reason: "Continues a compressed conversation; it is joined into that conversation"
-                    .into(),
+            let skipped = skip_reason(session).or_else(|| {
+                skip_reason(by_id[root])
+                    .map(|_| "Continues a conversation the import leaves behind")
+            });
+            items.push(match skipped {
+                Some(reason) => PreviewItem {
+                    kind: PreviewKind::Continuation,
+                    origin,
+                    label: session_label(session),
+                    disposition: Disposition::Skip,
+                    destination: None,
+                    reason: reason.into(),
+                },
+                None => PreviewItem {
+                    kind: PreviewKind::Continuation,
+                    origin,
+                    label: session_label(session),
+                    disposition: Disposition::Transform,
+                    destination: Some(format!("hermes:session:{root}")),
+                    reason:
+                        "Continues a compressed conversation; it is joined into that conversation"
+                            .into(),
+                },
             });
             continue;
         }
-        let (disposition, reason) = if session.source == "tool" {
-            (
-                Disposition::Skip,
-                "A subagent run, not a conversation of its own".to_owned(),
-            )
-        } else if session.hidden {
-            (
-                Disposition::Skip,
-                "Hidden in Hermes, so it is not offered as a conversation".to_owned(),
-            )
-        } else {
-            (
+        let (disposition, reason) = match skip_reason(session) {
+            Some(reason) => (Disposition::Skip, reason.to_owned()),
+            None => (
                 Disposition::Transform,
                 "Text and tool history become a native conversation; the original rows are kept beside it"
                     .to_owned(),
-            )
+            ),
         };
         let destination = (disposition == Disposition::Transform).then(|| {
             match session
@@ -210,6 +218,17 @@ fn conversation_items(history: &HermesHistory, projects: &[Project]) -> Result<V
         });
     }
     Ok(items)
+}
+
+/// Why a session is not offered as a conversation, when it is not.
+fn skip_reason(session: &HermesSession) -> Option<&'static str> {
+    if session.source == "tool" {
+        Some("A subagent run, not a conversation of its own")
+    } else if session.hidden {
+        Some("Hidden in Hermes, so it is not offered as a conversation")
+    } else {
+        None
+    }
 }
 
 fn session_label(session: &HermesSession) -> String {
@@ -302,8 +321,9 @@ impl Project {
         self.folders.iter().filter(|path| path.is_dir()).collect()
     }
 
+    /// Whether `cwd` lies in a folder this project brings into Mercury.
     fn contains(&self, cwd: &Path) -> bool {
-        self.folders.iter().any(|folder| cwd.starts_with(folder))
+        !self.archived && self.existing().iter().any(|folder| cwd.starts_with(folder))
     }
 
     fn item(&self) -> PreviewItem {
@@ -541,6 +561,9 @@ fn relative(root: &Path, path: &Path) -> String {
 /// order. Symbolic links are not followed.
 fn walk(directory: &Path, depth: usize) -> Result<Vec<PathBuf>> {
     let mut files = vec![];
+    if fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+        return Ok(files);
+    }
     let mut pending = vec![(directory.to_path_buf(), 0)];
     while let Some((current, level)) = pending.pop() {
         let entries = match fs::read_dir(&current) {

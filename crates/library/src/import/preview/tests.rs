@@ -576,3 +576,128 @@ fn an_older_history_without_lineage_columns_lists_every_session() {
         assert_eq!(conversation.kind, PreviewKind::Conversation);
     }
 }
+
+#[test]
+fn history_the_import_leaves_behind_is_never_joined_into() {
+    let fixture = profile();
+    let state = Connection::open(fixture.root.join("state.db")).unwrap();
+    state
+        .execute_batch(
+            "INSERT INTO sessions(id, source, title, end_reason, hidden, started_at) VALUES ('hidden-root', 'cli', 'Hidden', 'compression', 1, 4.0);
+             INSERT INTO sessions(id, source, title, parent_session_id, started_at) VALUES ('after-hidden', 'cli', 'After', 'hidden-root', 5.0);
+             INSERT INTO sessions(id, source, title, end_reason, started_at) VALUES ('open-root', 'cli', 'Open', 'compression', 6.0);
+             INSERT INTO sessions(id, source, title, parent_session_id, hidden, started_at) VALUES ('hidden-tail', 'cli', 'Tail', 'open-root', 1, 7.0);",
+        )
+        .unwrap();
+    drop(state);
+    let preview = preview_hermes_profile(&fixture.root).unwrap();
+    let after = item(&preview, "hermes:session:after-hidden");
+    assert_eq!(
+        (after.kind, after.disposition),
+        (PreviewKind::Continuation, Disposition::Skip)
+    );
+    assert_eq!(
+        after.reason,
+        "Continues a conversation the import leaves behind"
+    );
+    assert_eq!(after.destination, None);
+    let tail = item(&preview, "hermes:session:hidden-tail");
+    assert_eq!(
+        (tail.kind, tail.disposition),
+        (PreviewKind::Continuation, Disposition::Skip)
+    );
+    assert!(tail.reason.starts_with("Hidden"), "{tail:?}");
+    assert_eq!(
+        item(&preview, "hermes:session:open-root").disposition,
+        Disposition::Transform
+    );
+}
+
+#[test]
+fn conversations_join_only_projects_the_import_keeps() {
+    let fixture = profile();
+    let parent = fixture.root.parent().unwrap().to_owned();
+    let archived = parent.join("work/archived");
+    fs::create_dir_all(&archived).unwrap();
+    let projects = Connection::open(fixture.root.join("projects.db")).unwrap();
+    projects
+        .execute(
+            "INSERT INTO projects(id, slug, name, primary_path, created_at, archived) VALUES ('old', 'old', 'Old', ?1, 1, 1)",
+            [archived.display().to_string()],
+        )
+        .unwrap();
+    drop(projects);
+    let state = Connection::open(fixture.root.join("state.db")).unwrap();
+    for (id, cwd) in [
+        ("in-archived", archived.join("src")),
+        ("in-missing-folder", parent.join("work/gone/src")),
+    ] {
+        state
+            .execute(
+                "INSERT INTO sessions(id, source, title, cwd, started_at) VALUES (?1, 'cli', 'Chat', ?2, 3.0)",
+                params![id, cwd.display().to_string()],
+            )
+            .unwrap();
+    }
+    drop(state);
+    let preview = preview_hermes_profile(&fixture.root).unwrap();
+    for id in ["in-archived", "in-missing-folder"] {
+        assert_eq!(
+            item(&preview, &format!("hermes:session:{id}"))
+                .destination
+                .as_deref(),
+            Some("conversation"),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn a_file_rewritten_while_it_is_read_is_retried_not_reported_as_broken() {
+    let fixture = profile();
+    let stop = Arc::new(AtomicBool::new(false));
+    let writer = {
+        let stop = stop.clone();
+        let jobs = fixture.root.join("cron/jobs.json");
+        thread::spawn(move || {
+            let mut round = 0usize;
+            while !stop.load(Ordering::SeqCst) {
+                round += 1;
+                // Hermes writes in place: a reader can see the truncated file.
+                fs::write(&jobs, "{").unwrap();
+                fs::write(&jobs, format!(r#"{{"jobs":[{{"id":"job-{round}"}}]}}"#)).unwrap();
+            }
+        })
+    };
+    let errors: Vec<String> = (0..10)
+        .filter_map(|_| preview_hermes_profile(&fixture.root).err())
+        .map(|error| format!("{error:#}"))
+        .collect();
+    stop.store(true, Ordering::SeqCst);
+    writer.join().unwrap();
+    assert!(
+        errors
+            .iter()
+            .all(|error| error.contains("changed during the preview")),
+        "{errors:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_profile_folder_is_not_followed() {
+    let fixture = profile();
+    let outside = fixture.root.parent().unwrap().join("outside-attachments");
+    write(&outside.join("private.txt"), "outside the profile");
+    fs::remove_dir_all(fixture.root.join("attachments")).unwrap();
+    std::os::unix::fs::symlink(&outside, fixture.root.join("attachments")).unwrap();
+    let preview = preview_hermes_profile(&fixture.root).unwrap();
+    assert!(
+        !preview
+            .items
+            .iter()
+            .any(|item| item.kind == PreviewKind::Attachment),
+        "{:?}",
+        preview.items
+    );
+}
