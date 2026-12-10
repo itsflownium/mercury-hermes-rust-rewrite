@@ -24,7 +24,32 @@ pub struct Delivery {
 
 /// The chat a delivery was sent to.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-pub struct Binding { pub delivery: String, pub chat: String }
+pub struct Binding {
+    pub delivery: String,
+    pub chat: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coalesced_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+}
+
+/// Durable pending burst waiting for its coalescing debounce window to flush.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct PendingCoalesced {
+    pub group_key: String,
+    pub generation: u64,
+    pub first_at_ms: i64,
+    pub last_at_ms: i64,
+    pub count: usize,
+    pub seen_ids: Vec<String>,
+    pub delivery_id: String,
+    pub event: String,
+    pub payload: Value,
+    pub body_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
+    pub at: String,
+}
 
 /// Bindings kept per subscription, newest first: far more than the display log, so a sender's
 /// late redelivery still finds its chat.
@@ -59,15 +84,22 @@ impl SignatureScheme {
     }
 }
 
+fn deserialize_some_value<'de, D>(deserializer: D) -> std::result::Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
 /// Declarative payload filter matching Hermes 1.0's route filter rules.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct WebhookFilter {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub field: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub exists: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub missing: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub equals: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub not_equals: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub contains: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_some_value", skip_serializing_if = "Option::is_none")] pub equals: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_some_value", skip_serializing_if = "Option::is_none")] pub not_equals: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_some_value", skip_serializing_if = "Option::is_none")] pub contains: Option<Value>,
     #[serde(default, rename = "in", skip_serializing_if = "Option::is_none")] pub in_values: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub all: Option<Vec<WebhookFilter>>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub any: Option<Vec<WebhookFilter>>,
@@ -134,6 +166,8 @@ fn scalar_to_key(value: &Value) -> Option<String> {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Webhook {
     pub name: String,
+    /// Stable per-subscription identity preserved across secret rotation and replaced on recreation.
+    #[serde(default, skip_serializing_if = "String::is_empty")] pub id: String,
     #[serde(default)] pub description: String,
     #[serde(default)] pub prompt: String,
     #[serde(default)] pub events: Vec<String>,
@@ -155,7 +189,16 @@ pub struct Webhook {
     /// Which chat each recent delivery went to. A retry goes back there, and a retry whose
     /// chat was deleted is refused instead of running again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub bindings: Vec<Binding>,
+    /// Durable coalesced bursts waiting to flush to a session turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub pending_coalesced: Vec<PendingCoalesced>,
     #[serde(default)] pub deliveries: Vec<Delivery>,
+}
+
+impl Webhook {
+    /// Stable identity for this subscription instance across secret rotations.
+    pub fn subscription_id(&self) -> &str {
+        if !self.id.is_empty() { &self.id } else if !self.created_at.is_empty() { &self.created_at } else { &self.secret }
+    }
 }
 fn log() -> String { "log".into() }
 fn yes() -> bool { true }
@@ -196,6 +239,7 @@ impl Library {
         }
         let mut list = self.webhooks()?;
         ensure!(!list.iter().any(|w| w.name == hook.name), "A webhook with that name already exists");
+        hook.id = generate_secret()?;
         hook.secret = generate_secret()?;
         hook.created_at = chrono::Utc::now().to_rfc3339();
         hook.enabled = true;
@@ -246,7 +290,7 @@ impl Library {
         if let (Some(chat), Some(id)) = (&session_id, &delivery.id)
             && !hook.bindings.iter().any(|binding| &binding.delivery == id)
         {
-            hook.bindings.insert(0, Binding { delivery: id.clone(), chat: chat.clone() });
+            hook.bindings.insert(0, Binding { delivery: id.clone(), chat: chat.clone(), coalesced_count: None, superseded_by: None });
             hook.bindings.truncate(MAX_BINDINGS);
         }
         if !delivery.id.as_ref().is_some_and(|id| hook.deliveries.iter().any(|item| item.id.as_ref() == Some(id))) {
@@ -263,12 +307,139 @@ impl Library {
         self.save_webhooks(&list)
     }
     /// Update a retained delivery without replacing another subscription's log.
-    pub fn update_delivery_status(&self, name: &str, secret: &str, id: &str, status: &str) -> Result<()> {
+    /// Accepts either the subscription's stable `subscription_id()` (survives secret rotation)
+    /// or its current `secret`.
+    pub fn update_delivery_status(&self, name: &str, guard: &str, id: &str, status: &str) -> Result<()> {
         let _lock = self.lock_webhooks()?;
         let mut list = self.webhooks()?;
-        let Some(hook) = list.iter_mut().find(|hook| hook.name == name && hook.secret == secret) else { return Ok(()); };
+        let Some(hook) = list.iter_mut().find(|hook| hook.name == name && (hook.subscription_id() == guard || hook.secret == guard)) else { return Ok(()); };
         let Some(delivery) = hook.deliveries.iter_mut().find(|delivery| delivery.id.as_deref() == Some(id)) else { return Ok(()); };
         if delivery.status != status { delivery.status = status.to_owned(); self.save_webhooks(&list)?; }
+        Ok(())
+    }
+    /// Persist a coalesced delivery into the subscription's durable pending burst table before
+    /// returning HTTP 202. Returns the updated pending group and whether this delivery was a
+    /// duplicate of an already-pending burst member.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_pending_coalesced(
+        &self,
+        name: &str,
+        secret: &str,
+        group_key: &str,
+        delivery_id: &str,
+        event: String,
+        payload: Value,
+        body: &[u8],
+        destination: Option<String>,
+        at: String,
+        now_ms: i64,
+    ) -> Result<(PendingCoalesced, bool)> {
+        let _lock = self.lock_webhooks()?;
+        let mut list = self.webhooks()?;
+        let hook = list.iter_mut().find(|w| w.name == name).context("No such webhook")?;
+        ensure!(hook.enabled && hook.secret == secret, "Webhook changed while processing delivery");
+        if let Some(existing) = hook.pending_coalesced.iter().find(|p| p.group_key == group_key)
+            && existing.seen_ids.iter().any(|id| id == delivery_id)
+        {
+            return Ok((existing.clone(), true));
+        }
+        let body_b64 = base64::engine::general_purpose::STANDARD.encode(body);
+        let next_gen = hook.pending_coalesced.iter().map(|p| p.generation).max().unwrap_or(0).wrapping_add(1);
+        let updated = if let Some(existing) = hook.pending_coalesced.iter_mut().find(|p| p.group_key == group_key) {
+            existing.generation = next_gen;
+            existing.last_at_ms = now_ms;
+            existing.count += 1;
+            existing.seen_ids.push(delivery_id.to_owned());
+            existing.delivery_id = delivery_id.to_owned();
+            existing.event = event;
+            existing.payload = payload;
+            existing.body_b64 = body_b64;
+            existing.destination = destination;
+            existing.at = at;
+            existing.clone()
+        } else {
+            let group = PendingCoalesced {
+                group_key: group_key.to_owned(),
+                generation: next_gen,
+                first_at_ms: now_ms,
+                last_at_ms: now_ms,
+                count: 1,
+                seen_ids: vec![delivery_id.to_owned()],
+                delivery_id: delivery_id.to_owned(),
+                event,
+                payload,
+                body_b64,
+                destination,
+                at,
+            };
+            hook.pending_coalesced.push(group.clone());
+            group
+        };
+        self.save_webhooks(&list)?;
+        Ok((updated, false))
+    }
+    /// Record burst metadata for an admitted coalesced turn (winning delivery's burst count and
+    /// every superseded member's pointer to the winning delivery) and remove the flushed pending
+    /// group atomically.
+    pub fn finalize_coalesced_group(
+        &self,
+        name: &str,
+        subscription_id: &str,
+        group_key: &str,
+        generation: u64,
+        chat: &str,
+        winning_delivery: &str,
+        count: usize,
+        seen_ids: &[String],
+    ) -> Result<()> {
+        let _lock = self.lock_webhooks()?;
+        let mut list = self.webhooks()?;
+        let Some(hook) = list.iter_mut().find(|w| w.name == name && w.subscription_id() == subscription_id) else {
+            return Ok(());
+        };
+        let burst_count = (count > 1).then_some(count);
+        if let Some(binding) = hook.bindings.iter_mut().find(|b| b.delivery == winning_delivery) {
+            binding.coalesced_count = burst_count;
+            binding.superseded_by = None;
+        } else {
+            hook.bindings.insert(0, Binding {
+                delivery: winning_delivery.to_owned(),
+                chat: chat.to_owned(),
+                coalesced_count: burst_count,
+                superseded_by: None,
+            });
+        }
+        for id in seen_ids {
+            if id == winning_delivery { continue; }
+            if let Some(binding) = hook.bindings.iter_mut().find(|b| b.delivery == *id) {
+                binding.chat = chat.to_owned();
+                binding.coalesced_count = burst_count;
+                binding.superseded_by = Some(winning_delivery.to_owned());
+            } else {
+                hook.bindings.insert(0, Binding {
+                    delivery: id.clone(),
+                    chat: chat.to_owned(),
+                    coalesced_count: burst_count,
+                    superseded_by: Some(winning_delivery.to_owned()),
+                });
+            }
+        }
+        hook.bindings.truncate(MAX_BINDINGS);
+        hook.pending_coalesced.retain(|p| !(p.group_key == group_key && p.generation == generation));
+        self.save_webhooks(&list)
+    }
+    /// Remove a pending coalesced group when its route is disabled or admission permanently fails.
+    pub fn clear_pending_coalesced(&self, name: &str, subscription_id: &str, group_key: &str, generation: u64) -> Result<()> {
+        let _lock = self.lock_webhooks()?;
+        let mut list = self.webhooks()?;
+        let Some(hook) = list.iter_mut().find(|w| w.name == name && w.subscription_id() == subscription_id) else {
+            return Ok(());
+        };
+        let before = hook.pending_coalesced.len();
+        hook.pending_coalesced.retain(|p| !(p.group_key == group_key && p.generation == generation));
+        if hook.pending_coalesced.len() != before {
+            self.save_webhooks(&list)?;
+        }
         Ok(())
     }
 }
@@ -368,7 +539,9 @@ fn verify_standard(secret: &str, msg_id: &str, timestamp: &str, signature_header
 
 /// Verify an inbound webhook request against the route's pinned [`SignatureScheme`].
 /// Header lookup receives lowercase header names. Legacy body-only V1 headers are rejected.
-pub fn verify_request<'a, F>(scheme: SignatureScheme, secret: &str, body: &[u8], now_secs: i64, header: F) -> Result<(), VerifyFailure>
+/// Returns `Ok(Some(msg_id))` when the signature binds a Standard Webhooks / Svix message ID
+/// (`svix-id` or `webhook-id`) so callers pin replay deduplication to the signed identity.
+pub fn verify_request<'a, F>(scheme: SignatureScheme, secret: &str, body: &[u8], now_secs: i64, header: F) -> Result<Option<String>, VerifyFailure>
 where
     F: Fn(&str) -> Option<&'a str>,
 {
@@ -385,30 +558,33 @@ where
 
     if let Some((msg_id, timestamp, sig)) = standard {
         if !matches!(scheme, SignatureScheme::Generic | SignatureScheme::Gitlab) { return Err(VerifyFailure::SchemeMismatch); }
-        return verify_standard(secret, msg_id, timestamp, sig, body, now_secs);
+        verify_standard(secret, msg_id, timestamp, sig, body, now_secs)?;
+        return Ok(Some(msg_id.to_owned()));
     }
     if let Some(linear) = get("linear-signature") {
         if scheme != SignatureScheme::Linear { return Err(VerifyFailure::SchemeMismatch); }
-        return if verify_hmac_hex(secret, &[body], linear) { Ok(()) } else { Err(VerifyFailure::InvalidSignature) };
+        return if verify_hmac_hex(secret, &[body], linear) { Ok(None) } else { Err(VerifyFailure::InvalidSignature) };
     }
     if let Some(github) = get("x-hub-signature-256") {
         if scheme != SignatureScheme::Github { return Err(VerifyFailure::SchemeMismatch); }
         let Some(hex) = github.strip_prefix("sha256=") else { return Err(VerifyFailure::InvalidSignature); };
-        return if verify_hmac_hex(secret, &[body], hex) { Ok(()) } else { Err(VerifyFailure::InvalidSignature) };
+        return if verify_hmac_hex(secret, &[body], hex) { Ok(None) } else { Err(VerifyFailure::InvalidSignature) };
     }
     if let Some(gitlab) = get("x-gitlab-token") {
         if scheme != SignatureScheme::Gitlab { return Err(VerifyFailure::SchemeMismatch); }
-        return if constant_time_eq(gitlab.as_bytes(), secret.as_bytes()) { Ok(()) } else { Err(VerifyFailure::InvalidSignature) };
+        return if constant_time_eq(gitlab.as_bytes(), secret.as_bytes()) { Ok(None) } else { Err(VerifyFailure::InvalidSignature) };
     }
     if let Some(v2_sig) = get("x-webhook-signature-v2") {
         if scheme != SignatureScheme::Generic { return Err(VerifyFailure::SchemeMismatch); }
         let Some(timestamp) = get("x-webhook-timestamp") else { return Err(VerifyFailure::MissingTimestamp); };
-        return verify_v2_fields(secret, timestamp, v2_sig, body, now_secs);
+        verify_v2_fields(secret, timestamp, v2_sig, body, now_secs)?;
+        return Ok(None);
     }
     if let Some(hermes_sig) = get("x-hermes-signature") {
         let Some(timestamp) = get("x-hermes-timestamp") else { return Err(VerifyFailure::ObsoleteV1); };
         if scheme != SignatureScheme::Generic { return Err(VerifyFailure::SchemeMismatch); }
-        return verify_v2_fields(secret, timestamp, hermes_sig, body, now_secs);
+        verify_v2_fields(secret, timestamp, hermes_sig, body, now_secs)?;
+        return Ok(None);
     }
     if get("x-webhook-signature").is_some() { return Err(VerifyFailure::ObsoleteV1); }
     Err(VerifyFailure::MissingSignature)
@@ -509,17 +685,27 @@ mod tests {
         assert_ne!(rotated.secret, hook.secret);
         assert_eq!(rotated.secret.len(), 48);
         assert!(library.rotate_webhook_secret("missing").is_err());
-        library.record_delivery("github-push", Delivery { at: "now".into(), event: "push".into(), status: "ran".into(), id: None }, Some("s1".into())).unwrap();
+        library.record_delivery("github-push", Delivery { at: "now".into(), event: "push".into(), status: "received".into(), id: Some("d-rot".into()) }, Some("s1".into())).unwrap();
         let saved = &library.webhooks().unwrap()[0];
         assert_eq!((saved.deliveries.len(), saved.session_id.as_deref()), (1, Some("s1")));
+        let sub_id = hook.subscription_id().to_owned();
+        assert_eq!(rotated.subscription_id(), sub_id);
+        let rotated_again = library.rotate_webhook_secret("github-push").unwrap();
+        assert_ne!(rotated_again.secret, rotated.secret);
+        library.update_delivery_status("github-push", &sub_id, "d-rot", "ran (complete)").unwrap();
+        assert_eq!(library.webhooks().unwrap()[0].deliveries[0].status, "ran (complete)");
         library.set_webhook_enabled("github-push", false).unwrap();
         assert!(!library.webhooks().unwrap()[0].enabled);
         library.delete_webhook("github-push").unwrap();
         assert!(library.webhooks().unwrap().is_empty());
         let replacement = library.create_webhook(Webhook { name: "github-push".into(), ..Default::default() }).unwrap();
         assert_eq!(replacement.signature, SignatureScheme::Generic);
-        assert_ne!(replacement.secret, rotated.secret);
-        assert!(library.record_delivery_checked("github-push", &rotated.secret, Delivery { at: "later".into(), event: "push".into(), status: "received".into(), id: Some("old".into()) }, Some("old-session".into())).is_err());
+        assert_ne!(replacement.secret, rotated_again.secret);
+        assert_ne!(replacement.subscription_id(), sub_id);
+        library.record_delivery("github-push", Delivery { at: "later".into(), event: "push".into(), status: "received".into(), id: Some("d-rot".into()) }, None).unwrap();
+        library.update_delivery_status("github-push", &sub_id, "d-rot", "stale").unwrap();
+        assert_eq!(library.webhooks().unwrap()[0].deliveries[0].status, "received");
+        assert!(library.record_delivery_checked("github-push", &rotated_again.secret, Delivery { at: "later".into(), event: "push".into(), status: "received".into(), id: Some("old".into()) }, Some("old-session".into())).is_err());
         assert!(library.webhooks().unwrap()[0].session_id.is_none());
     }
 
@@ -557,9 +743,9 @@ mod tests {
         let mut h = HashMap::new();
         h.insert("x-webhook-timestamp", now.to_string());
         h.insert("x-webhook-signature-v2", sign_v2(secret, now, body));
-        assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now, lookup(&h)), Ok(()));
-        assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now + 300, lookup(&h)), Ok(()));
-        assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now - 300, lookup(&h)), Ok(()));
+        assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now, lookup(&h)), Ok(None));
+        assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now + 300, lookup(&h)), Ok(None));
+        assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now - 300, lookup(&h)), Ok(None));
         assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now + 301, lookup(&h)), Err(VerifyFailure::ExpiredTimestamp));
         assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now - 301, lookup(&h)), Err(VerifyFailure::ExpiredTimestamp));
         assert_eq!(verify_request(SignatureScheme::Generic, secret, b"tampered", now, lookup(&h)), Err(VerifyFailure::InvalidSignature));
@@ -571,7 +757,7 @@ mod tests {
         let mut hermes = HashMap::new();
         hermes.insert("x-hermes-timestamp", now.to_string());
         hermes.insert("x-hermes-signature", format!("sha256={}", sign_v2(secret, now, body)));
-        assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now, lookup(&hermes)), Ok(()));
+        assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now, lookup(&hermes)), Ok(None));
         assert_eq!(verify_request(SignatureScheme::Linear, secret, body, now, lookup(&hermes)), Err(VerifyFailure::SchemeMismatch));
         hermes.remove("x-hermes-timestamp");
         assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now, lookup(&hermes)), Err(VerifyFailure::ObsoleteV1));
@@ -585,8 +771,8 @@ mod tests {
         svix.insert("svix-id", "msg_1".into());
         svix.insert("svix-timestamp", now.to_string());
         svix.insert("svix-signature", format!("v1,invalid {std_sig} v2,ignored"));
-        assert_eq!(verify_request(SignatureScheme::Generic, &whsec, body, now, lookup(&svix)), Ok(()));
-        assert_eq!(verify_request(SignatureScheme::Gitlab, &whsec, body, now, lookup(&svix)), Ok(()));
+        assert_eq!(verify_request(SignatureScheme::Generic, &whsec, body, now, lookup(&svix)), Ok(Some("msg_1".into())));
+        assert_eq!(verify_request(SignatureScheme::Gitlab, &whsec, body, now, lookup(&svix)), Ok(Some("msg_1".into())));
         assert_eq!(verify_request(SignatureScheme::Github, &whsec, body, now, lookup(&svix)), Err(VerifyFailure::SchemeMismatch));
         assert_eq!(verify_request(SignatureScheme::Generic, &whsec, body, now + 301, lookup(&svix)), Err(VerifyFailure::ExpiredTimestamp));
         let zero_whsec = format!("whsec_{}", base64::engine::general_purpose::STANDARD.encode([0u8; 16]));
@@ -601,7 +787,7 @@ mod tests {
         std_h.insert("webhook-id", "wh_2".into());
         std_h.insert("webhook-timestamp", now.to_string());
         std_h.insert("webhook-signature", raw_std_sig);
-        assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now, lookup(&std_h)), Ok(()));
+        assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now, lookup(&std_h)), Ok(Some("wh_2".into())));
         std_h.remove("webhook-timestamp");
         assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now, lookup(&std_h)), Err(VerifyFailure::MissingTimestamp));
         std_h.insert("webhook-timestamp", now.to_string());
@@ -610,7 +796,7 @@ mod tests {
 
         let mut gh = HashMap::new();
         gh.insert("x-hub-signature-256", sign_github(secret, body));
-        assert_eq!(verify_request(SignatureScheme::Github, secret, body, now, lookup(&gh)), Ok(()));
+        assert_eq!(verify_request(SignatureScheme::Github, secret, body, now, lookup(&gh)), Ok(None));
         assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now, lookup(&gh)), Err(VerifyFailure::SchemeMismatch));
         gh.insert("x-hub-signature-256", sign_linear(secret, body));
         assert_eq!(verify_request(SignatureScheme::Github, secret, body, now, lookup(&gh)), Err(VerifyFailure::InvalidSignature));
@@ -619,14 +805,14 @@ mod tests {
         gl.insert("webhook-id", "gl-1".into());
         gl.insert("webhook-timestamp", now.to_string());
         gl.insert("x-gitlab-token", secret.into());
-        assert_eq!(verify_request(SignatureScheme::Gitlab, secret, body, now, lookup(&gl)), Ok(()));
+        assert_eq!(verify_request(SignatureScheme::Gitlab, secret, body, now, lookup(&gl)), Ok(None));
         assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now, lookup(&gl)), Err(VerifyFailure::SchemeMismatch));
         gl.insert("x-gitlab-token", "wrong".into());
         assert_eq!(verify_request(SignatureScheme::Gitlab, secret, body, now, lookup(&gl)), Err(VerifyFailure::InvalidSignature));
 
         let mut lin = HashMap::new();
         lin.insert("linear-signature", sign_linear(secret, body));
-        assert_eq!(verify_request(SignatureScheme::Linear, secret, body, now, lookup(&lin)), Ok(()));
+        assert_eq!(verify_request(SignatureScheme::Linear, secret, body, now, lookup(&lin)), Ok(None));
         assert_eq!(verify_request(SignatureScheme::Generic, secret, body, now, lookup(&lin)), Err(VerifyFailure::SchemeMismatch));
         lin.insert("linear-signature", "zz".into());
         assert_eq!(verify_request(SignatureScheme::Linear, secret, body, now, lookup(&lin)), Err(VerifyFailure::InvalidSignature));
@@ -667,6 +853,20 @@ mod tests {
         ], &flat, "push", lookup(&headers)));
         assert!(!filters_match(&[WebhookFilter { field: Some("ref".into()), equals: Some(serde_json::json!("refs/heads/other")), ..Default::default() }], &payload, "push", lookup(&headers)));
         assert!(!filters_match(&[WebhookFilter { field: Some("ref".into()), ..Default::default() }], &payload, "push", lookup(&headers)));
+
+        // Explicit JSON null predicates survive serialization round-trips distinct from omitted predicates.
+        let null_eq: WebhookFilter = serde_json::from_str(r#"{"field":"deleted_at","equals":null}"#).unwrap();
+        assert_eq!(null_eq.equals, Some(Value::Null));
+        let round_trip: WebhookFilter = serde_json::from_str(&serde_json::to_string(&null_eq).unwrap()).unwrap();
+        assert_eq!(round_trip.equals, Some(Value::Null));
+        let null_ne: WebhookFilter = serde_json::from_str(r#"{"field":"deleted_at","not_equals":null}"#).unwrap();
+        assert_eq!(null_ne.not_equals, Some(Value::Null));
+        let active = serde_json::json!({"deleted_at": null});
+        let deleted = serde_json::json!({"deleted_at": "2026-01-01"});
+        assert!(filters_match(&[round_trip.clone()], &active, "push", lookup(&headers)));
+        assert!(!filters_match(&[round_trip], &deleted, "push", lookup(&headers)));
+        assert!(!filters_match(&[null_ne.clone()], &active, "push", lookup(&headers)));
+        assert!(filters_match(&[null_ne], &deleted, "push", lookup(&headers)));
     }
     #[test]
     fn concurrent_subscription_creates_preserve_all_rows() {

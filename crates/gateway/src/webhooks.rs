@@ -5,37 +5,22 @@
 //! payload in that webhook's own chat. Unattended: tool approvals are refused.
 use super::{Shared, lock};
 use axum::{body::Bytes, extract::{Path, State}, http::{HeaderMap, StatusCode}, response::{IntoResponse, Response}};
-use hermes_library::webhooks::{Delivery, VerifyFailure, Webhook, filters_match, verify_request};
-use std::{collections::{HashMap, HashSet}, sync::Arc, time::Duration};
-use tokio::{task::JoinHandle, time::Instant};
+use base64::Engine as _;
+use hermes_library::webhooks::{CoalesceConfig, Delivery, PendingCoalesced, VerifyFailure, Webhook, filters_match, verify_request};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use tokio::task::JoinHandle;
 
 const MAX_PAYLOAD: usize = 64 * 1024;
 const MAX_EVENT: usize = 200;
 
 #[derive(Default)]
 pub(super) struct Coalescer {
-    groups: HashMap<(String, String), CoalescedGroup>,
-    next_generation: u64,
-}
-
-struct CoalescedGroup {
-    generation: u64,
-    first_at: Instant,
-    count: usize,
-    seen_ids: HashSet<String>,
-    hook: Webhook,
-    event: String,
-    payload: serde_json::Value,
-    body: Bytes,
-    delivery_id: String,
-    destination: Option<String>,
-    at: String,
-    timer: JoinHandle<()>,
+    timers: HashMap<(String, String), (u64, JoinHandle<()>)>,
 }
 
 impl Coalescer {
     pub(super) fn abort_all(&mut self) {
-        for (_, group) in self.groups.drain() { group.timer.abort(); }
+        for (_, (_, timer)) in self.timers.drain() { timer.abort(); }
     }
 }
 
@@ -50,7 +35,7 @@ fn event_name(headers: &HeaderMap, body: &serde_json::Value) -> String {
     body["event"].as_str().or(body["event_type"].as_str()).or(body["type"].as_str()).unwrap_or_default().to_owned()
 }
 
-fn verify_headers(hook: &Webhook, headers: &HeaderMap, body: &[u8]) -> Result<(), VerifyFailure> {
+fn verify_headers(hook: &Webhook, headers: &HeaderMap, body: &[u8]) -> Result<Option<String>, VerifyFailure> {
     verify_request(hook.signature, &hook.secret, body, chrono::Utc::now().timestamp(), |name| header_str(headers, name))
 }
 
@@ -80,7 +65,10 @@ pub(super) async fn receive(State(shared): State<Arc<Shared>>, Path(name): Path<
     let creation = shared.creates.lock().await;
     let Ok(hooks) = shared.library.webhooks() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
     let Some(hook) = enabled(hooks) else { return StatusCode::NOT_FOUND.into_response() };
-    if let Err(failure) = verify_headers(&hook, &headers, &body) { return reject_verification(failure); }
+    let signed_id = match verify_headers(&hook, &headers, &body) {
+        Ok(id) => id,
+        Err(failure) => return reject_verification(failure),
+    };
     let payload: serde_json::Value = serde_json::from_slice(&body).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&body).into_owned()));
     let event = event_name(&headers, &payload);
     let at = chrono::Utc::now().to_rfc3339();
@@ -104,16 +92,23 @@ pub(super) async fn receive(State(shared): State<Arc<Shared>>, Path(name): Path<
             Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
         }
     }
-    // Identified redeliveries reuse their receipt. Without an ID, each
-    // request is a distinct event; return the generated identity to the sender.
-    let supplied_id = ["x-github-delivery", "x-gitlab-event-uuid", "svix-id", "webhook-id", "x-hermes-delivery-id", "x-webhook-id", "x-request-id"]
-        .iter().find_map(|h| headers.get(*h));
-    let delivery_id = match supplied_id {
-        Some(value) => match value.to_str() {
-            Ok(id) if !id.is_empty() && id.len() <= 175 => id.to_owned(),
-            _ => return (StatusCode::BAD_REQUEST, "invalid delivery ID").into_response(),
-        },
-        None => super::new_id(),
+    // Identified redeliveries reuse their receipt. When Standard Webhooks / Svix verifies a
+    // signed message ID, pin deduplication to that signed ID so unsigned headers cannot bypass
+    // replay protection. Without an ID, each request is a distinct event.
+    let delivery_id = match signed_id {
+        Some(id) if !id.is_empty() && id.len() <= 175 => id,
+        Some(_) => return (StatusCode::BAD_REQUEST, "invalid delivery ID").into_response(),
+        None => {
+            let supplied_id = ["x-github-delivery", "x-gitlab-event-uuid", "svix-id", "webhook-id", "x-hermes-delivery-id", "x-webhook-id", "x-request-id"]
+                .iter().find_map(|h| headers.get(*h));
+            match supplied_id {
+                Some(value) => match value.to_str() {
+                    Ok(id) if !id.is_empty() && id.len() <= 175 => id.to_owned(),
+                    _ => return (StatusCode::BAD_REQUEST, "invalid delivery ID").into_response(),
+                },
+                None => super::new_id(),
+            }
+        }
     };
     if hook.deliver_only {
         let _admissions = lock(&shared.admissions);
@@ -131,16 +126,54 @@ pub(super) async fn receive(State(shared): State<Arc<Shared>>, Path(name): Path<
         }
         return (StatusCode::ACCEPTED, "logged").into_response();
     }
-    if let Some(coalesce) = &hook.coalesce
+    // A retry of an already-superseded coalesced burst member returns the winning admission
+    // without running the older payload again.
+    if let Some(binding) = hook.bindings.iter().find(|b| b.delivery == delivery_id)
+        && let Some(winner) = &binding.superseded_by
+    {
+        let Ok(summary) = shared.library.session(&binding.chat) else {
+            return (StatusCode::CONFLICT, "this delivery's chat was deleted").into_response();
+        };
+        let winner_submission = format!("webhook:{}:{}", hook.name, winner);
+        if let Some(receipt) = admitted_receipt(&summary.directory, &winner_submission) {
+            return (StatusCode::ACCEPTED, axum::Json(serde_json::json!({
+                "status": "superseded",
+                "delivery_id": delivery_id,
+                "superseded_by": winner,
+                "receipt": receipt,
+            }))).into_response();
+        }
+    }
+    // A retry of a member still sitting in a durable pending coalesced burst (including across
+    // secret rotation or transient admission retry) reuses that burst without dropping it.
+    if let Some(pending) = hook.pending_coalesced.iter().find(|p| p.seen_ids.iter().any(|id| id == &delivery_id)).cloned() {
+        let count = pending.count;
+        if let Some(coalesce) = hook.coalesce.clone() {
+            let sub_id = hook.subscription_id().to_owned();
+            drop(creation);
+            schedule_coalesced_flush(&shared, hook.name, sub_id, pending, coalesce, false).await;
+        }
+        return (StatusCode::ACCEPTED, axum::Json(serde_json::json!({"status": "coalesced", "delivery_id": delivery_id, "coalesced_count": count}))).into_response();
+    }
+    if let Some(coalesce) = hook.coalesce.clone()
         && let Some(group_key) = coalesce.resolve_key(&payload, &event)
         && !already_admitted(&shared, &hook, &delivery_id)
     {
         { let _admissions = lock(&shared.admissions); if !shared.is_accepting_work() { return draining(); } }
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let Ok((pending, _dup)) = shared.library.upsert_pending_coalesced(
+            &hook.name, &hook.secret, &group_key, &delivery_id, event, payload, &body, destination, at, now_ms,
+        ) else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        let count = pending.count;
+        let sub_id = hook.subscription_id().to_owned();
         drop(creation);
-        let count = enqueue_coalesced(&shared, hook, group_key, event, payload, body, delivery_id.clone(), destination, at).await;
+        schedule_coalesced_flush(&shared, hook.name, sub_id, pending, coalesce, true).await;
         return (StatusCode::ACCEPTED, axum::Json(serde_json::json!({"status": "coalesced", "delivery_id": delivery_id, "coalesced_count": count}))).into_response();
     }
-    admit_turn(&shared, hook, event, payload, body, delivery_id, destination, at, 1, Some(creation)).await
+    let saved_count = hook.bindings.iter().find(|b| b.delivery == delivery_id).and_then(|b| b.coalesced_count).unwrap_or(1);
+    admit_turn(&shared, hook, event, payload, body, delivery_id, destination, at, saved_count, None, Some(creation)).await
 }
 
 fn already_admitted(shared: &Shared, hook: &Webhook, delivery_id: &str) -> bool {
@@ -151,42 +184,103 @@ fn already_admitted(shared: &Shared, hook: &Webhook, delivery_id: &str) -> bool 
             .any(|summary| admitted(&summary.directory, &submission_id))
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn enqueue_coalesced(shared: &Arc<Shared>, hook: Webhook, group_key: String, event: String, payload: serde_json::Value, body: Bytes, delivery_id: String, destination: Option<String>, at: String) -> usize {
-    let coalesce = hook.coalesce.clone().expect("coalesce checked by caller");
-    let map_key = (hook.name.clone(), group_key);
+fn coalesce_delay(pending: &PendingCoalesced, coalesce: &CoalesceConfig, now_ms: i64) -> Duration {
+    let window_ms = (coalesce.window_seconds * 1000.0).round() as i64;
+    let max_wait_ms = (coalesce.max_wait_seconds * 1000.0).round() as i64;
+    let window_deadline = pending.last_at_ms.saturating_add(window_ms);
+    let max_deadline = pending.first_at_ms.saturating_add(max_wait_ms);
+    let remaining_ms = window_deadline.min(max_deadline).saturating_sub(now_ms).max(0) as u64;
+    Duration::from_millis(remaining_ms)
+}
+
+async fn schedule_coalesced_flush(
+    shared: &Arc<Shared>,
+    name: String,
+    subscription_id: String,
+    pending: PendingCoalesced,
+    coalesce: CoalesceConfig,
+    replace_same_gen: bool,
+) {
+    let timer_key = (subscription_id.clone(), pending.group_key.clone());
+    let generation = pending.generation;
+    let delay = coalesce_delay(&pending, &coalesce, chrono::Utc::now().timestamp_millis());
     let mut coalescer = shared.webhook_coalescer.lock().await;
-    if let Some(existing) = coalescer.groups.get(&map_key) && existing.seen_ids.contains(&delivery_id) {
-        return existing.count;
+    if !replace_same_gen
+        && let Some((existing_gen, handle)) = coalescer.timers.get(&timer_key)
+        && *existing_gen == generation
+        && !handle.is_finished()
+    {
+        return;
     }
-    coalescer.next_generation = coalescer.next_generation.wrapping_add(1);
-    let generation = coalescer.next_generation;
-    let (first_at, count, mut seen_ids) = if let Some(existing) = coalescer.groups.remove(&map_key) {
-        existing.timer.abort();
-        (existing.first_at, existing.count + 1, existing.seen_ids)
-    } else {
-        (Instant::now(), 1, HashSet::new())
-    };
-    seen_ids.insert(delivery_id.clone());
-    let delay = Duration::from_secs_f64(coalesce.window_seconds)
-        .min(Duration::from_secs_f64(coalesce.max_wait_seconds).saturating_sub(first_at.elapsed()));
+    if let Some((_, old)) = coalescer.timers.remove(&timer_key) {
+        old.abort();
+    }
     let owner = shared.clone();
-    let timer_key = map_key.clone();
+    let group_key = pending.group_key.clone();
+    let timer_key_clone = timer_key.clone();
     let timer = tokio::spawn(async move {
-        tokio::select! { _ = owner.shutdown.cancelled() => return, _ = tokio::time::sleep(delay) => {} }
-        let ready = {
-            let mut coalescer = owner.webhook_coalescer.lock().await;
-            match coalescer.groups.get(&timer_key) {
-                Some(entry) if entry.generation == generation => coalescer.groups.remove(&timer_key),
-                _ => None,
+        if !delay.is_zero() {
+            tokio::select! { _ = owner.shutdown.cancelled() => return, _ = tokio::time::sleep(delay) => {} }
+        }
+        loop {
+            if owner.shutdown.is_cancelled() { break; }
+            let current = match owner.library.webhooks() {
+                Ok(hooks) => hooks.into_iter().find(|w| w.name == name && w.subscription_id() == subscription_id),
+                Err(_) => None,
+            };
+            let Some(hook) = current else { break; };
+            let Some(entry) = hook.pending_coalesced.iter().find(|p| p.group_key == group_key && p.generation == generation).cloned() else {
+                break;
+            };
+            if !hook.enabled {
+                let _ = owner.library.clear_pending_coalesced(&name, &subscription_id, &group_key, generation);
+                break;
             }
-        };
-        if let Some(group) = ready {
-            let _ = admit_turn(&owner, group.hook, group.event, group.payload, group.body, group.delivery_id, group.destination, group.at, group.count, None).await;
+            let Ok(raw_body) = base64::engine::general_purpose::STANDARD.decode(&entry.body_b64) else {
+                let _ = owner.library.clear_pending_coalesced(&name, &subscription_id, &group_key, generation);
+                break;
+            };
+            let flush = FlushGroup {
+                group_key: entry.group_key.clone(),
+                generation: entry.generation,
+                seen_ids: entry.seen_ids.clone(),
+            };
+            let status = admit_turn(
+                &owner,
+                hook,
+                entry.event,
+                entry.payload,
+                Bytes::from(raw_body),
+                entry.delivery_id,
+                entry.destination,
+                entry.at,
+                entry.count,
+                Some(flush),
+                None,
+            ).await.status();
+            if status == StatusCode::ACCEPTED {
+                break;
+            }
+            if matches!(status, StatusCode::NOT_FOUND | StatusCode::CONFLICT | StatusCode::BAD_REQUEST) {
+                let _ = owner.library.clear_pending_coalesced(&name, &subscription_id, &group_key, generation);
+                break;
+            }
+            // Transient failure (e.g. full session queue or draining): keep the durable pending
+            // burst on disk and retry after a short backoff.
+            tokio::select! { _ = owner.shutdown.cancelled() => break, _ = tokio::time::sleep(Duration::from_millis(250)) => {} }
+        }
+        let mut coalescer = owner.webhook_coalescer.lock().await;
+        if coalescer.timers.get(&timer_key_clone).is_some_and(|(current_gen, _)| *current_gen == generation) {
+            coalescer.timers.remove(&timer_key_clone);
         }
     });
-    coalescer.groups.insert(map_key, CoalescedGroup { generation, first_at, count, seen_ids, hook, event, payload, body, delivery_id, destination, at, timer });
-    count
+    coalescer.timers.insert(timer_key, (generation, timer));
+}
+
+struct FlushGroup {
+    group_key: String,
+    generation: u64,
+    seen_ids: Vec<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -200,6 +294,7 @@ async fn admit_turn<'a>(
     destination: Option<String>,
     at: String,
     coalesced_count: usize,
+    flush: Option<FlushGroup>,
     creation_guard: Option<tokio::sync::MutexGuard<'a, HashMap<String, (String, String)>>>,
 ) -> Response {
     let (creation, hook) = match creation_guard {
@@ -207,7 +302,8 @@ async fn admit_turn<'a>(
         None => {
             let guard = shared.creates.lock().await;
             let Ok(hooks) = shared.library.webhooks() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response(); };
-            let Some(latest) = hooks.into_iter().find(|w| w.name == hook.name && w.enabled && w.secret == hook.secret) else {
+            let sub_id = hook.subscription_id().to_owned();
+            let Some(latest) = hooks.into_iter().find(|w| w.name == hook.name && w.enabled && w.subscription_id() == sub_id) else {
                 return StatusCode::NOT_FOUND.into_response();
             };
             (guard, latest)
@@ -280,7 +376,12 @@ async fn admit_turn<'a>(
     // The chat and its delivery record exist: admission is keyed by the delivery, so it
     // needs no lock, and a slow admission must not delay other chats being created.
     drop(creation);
-    let prompt = match prompt(&hook, &event, &payload, &body, coalesced_count) {
+    let effective_count = if coalesced_count > 1 {
+        coalesced_count
+    } else {
+        saved_coalesced_count(&summary.directory, &submission_id).unwrap_or(1)
+    };
+    let prompt = match prompt(&hook, &event, &payload, &body, effective_count) {
         Ok(prompt) => prompt,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
@@ -290,7 +391,22 @@ async fn admit_turn<'a>(
     };
     match shared.submit_background(session.clone(), prompt, submission_id, true, false).await {
         Ok(receipt) => {
-            watch(shared, session, hook.name.clone(), hook.secret.clone(), delivery_id.clone(), destination).await;
+            let sub_id = hook.subscription_id().to_owned();
+            if let Some(group) = flush
+                && shared.library.finalize_coalesced_group(
+                    &hook.name,
+                    &sub_id,
+                    &group.group_key,
+                    group.generation,
+                    &summary.id,
+                    &delivery_id,
+                    effective_count,
+                    &group.seen_ids,
+                ).is_err()
+            {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            watch(shared, session, hook.name.clone(), sub_id, delivery_id.clone(), destination).await;
             (StatusCode::ACCEPTED, axum::Json(serde_json::json!({"delivery_id":delivery_id,"receipt":receipt}))).into_response()
         },
         Err(error) if error.data["reason"] == "owner_draining" => draining(),
@@ -303,10 +419,25 @@ fn draining() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, "owner_draining").into_response()
 }
 
+/// Look up an already-admitted receipt for a delivery in a chat directory.
+fn admitted_receipt(directory: &std::path::Path, submission_id: &str) -> Option<super::Receipt> {
+    super::read_record(directory).ok()?.authority?.receipts.into_iter()
+        .find(|receipt| receipt.input_id.as_deref() == Some(submission_id))
+}
+
 /// Whether this chat already holds the admission for a delivery.
 fn admitted(directory: &std::path::Path, submission_id: &str) -> bool {
-    super::read_record(directory).is_ok_and(|record| record.authority.is_some_and(|authority|
-        authority.receipts.iter().any(|receipt| receipt.input_id.as_deref() == Some(submission_id))))
+    admitted_receipt(directory, submission_id).is_some()
+}
+
+fn saved_coalesced_count(directory: &std::path::Path, submission_id: &str) -> Option<usize> {
+    let receipt = admitted_receipt(directory, submission_id)?;
+    let prefix = "(Note: ";
+    let suffix = " webhook events for this item arrived";
+    let start = receipt.text.find(prefix)? + prefix.len();
+    let rest = &receipt.text[start..];
+    let end = rest.find(suffix)?;
+    rest[..end].parse::<usize>().ok().filter(|n| *n > 1)
 }
 
 fn prompt(hook: &Webhook, event: &str, payload: &serde_json::Value, body: &[u8], coalesced_count: usize) -> anyhow::Result<String> {
@@ -329,9 +460,17 @@ fn prompt(hook: &Webhook, event: &str, payload: &serde_json::Value, body: &[u8],
     prompt.push_str(&format!("\n\nPayload SHA-256: {digest}"));
     Ok(prompt)
 }
-/// Restore projections after a restart; admission remains the authority.
+/// Restore projections and durable pending coalesced bursts after a restart; admission remains the authority.
 pub(super) async fn recover(shared: &Arc<Shared>) -> anyhow::Result<()> {
     for hook in shared.library.webhooks()? {
+        // Re-arm any durable pending coalesced bursts that had not flushed before restart.
+        for pending in &hook.pending_coalesced {
+            if hook.enabled && let Some(coalesce) = hook.coalesce.clone() {
+                schedule_coalesced_flush(shared, hook.name.clone(), hook.subscription_id().to_owned(), pending.clone(), coalesce, false).await;
+            } else {
+                let _ = shared.library.clear_pending_coalesced(&hook.name, hook.subscription_id(), &pending.group_key, pending.generation);
+            }
+        }
         // A chat the subscription rotated away from can still owe a delivery its status or reply.
         for id in hook.session_id.iter().chain(hook.earlier_sessions.iter()) {
             // One chat that cannot be read must not stop the gateway from starting.
@@ -383,14 +522,14 @@ async fn recover_chat(shared: &Arc<Shared>, hook: &hermes_library::webhooks::Web
     for id in pending {
         let submission = format!("webhook:{}:{}", hook.name, id);
         if shared.submission_receipt(&session, &submission).is_some() {
-            watch(shared, session.clone(), hook.name.clone(), hook.secret.clone(), id,
+            watch(shared, session.clone(), hook.name.clone(), hook.subscription_id().to_owned(), id,
                 hook.deliver.strip_prefix("channel:").map(str::to_owned)).await;
         }
     }
     Ok(())
 }
 
-async fn watch(shared: &Arc<Shared>, session: Arc<super::LiveSession>, name: String, secret: String, id: String, destination: Option<String>) {
+async fn watch(shared: &Arc<Shared>, session: Arc<super::LiveSession>, name: String, subscription_id: String, id: String, destination: Option<String>) {
     let key = (name.clone(), id.clone());
     let mut watches = shared.webhook_watches.lock().await;
     let mut tasks = lock(&shared.turns);
@@ -431,7 +570,7 @@ async fn watch(shared: &Arc<Shared>, session: Arc<super::LiveSession>, name: Str
             if let Some((state, status)) = observation {
                 if !owner.is_accepting_work() && !matches!(state.as_str(), "started" | "terminal") { break; }
                 if let Some(status) = status {
-                    let _ = owner.library.update_delivery_status(&name, &secret, &id, &status);
+                    let _ = owner.library.update_delivery_status(&name, &subscription_id, &id, &status);
                     if state == "terminal" { break; }
                 }
             } else if !owner.is_accepting_work() {
@@ -604,16 +743,24 @@ mod tests {
         let body_a = Bytes::from_static(br#"{"ref":"refs/heads/main","repo":"acme/app","pr":{"number":7},"sha":"aaa"}"#);
         let body_b = Bytes::from_static(br#"{"ref":"refs/heads/main","repo":"acme/app","pr":{"number":7},"sha":"bbb"}"#);
         assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_a, Some("ev-1")), body_a.clone()).await.status(), StatusCode::ACCEPTED);
-        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_a, Some("ev-1")), body_a).await.status(), StatusCode::ACCEPTED);
-        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_b, Some("ev-2")), body_b).await.status(), StatusCode::ACCEPTED);
+        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_a, Some("ev-1")), body_a.clone()).await.status(), StatusCode::ACCEPTED);
+        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_b, Some("ev-2")), body_b.clone()).await.status(), StatusCode::ACCEPTED);
 
-        until(|| lib.webhooks().unwrap()[0].session_id.is_some()).await;
+        until(|| lib.webhooks().unwrap()[0].session_id.is_some() && lib.webhooks().unwrap()[0].pending_coalesced.is_empty()).await;
         let chat = lib.session(&lib.webhooks().unwrap()[0].session_id.clone().unwrap()).unwrap();
         until(|| super::super::read_record(&chat.directory).is_ok_and(|r| r.authority.is_some_and(|a| !a.receipts.is_empty()))).await;
         let receipts = super::super::read_record(&chat.directory).unwrap().authority.unwrap().receipts;
         assert_eq!(receipts.len(), 1);
         assert_eq!(receipts[0].input_id.as_deref(), Some("webhook:pr-review:ev-2"));
         assert!(receipts[0].text.contains("bbb") && receipts[0].text.contains("2 webhook events for this item arrived"), "{}", receipts[0].text);
+
+        // Retrying the winning coalesced delivery returns 202 (not 409); tampering still conflicts.
+        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_b, Some("ev-2")), body_b).await.status(), StatusCode::ACCEPTED);
+        let tampered_b = Bytes::from_static(br#"{"ref":"refs/heads/main","repo":"acme/app","pr":{"number":7},"sha":"tampered"}"#);
+        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &tampered_b, Some("ev-2")), tampered_b).await.status(), StatusCode::CONFLICT);
+        // Retrying a superseded burst member never runs the older payload again.
+        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_a, Some("ev-1")), body_a).await.status(), StatusCode::ACCEPTED);
+        assert_eq!(super::super::read_record(&chat.directory).unwrap().authority.unwrap().receipts.len(), 1);
 
         let unkeyed = Bytes::from_static(br#"{"ref":"refs/heads/main","note":"no-pr"}"#);
         assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &unkeyed, Some("ev-3")), unkeyed).await.status(), StatusCode::ACCEPTED);
@@ -625,6 +772,62 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(!admitted(&chat.directory, "webhook:pr-review:ev-disabled"));
         gateway.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn standard_webhook_signed_id_cannot_be_overridden_by_unsigned_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = super::super::Gateway::start(super::super::GatewayConfig::new(dir.path(), test_config())).await.unwrap();
+        let lib = &gateway.shared.library;
+        let hook = lib.create_webhook(Webhook { name: "std-replay".into(), ..Default::default() }).unwrap();
+        let body = Bytes::from_static(br#"{"event":"deploy"}"#);
+        let now = chrono::Utc::now().timestamp();
+        let sig = sign_standard(&hook.secret, "msg_signed_1", now, &body).unwrap();
+
+        let make_headers = |spoof: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("webhook-id", "msg_signed_1".parse().unwrap());
+            h.insert("webhook-timestamp", now.to_string().parse().unwrap());
+            h.insert("webhook-signature", sig.parse().unwrap());
+            h.insert("x-github-delivery", spoof.parse().unwrap());
+            h
+        };
+        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), make_headers("unsigned-a"), body.clone()).await.status(), StatusCode::ACCEPTED);
+        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), make_headers("unsigned-b"), body).await.status(), StatusCode::ACCEPTED);
+        let chat = lib.session(&lib.webhooks().unwrap()[0].session_id.clone().unwrap()).unwrap();
+        let receipts = super::super::read_record(&chat.directory).unwrap().authority.unwrap().receipts;
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].input_id.as_deref(), Some("webhook:std-replay:msg_signed_1"));
+        gateway.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn coalesced_bursts_survive_restart_secret_rotation_and_watcher_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = super::super::Gateway::start(super::super::GatewayConfig::new(dir.path(), test_config())).await.unwrap();
+        let lib = &gateway.shared.library;
+        let hook = lib.create_webhook(Webhook {
+            name: "durable-burst".into(),
+            coalesce: Some(CoalesceConfig { key: "{repo}#{id}".into(), window_seconds: 0.35, max_wait_seconds: 2.0 }),
+            ..Default::default()
+        }).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let body_a = Bytes::from_static(br#"{"repo":"acme/app","id":9,"rev":1}"#);
+        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_a, Some("burst-1")), body_a.clone()).await.status(), StatusCode::ACCEPTED);
+        // Secret rotation while burst is pending + retry signed with the rotated secret must not drop the burst.
+        let rotated = lib.rotate_webhook_secret(&hook.name).unwrap();
+        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&rotated.secret, now, &body_a, Some("burst-1")), body_a).await.status(), StatusCode::ACCEPTED);
+        assert_eq!(lib.webhooks().unwrap()[0].pending_coalesced.len(), 1);
+
+        // Restart before the debounce timer fires: durable pending burst must recover and admit.
+        gateway.shutdown().await.unwrap();
+        let restarted = super::super::Gateway::start(super::super::GatewayConfig::new(dir.path(), test_config())).await.unwrap();
+        let lib2 = &restarted.shared.library;
+        until(|| lib2.webhooks().unwrap()[0].session_id.is_some() && lib2.webhooks().unwrap()[0].pending_coalesced.is_empty()).await;
+        // Rotate secret again while watcher runs: delivery status must still settle to "ran (...)".
+        let _rotated2 = lib2.rotate_webhook_secret(&hook.name).unwrap();
+        until(|| lib2.webhooks().unwrap()[0].deliveries.iter().any(|d| d.id.as_deref() == Some("burst-1") && d.status.starts_with("ran ("))).await;
+        restarted.shutdown().await.unwrap();
     }
 
     fn test_config() -> hermes_engine::Config {
