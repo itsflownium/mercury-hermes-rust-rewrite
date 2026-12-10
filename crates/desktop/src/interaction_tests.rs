@@ -759,9 +759,24 @@ fn connections_opens_webhooks_from_the_default_shell() {
         assert_eq!(app.screen, Screen::Webhooks);
         let shown = texts(&app);
         assert!(shown.iter().any(|label| label == "deployment-events"), "navigation loads saved subscriptions");
+        assert!(shown.iter().any(|label| label == "Generic V2"), "subscriptions display their signature scheme");
+        let original_secret = app.library.as_ref().unwrap().webhooks().unwrap()[0].secret.clone();
+        click(&mut app, "Rotate secret");
+        let rotated_secret = app.library.as_ref().unwrap().webhooks().unwrap()[0].secret.clone();
+        assert_ne!(rotated_secret, original_secret, "rotating replaces the saved secret");
+        assert!(texts(&app).iter().any(|label| label == &rotated_secret), "the new secret is shown once");
+        click(&mut app, "Done");
         click(&mut app, "New webhook");
         assert!(texts(&app).iter().any(|label| label == "Log only"), "the creation form is reachable");
-        click(&mut app, "Cancel");
+        click(&mut app, "GitHub");
+        let _ = app.update(Message::Webhook(webhooks::Action::Name("gh-events".into())));
+        click(&mut app, "Create");
+        assert!(
+            app.library.as_ref().unwrap().webhooks().unwrap().iter().any(|hook| {
+                hook.name == "gh-events" && hook.signature == hermes_library::webhooks::SignatureScheme::Github
+            }),
+            "selected provider signature scheme persists on create"
+        );
         click(&mut app, "Messaging");
         assert_eq!(app.screen, Screen::Messaging, "the tabs also return to messaging");
     });
