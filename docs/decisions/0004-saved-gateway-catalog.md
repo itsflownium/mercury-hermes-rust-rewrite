@@ -43,7 +43,7 @@ Saving each gateway in its own file couples a row to a path that has to be liste
 ## Verification
 
 - `crates/desktop/src/gateway_registry.rs` covers migration, duplicate keys, validation, rename, retargeting, removal, ordering and the file round trip.
-- `crates/desktop/src/connections.rs` (`registry_persistence_tests`, `connections_registry_tests`) covers an on-disk version one file, token move versus retirement, refusal of a colliding save, two windows merging their rows, and the fallback to this computer.
+- `crates/desktop/src/connections/registry_tests.rs` (`registry_persistence_tests`, `connections_registry_tests`) covers an on-disk version one file, token move versus retirement, refusal of a colliding save, two windows merging their rows, and the fallback to this computer.
 
 ## Related docs
 
