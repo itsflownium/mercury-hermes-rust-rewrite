@@ -104,10 +104,11 @@ fn normalized_url(url: &str) -> String {
 
 /// The `~/.ssh/config` handle the SSH entry resolves to. The host field accepts a
 /// composite (`user@host:port`), so a user or port typed into it is part of the
-/// identity even when the separate fields are blank.
+/// identity even when the separate fields are blank. Only the hostname is case
+/// folded: SSH passes a user through unchanged, and `Deploy` is not `deploy`.
 fn ssh_target(ssh: &Ssh) -> String {
-    let mut host = ssh.host.trim().to_ascii_lowercase();
-    let mut user = ssh.user.trim().to_ascii_lowercase();
+    let mut host = ssh.host.trim().to_owned();
+    let mut user = ssh.user.trim().to_owned();
     if let Some((embedded, rest)) = host.rsplit_once('@') {
         if user.is_empty() { user = embedded.to_owned(); }
         host = rest.to_owned();
@@ -120,6 +121,7 @@ fn ssh_target(ssh: &Ssh) -> String {
         if port.is_empty() { port = embedded.to_owned(); }
         host = rest.to_owned();
     }
+    let host = host.to_ascii_lowercase();
     if port.is_empty() { port = "22".to_owned(); }
     if user.is_empty() { format!("{host}:{port}") } else { format!("{user}@{host}:{port}") }
 }
@@ -333,7 +335,10 @@ impl Registry {
             gateway.tls_ca = probe.tls_ca.clone();
         })?;
         let current = self.get(&id).expect("the edited gateway is present").clone();
-        let changed = key(&previous) != key(&current);
+        // Compare the text, not the duplicate key: `https://HOST.example` and
+        // `https://host.example` are one gateway but two token files, and the old
+        // one has to follow the edit.
+        let changed = previous.url != current.url;
         Ok((current, changed.then_some(previous)))
     }
 
@@ -529,6 +534,15 @@ mod tests {
         registry.remove(&work).unwrap();
         assert_eq!(registry.gateways.len(), 1);
         assert_eq!(registry.gateways[0].label, "Work again");
+    }
+
+    #[test]
+    fn ssh_users_are_case_sensitive_but_hosts_are_not() {
+        let mut registry = Registry::default();
+        registry.add(Gateway { label: "Deploy".into(), mode: Mode::Ssh, ssh: Ssh { host: "Box".into(), user: "Deploy".into(), ..Default::default() }, ..Default::default() }).unwrap();
+        registry.add(Gateway { label: "deploy".into(), mode: Mode::Ssh, ssh: Ssh { host: "box".into(), user: "deploy".into(), ..Default::default() }, ..Default::default() }).unwrap();
+        assert_eq!(registry.gateways.len(), 2, "Deploy and deploy can be different accounts on one server");
+        assert!(registry.insert(Gateway { mode: Mode::Ssh, ssh: Ssh { host: "BOX".into(), user: "Deploy".into(), ..Default::default() }, ..Default::default() }).is_err(), "the hostname is case folded");
     }
 
     #[test]
