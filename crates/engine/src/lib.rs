@@ -553,11 +553,22 @@ impl Session {
         let result = hosted_effects::drive(controls.hosted_lease_expires_at_ms, &cancel, async {
             hosted_effects::check()?;
             let original = config.clone();
+            let routing = self.settings.provider_routing.clone().unwrap_or_default();
+            let mut options = options;
+            options.openrouter_provider = routing.openrouter_provider_json(&original.model);
+            let required = fallback::RequiredCapabilities {
+                tools: !controls.restricted && self.input != SessionInput::TextOnly,
+                images: self.history.turns[index].attachments.iter().any(|a| a.media_type.starts_with("image/")),
+                reasoning: options.reasoning_effort.is_some(),
+                structured_output: false,
+            };
             let routes = match (controls.model_route_pinned, self.delegation_grant.as_ref().map(subagents::ChildGrant::may_fallback)) {
                 (false, None | Some(true)) => fallback::routes(&self.profile_root, &self.settings, self.child),
                 _ => Vec::new(),
             };
-            let mut fallbacks = fallback::Chain::new(original.clone(), options.clone(), routes);
+            let mut fallbacks = fallback::Chain::new(original.clone(), options.clone(), routes)
+                .with_policy(routing)
+                .with_required(required);
             let mut tried = std::collections::HashSet::new();
             let provider = match Provider::resolve_config(config).await {
                 Ok(config) => {
@@ -582,7 +593,7 @@ impl Session {
                     hosted_effects::check()?;
                     original.validate()?;
                     let Some(next) = fallbacks.next(&self.profile_root, &mut tried).await else {
-                        return Err(error);
+                        return Err(fallbacks.exhaustion_error(error));
                     };
                     let _ = events.try_send(Event::Warning(format!(
                         "Could not sign in to the primary provider. Using fallback model {} for this turn.", next.config().model
@@ -1096,7 +1107,7 @@ impl Session {
                         let mut exhausted = error;
                         loop {
                             let Some(next) = fallbacks.next(&self.profile_root, &mut tried).await else {
-                                return Err(exhausted);
+                                return Err(fallbacks.exhaustion_error(exhausted));
                             };
                             let next = next.protect_fallback(protected.clone());
                             let route = next.continuation_route();

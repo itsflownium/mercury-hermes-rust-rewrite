@@ -208,9 +208,14 @@ async fn saved_completion_becomes_stale_after_cliproxyapi_billing_key_rotation()
     let saved = endpoints.save(None, "CLIProxyAPI", &config).unwrap();
     let target = InferenceTarget::Endpoint(saved.id.clone());
     let resolved = target.resolve(profile.path(), None, None).unwrap().config;
-    let completion = CompletionInference(
-        TaskProvider::open(resolved, Default::default()).await.unwrap(),
-    );
+    let completion = CompletionInference {
+        task: TaskProvider::open(resolved.clone(), Default::default()).await.unwrap(),
+        home: profile.path().to_path_buf(),
+        allow_fallback: false,
+        primary: resolved,
+        options: Default::default(),
+        routing: Default::default(),
+    };
     assert!(completion
         .matches_saved_endpoint(profile.path(), &saved.id, None)
         .unwrap());
@@ -429,4 +434,107 @@ fn effective_identity_distinguishes_destinations_without_leaking_route_data() {
     assert_ne!(first.provider, second.provider);
     assert!(!first.provider.contains("secret"));
     assert_eq!(first.model, "model");
+}
+
+#[tokio::test]
+async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_policy() {
+    use crate::fallback::{FallbackProvider, ProviderRoutingPolicy, RoutingRule};
+    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+    use serde_json::json;
+
+    let profile_a = tempfile::tempdir().unwrap();
+    let profile_b = tempfile::tempdir().unwrap();
+    for dir in [&profile_a, &profile_b] {
+        std::fs::create_dir_all(dir.path().join("providers")).unwrap();
+        std::fs::write(dir.path().join("providers/.sealed-in-tests"), []).unwrap();
+    }
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let app = Router::new()
+            .route("/expired/v1/chat/completions", post(|| async {
+                (StatusCode::UNAUTHORIZED, Json(json!({"error":{"message":"expired token"}}))).into_response()
+            }))
+            .route("/limited/v1/chat/completions", post(|| async {
+                (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":{"message":"rate limited"}}))).into_response()
+            }))
+            .route("/healthy/v1/chat/completions", post(|Json(body): Json<Value>| async move {
+                let model = body["model"].as_str().unwrap_or_default().to_owned();
+                Json(json!({"choices":[{"message":{"content": serde_json::to_string(&json!({"ok":true,"model":model})).unwrap()}}]})).into_response()
+            }));
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let store_a = crate::credentials::EndpointStore::open(&profile_a.path().join("providers")).unwrap();
+    let limited = store_a.save(None, "Limited", &Config { base_url: format!("http://{addr}/limited/v1"), model: "m-limited".into(), api_key: "k1".into(), ..Default::default() }).unwrap();
+    let blocked = store_a.save(None, "Blocked", &Config { base_url: format!("http://{addr}/healthy/v1"), model: "m-blocked".into(), api_key: "k2".into(), ..Default::default() }).unwrap();
+    let healthy = store_a.save(None, "Healthy", &Config { base_url: format!("http://{addr}/healthy/v1"), model: "m-healthy".into(), api_key: "k3".into(), ..Default::default() }).unwrap();
+    let store_b = crate::credentials::EndpointStore::open(&profile_b.path().join("providers")).unwrap();
+    let other_only = store_b.save(None, "Other", &Config { base_url: format!("http://{addr}/healthy/v1"), model: "m-other".into(), api_key: "k4".into(), ..Default::default() }).unwrap();
+
+    let routing_policy = ProviderRoutingPolicy {
+        defaults: RoutingRule { ignore: vec![blocked.id.clone()], ..Default::default() },
+        ..Default::default()
+    };
+    let initial_fallbacks = vec![
+        FallbackProvider { provider: format!("endpoint:{}", other_only.id), model: "m-other".into(), provider_group: None, api_mode: None, base_url: None },
+        FallbackProvider { provider: format!("endpoint:{}", blocked.id), model: "m-blocked".into(), provider_group: None, api_mode: None, base_url: None },
+        FallbackProvider { provider: format!("endpoint:{}", limited.id), model: "m-limited".into(), provider_group: None, api_mode: None, base_url: None },
+        FallbackProvider { provider: format!("endpoint:{}", healthy.id), model: "m-healthy".into(), provider_group: None, api_mode: None, base_url: None },
+    ];
+    let patch = serde_json::json!({
+        "provider_routing": routing_policy,
+        "fallback_providers": initial_fallbacks,
+    });
+    crate::settings::ProfileSettings::update(profile_a.path(), patch.as_object().unwrap()).unwrap();
+
+    let primary = Config { base_url: format!("http://{addr}/expired/v1"), model: "m-expired".into(), api_key: "expired-key".into(), ..Default::default() };
+    let inference = CompletionInference::open(profile_a.path(), &primary, &InferenceTarget::Chat, None, None).await.unwrap();
+    assert_eq!(inference.classification().protocol, crate::fallback::ProtocolFamily::ChatCompletions);
+    let schema = json!({"type":"object","properties":{"ok":{"type":"boolean"},"model":{"type":"string"}},"required":["ok","model"]});
+    let reply = inference.complete_json("system", "hello", "probe", &schema).await.unwrap();
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["model"], "m-healthy");
+
+    // Remove the healthy fallback: exhaustion error explains why no eligible route remained.
+    let reduced_patch = serde_json::json!({
+        "fallback_providers": vec![
+            FallbackProvider { provider: format!("endpoint:{}", other_only.id), model: "m-other".into(), provider_group: None, api_mode: None, base_url: None },
+            FallbackProvider { provider: format!("endpoint:{}", blocked.id), model: "m-blocked".into(), provider_group: None, api_mode: None, base_url: None },
+        ],
+    });
+    crate::settings::ProfileSettings::update(profile_a.path(), reduced_patch.as_object().unwrap()).unwrap();
+    let err = inference.complete_json("system", "hello", "probe", &schema).await.unwrap_err().to_string();
+    assert!(err.contains("No eligible fallback route remained") && err.contains("blocked by profile routing ignore list"), "{err}");
+    server.abort();
+}
+
+#[test]
+fn openrouter_provider_routing_applies_only_to_openrouter_hosts() {
+    use crate::fallback::{ProviderRoutingPolicy, RoutingRule};
+    let policy = ProviderRoutingPolicy {
+        defaults: RoutingRule { sort: Some("price".into()), data_collection: Some("deny".into()), ..Default::default() },
+        ..Default::default()
+    };
+    let options = GenerationOptions {
+        openrouter_provider: policy.openrouter_provider_json("anthropic/claude-sonnet-4"),
+        ..Default::default()
+    };
+    let or = Provider::new_with_options(
+        Config { base_url: crate::OPENROUTER.into(), model: "anthropic/claude-sonnet-4".into(), api_key: "sk-or-fixture".into(), ..Default::default() },
+        options.clone(),
+    ).unwrap();
+    let mut or_body = serde_json::json!({});
+    or.apply_generation_options(&mut or_body).unwrap();
+    assert_eq!(or_body["provider"]["sort"], "price");
+    assert_eq!(or_body["provider"]["data_collection"], "deny");
+
+    let portal = Provider::new_with_options(
+        Config { base_url: crate::portal::INFERENCE.into(), model: "nous-auto".into(), api_key: "portal-fixture".into(), ..Default::default() },
+        options,
+    ).unwrap();
+    let mut portal_body = serde_json::json!({});
+    portal.apply_generation_options(&mut portal_body).unwrap();
+    assert!(portal_body.get("provider").is_none(), "Nous Portal never receives OpenRouter provider routing");
 }

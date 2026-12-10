@@ -396,6 +396,11 @@ pub struct GenerationOptions {
     #[serde(skip)]
     #[doc(hidden)]
     pub session_id: String,
+    /// OpenRouter `provider` routing preferences derived from the profile's `provider_routing`
+    /// policy. Runtime data only: never serialized or sent to non-OpenRouter endpoints.
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub openrouter_provider: Option<serde_json::Value>,
 }
 impl Default for GenerationOptions {
     fn default() -> Self {
@@ -413,6 +418,7 @@ impl Default for GenerationOptions {
             reasoning_efforts: Vec::new(),
             zdr: true,
             session_id: String::new(),
+            openrouter_provider: None,
         }
     }
 }
