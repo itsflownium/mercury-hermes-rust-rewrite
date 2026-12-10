@@ -358,6 +358,10 @@ impl State {
             }
             *stored = config.clone();
         })?;
+        // The write is the point of the tombstone: the file no longer holds the
+        // row, so a later save must not treat a re-added row that reused the id
+        // as still deleted.
+        self.removed.clear();
         if (config.mode != Mode::Ssh || config.ssh != self.config.ssh)
             && let Some(tunnel) = self.tunnel.take()
         {
@@ -1806,6 +1810,35 @@ mod connections_registry_tests {
         assert!(state.config.registry.get(&home).is_none());
         let reloaded = State::load(root);
         assert!(reloaded.config.registry.get(&home).is_none(), "and the file no longer holds it");
+    }
+
+    #[test]
+    fn a_row_readded_after_a_removal_is_not_skipped_as_deleted() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        version_one_file(root);
+        let mut first = State::load(root);
+        let home = first.config.registry.gateways.iter().find(|gateway| gateway.label == "Home").unwrap().id.clone();
+        let mut config = first.config.clone();
+        config.registry.remove(&home).unwrap();
+        first.removed.insert(home.clone());
+        first.install_config(root, config).unwrap();
+        // Another window reads the written file and saves that gateway again,
+        // which reuses the id its row had before it was removed.
+        let mut second = State::load(root);
+        let mut config = second.config.clone();
+        let again = config.registry.add(Gateway { label: "Home".into(), mode: Mode::Remote, url: "https://home.example".into(), ..Default::default() }).unwrap();
+        assert_eq!(again, home, "the fixture reproduces the reused identity");
+        second.install_config(root, config).unwrap();
+        // The window that removed it saves an unrelated change: it must not skip
+        // the row it no longer has a deletion for.
+        let mut config = first.config.clone();
+        let work = config.registry.active().unwrap().id.clone();
+        config.registry.rename(&work, "Desk").unwrap();
+        first.install_config(root, config).unwrap();
+        let reloaded = State::load(root);
+        assert!(reloaded.config.registry.get(&home).is_some(), "the re-added row survives another window's save");
+        assert_eq!(reloaded.config.registry.gateways.len(), 2);
     }
 
     #[test]
