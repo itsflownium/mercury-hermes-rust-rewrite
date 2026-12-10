@@ -195,15 +195,33 @@ impl TaskProvider {
     }
 
     async fn refreshed(&self) -> Result<Option<Provider>> {
-        let provider = self.provider.resolve_for_inference().await?;
+        match self.refreshed_checked().await {
+            Ok(provider) => Ok(provider),
+            Err(RefreshError::Auth(error) | RefreshError::RouteChanged(error)) => Err(error),
+        }
+    }
+
+    async fn refreshed_checked(&self) -> std::result::Result<Option<Provider>, RefreshError> {
+        let provider = self
+            .provider
+            .resolve_for_inference()
+            .await
+            .map_err(RefreshError::Auth)?;
         if let Some(provider) = &provider {
-            ensure!(
-                model_identity(provider.config())? == self.identity,
-                "The Hermes provider route changed after it was bound"
-            );
+            let current = model_identity(provider.config()).map_err(RefreshError::RouteChanged)?;
+            if current != self.identity {
+                return Err(RefreshError::RouteChanged(anyhow::anyhow!(
+                    "The Hermes provider route changed after it was bound"
+                )));
+            }
         }
         Ok(provider)
     }
+}
+
+enum RefreshError {
+    Auth(anyhow::Error),
+    RouteChanged(anyhow::Error),
 }
 
 fn model_identity(config: &Config) -> Result<ModelIdentity> {
@@ -233,22 +251,28 @@ pub struct CompletionInference {
 }
 
 macro_rules! run_structured {
-    ($self:expr, $tools:expr, |$provider:ident| $call:expr) => {{
-        let refreshed = $self.task.refreshed().await?;
-        let active = refreshed.as_ref().unwrap_or(&$self.task.provider);
-        let first = {
-            let $provider = active;
-            $call
+    ($self:expr, $tools:expr, $may_fallback:expr, |$provider:ident| $call:expr) => {{
+        let (active_identity, first_error) = match $self.task.refreshed_checked().await {
+            Ok(refreshed) => {
+                let active = refreshed.as_ref().unwrap_or(&$self.task.provider);
+                let first = {
+                    let $provider = active;
+                    $call
+                };
+                match first {
+                    Ok(value) => return Ok(value),
+                    Err(error) if !$may_fallback || !provider::can_fallback(&error) => return Err(error),
+                    Err(error) => (active.route_identity(), error),
+                }
+            }
+            Err(RefreshError::RouteChanged(error)) => return Err(error),
+            Err(RefreshError::Auth(error)) => ($self.task.provider.route_identity(), error),
         };
-        let Err(error) = first else { return first; };
-        if !provider::can_fallback(&error) {
-            return Err(error);
-        }
         let Some(mut chain) = $self.fallback_chain($tools) else {
-            return Err(error);
+            return Err(first_error);
         };
-        let mut tried = HashSet::from([active.route_identity()]);
-        let mut last_error = error;
+        let mut tried = HashSet::from([active_identity]);
+        let mut last_error = first_error;
         while let Some(next) = chain.next(&$self.home, &mut tried).await {
             if next.validate_structured_options().is_err() {
                 continue;
@@ -259,7 +283,7 @@ macro_rules! run_structured {
             };
             match attempt {
                 Ok(value) => return Ok(value),
-                Err(err) if provider::can_fallback(&err) => last_error = err,
+                Err(err) if $may_fallback && provider::can_fallback(&err) => last_error = err,
                 Err(err) => return Err(err),
             }
         }
@@ -371,7 +395,7 @@ impl CompletionInference {
         name: &str,
         schema: &Value,
     ) -> Result<Value> {
-        run_structured!(self, false, |provider| {
+        run_structured!(self, false, true, |provider| {
             provider.complete_json(system, input, name, schema).await
         })
     }
@@ -385,9 +409,14 @@ impl CompletionInference {
         tool: StructuredTool<'_>,
         run: &mut dyn FnMut(Value) -> Result<Value>,
     ) -> Result<Value> {
-        run_structured!(self, true, |provider| {
+        let tool_invoked = std::sync::atomic::AtomicBool::new(false);
+        let mut tracked = |args: Value| {
+            tool_invoked.store(true, std::sync::atomic::Ordering::Relaxed);
+            run(args)
+        };
+        run_structured!(self, true, !tool_invoked.load(std::sync::atomic::Ordering::Relaxed), |provider| {
             provider
-                .complete_json_with_tool(system, input, name, schema, StructuredTool { ..tool }, run)
+                .complete_json_with_tool(system, input, name, schema, StructuredTool { ..tool }, &mut tracked)
                 .await
         })
     }

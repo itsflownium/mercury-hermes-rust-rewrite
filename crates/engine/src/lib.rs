@@ -556,9 +556,17 @@ impl Session {
             let routing = self.settings.provider_routing.clone().unwrap_or_default();
             let mut options = options;
             options.openrouter_provider = routing.openrouter_provider_json(&original.model);
+            let skipped = self.history.summary.as_ref().map_or(0, |s| s.through).min(self.history.turns.len());
+            let history_has_images = self.history.turns[skipped..].iter().any(|turn| {
+                turn.attachments.iter().any(|a| a.media_type.starts_with("image/"))
+                    || turn.entries.iter().any(|entry| matches!(
+                        entry,
+                        Entry::Tool { content: Some(content), .. } if content.has_image()
+                    ))
+            });
             let required = fallback::RequiredCapabilities {
                 tools: !controls.restricted && self.input != SessionInput::TextOnly,
-                images: self.history.turns[index].attachments.iter().any(|a| a.media_type.starts_with("image/")),
+                images: history_has_images,
                 reasoning: options.reasoning_effort.is_some(),
                 structured_output: false,
             };
@@ -1102,6 +1110,7 @@ impl Session {
                         ).await?;
                     }
                     Err(error) if !streamed && provider::can_fallback(&error) => {
+                        fallbacks.set_images(messages_have_images(&messages));
                         tried.insert(provider.route_identity());
                         let protected = provider.failed_credentials();
                         let mut exhausted = error;
@@ -1874,6 +1883,30 @@ mod skill_usage_tests {
         let observed = skills.iter().find(|skill| skill["source"] == "external").unwrap();
         assert_eq!(observed["usage"].as_array().unwrap().len(), 2);
     }
+    #[test]
+    fn messages_have_images_detects_prior_user_and_tool_images() {
+        let text_only = vec![json!({"role":"user","content":"hello"})];
+        assert!(!messages_have_images(&text_only));
+        let user_img = vec![
+            json!({"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}),
+            json!({"role":"user","content":"follow-up text"}),
+        ];
+        assert!(messages_have_images(&user_img));
+        let tool_img = vec![
+            json!({"role":"tool","tool_call_id":"c1","content":"see media","tool_media":{"parts":[{"type":"media","mime":"image/png","data":"AA=="}]}}),
+        ];
+        assert!(messages_have_images(&tool_img));
+    }
+}
+
+fn messages_have_images(messages: &[Value]) -> bool {
+    messages.iter().any(|msg| {
+        msg["content"].as_array().is_some_and(|parts| {
+            parts.iter().any(|part| matches!(part["type"].as_str(), Some("image_url" | "input_image" | "image")))
+        }) || msg["tool_media"]["parts"].as_array().is_some_and(|parts| {
+            parts.iter().any(|part| part["mime"].as_str().is_some_and(|m| m.starts_with("image/")))
+        })
+    })
 }
 
 async fn request_approval(call: ToolCall, events: &Sender<Event>, timeout:u64) -> Result<bool> {

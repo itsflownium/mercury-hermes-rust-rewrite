@@ -531,10 +531,104 @@ fn openrouter_provider_routing_applies_only_to_openrouter_hosts() {
     assert_eq!(or_body["provider"]["data_collection"], "deny");
 
     let portal = Provider::new_with_options(
-        Config { base_url: crate::portal::INFERENCE.into(), model: "nous-auto".into(), api_key: "portal-fixture".into(), ..Default::default() },
+        Config { base_url: crate::portal::INFERENCE.into(), model: "nous-auto".into(), api_key: String::new(), ..Default::default() },
         options,
     ).unwrap();
     let mut portal_body = serde_json::json!({});
     portal.apply_generation_options(&mut portal_body).unwrap();
     assert!(portal_body.get("provider").is_none(), "Nous Portal never receives OpenRouter provider routing");
+}
+
+#[tokio::test]
+async fn structured_tool_fallback_recovers_before_tool_run_and_never_resets_tool_budget() {
+    use axum::http::StatusCode;
+    use crate::fallback::FallbackProvider;
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use tokio::net::TcpListener;
+
+    let profile = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(profile.path().join("providers")).unwrap();
+    std::fs::write(profile.path().join("providers/.sealed-in-tests"), []).unwrap();
+
+    let calls_on_flaky = Arc::new(AtomicUsize::new(0));
+    let calls_on_flaky_srv = calls_on_flaky.clone();
+    let calls_on_healthy = Arc::new(AtomicUsize::new(0));
+    let calls_on_healthy_srv = calls_on_healthy.clone();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let app = Router::new()
+            .route("/flaky/v1/chat/completions", post(move || {
+                let n = calls_on_flaky_srv.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if n == 0 {
+                        (StatusCode::OK, Json(json!({
+                            "choices": [{"message": {
+                                "role": "assistant",
+                                "content": null,
+                                "tool_calls": [{"id": "tc-1", "type": "function", "function": {"name": "lookup", "arguments": "{\"q\":\"x\"}"}}]
+                            }}]
+                        })))
+                    } else {
+                        (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": {"message": "rate limited after tool"}})))
+                    }
+                }
+            }))
+            .route("/healthy/v1/chat/completions", post(move || {
+                calls_on_healthy_srv.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    (StatusCode::OK, Json(json!({
+                        "choices": [{"message": {"content": "{\"ok\":true}"}}]
+                    })))
+                }
+            }));
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let store = crate::credentials::EndpointStore::open(&profile.path().join("providers")).unwrap();
+    let healthy = store.save(None, "Healthy", &Config {
+        base_url: format!("http://{addr}/healthy/v1"),
+        model: "m-healthy".into(),
+        api_key: "k-healthy".into(),
+        ..Default::default()
+    }).unwrap();
+    let patch = serde_json::json!({
+        "fallback_providers": vec![
+            FallbackProvider { provider: format!("endpoint:{}", healthy.id), model: "m-healthy".into(), provider_group: None, api_mode: None, base_url: None },
+        ],
+    });
+    crate::settings::ProfileSettings::update(profile.path(), patch.as_object().unwrap()).unwrap();
+
+    // 1. Primary invokes the local tool once, then hits 429: fallback must NOT restart and re-invoke the tool.
+    let primary = Config { base_url: format!("http://{addr}/flaky/v1"), model: "m-flaky".into(), api_key: "k1".into(), ..Default::default() };
+    let inference = CompletionInference::open(profile.path(), &primary, &InferenceTarget::Chat, None, None).await.unwrap();
+    let schema = json!({"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]});
+    let tool = StructuredTool {
+        name: "lookup",
+        schema: &json!({"type":"object","properties":{"q":{"type":"string"}}}),
+        max_results: 1,
+        max_input_bytes: 1024,
+    };
+    let mut local_runs = 0usize;
+    let err = inference.complete_json_with_tool("sys", "in", "probe", &schema, tool, &mut |_| {
+        local_runs += 1;
+        Ok(json!({"found": true}))
+    }).await;
+    assert!(err.is_err(), "mid-tool 429 must not silently restart on fallback");
+    assert_eq!(local_runs, 1, "tool callback must run only once");
+    assert_eq!(calls_on_healthy.load(Ordering::SeqCst), 0, "fallback must not run after local tool executed");
+
+    // 2. Managed-account credential refresh failure (expired/missing sign-in) falls back to healthy profile route.
+    let managed_primary = Config {
+        base_url: "https://chatgpt.com/backend-api/codex".into(),
+        model: "gpt-5.3-codex".into(),
+        api_key: String::new(),
+        ..Default::default()
+    };
+    let managed = CompletionInference::open(profile.path(), &managed_primary, &InferenceTarget::Chat, None, None).await.unwrap();
+    let recovered = managed.complete_json("sys", "in", "probe", &schema).await.unwrap();
+    assert_eq!(recovered["ok"], true);
+    assert_eq!(calls_on_healthy.load(Ordering::SeqCst), 1);
+    server.abort();
 }

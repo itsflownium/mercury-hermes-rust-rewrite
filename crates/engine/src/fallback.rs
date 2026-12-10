@@ -243,6 +243,18 @@ fn normalize_model_key(model: &str) -> String {
     stripped.replace('.', "-")
 }
 
+fn is_local_url(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url)
+        .ok()
+        .is_some_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "::1")))
+}
+
+fn is_openrouter_url(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url)
+        .ok()
+        .is_some_and(|url| url.host_str() == Some("openrouter.ai"))
+}
+
 fn candidate_slugs(route: &FallbackProvider, config: &Config) -> Vec<String> {
     let mut slugs = vec![route.provider.to_ascii_lowercase()];
     if let Some(id) = route.provider.strip_prefix("account:").or_else(|| route.provider.strip_prefix("endpoint:")) {
@@ -254,9 +266,12 @@ fn candidate_slugs(route: &FallbackProvider, config: &Config) -> Vec<String> {
     if let Ok(url) = reqwest::Url::parse(&config.base_url)
         && let Some(host) = url.host_str()
     {
-        slugs.push(host.to_ascii_lowercase());
-        if let Some(label) = host.split('.').next() {
-            slugs.push(label.to_ascii_lowercase());
+        let host_lower = host.to_ascii_lowercase();
+        slugs.push(host_lower.clone());
+        for label in host_lower.split('.') {
+            if !label.is_empty() && !matches!(label, "api" | "www" | "com" | "ai" | "io" | "dev" | "net" | "org") {
+                slugs.push(label.to_owned());
+            }
         }
     }
     slugs
@@ -294,19 +309,34 @@ impl ProviderRoutingPolicy {
         self.effective_for_model(model).to_openrouter_json()
     }
 
-    pub fn check_candidate(&self, route: &FallbackProvider, config: &Config, model: Option<&Model>) -> Result<(), String> {
+    pub fn check_candidate(
+        &self,
+        route: &FallbackProvider,
+        config: &Config,
+        model: Option<&Model>,
+        effective_zdr: bool,
+    ) -> Result<(), String> {
         let rule = self.effective_for_model(&config.model);
-        if rule.free_only == Some(true) && model.is_some_and(|m| !m.free) {
-            return Err("excluded by free_only cost policy".into());
+        let openrouter = is_openrouter_url(&config.base_url);
+        if rule.free_only == Some(true) {
+            let confirmed_free = model.is_some_and(|m| m.free)
+                || is_local_url(&config.base_url)
+                || (openrouter && config.model.trim().ends_with(":free"));
+            if !confirmed_free {
+                return Err("excluded by free_only cost policy (route pricing is not confirmed free)".into());
+            }
         }
         if rule.data_collection.as_deref() == Some("deny")
             && config.kind.is_commandcode()
-            && config.commandcode_env_zdr == Some(false)
+            && !effective_zdr
         {
             return Err("disables Zero Data Retention under data_collection=deny".into());
         }
         let slugs = candidate_slugs(route, config);
-        if !rule.only.is_empty()
+        // On OpenRouter routes, `only` filters upstream OpenRouter providers via `body["provider"]`,
+        // so do not reject the OpenRouter route itself for lacking an upstream slug in its host name.
+        if !openrouter
+            && !rule.only.is_empty()
             && !rule.only.iter().any(|allowed| slugs.iter().any(|s| s == &allowed.to_ascii_lowercase()))
         {
             return Err("excluded by profile routing allowlist".into());
@@ -460,6 +490,10 @@ impl Chain {
         self
     }
 
+    pub(crate) fn set_images(&mut self, images: bool) {
+        self.required.images = images;
+    }
+
     pub(crate) fn has_next(&self) -> bool {
         self.remaining.len() != 0
     }
@@ -500,7 +534,8 @@ impl Chain {
             }
             let group = route.provider_group.clone().or(named_group);
             let model_meta = catalog_model(&config, group.as_deref());
-            if let Err(reason) = self.routing.check_candidate(&route, &config, model_meta.as_ref()) {
+            let effective_zdr = config.commandcode_env_zdr.unwrap_or(native.zdr);
+            if let Err(reason) = self.routing.check_candidate(&route, &config, model_meta.as_ref(), effective_zdr) {
                 self.skipped.push(format!("{label}: {reason}"));
                 continue;
             }
@@ -726,17 +761,29 @@ mod route_selection_tests {
         let uncataloged = Model { id: "custom".into(), ..Default::default() };
         assert!(RequiredCapabilities { tools: true, images: true, reasoning: true, structured_output: true }.check_model(&uncataloged).is_ok());
 
-        // Candidate policy checks free_only, ZDR under data_collection=deny, only, and ignore.
+        // Candidate policy checks free_only (fail-closed for unknown pricing), saved ZDR under
+        // data_collection=deny, upstream OpenRouter `only` vs local allowlists, and ignore.
         let route = FallbackProvider { provider: "endpoint:cc-1".into(), model: "text-only".into(), provider_group: None, api_mode: None, base_url: None };
-        let cc_cfg = Config { kind: ProviderKind::CommandCode, base_url: crate::COMMANDCODE.into(), model: "text-only".into(), commandcode_env_zdr: Some(false), ..Default::default() };
+        let cc_cfg = Config { kind: ProviderKind::CommandCode, base_url: crate::COMMANDCODE.into(), model: "text-only".into(), commandcode_env_zdr: None, ..Default::default() };
         let free_policy = ProviderRoutingPolicy { defaults: RoutingRule { free_only: Some(true), ..Default::default() }, ..Default::default() };
-        assert!(free_policy.check_candidate(&route, &cc_cfg, Some(&text_only)).is_err());
+        assert!(free_policy.check_candidate(&route, &cc_cfg, Some(&text_only), true).is_err());
+        let or_route = FallbackProvider { provider: "endpoint:or-1".into(), model: "anthropic/claude-sonnet-4".into(), provider_group: None, api_mode: None, base_url: None };
+        let or_paid = Config { base_url: crate::OPENROUTER.into(), model: "anthropic/claude-sonnet-4".into(), api_key: "sk-or".into(), ..Default::default() };
+        assert!(free_policy.check_candidate(&or_route, &or_paid, None, true).is_err(), "unknown OpenRouter pricing must fail closed under free_only");
+        let or_free = Config { base_url: crate::OPENROUTER.into(), model: "meta-llama/llama-3:free".into(), api_key: "sk-or".into(), ..Default::default() };
+        assert!(free_policy.check_candidate(&or_route, &or_free, None, true).is_ok());
+        let local_cfg = Config { base_url: "http://127.0.0.1:11434/v1".into(), model: "llama3".into(), ..Default::default() };
+        assert!(free_policy.check_candidate(&route, &local_cfg, None, true).is_ok());
+
         let zdr_policy = ProviderRoutingPolicy { defaults: RoutingRule { data_collection: Some("deny".into()), ..Default::default() }, ..Default::default() };
-        assert!(zdr_policy.check_candidate(&route, &cc_cfg, None).is_err());
-        let allow_policy = ProviderRoutingPolicy { defaults: RoutingRule { only: vec!["other-endpoint".into()], ..Default::default() }, ..Default::default() };
-        assert!(allow_policy.check_candidate(&route, &cc_cfg, None).is_err());
+        assert!(zdr_policy.check_candidate(&route, &cc_cfg, None, false).is_err(), "saved NativeRoute zdr=false is rejected");
+        assert!(zdr_policy.check_candidate(&route, &cc_cfg, None, true).is_ok());
+
+        let allow_policy = ProviderRoutingPolicy { defaults: RoutingRule { only: vec!["anthropic".into()], ..Default::default() }, ..Default::default() };
+        assert!(allow_policy.check_candidate(&route, &cc_cfg, None, true).is_err());
+        assert!(allow_policy.check_candidate(&or_route, &or_paid, None, true).is_ok(), "OpenRouter enforces upstream `only` providers");
         let ignore_policy = ProviderRoutingPolicy { defaults: RoutingRule { ignore: vec!["cc-1".into()], ..Default::default() }, ..Default::default() };
-        assert!(ignore_policy.check_candidate(&route, &cc_cfg, None).is_err());
+        assert!(ignore_policy.check_candidate(&route, &cc_cfg, None, true).is_err());
     }
 
     #[test]

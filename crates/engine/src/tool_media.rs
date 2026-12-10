@@ -39,6 +39,10 @@ pub(crate) fn has_media(value: &Value) -> bool {
 }
 
 impl ToolContent {
+    pub(crate) fn has_image(&self) -> bool {
+        self.blocks.iter().any(|block| matches!(block, ToolBlock::Media { file } if file.media_type.starts_with("image/")))
+    }
+
     pub(crate) fn capture(
         value: &Value,
         session: &Path,
