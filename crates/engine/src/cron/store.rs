@@ -18,6 +18,7 @@ use std::{
 const MAX_JOBS: usize = 1000;
 const MAX_RUNS: usize = 5000;
 const MAX_INBOX: usize = 500;
+const MAX_INBOX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -254,6 +255,8 @@ impl Store {
         let previously_active: HashSet<_> = document.runs.iter()
             .filter(|run| run.status.live() || run.has_pending_delivery())
             .map(|run| run.id.clone()).collect();
+        let previously_inbox: HashSet<_> = document.inbox.iter()
+            .map(|item| item.id.clone()).collect();
         let value = operation(&mut document)?;
         ensure!(
             document.jobs.len() <= MAX_JOBS && document.runs.len() <= MAX_RUNS + 32,
@@ -276,10 +279,33 @@ impl Store {
                 excess = excess.saturating_sub(body.len());
                 false
             });
+            // Evict older Inbox items before shortening or failing when shared store space is tight.
+            if excess > 0 {
+                next.records.retain(|(kind, id, body)| {
+                    if excess == 0 || kind != "inbox" || !previously_inbox.contains(id) { return true; }
+                    excess = excess.saturating_sub(body.len());
+                    false
+                });
+            }
             // Preserve an acknowledged keyed result. Only the result currently being committed
             // may be shortened when old history cannot be evicted.
+            let inbox_by_id: HashMap<_, _> = document.inbox.iter().map(|item| (item.id.as_str(), item)).collect();
             for (kind, id, body) in &mut next.records {
                 if excess == 0 { break; }
+                if kind == "inbox" && !previously_inbox.contains(id) {
+                    if let Some(item) = inbox_by_id.get(id.as_str())
+                        && item.output.len() > 4096
+                    {
+                        let mut compact = (*item).clone();
+                        compact.output = format!("{}\n… (output shortened)", &item.output[..item.output.floor_char_boundary(4096)]);
+                        let encoded = serde_json::to_string(&compact)?;
+                        if encoded.len() < body.len() {
+                            excess = excess.saturating_sub(body.len() - encoded.len());
+                            *body = encoded;
+                        }
+                    }
+                    continue;
+                }
                 // A live run that completes in this transaction keeps the existing bounded
                 // completion behavior, even if it gained a Pending publication receipt. A
                 // receipt that was already pending is immutable until it is recorded.
@@ -667,11 +693,20 @@ impl Store {
     }
     /// List durable Inbox items newest-first up to `limit`, alongside the total unread count.
     pub fn inbox_items(&self, limit: usize) -> Result<(Vec<InboxItem>, usize)> {
+        let page = self.inbox_page(limit, 0)?;
+        Ok((page.items, page.unread_count))
+    }
+    /// List a paginated slice of durable Inbox items newest-first so every retained item is reachable.
+    pub fn inbox_page(&self, limit: usize, offset: usize) -> Result<InboxPage> {
         let mut items = self.read()?.inbox;
         items.sort_by(|a, b| b.delivered_at.cmp(&a.delivered_at).then_with(|| b.id.cmp(&a.id)));
+        let total_count = items.len();
         let unread_count = items.iter().filter(|item| item.unread).count();
-        items.truncate(limit.clamp(1, INBOX_LIST_MAX));
-        Ok((items, unread_count))
+        let start = offset.min(total_count);
+        let take = limit.clamp(1, INBOX_LIST_MAX);
+        let page_items: Vec<InboxItem> = items.into_iter().skip(start).take(take).collect();
+        let next_offset = (start + page_items.len() < total_count).then_some(start + page_items.len());
+        Ok(InboxPage { items: page_items, unread_count, total_count, offset: start, next_offset })
     }
     /// Mark an Inbox item read or unread by item/run ID or linked session ID.
     /// Returns `Ok(None)` when the item does not exist in this profile's Inbox.
@@ -741,7 +776,8 @@ fn upsert_inbox_item(
     } else {
         job.name.clone()
     };
-    let preview: String = output.trim().chars().take(INBOX_PREVIEW_CHARS).collect();
+    let bounded_output = bounded(output, 262144);
+    let preview: String = bounded_output.trim().chars().take(INBOX_PREVIEW_CHARS).collect();
     let item = InboxItem {
         id: run_id.to_owned(),
         run_id: run_id.to_owned(),
@@ -751,16 +787,38 @@ fn upsert_inbox_item(
         routine_session_id,
         delivered_at: stamp(now),
         preview,
-        output: output.to_owned(),
+        output: bounded_output,
         unread: true,
         read_at: None,
     };
     inbox.push(item.clone());
-    if inbox.len() > MAX_INBOX {
-        let drop_count = inbox.len() - MAX_INBOX;
+    retain_inbox_within_budget(inbox, MAX_INBOX, MAX_INBOX_BYTES);
+    item
+}
+
+fn inbox_item_bytes(item: &InboxItem) -> usize {
+    item.id.len()
+        + item.run_id.len()
+        + item.job_id.len()
+        + item.job_name.len()
+        + item.session_id.as_ref().map_or(0, String::len)
+        + item.routine_session_id.as_ref().map_or(0, String::len)
+        + item.delivered_at.len()
+        + item.preview.len()
+        + item.output.len()
+        + item.read_at.as_ref().map_or(0, String::len)
+        + 128
+}
+
+fn retain_inbox_within_budget(inbox: &mut Vec<InboxItem>, max_items: usize, max_bytes: usize) {
+    if inbox.len() > max_items {
+        let drop_count = inbox.len() - max_items;
         inbox.drain(..drop_count);
     }
-    item
+    let mut total: usize = inbox.iter().map(inbox_item_bytes).sum();
+    while inbox.len() > 1 && total > max_bytes {
+        total = total.saturating_sub(inbox_item_bytes(&inbox.remove(0)));
+    }
 }
 
 fn validate_gateway_delivery(status: DeliveryStatus, intent_id: Option<&str>) -> Result<()> {
@@ -1518,5 +1576,58 @@ mod gateway_recovery_tests {
         assert_eq!(unread_total, 2, "unread_count covers the full inbox");
         assert!(validate_gateway_delivery(DeliveryStatus::Delivered, None).is_err());
         assert!(validate_gateway_delivery(DeliveryStatus::Delivered, Some("id")).is_ok());
+    }
+
+    #[test]
+    fn inbox_byte_retention_and_offset_pagination_keep_store_healthy_and_items_reachable() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Utc::now();
+        let store = Store::open_gateway(dir.path()).unwrap();
+        let job = store.create(Draft { name: "Bulk Digest".into(), prompt: "digest".into(), deliver: "inbox".into(), paused: true, ..Default::default() }, now).unwrap();
+
+        // Insert 205 retained items (> INBOX_LIST_MAX=200) and verify every item is reachable via offset.
+        store.transaction(|doc| {
+            for i in 0..205usize {
+                upsert_inbox_item(
+                    &mut doc.inbox,
+                    &format!("run-{i:03}"),
+                    &job,
+                    None,
+                    None,
+                    &format!("item {i}"),
+                    now + Duration::seconds(i as i64),
+                );
+            }
+            Ok(())
+        }).unwrap();
+        let first = store.inbox_page(INBOX_LIST_MAX, 0).unwrap();
+        assert_eq!((first.items.len(), first.total_count, first.unread_count, first.offset, first.next_offset), (200, 205, 205, 0, Some(200)));
+        assert_eq!(first.items[0].id, "run-204");
+        let second = store.inbox_page(INBOX_LIST_MAX, 200).unwrap();
+        assert_eq!((second.items.len(), second.total_count, second.offset, second.next_offset), (5, 205, 200, None));
+        assert_eq!(second.items.last().unwrap().id, "run-000", "oldest retained item is reachable");
+
+        // Large 256 KiB results evict older Inbox items within MAX_INBOX_BYTES so deliveries never block.
+        let large = "x".repeat(256 * 1024);
+        store.transaction(|doc| {
+            doc.inbox.clear();
+            for i in 0..40usize {
+                upsert_inbox_item(
+                    &mut doc.inbox,
+                    &format!("big-{i:03}"),
+                    &job,
+                    None,
+                    None,
+                    &large,
+                    now + Duration::seconds(1000 + i as i64),
+                );
+            }
+            Ok(())
+        }).unwrap();
+        let big_page = store.inbox_page(INBOX_LIST_MAX, 0).unwrap();
+        assert!(big_page.total_count < 40 && big_page.total_count >= 1, "byte retention evicted older large items: {}", big_page.total_count);
+        assert_eq!(big_page.items[0].id, "big-039", "newest large delivery is retained");
+        let total_bytes: usize = big_page.items.iter().map(inbox_item_bytes).sum();
+        assert!(total_bytes <= MAX_INBOX_BYTES, "inbox stays within byte budget: {total_bytes}");
     }
 }

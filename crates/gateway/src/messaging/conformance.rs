@@ -1668,6 +1668,14 @@ async fn scheduled_inbox_and_channel_jobs_isolate_destinations_and_sync_across_c
         }
     }).await.unwrap();
     assert_eq!(after["unread_count"], 1, "first item stays read, recovered item is unread");
+    assert_eq!(after["total_count"], 2);
+    assert_eq!(after["offset"], 0);
+    let page1 = restarted.shared.dispatch("inbox.list", &json!({"limit": 1, "offset": 0}), &client_a).await.unwrap();
+    assert_eq!((page1["items"].as_array().unwrap().len(), page1["next_offset"].as_u64()), (1, Some(1)));
+    let page2 = restarted.shared.dispatch("inbox.list", &json!({"limit": 1, "offset": 1}), &client_a).await.unwrap();
+    assert_eq!((page2["items"].as_array().unwrap().len(), page2["next_offset"].is_null()), (1, true));
+    assert_ne!(page1["items"][0]["id"], page2["items"][0]["id"]);
+    assert!(restarted.shared.dispatch("inbox.list", &json!({"offset": -1}), &client_a).await.is_err());
     let recovered_run = restarted.shared.scheduler.runs(&pending_job.id).unwrap().remove(0);
     assert_eq!(recovered_run.status, RunStatus::Completed);
     assert_eq!(recovered_run.delivery.as_ref().map(|d| d.status), Some(DeliveryStatus::Delivered));

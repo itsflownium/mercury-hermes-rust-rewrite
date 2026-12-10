@@ -39,7 +39,7 @@ Commands:
   routines create --params JSON          Create a routine (prompt, schedule, optional name)
   routines pause|resume|remove|run --params JSON
                                          Operate on a routine by ID or name (name)
-  inbox list [--params JSON]             List scheduled Inbox deliveries (optional limit)
+  inbox list [--params JSON]             List scheduled Inbox deliveries (optional limit, offset)
   inbox read --params JSON               Mark an Inbox item read or unread (id or session_id, optional read)
 
 --params takes one JSON object after the command. The gateway validates the

@@ -876,10 +876,23 @@ impl Shared {
                 _ => return Err(RpcError::invalid(format!("limit must be an integer 1..{}", cron::INBOX_LIST_MAX))),
             },
         };
+        let offset = match &params["offset"] {
+            Value::Null => 0,
+            value => match value.as_u64() {
+                Some(n) => usize::try_from(n).map_err(|_| RpcError::invalid("offset is out of range"))?,
+                None => return Err(RpcError::invalid("offset must be a non-negative integer")),
+            },
+        };
         let store = self.scheduler.clone();
         blocking(move || {
-            let (items, unread_count) = store.inbox_items(limit)?;
-            Ok(json!({"items": items, "unread_count": unread_count}))
+            let page = store.inbox_page(limit, offset)?;
+            Ok(json!({
+                "items": page.items,
+                "unread_count": page.unread_count,
+                "total_count": page.total_count,
+                "offset": page.offset,
+                "next_offset": page.next_offset,
+            }))
         }).await
     }
 
