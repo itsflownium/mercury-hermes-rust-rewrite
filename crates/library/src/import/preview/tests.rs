@@ -224,9 +224,15 @@ fn a_populated_profile_previews_every_disposition_without_writing() {
         item(&preview, "hermes:session:delegate").disposition,
         Disposition::Skip
     );
-    assert_eq!(
-        item(&preview, "hermes:project:p1").disposition,
-        Disposition::Preserve
+    let whole = item(&preview, "hermes:project:p1");
+    assert_eq!(whole.disposition, Disposition::Preserve);
+    assert!(
+        whole
+            .destination
+            .as_deref()
+            .unwrap()
+            .ends_with("work/first"),
+        "{whole:?}"
     );
     let partial = item(&preview, "hermes:project:p2");
     assert_eq!(partial.disposition, Disposition::Transform);
@@ -427,6 +433,12 @@ fn edge_cases_get_their_own_dispositions() {
             [],
         )
         .unwrap();
+    state
+        .execute(
+            "INSERT INTO sessions(id, source, title, cwd, started_at) VALUES ('elsewhere', 'cli', 'Elsewhere', '/outside/every/project', 3.0)",
+            [],
+        )
+        .unwrap();
     drop(state);
     let projects = Connection::open(fixture.root.join("projects.db")).unwrap();
     projects
@@ -465,6 +477,12 @@ fn edge_cases_get_their_own_dispositions() {
     assert_eq!(hidden.destination, None);
     assert_eq!(
         item(&preview, "hermes:session:blank")
+            .destination
+            .as_deref(),
+        Some("conversation")
+    );
+    assert_eq!(
+        item(&preview, "hermes:session:elsewhere")
             .destination
             .as_deref(),
         Some("conversation")
@@ -536,4 +554,25 @@ fn a_profile_with_settings_only_previews_without_a_history() {
             .to_string()
             .contains("must be a folder")
     );
+}
+
+#[test]
+fn an_older_history_without_lineage_columns_lists_every_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = Connection::open(directory.path().join("state.db")).unwrap();
+    state
+        .execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT, \
+             parent_session_id TEXT, started_at REAL NOT NULL);
+             CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT);
+             INSERT INTO sessions VALUES ('first', 'cli', 'First', NULL, 1.0);
+             INSERT INTO sessions VALUES ('second', 'cli', 'Second', 'first', 2.0);",
+        )
+        .unwrap();
+    drop(state);
+    let preview = preview_hermes_profile(directory.path()).unwrap();
+    for id in ["first", "second"] {
+        let conversation = item(&preview, &format!("hermes:session:{id}"));
+        assert_eq!(conversation.kind, PreviewKind::Conversation);
+    }
 }

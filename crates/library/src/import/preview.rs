@@ -257,9 +257,9 @@ impl HermesHistory {
         let mut statement = self.connection.prepare(&format!(
             "SELECT child.id, child.source, {config} FROM sessions child \
              JOIN sessions parent ON parent.id = child.parent_session_id \
-             WHERE parent.end_reason = 'compression' LIMIT ?1"
+             WHERE parent.end_reason = 'compression'"
         ))?;
-        let mut rows = statement.query([MAX_SESSIONS as i64 + 1])?;
+        let mut rows = statement.query([])?;
         let mut continuations = HashSet::new();
         while let Some(row) = rows.next()? {
             ensure!(
@@ -360,7 +360,7 @@ fn read_projects(root: &Path) -> Result<Vec<Project>> {
     let snapshot = stable_snapshot(&database)?;
     let connection = Connection::open_with_flags(
         snapshot.path().join("state.db"),
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .context("Could not open the read-only Hermes projects snapshot")?;
     connection.execute_batch("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF;")?;
@@ -382,9 +382,9 @@ fn read_projects(root: &Path) -> Result<Vec<Project>> {
         "NULL"
     };
     let mut statement = connection.prepare(&format!(
-        "SELECT id, name, {archived}, {primary} FROM projects ORDER BY id LIMIT ?1"
+        "SELECT id, name, {archived}, {primary} FROM projects ORDER BY id"
     ))?;
-    let mut rows = statement.query([MAX_ENTRIES as i64 + 1])?;
+    let mut rows = statement.query([])?;
     let mut projects = vec![];
     while let Some(row) = rows.next()? {
         ensure!(
@@ -407,10 +407,9 @@ fn read_projects(root: &Path) -> Result<Vec<Project>> {
         )
         .is_ok();
     if has_folders {
-        let mut statement = connection.prepare(
-            "SELECT project_id, path FROM project_folders ORDER BY project_id, path LIMIT ?1",
-        )?;
-        let mut rows = statement.query([MAX_ENTRIES as i64 + 1])?;
+        let mut statement = connection
+            .prepare("SELECT project_id, path FROM project_folders ORDER BY project_id, path")?;
+        let mut rows = statement.query([])?;
         let mut seen = 0;
         while let Some(row) = rows.next()? {
             seen += 1;
