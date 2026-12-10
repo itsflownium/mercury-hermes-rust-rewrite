@@ -17,6 +17,7 @@ use std::{
 
 const MAX_JOBS: usize = 1000;
 const MAX_RUNS: usize = 5000;
+const MAX_INBOX: usize = 500;
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -44,6 +45,8 @@ struct Document {
     jobs: Vec<Job>,
     #[serde(default)]
     runs: Vec<Run>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inbox: Vec<InboxItem>,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
@@ -57,15 +60,18 @@ impl Document {
             saved.records.iter().filter(|(kind, ..)| kind == wanted)
                 .map(|(.., body)| serde_json::from_str(body)).collect::<serde_json::Result<_>>().context(DAMAGED)
         }
-        Ok(Self { jobs: rows(saved, "job")?, runs: rows(saved, "run")?, extra: serde_json::from_str(&saved.body).context(DAMAGED)? })
+        Ok(Self { jobs: rows(saved, "job")?, runs: rows(saved, "run")?, inbox: rows(saved, "inbox")?, extra: serde_json::from_str(&saved.body).context(DAMAGED)? })
     }
     fn to_saved(&self) -> Result<db::Document> {
-        let mut records = Vec::with_capacity(self.jobs.len() + self.runs.len());
+        let mut records = Vec::with_capacity(self.jobs.len() + self.runs.len() + self.inbox.len());
         for job in &self.jobs {
             records.push(("job".to_owned(), job.id.clone(), serde_json::to_string(job)?));
         }
         for run in &self.runs {
             records.push(("run".to_owned(), run.id.clone(), serde_json::to_string(run)?));
+        }
+        for item in &self.inbox {
+            records.push(("inbox".to_owned(), item.id.clone(), serde_json::to_string(item)?));
         }
         Ok(db::Document { body: serde_json::to_string(&self.extra)?, records })
     }
@@ -588,10 +594,10 @@ impl Store {
         self.transaction(|document| {
             let run = document.runs.iter().find(|run| run.id == claim.run.id)
                 .context("Run no longer exists")?;
-            let route = run.gateway_job.as_ref()
+            let deliver = &run.gateway_job.as_ref()
                 .context("Run has no frozen gateway job")?
-                .deliver.strip_prefix("channel:")
-                .filter(|route| !route.is_empty());
+                .deliver;
+            let route = publication_route(deliver);
             let delivery = match publication {
                 Some(delivery) => {
                     ensure!(route == Some(delivery.route.as_str()), "Publication route differs from the frozen job");
@@ -604,6 +610,84 @@ impl Store {
                 }),
             };
             finish(document, &self.owner.id, claim, Outcome::Completed { output }, delivery, now)
+        })
+    }
+    /// Atomically finish an inbox-bound gateway run and publish its single durable Inbox item.
+    pub fn finish_gateway_inbox(&self, claim: &Claim, output: String, now: DateTime<Utc>) -> Result<InboxItem> {
+        ensure!(self.gateway && self.owns_scheduler(), "Gateway scheduler does not own this profile");
+        self.transaction(|document| {
+            let run = document.runs.iter().find(|run| run.id == claim.run.id).context("Run no longer exists")?;
+            let frozen = run.gateway_job.as_ref().context("Run has no frozen gateway job")?.clone();
+            ensure!(frozen.delivers_to_inbox(), "Publication route is not the profile Inbox");
+            let session_id = run.gateway_session.clone();
+            let routine_session_id = run.gateway_routine_session.clone();
+            let item = upsert_inbox_item(
+                &mut document.inbox,
+                &claim.run.id,
+                &frozen,
+                session_id,
+                routine_session_id,
+                &output,
+                now,
+            );
+            let delivery = RunDelivery {
+                route: "inbox".into(),
+                status: DeliveryStatus::Delivered,
+                intent_id: Some(item.id.clone()),
+            };
+            finish(document, &self.owner.id, claim, Outcome::Completed { output }, Some(delivery), now)?;
+            Ok(item)
+        })
+    }
+    /// Publish a completed run whose Inbox delivery was still `Pending` (for example after a crash
+    /// between committing run output and publication). Idempotent by `run_id`.
+    pub fn publish_inbox_delivery(&self, run_id: &str, now: DateTime<Utc>) -> Result<InboxItem> {
+        ensure!(self.gateway && self.owns_scheduler(), "Gateway scheduler does not own this profile");
+        self.transaction(|document| {
+            let run = document.runs.iter_mut().find(|run| run.id == run_id).context("Run no longer exists")?;
+            ensure!(run.owner == self.owner.id && run.gateway_job.is_some(), "Run owner changed");
+            ensure!(run.status == RunStatus::Completed && !run.output.trim().is_empty(), "Run has no successful output");
+            let frozen = run.gateway_job.as_ref().expect("checked above").clone();
+            ensure!(frozen.delivers_to_inbox(), "Run does not target the profile Inbox");
+            let item = upsert_inbox_item(
+                &mut document.inbox,
+                &run.id,
+                &frozen,
+                run.gateway_session.clone(),
+                run.gateway_routine_session.clone(),
+                &run.output,
+                now,
+            );
+            let delivery = run.delivery.as_mut().context("Run has no pending delivery")?;
+            ensure!(delivery.route == "inbox", "Run delivery route is not inbox");
+            delivery.status = DeliveryStatus::Delivered;
+            delivery.intent_id = Some(item.id.clone());
+            Ok(item)
+        })
+    }
+    /// List durable Inbox items newest-first up to `limit`, alongside the total unread count.
+    pub fn inbox_items(&self, limit: usize) -> Result<(Vec<InboxItem>, usize)> {
+        let mut items = self.read()?.inbox;
+        items.sort_by(|a, b| b.delivered_at.cmp(&a.delivered_at).then_with(|| b.id.cmp(&a.id)));
+        let unread_count = items.iter().filter(|item| item.unread).count();
+        items.truncate(limit.clamp(1, INBOX_LIST_MAX));
+        Ok((items, unread_count))
+    }
+    /// Mark an Inbox item read or unread by item/run ID or linked session ID.
+    /// Returns `Ok(None)` when the item does not exist in this profile's Inbox.
+    pub fn set_inbox_read(&self, id: &str, read: bool, now: DateTime<Utc>) -> Result<Option<InboxItem>> {
+        self.transaction(|document| {
+            let Some(item) = document.inbox.iter_mut().find(|item| {
+                item.id == id
+                    || item.run_id == id
+                    || item.session_id.as_deref() == Some(id)
+                    || item.routine_session_id.as_deref() == Some(id)
+            }) else {
+                return Ok(None);
+            };
+            item.unread = !read;
+            item.read_at = read.then(|| stamp(now));
+            Ok(Some(item.clone()))
         })
     }
     /// Record the one durable outcome of a pending gateway publication.
@@ -626,11 +710,64 @@ impl Store {
     }
 }
 
+fn publication_route(deliver: &str) -> Option<&str> {
+    if deliver.eq_ignore_ascii_case("inbox") {
+        Some("inbox")
+    } else {
+        deliver.strip_prefix("channel:").filter(|route| !route.is_empty())
+    }
+}
+
+fn upsert_inbox_item(
+    inbox: &mut Vec<InboxItem>,
+    run_id: &str,
+    job: &Job,
+    session_id: Option<String>,
+    routine_session_id: Option<String>,
+    output: &str,
+    now: DateTime<Utc>,
+) -> InboxItem {
+    if let Some(existing) = inbox.iter_mut().find(|item| item.run_id == run_id) {
+        if existing.session_id.is_none() {
+            existing.session_id = session_id;
+        }
+        if existing.routine_session_id.is_none() {
+            existing.routine_session_id = routine_session_id;
+        }
+        return existing.clone();
+    }
+    let job_name = if job.name.trim().is_empty() {
+        job.id.clone()
+    } else {
+        job.name.clone()
+    };
+    let preview: String = output.trim().chars().take(INBOX_PREVIEW_CHARS).collect();
+    let item = InboxItem {
+        id: run_id.to_owned(),
+        run_id: run_id.to_owned(),
+        job_id: job.id.clone(),
+        job_name,
+        session_id,
+        routine_session_id,
+        delivered_at: stamp(now),
+        preview,
+        output: output.to_owned(),
+        unread: true,
+        read_at: None,
+    };
+    inbox.push(item.clone());
+    if inbox.len() > MAX_INBOX {
+        let drop_count = inbox.len() - MAX_INBOX;
+        inbox.drain(..drop_count);
+    }
+    item
+}
+
 fn validate_gateway_delivery(status: DeliveryStatus, intent_id: Option<&str>) -> Result<()> {
     match status {
-        DeliveryStatus::Queued | DeliveryStatus::Held => ensure!(
+        DeliveryStatus::Queued | DeliveryStatus::Delivered | DeliveryStatus::Held => ensure!(
             intent_id.is_some_and(|id| !id.is_empty()),
-            "Queued or held delivery needs an intent ID"
+            "Queued, delivered, or held delivery needs an intent ID"
         ),
         DeliveryStatus::MissingRoute => ensure!(intent_id.is_none(), "Missing route has no delivery intent"),
         DeliveryStatus::Pending => anyhow::bail!("Pending delivery is not a recorded publication"),
@@ -738,7 +875,10 @@ fn build(mut draft: Draft, now: DateTime<Utc>, previous: Option<&Job>) -> Result
     );
     let channel = draft.deliver.strip_prefix("channel:route-")
         .is_some_and(|id| id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    ensure!(draft.deliver == "local" || channel, "Choose local delivery or a gateway channel route");
+    ensure!(
+        draft.deliver == "local" || draft.deliver == "inbox" || channel,
+        "Choose local delivery, inbox delivery, or a gateway channel route"
+    );
     ensure!(
         draft.grace_minutes.is_none_or(|minutes| minutes <= 1440),
         "Catch-up grace must be between 0 and 1440 minutes"
@@ -1316,5 +1456,67 @@ mod gateway_recovery_tests {
         edited.schedule = "every 2h".into();
         let edited = store.update(&paused.id, edited, now).unwrap();
         assert_eq!((edited.enabled, edited.next_run_at.as_deref()), (false, None));
+    }
+
+    #[test]
+    fn inbox_delivery_publishes_once_recovers_after_restart_and_tracks_read_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Utc::now();
+        let store = Store::open_gateway(dir.path()).unwrap();
+        let job = store.create(Draft { name: "Morning brief".into(), prompt: "summarize".into(), deliver: "inbox".into(), paused: true, ..Default::default() }, now).unwrap();
+        assert!(job.delivers_to_inbox());
+
+        // Interrupt after committing run output and before Inbox publication.
+        let claim = store.claim_gateway_now(&job.id, "pending-inbox", now).unwrap();
+        store.bind_gateway_session(&claim.run.id, "run-chat-1").unwrap();
+        store.bind_gateway_routine(&claim.run.id, "routine-chat-1").unwrap();
+        store.begin(&claim, now).unwrap();
+        store.finish_gateway_output(&claim, "a".repeat(320), now).unwrap();
+        assert!(store.inbox_items(10).unwrap().0.is_empty());
+        drop(store);
+
+        // Restart recovers the pending Inbox publication idempotently.
+        let restarted = Store::open_gateway(dir.path()).unwrap();
+        let claims = restarted.gateway_claims().unwrap();
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claims[0].run.delivery.as_ref().map(|d| (d.route.as_str(), d.status)), Some(("inbox", DeliveryStatus::Pending)));
+        let item = restarted.publish_inbox_delivery(&claim.run.id, now + Duration::seconds(1)).unwrap();
+        assert_eq!(item.run_id, claim.run.id);
+        assert_eq!(item.job_id, job.id);
+        assert_eq!(item.job_name, "Morning brief");
+        assert_eq!(item.session_id.as_deref(), Some("run-chat-1"));
+        assert_eq!(item.routine_session_id.as_deref(), Some("routine-chat-1"));
+        assert_eq!(item.preview.len(), INBOX_PREVIEW_CHARS);
+        assert_eq!(item.output.len(), 320);
+        assert!(item.unread);
+        assert!(restarted.gateway_claims().unwrap().is_empty());
+
+        // Read/unread transitions work by item ID or linked session ID; unknown ID returns None.
+        let read = restarted.set_inbox_read(&item.id, true, now + Duration::seconds(2)).unwrap().unwrap();
+        assert!(!read.unread && read.read_at.is_some());
+        assert_eq!(restarted.inbox_items(10).unwrap().1, 0);
+        // Retrying publication after read never duplicates the item or resets read state.
+        let retried = restarted.publish_inbox_delivery(&claim.run.id, now + Duration::seconds(3)).unwrap();
+        assert_eq!(retried.id, item.id);
+        assert!(!retried.unread);
+        assert_eq!(restarted.inbox_items(10).unwrap().0.len(), 1);
+
+        let unread = restarted.set_inbox_read("run-chat-1", false, now + Duration::seconds(4)).unwrap().unwrap();
+        assert!(unread.unread && unread.read_at.is_none());
+        assert_eq!(restarted.inbox_items(10).unwrap().1, 1);
+        assert!(restarted.set_inbox_read("unknown-id", true, now).unwrap().is_none());
+
+        // Atomic agent finish_gateway_inbox links chats and marks Delivered.
+        let claim2 = restarted.claim_gateway_now(&job.id, "agent-inbox", now + Duration::seconds(5)).unwrap();
+        restarted.bind_gateway_session(&claim2.run.id, "run-chat-2").unwrap();
+        restarted.bind_gateway_routine(&claim2.run.id, "routine-chat-1").unwrap();
+        restarted.begin(&claim2, now + Duration::seconds(5)).unwrap();
+        let item2 = restarted.finish_gateway_inbox(&claim2, "second brief".into(), now + Duration::seconds(6)).unwrap();
+        let (page, unread_total) = restarted.inbox_items(1).unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].id, item2.id, "newest item first");
+        assert_eq!(unread_total, 2, "unread_count covers the full inbox");
+        assert!(validate_gateway_delivery(DeliveryStatus::Delivered, None).is_err());
+        assert!(validate_gateway_delivery(DeliveryStatus::Delivered, Some("id")).is_ok());
     }
 }
