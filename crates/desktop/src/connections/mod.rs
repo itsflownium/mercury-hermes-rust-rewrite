@@ -819,7 +819,7 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
                 config.tls_ca = String::new();
             }
             // A gateway another row still saves keeps its credentials.
-            if removed.is_remote() && config.registry.sharing_target(&removed.url, None).is_none() {
+            if owns_token(&removed) && config.registry.sharing_target(&removed.url, None).is_none() {
                 let _ = delete_token(&root, &removed.url);
             }
             state.result = Some(state.install_config(&root, config).map(|_| {
@@ -1011,6 +1011,12 @@ fn disconnect_action(saved: &Gateway, live_mode: Mode, live_ssh: &Ssh) -> Discon
 /// The row "Save connection" adds, built only from the form.
 fn gateway_from_form(label: &str, mode: Mode, url: &str, ssh: &Ssh, tls_ca: &str) -> Gateway {
     Gateway { label: label.trim().to_owned(), mode, url: url.to_owned(), ssh: ssh.clone(), tls_ca: tls_ca.to_owned(), ..Default::default() }
+}
+
+/// Whether removing this row retires a sealed session token: only the URL kinds
+/// have one.
+fn owns_token(gateway: &Gateway) -> bool {
+    matches!(gateway.mode, Mode::Remote | Mode::Cloud)
 }
 
 fn stores_token(token: &str) -> bool {

@@ -45,8 +45,6 @@ pub(super) struct Gateway {
 }
 
 impl Gateway {
-    pub fn is_remote(&self) -> bool { matches!(self.mode, Mode::Remote | Mode::Cloud) }
-
     /// What the row shows under its label.
     pub fn target(&self) -> String {
         match self.mode {
@@ -356,7 +354,7 @@ impl Registry {
     /// while the target it belongs to is still saved elsewhere.
     pub fn sharing_target(&self, url: &str, except: Option<&str>) -> Option<&Gateway> {
         let probe = Gateway { mode: Mode::Remote, url: url.trim().to_owned(), ..Default::default() };
-        self.gateways.iter().find(|gateway| gateway.is_remote() && Some(gateway.id.as_str()) != except && key(gateway) == key(&probe))
+        self.gateways.iter().find(|gateway| Some(gateway.id.as_str()) != except && key(gateway) == key(&probe))
     }
 }
 
@@ -582,6 +580,24 @@ mod catalog_tests {
         let error = registry.add(remote(&"y".repeat(MAX_LABEL + 1), "https://b.example")).unwrap_err();
         assert!(error.contains("64"), "{error}");
         assert_eq!(registry.gateways[0].label.chars().count(), MAX_LABEL);
+    }
+
+    #[test]
+    fn the_ssh_port_range_is_inclusive() {
+        let mut registry = Registry::default();
+        registry.add(Gateway { label: "Top".into(), mode: Mode::Ssh, ssh: Ssh { host: "box".into(), port: "65535".into(), ..Default::default() }, ..Default::default() }).unwrap();
+        let error = registry.add(Gateway { label: "Over".into(), mode: Mode::Ssh, ssh: Ssh { host: "box".into(), port: "65536".into(), ..Default::default() }, ..Default::default() }).unwrap_err();
+        assert!(error.contains("65535"), "{error}");
+        registry.add(Gateway { label: "Low".into(), mode: Mode::Ssh, ssh: Ssh { host: "box".into(), port: "1".into(), ..Default::default() }, ..Default::default() }).unwrap();
+    }
+
+    #[test]
+    fn a_target_shared_by_a_hand_edited_duplicate_is_found() {
+        let work = |id: &str| Gateway { id: id.into(), label: id.into(), mode: Mode::Remote, url: "https://work.example".into(), ..Default::default() };
+        let registry = Registry { gateways: vec![work("one"), work("two")], active: None };
+        assert_eq!(registry.sharing_target("https://work.example/", None).map(|row| row.id.as_str()), Some("one"));
+        assert_eq!(registry.sharing_target("https://work.example", Some("one")).map(|row| row.id.as_str()), Some("two"));
+        assert!(registry.sharing_target("https://other.example", None).is_none());
     }
 
     #[test]

@@ -118,7 +118,7 @@ mod registry_persistence_tests {
         let home = state.config.registry.gateways.iter().find(|gateway| gateway.label == "Home").unwrap().id.clone();
         let mut config = state.config.clone();
         let removed = config.registry.remove(&home).unwrap();
-        if removed.is_remote() && config.registry.sharing_target(&removed.url, None).is_none() { delete_token(root, &removed.url).unwrap(); }
+        if owns_token(&removed) && config.registry.sharing_target(&removed.url, None).is_none() { delete_token(root, &removed.url).unwrap(); }
         state.install_config(root, config).unwrap();
         assert_eq!(state.config.registry.gateways.len(), 1);
         assert_eq!(saved_token(root, "https://home.example").unwrap(), "", "removing a row retires its token");
@@ -391,6 +391,14 @@ mod gateway_helper_tests {
         assert_eq!(row.ssh, ssh);
         assert_eq!(row.tls_ca, "/tmp/ca.pem");
         assert!(row.id.is_empty() && row.added == 0, "the registry assigns identity");
+    }
+
+    #[test]
+    fn only_a_url_row_owns_a_token() {
+        assert!(owns_token(&gateway_from_form("Work", Mode::Remote, "https://work.example", &Ssh::default(), "")));
+        assert!(owns_token(&gateway_from_form("Cloud", Mode::Cloud, "", &Ssh::default(), "")));
+        assert!(!owns_token(&gateway_from_form("Box", Mode::Ssh, "", &ssh("box"), "")));
+        assert!(!owns_token(&gateway_from_form("This computer", Mode::Local, "", &Ssh::default(), "")));
     }
 
     #[test]
