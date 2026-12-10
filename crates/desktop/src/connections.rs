@@ -599,18 +599,17 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
     }
     if let Action::DisconnectSaved(id) = &action {
         if let Some(saved) = app.connections.config.registry.get(id).cloned() {
-            if saved.mode == Mode::Ssh {
-                // One tunnel at a time, and its URL is local, so the route sweep
-                // below would report a disconnect while leaving it running.
-                if app.connections.config.mode == Mode::Ssh && app.connections.config.ssh == saved.ssh {
-                    return update(app, Action::DisconnectSsh);
+            match disconnect_action(&saved, app.connections.config.mode, &app.connections.config.ssh) {
+                // The tunnel's URL is local, so the route sweep would report a
+                // disconnect while leaving it running.
+                Disconnect::Tunnel => return update(app, Action::DisconnectSsh),
+                Disconnect::NotConnected => app.connections.result = Some(Err(format!("“{}” is not connected.", saved.label))),
+                Disconnect::Routes => {
+                    let routes: Vec<_> = app.gateway_pool.keys().filter(|route| matches!(route, super::remote::Route::Remote { origin, .. } if origin == saved.url.trim().trim_end_matches('/'))).cloned().collect();
+                    for route in routes { if let Err(error) = app.disconnect_gateway(&route) { app.connections.result = Some(Err(error)); return Task::none(); } }
+                    app.connections.result = Some(Ok(format!("Disconnected “{}”.", saved.label)));
                 }
-                app.connections.result = Some(Err(format!("“{}” is not connected.", saved.label)));
-                return Task::none();
             }
-            let routes: Vec<_> = app.gateway_pool.keys().filter(|route| matches!(route, super::remote::Route::Remote { origin, .. } if origin == saved.url.trim().trim_end_matches('/'))).cloned().collect();
-            for route in routes { if let Err(error) = app.disconnect_gateway(&route) { app.connections.result = Some(Err(error)); return Task::none(); } }
-            app.connections.result = Some(Ok(format!("Disconnected “{}”.", saved.label)));
         }
         return Task::none();
     }
@@ -743,7 +742,7 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
         }
         Action::SaveNamed => {
             changed = false;
-            let gateway = Gateway { label: state.name.trim().to_owned(), mode: state.selected_mode, url: state.draft_url.clone(), ssh: state.draft_ssh.clone(), tls_ca: state.draft_tls_ca.clone(), ..Default::default() };
+            let gateway = gateway_from_form(&state.name, state.selected_mode, &state.draft_url, &state.draft_ssh, &state.draft_tls_ca);
             let mut config = state.config.clone();
             let id = match config.registry.add(gateway) {
                 Ok(id) => id,
@@ -751,7 +750,7 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
             };
             // Saving a connection must not lose the token typed beside it, and the
             // token belongs to the URL, not to the row, so a later Use finds it.
-            if !state.token.trim().is_empty() {
+            if stores_token(&state.token) {
                 if let Err(error) = save_token(&root, &state.draft_url, state.token.trim()) {
                     state.result = Some(Err(error));
                     return Task::none();
@@ -831,7 +830,7 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
         Action::TestSaved(id) => {
             changed = false;
             let Some(entry) = state.config.registry.get(&id).cloned() else { return Task::none(); };
-            state.revision += 1;
+            state.revision = next_revision(state.revision);
             let rev = state.revision;
             state.testing = true;
             state.result = None;
@@ -994,6 +993,55 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
     }
     if refresh_chat { return app.refresh_gateway_chat(); }
     Task::none()
+}
+
+/// What Disconnect does for a saved row: close the tunnel it owns, close the
+/// routes for a remote origin, or report that nothing is running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Disconnect { Tunnel, Routes, NotConnected }
+
+fn disconnect_action(saved: &Gateway, live_mode: Mode, live_ssh: &Ssh) -> Disconnect {
+    match saved.mode {
+        Mode::Ssh if live_mode == Mode::Ssh && live_ssh == &saved.ssh => Disconnect::Tunnel,
+        Mode::Ssh => Disconnect::NotConnected,
+        Mode::Remote | Mode::Cloud | Mode::Local => Disconnect::Routes,
+    }
+}
+
+/// The row "Save connection" adds, built only from the form.
+fn gateway_from_form(label: &str, mode: Mode, url: &str, ssh: &Ssh, tls_ca: &str) -> Gateway {
+    Gateway { label: label.trim().to_owned(), mode, url: url.to_owned(), ssh: ssh.clone(), tls_ca: tls_ca.to_owned(), ..Default::default() }
+}
+
+fn stores_token(token: &str) -> bool {
+    !token.trim().is_empty()
+}
+
+/// The revision a test result must carry to be current. Saturating: a counter
+/// that wrapped would let a stale result overwrite a newer one.
+fn next_revision(revision: u64) -> u64 {
+    revision.saturating_add(1)
+}
+
+/// Whether a row's gateway is live in this window. One tunnel exists at a time,
+/// so only the SSH row it was opened for reads as connected; Remote rows ask the
+/// pool.
+fn row_connected(gateway: &Gateway, tunnel_open: bool, live: (Mode, &Ssh), remote_open: bool) -> bool {
+    match gateway.mode {
+        Mode::Remote => remote_open,
+        Mode::Ssh => tunnel_open && live.0 == Mode::Ssh && live.1 == &gateway.ssh,
+        Mode::Cloud | Mode::Local => false,
+    }
+}
+
+fn row_in_use(active: Option<&str>, id: &str) -> bool {
+    active == Some(id)
+}
+
+/// `connection-display.ts` shows the filter at eight rows, and keeps it while it
+/// narrows the list so a person can always clear it.
+fn shows_gateway_search(rows: usize, filter: &str) -> bool {
+    rows >= SEARCH_THRESHOLD || !filter.trim().is_empty()
 }
 
 /// Upstream keeps Local anchored first and every other gateway in one stable,
@@ -1199,12 +1247,8 @@ pub(super) fn view(app: &Hermes) -> Element<'_, Message> {
     for entry in ordered_rows(&state.config.registry, &state.filter) {
         let entry = &entry;
         let id = entry.id.clone();
-        let connected = match entry.mode {
-            Mode::Remote => app.gateway_pool.iter().any(|(route, connection)| matches!(route, super::remote::Route::Remote { origin, .. } if origin == entry.url.trim().trim_end_matches('/')) && connection.is_open()),
-            // One tunnel at a time: only the row it was opened for is connected.
-            Mode::Ssh => state.tunnel.is_some() && state.config.mode == Mode::Ssh && state.config.ssh == entry.ssh,
-            Mode::Cloud | Mode::Local => false,
-        };
+        let remote_open = app.gateway_pool.iter().any(|(route, connection)| matches!(route, super::remote::Route::Remote { origin, .. } if origin == entry.url.trim().trim_end_matches('/')) && connection.is_open());
+        let connected = row_connected(entry, state.tunnel.is_some(), (state.config.mode, &state.config.ssh), remote_open);
         if state.renaming.as_ref().is_some_and(|(renaming, _)| *renaming == id) {
             let draft = state.renaming.as_ref().map(|(_, draft)| draft.clone()).unwrap_or_default();
             saved_rows.push(container(row![
@@ -1228,7 +1272,7 @@ pub(super) fn view(app: &Hermes) -> Element<'_, Message> {
             }
             Mode::Cloud | Mode::Local => {}
         }
-        if active_row.as_deref() != Some(id.as_str()) {
+        if !row_in_use(active_row.as_deref(), &id) {
             controls = controls.push(dial("Use", Action::UseSaved(id.clone())));
         }
         controls = controls
@@ -1240,7 +1284,7 @@ pub(super) fn view(app: &Hermes) -> Element<'_, Message> {
         text_input("Name this connection (blank names it after its host)", &state.name).size(13).padding([7, 10]).width(Length::Fill).style(settings::field_style(dark)).on_input(|v| Message::Connection(Action::SaveAs(v))),
         button(text("Save connection").size(13)).padding([7, 12]).on_press(Message::Connection(Action::SaveNamed)),
     ].spacing(8).align_y(Alignment::Center)).padding([12, 16]).into());
-    if state.config.registry.gateways.len() >= SEARCH_THRESHOLD || !state.filter.trim().is_empty() {
+    if shows_gateway_search(state.config.registry.gateways.len(), &state.filter) {
         // Keep the field while it narrows the list, even if a removal drops the
         // count below the threshold, or the filter would apply with no way to
         // clear it.
@@ -1935,5 +1979,86 @@ mod connections_registry_tests {
         let loaded = State::load(root);
         assert_eq!(loaded.config.url, "https://home.example");
         assert_eq!(loaded.config.registry.active.as_deref(), Some(home.as_str()));
+    }
+}
+
+#[cfg(test)]
+mod gateway_helper_tests {
+    use super::*;
+
+    fn ssh(host: &str) -> Ssh { Ssh { host: host.into(), ..Default::default() } }
+
+    #[test]
+    fn a_row_reads_connected_only_when_its_own_gateway_is_live() {
+        let remote = gateway_from_form("Work", Mode::Remote, "https://work.example", &Ssh::default(), "");
+        assert!(row_connected(&remote, false, (Mode::Local, &Ssh::default()), true));
+        assert!(!row_connected(&remote, false, (Mode::Local, &Ssh::default()), false));
+        let builder = gateway_from_form("Box", Mode::Ssh, "", &ssh("box"), "");
+        assert!(row_connected(&builder, true, (Mode::Ssh, &ssh("box")), false));
+        assert!(!row_connected(&builder, false, (Mode::Ssh, &ssh("box")), false), "no tunnel is open");
+        assert!(!row_connected(&builder, true, (Mode::Remote, &ssh("box")), false), "another kind is live");
+        assert!(!row_connected(&builder, true, (Mode::Ssh, &ssh("other")), false), "another machine's tunnel");
+        let local = gateway_from_form("This computer", Mode::Local, "", &Ssh::default(), "");
+        assert!(!row_connected(&local, true, (Mode::Ssh, &Ssh::default()), true));
+        let cloud = gateway_from_form("Cloud", Mode::Cloud, "", &Ssh::default(), "");
+        assert!(!row_connected(&cloud, true, (Mode::Ssh, &Ssh::default()), true));
+    }
+
+    #[test]
+    fn only_the_active_row_is_in_use() {
+        assert!(row_in_use(Some("url:https://work.example"), "url:https://work.example"));
+        assert!(!row_in_use(Some("url:https://work.example"), "url:https://home.example"));
+        assert!(!row_in_use(None, "url:https://work.example"));
+    }
+
+    #[test]
+    fn the_filter_shows_at_eight_rows_or_while_it_narrows() {
+        assert!(!shows_gateway_search(7, ""));
+        assert!(shows_gateway_search(8, ""));
+        assert!(shows_gateway_search(3, "box"));
+        assert!(shows_gateway_search(8, "   "), "a field that only holds spaces still needs clearing");
+    }
+
+    #[test]
+    fn disconnect_acts_on_the_gateway_that_is_actually_live() {
+        let boxed = gateway_from_form("Box", Mode::Ssh, "", &ssh("box"), "");
+        assert_eq!(disconnect_action(&boxed, Mode::Ssh, &ssh("box")), Disconnect::Tunnel);
+        assert_eq!(disconnect_action(&boxed, Mode::Local, &ssh("box")), Disconnect::NotConnected);
+        assert_eq!(disconnect_action(&boxed, Mode::Ssh, &ssh("other")), Disconnect::NotConnected);
+        let remote = gateway_from_form("Work", Mode::Remote, "https://work.example", &Ssh::default(), "");
+        assert_eq!(disconnect_action(&remote, Mode::Remote, &Ssh::default()), Disconnect::Routes);
+        assert_eq!(disconnect_action(&remote, Mode::Ssh, &ssh("box")), Disconnect::Routes);
+        let local = gateway_from_form("This computer", Mode::Local, "", &Ssh::default(), "");
+        assert_eq!(disconnect_action(&local, Mode::Local, &Ssh::default()), Disconnect::Routes);
+    }
+
+    #[test]
+    fn the_row_saved_from_the_form_carries_every_field_the_person_typed() {
+        let ssh = Ssh { host: "box".into(), user: "deploy".into(), port: "2222".into(), key: "~/.ssh/id".into(), hermes_path: "/opt/hermes".into() };
+        let row = gateway_from_form("  Builder  ", Mode::Ssh, "https://ignored.example", &ssh, "/tmp/ca.pem");
+        assert_eq!(row.label, "Builder");
+        assert_eq!(row.mode, Mode::Ssh);
+        assert_eq!(row.url, "https://ignored.example");
+        assert_eq!(row.ssh, ssh);
+        assert_eq!(row.tls_ca, "/tmp/ca.pem");
+        assert!(row.id.is_empty() && row.added == 0, "the registry assigns identity");
+    }
+
+    #[test]
+    fn a_token_is_stored_only_when_it_has_content() {
+        assert!(!stores_token(""));
+        assert!(!stores_token("  \n "));
+        assert!(stores_token(" abc "));
+        assert_eq!(next_revision(1), 2);
+        assert_eq!(next_revision(u64::MAX), u64::MAX, "a wrap would let an old result overwrite a new one");
+    }
+
+    #[test]
+    fn a_token_move_that_has_nothing_to_move_is_not_an_error_but_a_broken_file_is() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        assert!(move_token(root, "https://a.example", "https://b.example").is_ok(), "no token yet");
+        std::fs::create_dir_all(token_path(root, "https://a.example")).unwrap();
+        assert!(move_token(root, "https://a.example", "https://b.example").is_err(), "a directory where the token belongs is reported");
     }
 }

@@ -566,3 +566,59 @@ mod tests {
         assert!(read[0].id.is_empty(), "the migration assigns the id");
     }
 }
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    fn remote(label: &str, url: &str) -> Gateway {
+        Gateway { label: label.into(), mode: Mode::Remote, url: url.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_label_may_be_sixty_four_characters_and_no_more() {
+        let mut registry = Registry::default();
+        registry.add(remote(&"x".repeat(MAX_LABEL), "https://a.example")).unwrap();
+        let error = registry.add(remote(&"y".repeat(MAX_LABEL + 1), "https://b.example")).unwrap_err();
+        assert!(error.contains("64"), "{error}");
+        assert_eq!(registry.gateways[0].label.chars().count(), MAX_LABEL);
+    }
+
+    #[test]
+    fn a_cloud_row_without_a_url_names_itself() {
+        let mut cloud = Gateway { mode: Mode::Cloud, ..Default::default() };
+        assert_eq!(cloud.target(), "Hermes Cloud");
+        assert_eq!(Registry::default_label(&cloud), "Hermes Cloud");
+        cloud.url = "https://cloud.example".into();
+        assert_eq!(cloud.target(), "https://cloud.example");
+        assert_eq!(Registry::default_label(&cloud), "cloud.example");
+    }
+
+    #[test]
+    fn timestamps_are_epoch_seconds_and_an_existing_added_time_survives() {
+        let mut registry = Registry::default();
+        let work = registry.add(remote("Work", "https://work.example")).unwrap();
+        assert!(registry.get(&work).unwrap().added > 1_600_000_000, "{}", registry.get(&work).unwrap().added);
+        let mut older = remote("Older", "https://older.example");
+        older.added = 12;
+        let older = registry.add(older).unwrap();
+        assert_eq!(registry.get(&older).unwrap().added, 12, "a recorded time is not replaced");
+        registry.activate(&older).unwrap();
+        assert!(registry.get(&older).unwrap().used.unwrap() > 1_600_000_000);
+    }
+
+    #[test]
+    fn editing_and_adopting_keep_the_ssh_details_and_ca_they_name() {
+        let mut registry = Registry::default();
+        let work = registry.add(remote("Work", "https://work.example")).unwrap();
+        registry.activate(&work).unwrap();
+        registry.follow(Mode::Remote, "https://work.example", &Ssh { host: "box".into(), ..Default::default() }, "/tmp/ca.pem").unwrap();
+        assert_eq!(registry.get(&work).unwrap().ssh.host, "box");
+        assert_eq!(registry.get(&work).unwrap().tls_ca, "/tmp/ca.pem");
+        let mut other = remote("Other", "https://other.example");
+        other.tls_ca.clear();
+        registry.add(other).unwrap();
+        registry.focus(Mode::Remote, "https://other.example", &Ssh::default(), "/tmp/other.pem").unwrap();
+        assert_eq!(registry.get(&registry.active.clone().unwrap()).unwrap().tls_ca, "/tmp/other.pem", "a switch carries the row's own CA");
+    }
+}
