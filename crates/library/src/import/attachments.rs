@@ -112,7 +112,7 @@ mod tests {
     }
 
     #[test]
-    fn cached_attachments_respect_each_turns_remaining_budget() {
+    fn both_new_and_cached_attachments_follow_the_turn_budget() {
         let source = tempfile::tempdir().unwrap();
         let native = tempfile::tempdir().unwrap();
         fs::create_dir(source.path().join("attachments")).unwrap();
@@ -126,6 +126,8 @@ mod tests {
             ("attachments/first.png", png.as_slice()),
             ("attachments/second.png", &png[..second_size]),
             ("attachments/extra.txt", b"x".as_slice()),
+            ("attachments/uncached.txt", b"fresh!".as_slice()),
+            ("attachments/over-limit.txt", b"too long".as_slice()),
         ].into_iter().map(|(path, bytes)| {
             fs::write(source.path().join(path), bytes).unwrap();
             (path.to_owned(), sha256(bytes))
@@ -137,9 +139,11 @@ mod tests {
             turn("@file:attachments/cached.txt"),
             turn(format!("{images} @file:attachments/cached.txt")),
             turn(format!("{images} @file:attachments/extra.txt @file:attachments/cached.txt")),
+            turn(format!("{images} @file:attachments/uncached.txt")),
+            turn(format!("{images} @file:attachments/over-limit.txt")),
         ];
         let mut warnings = vec![];
-        capture(source.path(), native.path(), &mut history, &plan, &mut warnings).unwrap();
+        let copied = capture(source.path(), native.path(), &mut history, &plan, &mut warnings).unwrap();
 
         let exact = &history.turns[1].attachments;
         assert_eq!(exact.len(), 3);
@@ -147,8 +151,14 @@ mod tests {
         let over = &history.turns[2].attachments;
         assert_eq!(over.len(), 3);
         assert_eq!(over[2].name, "extra.txt");
-        assert_eq!(warnings.len(), 1);
+        let fresh = &history.turns[3].attachments;
+        assert_eq!(fresh.len(), 3);
+        assert_eq!(fresh[2].name, "uncached.txt");
+        assert_eq!(history.turns[4].attachments.len(), 2);
+        assert!(!copied.contains("attachments/over-limit.txt"));
+        assert_eq!(warnings.len(), 2);
         assert!(warnings[0].contains("cached.txt"));
+        assert!(warnings[1].contains("over-limit.txt"));
     }
 
     #[test]
