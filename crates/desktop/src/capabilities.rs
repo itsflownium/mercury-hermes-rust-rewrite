@@ -1083,6 +1083,34 @@ mod catalog_tests {
     }
 
     #[test]
+    fn an_installed_plugin_reviews_its_update_and_sign_in_results_settle() {
+        crate::interaction_tests::isolated_ui_test(|| {
+            let (mut app, _) = Hermes::new();
+            let mut newer = row("kit", 'b', "Kit");
+            newer.platforms = vec!["windows".into()];
+            app.capabilities.plugin_catalog = vec![newer, row("fresh", 'c', "Fresh")];
+            app.capabilities.plugins_installed = vec![hermes_engine::plugins::Installed {
+                name: "kit".into(), title: "Kit".into(), sha: 'a'.to_string().repeat(40), enabled: true, ..Default::default()
+            }];
+
+            // The detail panel's Update opens the review, which names it an update.
+            let pressed_update = crate::interaction_tests::click_label(plugin_detail(&app, "kit"), "Update");
+            assert!(matches!(pressed_update.as_slice(), [Message::Capability(Action::PluginReview(name))] if name == "kit"), "{pressed_update:?}");
+            let reviewed = crate::interaction_tests::element_texts(plugin_review(&app, "kit", &'b'.to_string().repeat(40)));
+            assert!(reviewed.iter().any(|line| line == "Update to this revision"));
+            assert!(reviewed.iter().any(|line| line == "Runs on windows"));
+            let install = crate::interaction_tests::element_texts(plugin_review(&app, "fresh", &'c'.to_string().repeat(40)));
+            assert!(install.iter().any(|line| line == "Install this revision"));
+            assert!(install.iter().all(|line| !line.starts_with("Runs on")), "a plugin for every system names none");
+
+            app.capabilities.plugin_busy.insert("kit".into());
+            let _ = update(&mut app, Action::PluginSignedIn("kit".into(), Ok(2)));
+            assert!(app.capabilities.plugin_busy.is_empty());
+            assert_eq!(app.capabilities.notice.as_deref(), Some("Signed in to 2 servers."));
+        });
+    }
+
+    #[test]
     fn install_shows_the_whole_disclosure_and_starts_nothing_until_confirmed() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _) = Hermes::new();
