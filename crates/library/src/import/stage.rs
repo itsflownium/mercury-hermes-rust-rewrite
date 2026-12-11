@@ -42,10 +42,6 @@ impl Library {
             .origin
             .strip_prefix("hermes:file:")
             .context("A copied file in the preview has no path")?;
-        ensure!(
-            plain_relative(relative),
-            "The preview names an unsafe path: {relative}"
-        );
         let source = root.join(relative);
         ensure!(
             !fs::symlink_metadata(&source)?.file_type().is_symlink(),
@@ -89,10 +85,6 @@ impl Library {
             .origin
             .strip_prefix("hermes:skill:")
             .context("A skill in the preview has no folder")?;
-        ensure!(
-            plain_relative(relative),
-            "The preview names an unsafe path: {relative}"
-        );
         let pending = |reason: String| {
             Ok(Staged::Pending(PreviewItem {
                 reason,
@@ -131,14 +123,6 @@ impl Library {
             Err(error) => pending(format!("Not staged: {error:#}")),
         }
     }
-}
-
-/// A path the preview produced: plain components joined by `/`, nothing that climbs out.
-fn plain_relative(path: &str) -> bool {
-    !path.is_empty()
-        && Path::new(path)
-            .components()
-            .all(|part| matches!(part, std::path::Component::Normal(_)))
 }
 
 /// The text files of a skill folder, keyed by their `/`-joined path inside it.

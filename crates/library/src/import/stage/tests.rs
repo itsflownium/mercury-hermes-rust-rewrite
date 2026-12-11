@@ -111,3 +111,47 @@ fn mercury_keeps_its_own_persona_and_notes() {
         "Uses tabs.\n"
     );
 }
+
+#[test]
+fn a_skill_over_sixty_four_files_stays_behind() {
+    let fixture = profile();
+    write(
+        &fixture.root.join("skills/ops/big/SKILL.md"),
+        &SKILL.replace("deploy-check", "big"),
+    );
+    for n in 0..64 {
+        write(
+            &fixture
+                .root
+                .join(format!("skills/ops/big/references/{n}.md")),
+            "step\n",
+        );
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let library = Library::open(directory.path().join("mercury")).unwrap();
+    let report = import(&library, &fixture.root);
+    let big = report
+        .pending
+        .iter()
+        .find(|item| item.label == "ops/big")
+        .unwrap();
+    assert!(big.reason.contains("more than 64 files"), "{}", big.reason);
+    assert!(report.reviews.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_mercury_file_stops_the_import_and_stays_as_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = profile();
+    let directory = tempfile::tempdir().unwrap();
+    let library = Library::open(directory.path().join("mercury")).unwrap();
+    let soul = library.root().join("SOUL.md");
+    write(&soul, "Mine.\n");
+    fs::set_permissions(&soul, fs::Permissions::from_mode(0o000)).unwrap();
+    let preview = preview_hermes_profile(&fixture.root).unwrap();
+    let result = library.import_hermes_profile(&fixture.root, &preview);
+    fs::set_permissions(&soul, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(format!("{:#}", result.unwrap_err()).contains("SOUL.md"));
+    assert_eq!(fs::read_to_string(&soul).unwrap(), "Mine.\n");
+}
