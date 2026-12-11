@@ -263,11 +263,12 @@ impl Store {
             document.jobs.len() <= MAX_JOBS && document.runs.len() <= MAX_RUNS + 32,
             "Scheduler store exceeds its limit"
         );
-        // Pending Inbox receipts still need room for a second record before releasing the
-        // completion reserve. Channel publication only adds a delivery annotation.
+        // An Inbox-bound run reserves room for both records while live. Finishing its
+        // output then frees the completion allowance even before the Inbox item is added.
         let reserved: usize = document.runs.iter().map(|run| {
             if run.status.live() {
-                RUN_COMPLETION_RESERVE
+                let inbox = run.gateway_job.as_ref().is_some_and(|job| job.delivers_to_inbox());
+                RUN_COMPLETION_RESERVE * (1 + usize::from(inbox))
             } else if let Some(delivery) = &run.delivery && delivery.status == DeliveryStatus::Pending {
                 if delivery.route == "inbox" { RUN_COMPLETION_RESERVE } else { 1024 }
             } else {
@@ -1652,17 +1653,17 @@ mod gateway_recovery_tests {
         let claim = store.claim_gateway_now(&job.id, "script-report", now).unwrap();
         store.begin(&claim, now).unwrap();
         let output = "a".repeat(8192);
+        let fill = |headroom| store.transaction(|doc| {
+            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
+            let remaining = MAX_BYTES as usize - headroom - saved_size(&doc.to_saved()?);
+            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
+            Ok(())
+        });
+        assert!(fill(64 * 1024).is_err());
+        fill(128 * 1024).unwrap();
         store.finish_gateway_output(&claim, output.clone(), now).unwrap();
-
-        for (headroom, fits) in [(1024, false), (64 * 1024, true)] {
-            let result = store.transaction(|doc| {
-                doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
-                let remaining = MAX_BYTES as usize - headroom - saved_size(&doc.to_saved()?);
-                doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
-                Ok(())
-            });
-            assert_eq!(result.is_ok(), fits);
-        }
+        assert!(fill(1024).is_err());
+        fill(64 * 1024).unwrap();
         store.publish_inbox_delivery(&claim.run.id, now).unwrap();
         assert_eq!(store.inbox_items(10).unwrap().0[0].output, output);
     }
