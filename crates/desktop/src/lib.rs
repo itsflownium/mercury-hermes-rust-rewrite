@@ -2792,6 +2792,16 @@ mod sidebar_row_tests {
             let other = app.update_inner(Message::PasteImageCheck(iced::window::Id::unique()));
             assert!(iced_runtime::task::into_stream(other).is_none(), "a second window keeps its own paste");
 
+            app.screen = Screen::Provider;
+            let out = app.update_inner(Message::PasteImageCheck(main));
+            assert!(iced_runtime::task::into_stream(out).is_none(), "a different screen keeps its paste even with a chat open");
+            app.screen = Screen::Chat;
+
+            let current = app.current.take();
+            let out = app.update_inner(Message::PasteImageCheck(main));
+            assert!(iced_runtime::task::into_stream(out).is_none(), "an empty chat screen stays idle");
+            app.current = current;
+
             app.chat_search = true;
             let out = app.update_inner(Message::PasteImageCheck(main));
             assert!(iced_runtime::task::into_stream(out).is_none(), "the sidebar's search keeps the paste");
