@@ -78,7 +78,8 @@ fn each_wire_reports_uncached_cached_and_written_prompt_tokens_apart() {
 fn the_ledger_keeps_each_request_and_drops_only_a_line_cut_off_mid_write() {
     let directory = tempfile::tempdir().unwrap();
     assert!(read(directory.path()).unwrap().is_empty());
-    let (first, second) = (record(0, 100, 0), record(1, 10, 90));
+    let (first, mut second) = (record(0, 100, 0), record(1, 10, 90));
+    second.usage.cache_write = 7;
     append(directory.path(), &first).unwrap();
     append(directory.path(), &second).unwrap();
     assert_eq!(
@@ -91,7 +92,7 @@ fn the_ledger_keeps_each_request_and_drops_only_a_line_cut_off_mid_write() {
             input: 110,
             output: 10,
             cache_read: 90,
-            cache_write: 0
+            cache_write: 7
         }
     );
 
@@ -110,5 +111,17 @@ fn the_ledger_keeps_each_request_and_drops_only_a_line_cut_off_mid_write() {
             .unwrap_err()
             .to_string()
             .contains("damaged")
+    );
+}
+
+#[test]
+fn a_ledger_that_cannot_be_read_is_an_error_not_an_empty_history() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::create_dir(directory.path().join(LEDGER)).unwrap();
+    assert!(
+        read(directory.path())
+            .unwrap_err()
+            .to_string()
+            .contains("Could not read token usage")
     );
 }
