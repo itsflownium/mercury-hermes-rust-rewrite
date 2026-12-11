@@ -14,6 +14,8 @@ use tempfile::NamedTempFile;
 
 pub const MAX_ATTACHMENTS: usize = 8;
 pub const MAX_ATTACHMENT_BYTES: u64 = 4 * 1024 * 1024;
+// Including one extra byte lets the read detect growth after the metadata check.
+const ATTACHMENT_READ_LIMIT: u64 = MAX_ATTACHMENT_BYTES + 1;
 const MAX_TEXT: usize = 128 * 1024;
 pub const MAX_ATTACHMENT_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 
@@ -106,7 +108,7 @@ impl Attachment {
             "Unsupported filename"
         );
         let mut data = Vec::new();
-        file.take(MAX_ATTACHMENT_BYTES + 1).read_to_end(&mut data)?;
+        file.take(ATTACHMENT_READ_LIMIT).read_to_end(&mut data)?;
         ensure!(
             data.len() as u64 <= MAX_ATTACHMENT_BYTES,
             "Attachment grew past 4 MiB while reading"
@@ -191,7 +193,7 @@ impl Attachment {
         );
         let mut data = Vec::new();
         fs::File::open(&path)?
-            .take(MAX_ATTACHMENT_BYTES + 1)
+            .take(ATTACHMENT_READ_LIMIT)
             .read_to_end(&mut data)?;
         ensure!(
             hash(&data) == self.digest && identify(&data)? == self.media_type,
@@ -250,7 +252,7 @@ fn intact(path: &Path, key: &str) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else { return false };
     let mut data = Vec::new();
     meta.file_type().is_file() && meta.len() <= MAX_ATTACHMENT_BYTES
-        && fs::File::open(path).and_then(|file| file.take(MAX_ATTACHMENT_BYTES + 1).read_to_end(&mut data)).is_ok()
+        && fs::File::open(path).and_then(|file| file.take(ATTACHMENT_READ_LIMIT).read_to_end(&mut data)).is_ok()
         && hash(&data) == key
 }
 
@@ -318,7 +320,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
         data.resize(MAX_ATTACHMENT_BYTES as usize, 0);
-        let attachment = Attachment::capture_bytes(dir.path(), "large.png".into(), &data).unwrap();
+        let source = dir.path().join("large.png");
+        fs::write(&source, &data).unwrap();
+        let attachment = Attachment::capture(dir.path(), &source).unwrap();
+        assert_eq!(attachment.data(dir.path()).unwrap(), data);
         let path = attachment.snapshot_path(dir.path()).unwrap();
         assert!(intact(&path, &attachment.digest));
     }

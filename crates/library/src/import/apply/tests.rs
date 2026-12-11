@@ -161,6 +161,7 @@ fn an_unavailable_workspace_can_be_remapped_to_a_local_project() {
     let first = library.import_hermes_profile(&fixture.root, &reviewed).unwrap();
     let first = first.conversations.iter().find(|report| origin(report) == "branch").unwrap();
     assert!(first.session.project_id.is_none());
+    assert!(first.warnings.iter().any(|warning| warning.starts_with("Choose a replacement")));
     let directory = library.session_dir(&first.session.id).unwrap();
     let (before, _) = hermes_engine::read_conversation(&directory).unwrap();
     let replacements = BTreeMap::from([(missing, replacement.canonicalize().unwrap())]);
@@ -172,6 +173,7 @@ fn an_unavailable_workspace_can_be_remapped_to_a_local_project() {
 
     let report = library.import_hermes_profile_with_workspaces(&fixture.root, &reviewed, &replacements).unwrap();
     let branch = report.conversations.iter().find(|report| origin(report) == "branch").unwrap();
+    assert!(branch.warnings.iter().all(|warning| !warning.starts_with("Choose a replacement")));
     assert_eq!(library.workspace_for_session(&branch.session.id).unwrap(), Some(replacement.canonicalize().unwrap()));
     assert_eq!(branch.session.id, first.session.id);
     let project_id = branch.session.project_id.as_ref().unwrap();

@@ -618,7 +618,9 @@ fn conversations_join_only_projects_the_import_keeps() {
     let fixture = profile();
     let parent = fixture.root.parent().unwrap().to_owned();
     let archived = parent.join("work/archived");
+    let unlisted = parent.join("work/unlisted");
     fs::create_dir_all(&archived).unwrap();
+    fs::create_dir_all(&unlisted).unwrap();
     let projects = Connection::open(fixture.root.join("projects.db")).unwrap();
     projects
         .execute(
@@ -628,14 +630,16 @@ fn conversations_join_only_projects_the_import_keeps() {
         .unwrap();
     drop(projects);
     let state = Connection::open(fixture.root.join("state.db")).unwrap();
-    for (id, cwd) in [
-        ("in-archived", archived.join("src")),
-        ("in-missing-folder", parent.join("work/gone/src")),
+    for (id, cwd, hidden) in [
+        ("in-archived", archived.join("src"), false),
+        ("in-missing-folder", parent.join("work/gone/src"), false),
+        ("in-unlisted-folder", unlisted, false),
+        ("hidden-with-missing-folder", parent.join("work/gone"), true),
     ] {
         state
             .execute(
-                "INSERT INTO sessions(id, source, title, cwd, started_at) VALUES (?1, 'cli', 'Chat', ?2, 3.0)",
-                params![id, cwd.display().to_string()],
+                "INSERT INTO sessions(id, source, title, cwd, hidden, started_at) VALUES (?1, 'cli', 'Chat', ?2, ?3, 3.0)",
+                params![id, cwd.display().to_string(), hidden],
             )
             .unwrap();
     }
@@ -649,6 +653,11 @@ fn conversations_join_only_projects_the_import_keeps() {
             Some("conversation"),
             "{id}"
         );
+    }
+    for id in ["in-unlisted-folder", "hidden-with-missing-folder"] {
+        let conversation = item(&preview, &format!("hermes:session:{id}"));
+        assert!(conversation.workspace.is_none(), "{id}: no workspace remap is needed");
+        assert!(!conversation.reason.contains("Remap the unavailable workspace"), "{id}");
     }
 }
 
