@@ -60,6 +60,7 @@ impl Library {
                 projects.push(project);
             }
         }
+        let remapped: HashSet<_> = replacements.iter().map(|(path, _)| path.clone()).collect();
         for (original, replacement) in replacements {
             let project = match self.projects()?.into_iter().find(|project| project.path == replacement) {
                 Some(project) => project,
@@ -87,6 +88,7 @@ impl Library {
                     .map(String::as_str);
                 let (mut report, copied) = self.import_hermes_with_attachments(
                     &history, id, project, Some(&current.attachment_digests),
+                    item.workspace.as_ref().is_some_and(|folder| remapped.contains(folder)),
                 )?;
                 if project.is_none() && item.workspace.as_ref().is_some_and(|folder| !folder.is_dir()) {
                     report.warnings.push("Choose a replacement for the unavailable workspace, or continue without a project".to_owned());

@@ -158,11 +158,19 @@ fn an_unavailable_workspace_can_be_remapped_to_a_local_project() {
     let branch = reviewed.items.iter().find(|item| item.origin == "hermes:session:branch").unwrap();
     assert_eq!(branch.workspace.as_deref(), Some(missing.as_path()));
     assert!(branch.reason.contains("Remap the unavailable workspace"));
+    let first = library.import_hermes_profile(&fixture.root, &reviewed).unwrap();
+    let first = first.conversations.iter().find(|report| origin(report) == "branch").unwrap();
+    assert!(first.session.project_id.is_none());
+    let directory = library.session_dir(&first.session.id).unwrap();
+    let (before, _) = hermes_engine::read_conversation(&directory).unwrap();
+
     let report = library.import_hermes_profile_with_workspaces(
         &fixture.root, &reviewed, &BTreeMap::from([(missing, replacement.canonicalize().unwrap())]),
     ).unwrap();
     let branch = report.conversations.iter().find(|report| origin(report) == "branch").unwrap();
     assert_eq!(library.workspace_for_session(&branch.session.id).unwrap(), Some(replacement.canonicalize().unwrap()));
+    assert_eq!(branch.session.id, first.session.id);
+    assert_eq!(hermes_engine::read_conversation(&directory).unwrap().0, before);
 }
 
 #[test]

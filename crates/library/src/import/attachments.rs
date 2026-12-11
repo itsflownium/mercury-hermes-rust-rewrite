@@ -30,38 +30,46 @@ pub(super) fn capture(
     plan: &BTreeMap<String, String>,
     warnings: &mut Vec<String>,
 ) -> Result<HashSet<String>> {
-    let mut captured = HashSet::new();
+    let mut captured = HashMap::<String, (Attachment, usize)>::new();
     for turn in &mut history.turns {
         let mut seen = HashSet::new();
-        let mut total = 0;
+        let mut remaining = MAX_ATTACHMENT_TOTAL_BYTES;
         for relative in source_paths(&turn.prompt) {
             if !seen.insert(relative.clone()) { continue; }
             let file_name = Path::new(&relative).file_name().and_then(|name| name.to_str())
-                .unwrap_or("source attachment");
-            let Some(expected) = plan.get(&relative) else {
-                warnings.push(format!("Recover {file_name} by attaching it from the source profile."));
-                continue;
-            };
-            let Ok(data) = read(root, &relative) else {
-                warnings.push(format!("Restore {file_name} to the source attachment folder, then review the import again."));
-                continue;
-            };
-            if crate::native_backup::sha256(&data) != *expected {
-                warnings.push(format!("Review {file_name} again after its source bytes changed."));
+                .unwrap_or("source attachment").to_owned();
+            let at_capacity = || format!("Attach {file_name} manually to a new turn to stay within the file limits.");
+            if turn.attachments.len() >= MAX_ATTACHMENTS {
+                warnings.push(at_capacity());
                 continue;
             }
-            if turn.attachments.len() >= MAX_ATTACHMENTS
-                || total + data.len() > MAX_ATTACHMENT_TOTAL_BYTES
-            {
-                warnings.push(format!("Attach {file_name} manually to a new turn to keep the imported turn within its file limits."));
+            let (attachment, size) = match captured.entry(relative) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let reviewed_bytes = plan.get(entry.key()).and_then(|expected| {
+                        read(root, entry.key()).ok().filter(|data| crate::native_backup::sha256(data) == *expected)
+                    });
+                    let Some(data) = reviewed_bytes else {
+                        warnings.push(format!("Recover {file_name} from the source profile and attach it to a new turn."));
+                        continue;
+                    };
+                    if data.len() > remaining {
+                        warnings.push(at_capacity());
+                        continue;
+                    }
+                    let stored = Attachment::capture_bytes(directory, file_name.clone(), &data)?;
+                    entry.insert((stored, data.len()))
+                }
+            };
+            if *size > remaining {
+                warnings.push(at_capacity());
                 continue;
             }
-            turn.attachments.push(Attachment::capture_bytes(directory, file_name.to_owned(), &data)?);
-            total += data.len();
-            captured.insert(relative);
+            turn.attachments.push(attachment.clone());
+            remaining -= *size;
         }
     }
-    Ok(captured)
+    Ok(captured.into_keys().collect())
 }
 
 fn source_paths(prompt: &str) -> impl Iterator<Item = String> {
@@ -77,6 +85,7 @@ pub(super) fn already_captured(directory: &Path, plan: &BTreeMap<String, String>
     let mut captured = HashSet::new();
     for turn in history.turns {
         for path in source_paths(&turn.prompt) {
+            if captured.contains(&path) { continue; }
             let Some(digest) = plan.get(&path) else { continue };
             let Some(name) = Path::new(&path).file_name().and_then(|name| name.to_str()) else { continue };
             if turn.attachments.iter().any(|attachment| {

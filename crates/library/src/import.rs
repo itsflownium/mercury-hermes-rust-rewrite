@@ -345,7 +345,7 @@ impl Library {
         id: &str,
         project_id: Option<&str>,
     ) -> Result<ImportReport> {
-        self.import_hermes_with_attachments(source, id, project_id, None).map(|(report, _)| report)
+        self.import_hermes_with_attachments(source, id, project_id, None, false).map(|(report, _)| report)
     }
 
     fn import_hermes_with_attachments(
@@ -354,6 +354,7 @@ impl Library {
         id: &str,
         project_id: Option<&str>,
         attachment_plan: Option<&BTreeMap<String, String>>,
+        remap_existing: bool,
     ) -> Result<(ImportReport, HashSet<String>)> {
         let archive = source.read_session(id)?;
         let (mut history, imported_messages, mut warnings) = convert_history(&archive);
@@ -366,8 +367,9 @@ impl Library {
         self.with_catalog(true, |catalog| {
             if let Some(id) = project_id { ensure_project(catalog, id)?; }
             let upstream_ids: HashSet<_> = archive.sessions.iter().map(|session| session.id.as_str()).collect();
-            if let Some(existing) = catalog.sessions.iter().find(|session| matches!(&session.source,
+            if let Some(existing) = catalog.sessions.iter_mut().find(|session| matches!(&session.source,
                 SessionSource::Hermes { database, session_id, .. } if database == &source.database && upstream_ids.contains(session_id.as_str()))) {
+                if remap_existing { existing.project_id = project_id.map(str::to_owned); }
                 let directory = self.checked_directory(&existing.id)?;
                 let copied = match attachment_plan {
                     Some(plan) => attachments::already_captured(&directory, plan)?,
