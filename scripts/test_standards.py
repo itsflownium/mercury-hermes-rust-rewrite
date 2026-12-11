@@ -9,28 +9,27 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from check_crate_boundaries import check, read_metadata
 from check_semantic_architecture import ROOT, check_naming
 
 
 class GlibBackport(unittest.TestCase):
-    def test_full_tree_pin(self):
+    def test_only_the_pinned_source_gets_the_exception(self):
         audit = runpy.run_path(str(ROOT / "scripts/audit-glib-backport.py"))
-        digest = audit["source_digest"]
-        self.assertEqual(digest(ROOT / audit["BACKPORT"]), audit["BACKPORT_SHA256"])
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            source = root / "test.rs"
-            source.write_bytes(b"ok\n")
-            expected = digest(root)
-            source.write_bytes(b"ok\r\n")
-            self.assertEqual(digest(root), expected)
-            source.write_bytes(b"edited\n")
-            self.assertNotEqual(digest(root), expected)
-            source.write_bytes(b"ok\n")
-            source.rename(root / "renamed.rs")
-            self.assertNotEqual(digest(root), expected)
+        with patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            audit["main"]()
+            self.assertIn("RUSTSEC-2024-0429", run.call_args.args[0])
+            run.reset_mock()
+            manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+            lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
+            other_source = lock.replace(audit["BACKPORT_SOURCE"], "git+https://example.org/other.git")
+            with patch.object(Path, "read_text", side_effect=[manifest, other_source]):
+                with self.assertRaisesRegex(SystemExit, "pinned Git source"):
+                    audit["main"]()
+            self.assertNotIn("--ignore", run.call_args.args[0])
 
 
 class Naming(unittest.TestCase):

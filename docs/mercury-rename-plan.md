@@ -36,6 +36,7 @@ Record each exception's exact path, necessary literal, reason, and removal condi
 | Upstream interoperability | Exact `hermes-gateway-v1` and gateway ticket strings, stock SSH discovery, stock `HERMES_HOME` and `~/.hermes`, `hermes_cli`, `@hermes/plugin-sdk`, MCP `capabilities.experimental.hermes.hooks`, catalog URLs and skill IDs, and fixtures for those contracts |
 | Native upgrade support | Legacy configuration aliases, existing profile and vault lookups, saved SSH and catalog fields, legacy REST session source values, backup readers, and transitional installer and download names |
 | Attribution | Required third-party copyright and source notices in neutral filenames |
+| Pinned dependency | Only the exact external `glib` Git source in the Cargo manifest, lockfile, dependency allowlist and RustSec audit until an equivalent neutral source is verified |
 | Enforcement | The naming pattern, exception data, and temporary baseline metadata |
 
 Verify that the gate rejects mixed-case names, newly renamed paths, and new violations at previously baselined locations. Verify that its scoped exceptions pass. Run the pinned Pitlord policy and keep the naming baseline scoped to the transition. [Pitlord policy](../tools/pitlord/policy.json)
@@ -86,8 +87,8 @@ The implementation base `58da297aba` had 521 matching text files, four matching 
 
 | Check | Local result |
 | --- | --- |
-| Tracked paths and text | Zero matching paths. Of 194 matching text files, 57 are Markdown, two define enforcement and 135 have approved exceptions. The registry covers 792 occurrences in 397 entries, including three explicit token alias assertions. |
-| Lexicon and Arcana | Snapshot `sha256:876f56749533bf107cd98c21c8e313b98b07f284ff1d1ffbba57e912d38de214` has three remaining matching nodes, all imports of external Reliquary types. The adapter exposes neutral aliases. No incoming dependency or import edge targets those nodes. |
+| Tracked paths and text | Zero matching paths. Of 198 matching text files, 57 are Markdown, two define enforcement and 139 have approved exceptions. The registry covers 796 occurrences in 401 entries, including three explicit token alias assertions. |
+| Lexicon and Arcana | Snapshot `sha256:67979dfe86067d2bd2fc91d5cbccf6c78c7e71887eda239f0e26f237f7e4f46d` has three remaining matching nodes, all imports of external Reliquary types. The adapter exposes neutral aliases. No incoming dependency or import edge targets those nodes. |
 | Pitlord | All 13 architecture rules passed across 555 owned files in 12 areas. All 45 area dependency pairs were preserved. The local graph commands used a 300-second timeout during the Windows build. |
 | Cargo | All 17 packages use Mercury names. All 34 production and build edges, 53 edges including development dependencies, and 1,187 locked package versions were preserved. |
 | Windows tests | The locked workspace with CLIProxyAPI gateway and Warlock enabled passed 2,168 tests with 30 ignored. A concurrent rebuild locked the gateway-core test binary. Its 271 tests passed on a separate run and are included in the total. All ten tests selected for the merge of `b847d35074` passed. |
@@ -107,6 +108,6 @@ The pinned stock composer accepts an empty `profile`, reports malformed values w
 
 ## Notes
 
-The [glib backport](../vendor/glib/Cargo.toml) is vendored from commit `036f8720136dac1200992639b648b968623e6583`, tree `999c295118614c63ec6119e073b18a8947ddc816`. The [audit](../scripts/audit-glib-backport.py) verifies its contents before applying the existing advisory exception. A future neutral Git URL must supply the same reviewed source.
+The [glib backport](../Cargo.toml) stays at the existing external commit `036f8720136dac1200992639b648b968623e6583`, tree `999c295118614c63ec6119e073b18a8947ddc816`. This is the same tree as the temporary local copy at `79e4089e86`. The [audit](../scripts/audit-glib-backport.py) checks the source and version before applying the existing advisory exception. Retire the four URL allowances together when an equivalent neutral source is verified.
 
 Keep the current repository links and both artifact sets until release owners confirm the new repository slug and upgrade window. Before publishing, verify signed packages on clean and existing Windows, macOS and Linux installations, including Debian replacement, OS credential prompts, protocol launch and browser sign-in. Exercise a shipped client through the bridge and retain a manual [upgrade and recovery route](local-runtime.md#upgrade-an-existing-installation) when aliases retire.
