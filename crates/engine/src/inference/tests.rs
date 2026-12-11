@@ -43,7 +43,7 @@ async fn task_refresh_reloads_managed_credentials_and_surfaces_errors() {
         .args(["--exact", "inference::tests::task_refresh_reloads_managed_credentials_and_surfaces_errors"])
         .env(FIXTURE, home.path())
         .env("HERMES_HOME", home.path())
-        .env("HERMES_RUST_DATA_DIR", home.path())
+        .env("MERCURY_DATA_DIR", home.path())
         .output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
@@ -188,7 +188,7 @@ async fn independently_selected_targets_use_exact_saved_credentials_and_model_ov
     assert_eq!(headers["authorization"], "Bearer completion-secret");
     assert_eq!(
         headers["user-agent"],
-        concat!("HermesRust/", env!("CARGO_PKG_VERSION"))
+        concat!("Mercury/", env!("CARGO_PKG_VERSION"))
     );
     assert_eq!(body["model"], "completion-override");
     assert_eq!(body["reasoning_effort"], "low");
@@ -206,7 +206,7 @@ async fn independently_selected_targets_use_exact_saved_credentials_and_model_ov
     assert_eq!(headers["authorization"], "Bearer embedding-secret");
     assert_eq!(
         headers["user-agent"],
-        concat!("HermesRust/", env!("CARGO_PKG_VERSION"))
+        concat!("Mercury/", env!("CARGO_PKG_VERSION"))
     );
     assert_eq!(body["model"], "embedding-fixture");
     assert_eq!(
@@ -265,7 +265,7 @@ async fn saved_completion_becomes_stale_after_cliproxyapi_billing_key_rotation()
 }
 
 #[tokio::test]
-async fn chat_and_managed_account_targets_use_hermes_defaults_without_auth_at_bind() {
+async fn chat_and_managed_account_targets_use_mercury_defaults_without_auth_at_bind() {
     let (tx, rx) = mpsc::channel();
     let router = Router::new().route(
         "/v1/chat/completions",

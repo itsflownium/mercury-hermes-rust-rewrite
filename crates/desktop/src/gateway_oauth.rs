@@ -4,7 +4,7 @@
 //! exchanged at `/auth/native/token`, refreshed at `/auth/native/refresh`. The
 //! access token is the bearer for `/api/auth/ws-ticket`.
 use super::credential_files;
-use hermes_engine::{mcp_oauth::{random, s256, wait_for_code}, secret};
+use mercury_engine::{mcp_oauth::{random, s256, wait_for_code}, secret};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io, path::{Path, PathBuf}, time::Duration};
 
@@ -25,7 +25,7 @@ impl ReadError {
         match self {
             Self::File(error) => error.to_string(),
             Self::Unreadable(error) => format!(
-                "Saved gateway sign-ins could not be read. {error}. Unlock your system's keychain and restart Hermes, or reset the saved sign-ins in Settings › Gateways if the key is lost."
+                "Saved gateway sign-ins could not be read. {error}. Unlock your system's keychain and restart Mercury, or reset the saved sign-ins in Settings › Gateways if the key is lost."
             ),
         }
     }

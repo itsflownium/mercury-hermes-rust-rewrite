@@ -28,7 +28,7 @@ The [naming rules](naming.json) check tracked file and directory names and non-M
 {"path":"fixtures/stock.txt","literal":"HERMES_HOME","count":1,"reason":"Stock CLI configuration","remove_when":"Stock CLI retires this key"}
 ~~~
 
-During the [rename rollout](../../docs/mercury-rename-plan.md), the presence of `naming-base.txt` beside the policy enables a temporary naming-only baseline from the specified Git commit. Fetch that commit before running locally. The wrapper compares matching lines at their original locations and checks new paths, including renamed files. Delete the marker and drop the full-history checkout in Standards at cutover. The Rust graph check always runs independently.
+The [rename rollout](../../docs/mercury-rename-plan.md) started with a naming-only baseline. Both gates now run without a baseline. New paths, case variations and changed occurrences require review even when a file already contains an exception.
 
 ## Rust source boundaries
 

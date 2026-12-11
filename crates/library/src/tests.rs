@@ -1,5 +1,5 @@
 use super::*;
-use hermes_engine::{Entry, Session, Status, Turn};
+use mercury_engine::{Entry, Session, Status, Turn};
 use rusqlite::{Connection, params};
 use serde_json::json;
 
@@ -229,7 +229,7 @@ fn import_preserves_source_and_raw_content_and_resumes_native_copy() {
     drop(connection);
     let before = fs::read(&source_path).unwrap();
     let modified = fs::metadata(&source_path).unwrap().modified().unwrap();
-    let source = HermesHistory::open(&source_path).unwrap();
+    let source = UpstreamHistory::open(&source_path).unwrap();
     assert_eq!(source.sessions().unwrap()[0].id, "original-id");
     assert!(
         !source.sessions().unwrap()[0]
@@ -237,9 +237,19 @@ fn import_preserves_source_and_raw_content_and_resumes_native_copy() {
             .contains_key("system_prompt")
     );
     let library = Library::open(temporary.path().join("native")).unwrap();
-    let report = library.import_hermes(&source, "original-id", None).unwrap();
+    let report = library.import_upstream(&source, "original-id", None).unwrap();
     assert!(!report.already_imported);
     assert_eq!(report.imported_messages, 5);
+    // Simulate a catalog saved before the provenance tag changed.
+    let mut conn = db::open(library.root()).unwrap();
+    let saved = db::read_document(&mut conn, CATALOG).unwrap().unwrap();
+    let mut legacy = saved.clone();
+    let (_, _, body) = legacy.records.iter_mut().find(|(_, id, _)| id == &report.session.id).unwrap();
+    let mut record: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(record["source"]["kind"], "upstream");
+    record["source"]["kind"] = json!("hermes");
+    *body = record.to_string();
+    db::write_document(&mut conn, CATALOG, Some(&saved), &legacy).unwrap();
     assert_eq!(
         library.workspace_for_session(&report.session.id).unwrap(),
         None
@@ -251,7 +261,7 @@ fn import_preserves_source_and_raw_content_and_resumes_native_copy() {
     assert!(
         matches!(&native.history().turns[0].entries[1], Entry::Tool { approved: false, id, .. } if id == "call-1")
     );
-    let archive: HermesArchive =
+    let archive: UpstreamArchive =
         serde_json::from_reader(File::open(&report.archive_path).unwrap()).unwrap();
     assert_eq!(archive.messages.len(), 6);
     assert_eq!(
@@ -276,9 +286,16 @@ fn import_preserves_source_and_raw_content_and_resumes_native_copy() {
     );
     assert!(!source_path.with_file_name("source.db-wal").exists());
     assert!(!source_path.with_file_name("source.db-shm").exists());
-    let duplicate = library.import_hermes(&source, "original-id", None).unwrap();
+    assert!(report.archive_path.ends_with(import::ARCHIVE));
+    let old_archive = report.session.directory.join(import::LEGACY_ARCHIVE);
+    fs::rename(&report.archive_path, &old_archive).unwrap();
+    let duplicate = library.import_upstream(&source, "original-id", None).unwrap();
+    assert_eq!(duplicate.archive_path, old_archive);
     assert!(duplicate.already_imported);
     assert_eq!(duplicate.session.id, report.session.id);
+    let rewritten = db::read_document(&mut conn, CATALOG).unwrap().unwrap();
+    let (_, _, body) = rewritten.records.iter().find(|(_, id, _)| id == &report.session.id).unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(body).unwrap()["source"]["kind"], "upstream");
     assert_eq!(library.sessions(None).unwrap().len(), 1);
 }
 
@@ -320,7 +337,7 @@ fn wal_snapshot_sees_committed_rows_without_touching_any_source_file() {
             )
         })
         .collect();
-    let source = HermesHistory::open(&source_path).unwrap();
+    let source = UpstreamHistory::open(&source_path).unwrap();
     assert_eq!(source.sessions().unwrap().len(), 1);
     assert_eq!(
         source.read_session("wal-session").unwrap().messages[0].content,
@@ -366,7 +383,7 @@ fn compression_lineage_deduplicates_copied_messages_and_excludes_branches() {
     add_message(&connection, "tip", "assistant", "Original answer", 2.0);
     add_message(&connection, "branch", "user", "Should remain separate", 3.0);
     drop(connection);
-    let source = HermesHistory::open(&path).unwrap();
+    let source = UpstreamHistory::open(&path).unwrap();
     let archive = source.read_session("tip").unwrap();
     assert_eq!(
         archive
@@ -378,14 +395,14 @@ fn compression_lineage_deduplicates_copied_messages_and_excludes_branches() {
     );
     assert_eq!(archive.messages.len(), 3);
     let library = Library::open(temporary.path().join("native")).unwrap();
-    let report = library.import_hermes(&source, "root", None).unwrap();
+    let report = library.import_upstream(&source, "root", None).unwrap();
     assert_eq!(report.imported_messages, 2);
     let native = Session::open(&report.session.directory).unwrap();
     assert_eq!(native.history().turns.len(), 1);
     assert_eq!(native.history().turns[0].prompt, "Original prompt");
     assert!(
         library
-            .import_hermes(&source, "tip", None)
+            .import_upstream(&source, "tip", None)
             .unwrap()
             .already_imported
     );
@@ -395,24 +412,24 @@ fn compression_lineage_deduplicates_copied_messages_and_excludes_branches() {
 #[test]
 fn invalid_database_and_sql_injection_ids_are_read_only_failures() {
     let temporary = tempfile::tempdir().unwrap();
-    let path = temporary.path().join("not-hermes.db");
+    let path = temporary.path().join("not-mercury.db");
     let connection = Connection::open(&path).unwrap();
     connection
         .execute_batch("CREATE TABLE unrelated(x);")
         .unwrap();
     drop(connection);
     let before = fs::read(&path).unwrap();
-    assert!(HermesHistory::open(&path).is_err());
+    assert!(UpstreamHistory::open(&path).is_err());
     assert_eq!(fs::read(&path).unwrap(), before);
     let valid = temporary.path().join("source.db");
     let connection = synthetic_database(&valid);
     add_session(&connection, "normal", "Test", None, None, None);
     drop(connection);
-    let source = HermesHistory::open(&valid).unwrap();
+    let source = UpstreamHistory::open(&valid).unwrap();
     assert!(source.read_session("'; DROP TABLE sessions; --").is_err());
     assert_eq!(source.sessions().unwrap().len(), 1);
     assert!(!temporary.path().join("missing.db").exists());
-    assert!(HermesHistory::open(&temporary.path().join("missing.db")).is_err());
+    assert!(UpstreamHistory::open(&temporary.path().join("missing.db")).is_err());
     assert!(!temporary.path().join("missing.db").exists());
 }
 
@@ -434,10 +451,10 @@ fn older_optional_columns_and_literal_content_remain_compatible() {
         .unwrap();
     connection.execute("INSERT INTO messages VALUES (2, 'older', 'assistant', 'An older recorded answer', 2.0)", []).unwrap();
     drop(connection);
-    let source = HermesHistory::open(&path).unwrap();
+    let source = UpstreamHistory::open(&path).unwrap();
     assert_eq!(source.sessions().unwrap()[0].title, "");
     let library = Library::open(temporary.path().join("native")).unwrap();
-    let report = library.import_hermes(&source, "older", None).unwrap();
+    let report = library.import_upstream(&source, "older", None).unwrap();
     let native = Session::open(&report.session.directory).unwrap();
     assert_eq!(native.history().turns[0].prompt, literal);
     assert_eq!(native.history().turns[0].status, Status::Complete);
@@ -466,20 +483,20 @@ fn stock_import_hides_model_only_rows_with_legacy_metadata() {
         ).unwrap();
     }
     drop(connection);
-    let source = HermesHistory::open(&source_path).unwrap();
+    let source = UpstreamHistory::open(&source_path).unwrap();
     let archive = source.read_session("original").unwrap();
     assert_eq!(archive.messages[2].display_metadata, json!({"model_only": true}));
     assert_eq!(archive.messages[2].raw["display_metadata"], legacy_hidden);
     let library = Library::open(temporary.path().join("native")).unwrap();
-    let imported = library.import_hermes(&source, "original", None).unwrap();
+    let imported = library.import_upstream(&source, "original", None).unwrap();
     assert_eq!(imported.imported_messages, 4);
-    let native = hermes_engine::read_history(&imported.session.directory).unwrap();
+    let native = mercury_engine::read_history(&imported.session.directory).unwrap();
     assert_eq!(native.turns.len(), 2);
     assert_eq!(native.turns[0].prompt, "First question");
     assert_eq!(native.turns[1].prompt, "Second question");
     assert!(matches!(&native.turns[0].entries[..], [Entry::Assistant { text, .. }] if text == "First answer"));
     assert!(matches!(&native.turns[1].entries[..], [Entry::Assistant { text, .. }] if text == "Second answer"));
-    let stored: HermesArchive = serde_json::from_reader(File::open(imported.archive_path).unwrap()).unwrap();
+    let stored: UpstreamArchive = serde_json::from_reader(File::open(imported.archive_path).unwrap()).unwrap();
     assert_eq!(stored.messages.len(), 6);
     assert_eq!(stored.messages[2].raw["display_metadata"], legacy_hidden);
 }
@@ -502,18 +519,18 @@ fn stock_import_keeps_each_original_message_time_in_native_storage() {
     add_message(&connection, "original", "user", "Check again", 1_700_100_000.125);
     add_message(&connection, "original", "assistant", "Checked again", 1_700_100_001.875);
     drop(connection);
-    let source = HermesHistory::open(&source_path).unwrap();
+    let source = UpstreamHistory::open(&source_path).unwrap();
     let library = Library::open(temporary.path().join("native")).unwrap();
-    let imported = library.import_hermes(&source, "original", None).unwrap();
-    let native = hermes_engine::read_history(&imported.session.directory).unwrap();
+    let imported = library.import_upstream(&source, "original", None).unwrap();
+    let native = mercury_engine::read_history(&imported.session.directory).unwrap();
     assert_eq!(native.turns[0].message_times, vec![
         Some(1_700_000_000_250_000_000), Some(1_700_000_001_500_000_000),
         Some(1_700_000_002_750_000_000), Some(1_700_000_003_000_000_000),
     ]);
     assert_eq!(native.turns[1].message_times, vec![Some(1_700_100_000_125_000_000), Some(1_700_100_001_875_000_000)]);
-    let saved = hermes_engine::conversation_json(&imported.session.directory).unwrap().unwrap();
-    hermes_engine::restore_conversation(&imported.session.directory, saved).unwrap();
-    assert_eq!(hermes_engine::read_history(&imported.session.directory).unwrap(), native);
+    let saved = mercury_engine::conversation_json(&imported.session.directory).unwrap().unwrap();
+    mercury_engine::restore_conversation(&imported.session.directory, saved).unwrap();
+    assert_eq!(mercury_engine::read_history(&imported.session.directory).unwrap(), native);
 }
 
 #[test]
@@ -537,11 +554,11 @@ fn stock_import_keeps_messages_when_original_times_are_missing_or_invalid() {
             connection.execute("INSERT INTO messages VALUES (6,'original','assistant','Zero time',0)", []).unwrap();
         }
         drop(connection);
-        let source = HermesHistory::open(&source_path).unwrap();
+        let source = UpstreamHistory::open(&source_path).unwrap();
         let library = Library::open(temporary.path().join(format!("native-{name}"))).unwrap();
-        let imported = library.import_hermes(&source, "original", None).unwrap();
+        let imported = library.import_upstream(&source, "original", None).unwrap();
         assert_eq!(imported.imported_messages, if name == "invalid" { 6 } else { 4 });
-        let native = hermes_engine::read_history(&imported.session.directory).unwrap();
+        let native = mercury_engine::read_history(&imported.session.directory).unwrap();
         assert_eq!(native.turns.len(), if name == "invalid" { 3 } else { 2 });
         assert!(native.turns.iter().all(|turn| turn.message_times.iter().all(Option::is_none)));
         assert!(imported.warnings.iter().any(|warning| warning.contains("message dates")));
@@ -559,7 +576,7 @@ fn active_rollback_journal_is_rejected_without_recovery_or_source_writes() {
     let journal_bytes = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
     fs::write(&journal, journal_bytes).unwrap();
     let before = fs::read(&path).unwrap();
-    let error = HermesHistory::open(&path).err().unwrap().to_string();
+    let error = UpstreamHistory::open(&path).err().unwrap().to_string();
     assert!(error.contains("rollback journal"));
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(fs::read(&journal).unwrap(), journal_bytes);
@@ -578,7 +595,7 @@ fn symlink_session_directories_are_rejected() {
 }
 
 pub(crate) fn save_history(directory: &Path, history: &History) {
-    hermes_engine::restore_conversation(directory, serde_json::to_value(history).unwrap()).unwrap();
+    mercury_engine::restore_conversation(directory, serde_json::to_value(history).unwrap()).unwrap();
 }
 
 /// Turn a profile back into what an earlier version left: its catalog in a file.
@@ -626,8 +643,8 @@ fn deleting_a_chat_removes_it_from_the_database() {
     send_turn(&library, &gone, "text that must not stay");
     library.set_archived(&gone.id, true).unwrap();
     library.delete_archived(&gone.id).unwrap();
-    assert!(!hermes_engine::has_conversation(&gone.directory).unwrap() && !gone.directory.exists());
-    assert_eq!(hermes_engine::read_history(&kept.directory).unwrap().turns.len(), 1);
+    assert!(!mercury_engine::has_conversation(&gone.directory).unwrap() && !gone.directory.exists());
+    assert_eq!(mercury_engine::read_history(&kept.directory).unwrap().turns.len(), 1);
     for entry in fs::read_dir(temporary.path()).unwrap().flatten().filter(|entry| entry.path().is_file()) {
         let bytes = fs::read(entry.path()).unwrap();
         assert!(!bytes.windows(23).any(|window| window == b"text that must not stay"), "{:?}", entry.path());
@@ -714,7 +731,7 @@ fn choosing_no_project_never_opens_a_bot_chat() {
 #[test]
 fn the_original_conversation_moves_with_its_attachments_and_running_turn() {
     let temporary = tempfile::tempdir().unwrap();
-    let file = hermes_engine::Attachment::capture_bytes(temporary.path(), "notes.txt".into(), b"saved notes").unwrap();
+    let file = mercury_engine::Attachment::capture_bytes(temporary.path(), "notes.txt".into(), b"saved notes").unwrap();
     let turn = |entries: Vec<Entry>| Turn { message_times: vec![], context: String::new(), attachments: vec![file.clone()], prompt: "Read it".into(),
         model: "test".into(), entries, status: Status::Interrupted };
     let mut history = History::default();
@@ -726,7 +743,7 @@ fn the_original_conversation_moves_with_its_attachments_and_running_turn() {
     atomic_json(&temporary.path().join("conversation.running.json"), &json!({"revision":3,"index":0,"turn":running})).unwrap();
     let library = Library::open(temporary.path()).unwrap();
     let chat = library.sessions(None).unwrap().pop().unwrap();
-    let migrated = hermes_engine::read_history(&chat.directory).unwrap();
+    let migrated = mercury_engine::read_history(&chat.directory).unwrap();
     assert_eq!(migrated.turns[0], running, "the newest streamed response");
     assert_eq!(migrated.turns[0].attachments[0].data(&chat.directory).unwrap(), b"saved notes");
     assert!(file.data(temporary.path()).is_ok(), "the original stays");

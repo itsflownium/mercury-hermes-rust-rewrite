@@ -98,12 +98,15 @@ impl State {
 }
 
 pub(super) fn build_label() -> Option<(String, String)> {
-    if let Some(version) = option_env!("HERMES_DESKTOP_VERSION").filter(|version| !version.trim().is_empty()) {
-        return Some((format!("v{}", version.trim_start_matches('v')), format!("Hermes Desktop {version}")));
+    if let Some(version) = option_env!("MERCURY_DESKTOP_VERSION").filter(|version| !version.trim().is_empty()) {
+        return Some((format!("v{}", version.trim_start_matches('v')), format!("Mercury {version}")));
     }
-    option_env!("HERMES_DESKTOP_SOURCE_REVISION")
+    source_revision().map(|revision| (format!("git.{}", &revision[..7]), format!("commit {revision}")))
+}
+
+pub(super) fn source_revision() -> Option<&'static str> {
+    option_env!("MERCURY_DESKTOP_SOURCE_REVISION")
         .filter(|revision| revision.len() >= 7 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .map(|revision| (format!("git.{}", &revision[..7]), format!("commit {revision}")))
 }
 
 /// `m:ss` / `h:mm:ss`, as LiveDuration renders it.

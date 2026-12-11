@@ -1,4 +1,4 @@
-//! Route embedded plugin inference through the bound Hermes profile.
+//! Route embedded plugin inference through the bound Mercury profile.
 use crate::{
     inference::{CompletionInference, EmbeddingInference, InferenceTarget, ModelIdentity, ProviderRoute},
     models::GenerationOptions,
@@ -27,7 +27,7 @@ pub(crate) async fn serve(home: &Path, chat: Option<&ProviderRoute>, params: &Va
 fn identity(route: &ModelIdentity) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, route.provider.as_bytes());
     let suffix: String = digest.as_ref()[..16].iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("hermes-{suffix}")
+    format!("mercury-{suffix}")
 }
 
 async fn embed(home: &Path, args: &Value, kwargs: &Value) -> Result<Value> {

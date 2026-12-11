@@ -6,7 +6,7 @@
 //!
 //! One kind of file is used per conversation, first match wins:
 //!
-//! 1. `.hermes.md` or `HERMES.md`, the nearest one from the workspace up to the
+//! 1. `.mercury.md` or `MERCURY.md`, the nearest one from the workspace up to the
 //!    git root.
 //! 2. `AGENTS.md`, every one from the git root down to the workspace, root
 //!    first. An `AGENTS.override.md` replaces the `AGENTS.md` beside it.
@@ -44,7 +44,7 @@ pub(crate) fn load(workspace: &Path) -> Option<String> {
         .collect();
     chain.reverse();
 
-    let files = hermes(&chain)
+    let files = mercury(&chain)
         .or_else(|| agents(&chain))
         .or_else(|| existing(vec![workspace.join("CLAUDE.md")]))
         .or_else(|| existing(cursor(&workspace)))?;
@@ -72,9 +72,9 @@ pub(crate) fn load(workspace: &Path) -> Option<String> {
     })
 }
 
-fn hermes(chain: &[PathBuf]) -> Option<Vec<PathBuf>> {
+fn mercury(chain: &[PathBuf]) -> Option<Vec<PathBuf>> {
     chain.iter().rev().find_map(|dir| {
-        [".hermes.md", "HERMES.md"]
+        [".mercury.md", "MERCURY.md", ".hermes.md", "HERMES.md"]
             .iter()
             .map(|name| dir.join(name))
             .find(|path| path.is_file())

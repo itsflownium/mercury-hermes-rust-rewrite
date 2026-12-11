@@ -1,6 +1,6 @@
 use super::*;
-use hermes_engine::{Status, Turn};
-use hermes_library::{HermesMessage, HermesSession, SessionSource};
+use mercury_engine::{Status, Turn};
+use mercury_library::{UpstreamMessage, UpstreamSession, SessionSource};
 use std::collections::BTreeMap;
 
 fn session(id: &str, root: &Path) -> SessionSummary {
@@ -186,7 +186,7 @@ fn browser_wrapped_and_multimodal_screenshots_keep_paths_without_embedded_images
             message(
                 "tool",
                 json!(
-                    "Image attached. Screenshot path: /tmp/hermes browser/summary screenshot.png"
+                    "Image attached. Screenshot path: /tmp/mercury browser/summary screenshot.png"
                 ),
                 "browser_vision",
                 Some(3.0),
@@ -198,7 +198,7 @@ fn browser_wrapped_and_multimodal_screenshots_keep_paths_without_embedded_images
         [
             "/tmp/browser/screenshot.png",
             "/tmp/browser/native.png",
-            "/tmp/hermes browser/summary screenshot.png"
+            "/tmp/mercury browser/summary screenshot.png"
         ]
     );
 }
@@ -291,8 +291,8 @@ fn source_filter_and_search_include_location_and_origin_title() {
     );
 }
 
-fn source_session(id: &str, cwd: &Path) -> HermesSession {
-    HermesSession {
+fn source_session(id: &str, cwd: &Path) -> UpstreamSession {
+    UpstreamSession {
         id: id.into(),
         title: "Imported fixture".into(),
         model: Some("fixture-model".into()),
@@ -314,8 +314,8 @@ fn source_message(
     content: Value,
     active: bool,
     compacted: bool,
-) -> HermesMessage {
-    HermesMessage {
+) -> UpstreamMessage {
+    UpstreamMessage {
         id,
         session_id: session_id.into(),
         role: "assistant".into(),
@@ -356,7 +356,7 @@ fn imported_lineage_retains_original_timestamp_and_cwd_then_adds_native_continua
         .unwrap();
     let mut hidden = source_message(4, "tip", json!("./hidden.pdf"), true, false);
     hidden.display_metadata = json!({"model_only":true});
-    let archive = HermesArchive {
+    let archive = UpstreamArchive {
         version: 1,
         database: temp.path().join("synthetic-source.db"),
         upstream_session_id: "root".into(),
@@ -374,7 +374,7 @@ fn imported_lineage_retains_original_timestamp_and_cwd_then_adds_native_continua
         ],
     };
     std::fs::write(
-        summary.directory.join("hermes-source.json"),
+        summary.directory.join("upstream-source.json"),
         serde_json::to_vec(&archive).unwrap(),
     )
     .unwrap();
@@ -390,7 +390,7 @@ fn imported_lineage_retains_original_timestamp_and_cwd_then_adds_native_continua
             calls: vec![],
         },
     ]);
-    hermes_engine::restore_conversation(&summary.directory, serde_json::to_value(&native).unwrap()).unwrap();
+    mercury_engine::restore_conversation(&summary.directory, serde_json::to_value(&native).unwrap()).unwrap();
     let index = load(&library, None).unwrap();
     assert!(index.failures.is_empty());
     assert_eq!(index.artifacts.len(), 2);
@@ -435,7 +435,7 @@ fn native_written_files_use_owner_workspace_and_global_index_ignores_selected_pr
             result: json!({"path":"report.md","bytes_written":3,"created":true,"verified":true})
                 .to_string(),
         }]);
-        hermes_engine::restore_conversation(&summary.directory, serde_json::to_value(&native).unwrap()).unwrap();
+        mercury_engine::restore_conversation(&summary.directory, serde_json::to_value(&native).unwrap()).unwrap();
         ids.push((project.id, summary.id));
     }
     library.select_project(Some(&ids[0].0)).unwrap();
@@ -463,10 +463,10 @@ fn corrupt_session_is_discarded_and_other_sessions_continue_indexing() {
         calls: vec![],
     }]);
     for summary in [&good, &bad] {
-        hermes_engine::restore_conversation(&summary.directory, serde_json::to_value(&native).unwrap()).unwrap();
+        mercury_engine::restore_conversation(&summary.directory, serde_json::to_value(&native).unwrap()).unwrap();
     }
     std::fs::write(
-        bad.directory.join("hermes-source.json"),
+        bad.directory.join("upstream-source.json"),
         "{broken source archive}",
     )
     .unwrap();

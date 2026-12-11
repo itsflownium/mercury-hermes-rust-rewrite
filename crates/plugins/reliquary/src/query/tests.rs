@@ -4,8 +4,8 @@ mod context_test;
 use super::*;
 use crate::{memory::save_state, storage::legacy};
 use axum::{Json, Router, routing::post};
-use hermes_engine::{credentials::EndpointStore, settings::ProfileSettings};
-use hermes_library::{Library, memory_plugin::MemoryStore};
+use mercury_engine::{credentials::EndpointStore, settings::ProfileSettings};
+use mercury_library::{Library, memory_plugin::MemoryStore};
 use reliquary_memory::{ObservationSource, ObservationStanding, OwnerKind, Phylactery, Rel};
 use std::{fs, path::PathBuf};
 

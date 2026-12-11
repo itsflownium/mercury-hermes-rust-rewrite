@@ -1,8 +1,8 @@
-//! Execute Reliquary Switchboard routes through Hermes' authenticated inference.
+//! Execute Reliquary Switchboard routes through Mercury's authenticated inference.
 
 use super::switchboard::general_decision_route;
 use anyhow::{Context, Result};
-use hermes_engine::{
+use mercury_engine::{
     inference::{CompletionInference, EmbeddingInference, InferenceTarget, ProviderRoute, StructuredTool},
 };
 use reliquary_memory::{
@@ -29,7 +29,7 @@ pub(super) struct EmbeddingIdentity {
     normalization: String,
 }
 
-// Reliquary invokes these endpoints from its workers or Hermes' blocking pool.
+// Reliquary invokes these endpoints from its workers or Mercury's blocking pool.
 struct Completion {
     inference: CompletionInference,
     executor: Handle,
@@ -50,7 +50,7 @@ impl GeneralEndpoint for Completion {
         self.executor
             .block_on(self.inference.complete_json(system, user, name, schema))
             .map_err(|_| {
-                GeneralEndpointError::Failure("Hermes structured completion failed".into())
+                GeneralEndpointError::Failure("Mercury structured completion failed".into())
             })
     }
     fn complete_json_with_tool(
@@ -78,7 +78,7 @@ impl GeneralEndpoint for Completion {
                 &mut |arguments| Ok(run(arguments)?),
             ))
             .map_err(|_| {
-                GeneralEndpointError::Failure("Hermes structured tool completion failed".into())
+                GeneralEndpointError::Failure("Mercury structured tool completion failed".into())
             })
     }
 }
@@ -174,7 +174,7 @@ impl EmbeddingEndpoint for Embedding {
             .executor
             .block_on(self.inference.embed(inputs, max))
             .map_err(|_| {
-                EmbeddingEndpointError::Failure("Hermes embedding request failed".into())
+                EmbeddingEndpointError::Failure("Mercury embedding request failed".into())
             })?;
         if self.normalization == EmbeddingNormalization::L2 {
             for vector in &mut vectors {
@@ -215,7 +215,7 @@ pub(super) fn from_switchboard(
         .embedding
         .as_ref()
         .context("Missing Switchboard embedding settings")?;
-    let executor = Handle::try_current().context("Hermes inference runtime is unavailable")?;
+    let executor = Handle::try_current().context("Mercury inference runtime is unavailable")?;
     let target = InferenceTarget::parse(&route.endpoint)?;
     let inference = executor.block_on(EmbeddingInference::open(
         home,
@@ -251,7 +251,7 @@ pub(super) fn from_switchboard(
         let key = (&route.endpoint, &route.model, &route.reasoning_effort);
         if let Entry::Vacant(binding) = completions.entry(key) {
             let target = InferenceTarget::parse(&route.endpoint)
-                .with_context(|| format!("Invalid Hermes selection for {}", slot.object_key()))?;
+                .with_context(|| format!("Invalid Mercury selection for {}", slot.object_key()))?;
             let inference = executor
                 .block_on(CompletionInference::open_route(
                     home,
@@ -262,7 +262,7 @@ pub(super) fn from_switchboard(
                 ))
                 .with_context(|| {
                     format!(
-                        "Could not resolve Hermes inference for {}",
+                        "Could not resolve Mercury inference for {}",
                         slot.object_key()
                     )
                 })?;

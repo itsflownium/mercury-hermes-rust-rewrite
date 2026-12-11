@@ -2,9 +2,9 @@
 //! store/projects.ts and settings/constants.ts. Filesystem traversal runs only
 //! on a bounded blocking worker after the user opens Projects or chooses Scan.
 //! Empty configured roots use registered projects; no implicit home traversal.
-use crate::{Hermes, Message, appearance::text, settings::View, ui};
+use crate::{Mercury, Message, appearance::text, settings::View, ui};
 use fs2::FileExt;
-use hermes_library::Project;
+use mercury_library::Project;
 use iced::{
     Alignment, Element, Fill, Font, Length, Task,
     widget::{Space, button, checkbox, column, container, row, scrollable, text_editor},
@@ -360,7 +360,7 @@ impl State {
     }
 }
 
-pub(super) fn view(app: &Hermes) -> Element<'_, Message> {
+pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     let state = &app.project_discovery;
     let p = ui::palette(app.dark);
     let enabled = row![
@@ -457,7 +457,7 @@ pub(super) fn view(app: &Hermes) -> Element<'_, Message> {
     }
     body.into()
 }
-pub(super) fn suggestions(app: &Hermes) -> Element<'_, Message> {
+pub(super) fn suggestions(app: &Mercury) -> Element<'_, Message> {
     let p = ui::palette(app.dark);
     let state = &app.project_discovery;
     let header = row![

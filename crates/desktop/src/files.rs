@@ -790,7 +790,7 @@ impl Files {
                     column![
                         text("This file is large").size(15),
                         text(format!(
-                            "{} is {} bytes. Hermes will only show the first 512 KB.",
+                            "{} is {} bytes. Mercury will only show the first 512 KB.",
                             preview.name, preview.size
                         ))
                         .size(12),
@@ -1152,7 +1152,7 @@ mod tests {
     impl Tree {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "hermes-files-{}-{}",
+                "mercury-files-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

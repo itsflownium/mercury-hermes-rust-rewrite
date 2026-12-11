@@ -16,6 +16,6 @@ Only the latest release and `main` receive fixes.
 | CodeQL | the analysis of Rust, Python, JavaScript or a workflow cannot run; its findings are under **Security › Code scanning** |
 | Lint (`build.yml`) | clippy finds a likely mistake, or `cargo audit` a vulnerability |
 
-The lint job also audits Git-sourced `glib` against its crates.io advisories. It skips `RUSTSEC-2024-0429` only for the pinned `glib` 0.18.5 backport.
+The lint job audits the [vendored glib 0.18.5 backport](vendor/glib/MERCURY.md) against crates.io advisories. The [audit script](scripts/audit-glib-backport.py) skips `RUSTSEC-2024-0429` only after verifying the Cargo patch path, locked version and complete source digest. The snapshot comes from commit `036f8720136dac1200992639b648b968623e6583` (tree `999c295118614c63ec6119e073b18a8947ddc816`). Review any replacement against the upstream archive and fix before updating the digest. Linux packages retain the MIT license and copyright notice.
 
 Pull requests from forks run with a read-only token and without secrets.

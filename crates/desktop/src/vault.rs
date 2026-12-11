@@ -1,11 +1,11 @@
-//! Native development vault. Field names and validation follow official Hermes
+//! Native development vault. Field names and validation follow official Mercury
 //! 0284ce17, app/settings/vault-settings.tsx and i18n/en.ts. Only intentional
 //! add/edit/delete actions touch exact named OS credential items; listing reads
 //! this library's metadata index. Agent consumption, browser filling, OTP code
 //! generation and third-party password managers are not connected to this vault.
 
 use crate::appearance::text;
-use crate::{Hermes, Message as AppMessage, ui};
+use crate::{Mercury, Message as AppMessage, ui};
 use chrono::Utc;
 use fs2::FileExt;
 use iced::{
@@ -31,8 +31,9 @@ const MAX_INDEX_BYTES: u64 = 1_048_576;
 const MAX_SECRET_BYTES: usize = 2_560;
 #[cfg(not(target_os = "windows"))]
 const MAX_SECRET_BYTES: usize = 65_536;
-// Deliberately distinct from stock Hermes and every provider/account key store.
-const KEYCHAIN_SERVICE: &str = "org.nousresearch.hermes-rust.development.credential-vault.v1";
+// Deliberately distinct from the upstream agent and every provider/account key store.
+const KEYCHAIN_SERVICE: &str = "io.github.itsflownium.mercury.credential-vault.v1";
+const LEGACY_SERVICE: &str = "org.nousresearch.hermes-rust.development.credential-vault.v1";
 #[cfg(target_os = "macos")]
 const STORE_NAME: &str = "macOS Keychain";
 #[cfg(target_os = "windows")]
@@ -167,7 +168,8 @@ impl Index {
         let mut seen = std::collections::BTreeSet::new();
         for item in &self.items {
             if !valid_id(&item.id)
-                || !seen.insert(&item.id)
+                // Windows credential targets are case-insensitive.
+                || !seen.insert(item.id.to_ascii_lowercase())
                 || item.label.len() > 1_024
                 || item.origin.len() > 4_096
                 || item.identifier.as_ref().is_some_and(|s| s.len() > 8_192)
@@ -403,7 +405,7 @@ impl State {
     }
 }
 
-pub fn update(app: &mut Hermes, message: Message) -> Task<AppMessage> {
+pub fn update(app: &mut Mercury, message: Message) -> Task<AppMessage> {
     let root = app
         .library
         .as_ref()
@@ -446,7 +448,7 @@ pub fn update(app: &mut Hermes, message: Message) -> Task<AppMessage> {
             state.editing = Some(item.clone());
             let request = state.begin(Pending::Open);
             Task::perform(
-                blocking(move || open_item(&namespace, &item)),
+                blocking(move || open_item(&root, &namespace, &item)),
                 move |result| Message::Opened(request, result),
             )
         }
@@ -677,12 +679,47 @@ fn unchanged(index: &Index, expected: &Item) -> Result<usize, String> {
         .position(|item| item.id == expected.id && item.updated_at == expected.updated_at)
         .ok_or_else(|| "This item changed in another window. Refresh and open it again.".into())
 }
-fn open_item(namespace: &str, item: &Item) -> Result<Form, String> {
-    let bytes = keychain::read(&account(namespace, &item.id)?)?;
-    let mut secret: Secret = serde_json::from_slice(&bytes)
+// A denied or locked credential must not trigger fallback. Only an explicit
+// missing result permits reading the same indexed account in the old service.
+fn read_credential(
+    name: &str,
+    read: impl Fn(&str, &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>,
+) -> Result<(Zeroizing<Vec<u8>>, bool), String> {
+    if let Some(bytes) = read(KEYCHAIN_SERVICE, name)? {
+        return Ok((bytes, false));
+    }
+    let bytes = read(LEGACY_SERVICE, name)?
+        .ok_or("The saved credential is missing. Remove its listing and add it again.")?;
+    Ok((bytes, true))
+}
+
+fn open_item(root: &Path, namespace: &str, item: &Item) -> Result<Form, String> {
+    let _lock = lock_index(root)?;
+    unchanged(&current_index(root, namespace)?, item)?;
+    let name = account(namespace, &item.id)?;
+    let (bytes, migrate) = read_credential(&name, keychain::read)?;
+    let form = decode_item(item, &bytes)?;
+    if migrate {
+        // Never retire a legacy entry the current editor cannot represent.
+        form.validate()?;
+        keychain::write(&name, &bytes, false)?;
+        let saved = keychain::read(KEYCHAIN_SERVICE, &name)?;
+        if saved.as_deref() != Some(&*bytes) {
+            return Err("Could not verify the migrated vault credential. Previous entry retained.".into());
+        }
+        keychain::remove(LEGACY_SERVICE, &name)?;
+    }
+    Ok(form)
+}
+
+fn decode_item(item: &Item, bytes: &[u8]) -> Result<Form, String> {
+    let mut secret: Secret = serde_json::from_slice(bytes)
         .map_err(|_| "This saved item has an unreadable credential payload.")?;
     if secret.version != 1 || secret.kind != item.kind {
         return Err("This saved item has an unsupported credential format.".into());
+    }
+    if secret.fields.values().any(|value| value.chars().nth(8_192).is_some()) {
+        return Err("This credential contains a field too large to edit safely.".into());
     }
     let mut form = Form::default();
     form.kind = item.kind;
@@ -778,13 +815,16 @@ fn remove_item(root: &Path, namespace: &str, expected: &Item) -> Result<Index, S
     let _lock = lock_index(root)?;
     let mut index = current_index(root, namespace)?;
     let position = unchanged(&index, expected)?;
-    keychain::remove(&account(namespace, &expected.id)?)?;
+    let name = account(namespace, &expected.id)?;
+    // Remove any remaining upgrade copy first, so deletion cannot expose it.
+    keychain::remove(LEGACY_SERVICE, &name)?;
+    keychain::remove(KEYCHAIN_SERVICE, &name)?;
     index.items.remove(position);
     write_index(root, &index).map_err(|_| "The credential was deleted, but its local listing could not be removed. Refresh and delete the listing again.")?;
     Ok(index)
 }
 
-pub fn view(app: &Hermes) -> Element<'_, AppMessage> {
+pub fn view(app: &Mercury) -> Element<'_, AppMessage> {
     let state = &app.vault;
     let p = ui::palette(app.dark);
     let busy = state.pending.is_some();
@@ -932,7 +972,7 @@ pub fn view(app: &Hermes) -> Element<'_, AppMessage> {
     // The same column, gutters and scrolling as every other settings page.
     super::settings::settings_content(body.push(text("Native development vault · Browser autofill, agent access and password manager connections are not connected yet.").size(11).color(p.muted)).width(Fill).into())
 }
-fn editor(app: &Hermes) -> Element<'_, AppMessage> {
+fn editor(app: &Mercury) -> Element<'_, AppMessage> {
     let state = &app.vault;
     let p = ui::palette(app.dark);
     let title = if state.editing.is_some() {
@@ -1156,7 +1196,7 @@ mod keychain {
         // These framework-owned constants remain alive for the process lifetime.
         unsafe { CFString::wrap_under_get_rule(reference) }
     }
-    fn query(account: &str) -> Vec<(CFString, CFType)> {
+    fn query(namespace: &str, account: &str) -> Vec<(CFString, CFType)> {
         unsafe {
             vec![
                 (
@@ -1165,7 +1205,7 @@ mod keychain {
                 ),
                 (
                     string(kSecAttrService),
-                    CFString::new(KEYCHAIN_SERVICE).as_CFType(),
+                    CFString::new(namespace).as_CFType(),
                 ),
                 (string(kSecAttrAccount), CFString::new(account).as_CFType()),
                 (
@@ -1187,8 +1227,8 @@ mod keychain {
             _ => format!("macOS Keychain could not complete this operation (status {code})."),
         })
     }
-    pub fn read(account: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-        let mut pairs = query(account);
+    pub fn read(namespace: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        let mut pairs = query(namespace, account);
         unsafe {
             pairs.push((string(kSecReturnData), CFBoolean::true_value().as_CFType()));
             pairs.push((
@@ -1201,6 +1241,7 @@ mod keychain {
         let code = unsafe { SecItemCopyMatching(query.as_concrete_TypeRef(), &mut result) };
         // Even unexpected error results must release the framework-owned object.
         let result = (!result.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(result) });
+        if code == NOT_FOUND { return Ok(None); }
         status(code)?;
         let data = result
             .and_then(|value| value.downcast_into::<CFData>())
@@ -1208,10 +1249,10 @@ mod keychain {
         if data.len() < 0 || data.len() as usize > MAX_SECRET_BYTES {
             return Err("This Keychain credential is too large to open.".into());
         }
-        Ok(Zeroizing::new(data.bytes().to_vec()))
+        Ok(Some(Zeroizing::new(data.bytes().to_vec())))
     }
     pub fn write(account: &str, secret: &[u8], edit: bool) -> Result<(), String> {
-        let mut pairs = query(account);
+        let mut pairs = query(KEYCHAIN_SERVICE, account);
         let value = CFData::from_buffer(secret);
         let data = unsafe { (string(kSecValueData), value.as_CFType()) };
         let code = if edit {
@@ -1225,8 +1266,8 @@ mod keychain {
         };
         status(code)
     }
-    pub fn remove(account: &str) -> Result<(), String> {
-        let query = CFDictionary::from_CFType_pairs(&query(account));
+    pub fn remove(namespace: &str, account: &str) -> Result<(), String> {
+        let query = CFDictionary::from_CFType_pairs(&query(namespace, account));
         let code = unsafe { SecItemDelete(query.as_concrete_TypeRef()) };
         // A prior successful delete whose metadata commit failed is retryable.
         if code == NOT_FOUND {
@@ -1239,13 +1280,13 @@ mod keychain {
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod keychain {
     use zeroize::Zeroizing;
-    pub fn read(_: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    pub fn read(_: &str, _: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         Err("No native credential store is supported on this operating system.".into())
     }
     pub fn write(_: &str, _: &[u8], _: bool) -> Result<(), String> {
         Err("No native credential store is supported on this operating system.".into())
     }
-    pub fn remove(_: &str) -> Result<(), String> {
+    pub fn remove(_: &str, _: &str) -> Result<(), String> {
         Err("No native credential store is supported on this operating system.".into())
     }
 }
@@ -1268,8 +1309,8 @@ mod keychain {
 
     // Each target names this app's service and one library/item account. Never
     // enumerate Credential Manager or select another application's credentials.
-    fn target(account: &str) -> Vec<u16> {
-        format!("{KEYCHAIN_SERVICE}/{account}")
+    fn target(namespace: &str, account: &str) -> Vec<u16> {
+        format!("{namespace}/{account}")
             .encode_utf16()
             .chain(Some(0))
             .collect()
@@ -1317,26 +1358,26 @@ mod keychain {
         }
         Ok(Some(Credential(credential)))
     }
-    pub fn read(account: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-        let target = target(account);
-        let credential = lookup(&target)?.ok_or("The named credential is missing from Windows Credential Manager. Remove its listing and add it again.")?;
+    pub fn read(namespace: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        let target = target(namespace, account);
+        let Some(credential) = lookup(&target)? else { return Ok(None) };
         let value = unsafe { &*credential.0 };
         if value.CredentialBlobSize as usize > MAX_SECRET_BYTES {
             return Err("This saved credential exceeds the Windows size limit.".into());
         }
         if value.CredentialBlobSize == 0 {
-            return Ok(Zeroizing::new(Vec::new()));
+            return Ok(Some(Zeroizing::new(Vec::new())));
         }
         if value.CredentialBlob.is_null() {
             return Err("Windows Credential Manager returned an unreadable credential.".into());
         }
         // The allocation remains owned by `credential` until after the copy.
-        Ok(Zeroizing::new(
+        Ok(Some(Zeroizing::new(
             unsafe {
                 slice::from_raw_parts(value.CredentialBlob, value.CredentialBlobSize as usize)
             }
             .to_vec(),
-        ))
+        )))
     }
     pub fn write(account: &str, secret: &[u8], edit: bool) -> Result<(), String> {
         if secret.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
@@ -1344,7 +1385,7 @@ mod keychain {
                 "This credential exceeds Windows Credential Manager's 2,560-byte limit.".into(),
             );
         }
-        let mut target = target(account);
+        let mut target = target(KEYCHAIN_SERVICE, account);
         let exists = lookup(&target)?.is_some();
         if edit && !exists {
             return Err("The named credential is missing from Windows Credential Manager. Remove its listing and add it again.".into());
@@ -1354,7 +1395,7 @@ mod keychain {
                 "This named credential already exists. Refresh before trying again.".into(),
             );
         }
-        let mut username: Vec<u16> = "Hermes native vault"
+        let mut username: Vec<u16> = "Mercury native vault"
             .encode_utf16()
             .chain(Some(0))
             .collect();
@@ -1373,8 +1414,8 @@ mod keychain {
             Ok(())
         }
     }
-    pub fn remove(account: &str) -> Result<(), String> {
-        let target = target(account);
+    pub fn remove(namespace: &str, account: &str) -> Result<(), String> {
+        let target = target(namespace, account);
         if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
             let code = unsafe { GetLastError() };
             if code == ERROR_NOT_FOUND {
@@ -1398,8 +1439,8 @@ mod keychain {
     use std::collections::HashMap;
     use zeroize::Zeroizing;
 
-    fn attributes(account: &str) -> HashMap<&str, &str> {
-        HashMap::from([("application", KEYCHAIN_SERVICE), ("account", account)])
+    fn attributes<'a>(namespace: &'a str, account: &'a str) -> HashMap<&'a str, &'a str> {
+        HashMap::from([("application", namespace), ("account", account)])
     }
     fn connect<'a>() -> Result<SecretService<'a>, String> {
         // Refuse a plaintext D-Bus secret session. No session-bus connection is
@@ -1408,10 +1449,11 @@ mod keychain {
     }
     fn named<'a>(
         service: &'a SecretService<'a>,
+        namespace: &str,
         account: &str,
     ) -> Result<Option<Item<'a>>, String> {
         let found = service
-            .search_items(attributes(account))
+            .search_items(attributes(namespace, account))
             .map_err(|_| "Linux Secret Service could not find this named credential.")?;
         let mut matches = found.unlocked.into_iter().chain(found.locked);
         let item = matches.next();
@@ -1430,9 +1472,9 @@ mod keychain {
         item.ensure_unlocked()
             .map_err(|_| "The selected keyring item is still locked.".into())
     }
-    pub fn read(account: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    pub fn read(namespace: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         let service = connect()?;
-        let item = named(&service, account)?.ok_or("The named credential is missing from Linux Secret Service. Remove its listing and add it again.")?;
+        let Some(item) = named(&service, namespace, account)? else { return Ok(None) };
         unlock(&item)?;
         let secret = Zeroizing::new(
             item.get_secret()
@@ -1441,11 +1483,11 @@ mod keychain {
         if secret.len() > MAX_SECRET_BYTES {
             return Err("This saved keyring credential is too large to open.".into());
         }
-        Ok(secret)
+        Ok(Some(secret))
     }
     pub fn write(account: &str, secret: &[u8], edit: bool) -> Result<(), String> {
         let service = connect()?;
-        let existing = named(&service, account)?;
+        let existing = named(&service, KEYCHAIN_SERVICE, account)?;
         if edit {
             let item = existing.ok_or("The named credential is missing from Linux Secret Service. Remove its listing and add it again.")?;
             unlock(&item)?;
@@ -1470,8 +1512,8 @@ mod keychain {
             .map_err(|_| "The default keyring is still locked.")?;
         collection
             .create_item(
-                "Hermes native vault credential",
-                attributes(account),
+                "Mercury native vault credential",
+                attributes(KEYCHAIN_SERVICE, account),
                 secret,
                 false,
                 "application/json",
@@ -1479,13 +1521,64 @@ mod keychain {
             .map_err(|_| "Linux Secret Service could not save this credential.")?;
         Ok(())
     }
-    pub fn remove(account: &str) -> Result<(), String> {
+    pub fn remove(namespace: &str, account: &str) -> Result<(), String> {
         let service = connect()?;
-        let Some(item) = named(&service, account)? else {
+        let Some(item) = named(&service, namespace, account)? else {
             return Ok(());
         };
         unlock(&item)?;
         item.delete()
             .map_err(|_| "Linux Secret Service could not remove this credential.".into())
+    }
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+    use super::*;
+
+    #[test]
+    fn vault_rejects_duplicate_targets_and_unrepresentable_credentials() {
+        let item = Item {
+            id: "a".repeat(32), kind: Kind::Login, label: "Test".into(),
+            origin: "https://example.com".into(), created_at: String::new(),
+            updated_at: String::new(), identifier: None, identifier_type: None, has_otp: false,
+        };
+        let mut index = Index::empty();
+        index.items.push(item.clone());
+        assert!(index.validate().is_ok());
+        index.items.push(Item { id: item.id.to_ascii_uppercase(), ..item.clone() });
+        assert!(index.validate().is_err());
+        let mut form = Form::default();
+        form.kind = Kind::Login;
+        form.set(Field::Identifier, "test".into());
+        let mut secret = form.secret();
+        let bytes = serde_json::to_vec(&secret).unwrap();
+        assert!(decode_item(&item, &bytes).unwrap().validate().is_err());
+        secret.fields.insert("password".into(), "x".repeat(8_193));
+        assert!(decode_item(&item, &serde_json::to_vec(&secret).unwrap()).is_err());
+        secret.fields.insert("password".into(), "fixture".into());
+        assert!(decode_item(&item, &serde_json::to_vec(&secret).unwrap()).unwrap().validate().is_ok());
+    }
+
+    #[test]
+    fn legacy_vault_is_only_read_after_confirmed_absence_for_same_account() {
+        let name = account(&new_id(), &new_id()).unwrap();
+        let (_, migrate) = read_credential(&name, |service, key| {
+            assert_eq!(key, name);
+            assert_eq!(service, KEYCHAIN_SERVICE);
+            Ok(Some(Zeroizing::new(vec![1])))
+        }).unwrap();
+        assert!(!migrate);
+        assert!(read_credential(&name, |service, _| {
+            assert_eq!(service, KEYCHAIN_SERVICE);
+            Err("locked".into())
+        }).is_err());
+        let (saved, migrate) = read_credential(&name, |service, key| {
+            assert_eq!(key, name);
+            Ok((service == LEGACY_SERVICE).then(|| Zeroizing::new(vec![2])))
+        }).unwrap();
+        assert!(migrate);
+        assert_eq!(&*saved, &[2]);
+        assert!(read_credential(&name, |_, _| Ok(None)).is_err());
     }
 }

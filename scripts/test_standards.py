@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -13,9 +14,28 @@ from check_crate_boundaries import check, read_metadata
 from check_semantic_architecture import ROOT, check_naming
 
 
+class GlibBackport(unittest.TestCase):
+    def test_full_tree_pin(self):
+        audit = runpy.run_path(str(ROOT / "scripts/audit-glib-backport.py"))
+        digest = audit["source_digest"]
+        self.assertEqual(digest(ROOT / audit["BACKPORT"]), audit["BACKPORT_SHA256"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "test.rs"
+            source.write_bytes(b"ok\n")
+            expected = digest(root)
+            source.write_bytes(b"ok\r\n")
+            self.assertEqual(digest(root), expected)
+            source.write_bytes(b"edited\n")
+            self.assertNotEqual(digest(root), expected)
+            source.write_bytes(b"ok\n")
+            source.rename(root / "renamed.rs")
+            self.assertNotEqual(digest(root), expected)
+
+
 class Naming(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("PITLORD") or shutil.which("pitlord"), "needs pinned Pitlord")
-    def test_scoped_rollout_and_cutover(self):
+    def test_tracked_naming_and_exact_exceptions(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             tools = repo / "tools/pitlord"
@@ -38,18 +58,21 @@ class Naming(unittest.TestCase):
 
             git("init", "-q")
             git("add", ".")
-            base = tools / "naming-base.txt"
-            base.write_text(git("write-tree"))
-            check_repo()
+            with self.assertRaises(RuntimeError):
+                check_repo()
             source.write_text(f"new {mixed}\n")
-            with self.assertRaisesRegex(ValueError, "adapter.rs:1"):
+            with self.assertRaises(RuntimeError):
                 check_repo()
             source.write_text("clean")
             git("mv", source.name, mixed + ".rs")
             with self.assertRaises(RuntimeError):
                 check_repo()
             git("mv", mixed + ".rs", source.name)
-            base.unlink()
+            (repo / mixed).mkdir()
+            git("mv", source.name, mixed + "/child.rs")
+            with self.assertRaises((RuntimeError, ValueError)):
+                check_repo()
+            git("mv", mixed + "/child.rs", source.name)
             literal = legacy.upper() + "_HOME"
             registry.write_text(json.dumps([dict(path=source.name, literal=literal, count=1,
                                                  reason="stock config", remove_when="key retired")]))
@@ -72,16 +95,16 @@ class CrateBoundaries(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.members = []
-        self.package("engine", "hermes-engine", 'model = { package = "hermes-engine-model", path = "../engine-model" }')
-        self.package("engine-model", "hermes-engine-model")
-        self.package("library", "hermes-library", 'model = { package = "hermes-storage-model", path = "../storage-model" }')
-        self.package("storage-model", "hermes-storage-model")
-        self.package("gateway", "hermes-gateway", 'matrix = { package = "hermes-matrix-plugin", path = "../plugins/matrix" }')
-        self.package("gateway/core", "hermes-gateway-core")
-        self.package("plugins/matrix", "hermes-matrix-plugin", 'core = { package = "hermes-gateway-core", path = "../../gateway/core" }\nhermes-matrix-protocol = { path = "protocol" }')
-        self.package("plugins/matrix/protocol", "hermes-matrix-protocol")
-        self.package("plugins/slack", "hermes-slack-plugin")
-        self.package("telegram", "hermes-telegram", 'engine = { package = "hermes-engine", path = "../engine" }')
+        self.package("engine", "mercury-engine", 'model = { package = "mercury-engine-model", path = "../engine-model" }')
+        self.package("engine-model", "mercury-engine-model")
+        self.package("library", "mercury-library", 'model = { package = "mercury-storage-model", path = "../storage-model" }')
+        self.package("storage-model", "mercury-storage-model")
+        self.package("gateway", "mercury-gateway", 'matrix = { package = "mercury-matrix-plugin", path = "../plugins/matrix" }')
+        self.package("gateway/core", "mercury-gateway-core")
+        self.package("plugins/matrix", "mercury-matrix-plugin", 'core = { package = "mercury-gateway-core", path = "../../gateway/core" }\nmercury-matrix-protocol = { path = "protocol" }')
+        self.package("plugins/matrix/protocol", "mercury-matrix-protocol")
+        self.package("plugins/slack", "mercury-slack-plugin")
+        self.package("telegram", "mercury-telegram", 'engine = { package = "mercury-engine", path = "../engine" }')
         self.members_written()
 
     def members_written(self):
@@ -111,44 +134,44 @@ class CrateBoundaries(unittest.TestCase):
         self.assertEqual(self.findings(), [])
 
     def test_rejects_transitive_and_peer_coupling(self):
-        self.append("storage-model", 'transport = { package = "hermes-telegram", path = "../telegram", optional = true }')
-        self.append("plugins/matrix", '\n[target.\'cfg(windows)\'.build-dependencies]\nslack = { package = "hermes-slack-plugin", path = "../slack" }')
+        self.append("storage-model", 'transport = { package = "mercury-telegram", path = "../telegram", optional = true }')
+        self.append("plugins/matrix", '\n[target.\'cfg(windows)\'.build-dependencies]\nslack = { package = "mercury-slack-plugin", path = "../slack" }')
         self.assertEqual(self.findings(), [
-            "Foundation reaches an integration: hermes-library -> hermes-storage-model -> hermes-telegram",
-            "Gateway core or adapter reaches a stock adapter or assembly: hermes-matrix-plugin -> hermes-slack-plugin",
+            "Foundation reaches an integration: mercury-library -> mercury-storage-model -> mercury-telegram",
+            "Gateway core or adapter reaches a stock adapter or assembly: mercury-matrix-plugin -> mercury-slack-plugin",
         ])
 
     def test_launcher_and_provider_stay_outside_the_adapter_graph(self):
-        self.package("providers/cliproxyapi", "hermes-cliproxyapi-plugin")
-        self.package("providers/cliproxyapi-launcher", "hermes-cliproxyapi-launcher", 'gateway = { package = "hermes-gateway", path = "../../gateway", optional = true }')
+        self.package("providers/cliproxyapi", "mercury-cliproxyapi-plugin")
+        self.package("providers/cliproxyapi-launcher", "mercury-cliproxyapi-launcher", 'gateway = { package = "mercury-gateway", path = "../../gateway", optional = true }')
         self.members_written()
         self.assertEqual(self.findings(), [])
-        self.append("plugins/slack", 'launcher = { package = "hermes-cliproxyapi-launcher", path = "../../providers/cliproxyapi-launcher" }')
-        self.append("plugins/slack", 'provider = { package = "hermes-cliproxyapi-plugin", path = "../../providers/cliproxyapi" }')
+        self.append("plugins/slack", 'launcher = { package = "mercury-cliproxyapi-launcher", path = "../../providers/cliproxyapi-launcher" }')
+        self.append("plugins/slack", 'provider = { package = "mercury-cliproxyapi-plugin", path = "../../providers/cliproxyapi" }')
         findings = self.findings()
         self.assertIn(
-            "Gateway core or adapter reaches a stock adapter or assembly: hermes-slack-plugin -> hermes-cliproxyapi-launcher",
+            "Gateway core or adapter reaches a stock adapter or assembly: mercury-slack-plugin -> mercury-cliproxyapi-launcher",
             findings,
         )
         self.assertIn(
-            "Gateway core or adapter reaches a concrete provider: hermes-slack-plugin -> hermes-cliproxyapi-plugin",
+            "Gateway core or adapter reaches a concrete provider: mercury-slack-plugin -> mercury-cliproxyapi-plugin",
             findings,
         )
 
     def test_a_concrete_provider_stays_below_the_assemblies(self):
-        self.package("providers/cliproxyapi", "hermes-cliproxyapi-plugin")
+        self.package("providers/cliproxyapi", "mercury-cliproxyapi-plugin")
         self.members_written()
-        self.append("providers/cliproxyapi", 'gateway = { package = "hermes-gateway", path = "../../gateway" }')
-        self.append("providers/cliproxyapi", 'slack = { package = "hermes-slack-plugin", path = "../../plugins/slack" }')
+        self.append("providers/cliproxyapi", 'gateway = { package = "mercury-gateway", path = "../../gateway" }')
+        self.append("providers/cliproxyapi", 'slack = { package = "mercury-slack-plugin", path = "../../plugins/slack" }')
         findings = self.findings()
-        self.assertIn("Concrete provider reaches an integration or assembly: hermes-cliproxyapi-plugin -> hermes-gateway", findings)
-        self.assertIn("Concrete provider reaches an integration or assembly: hermes-cliproxyapi-plugin -> hermes-slack-plugin", findings)
+        self.assertIn("Concrete provider reaches an integration or assembly: mercury-cliproxyapi-plugin -> mercury-gateway", findings)
+        self.assertIn("Concrete provider reaches an integration or assembly: mercury-cliproxyapi-plugin -> mercury-slack-plugin", findings)
 
     def test_skips_test_only_direction_and_checks_python_aliases(self):
-        self.append("library", '\n[dev-dependencies]\ntelegram = { package = "hermes-telegram", path = "../telegram" }')
+        self.append("library", '\n[dev-dependencies]\ntelegram = { package = "mercury-telegram", path = "../telegram" }')
         self.assertEqual(self.findings(), [])
         self.append("library", 'python-ffi = { package = "pyo3", version = "0.30" }')
-        self.assertEqual(self.findings(), ["hermes-library: only hermes-python-host can declare pyo3"])
+        self.assertEqual(self.findings(), ["mercury-library: only mercury-python-host can declare pyo3"])
 
 
 if __name__ == "__main__":

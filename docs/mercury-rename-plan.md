@@ -18,7 +18,7 @@ The planning base `9172e73beb` has 496 matching tracked text files, 441 outside 
 | --- | --- |
 | Product and shipped launchers | Mercury, `mercury` on Linux, `Mercury.exe` on Windows, and `Mercury.app` with `Contents/MacOS/mercury` on macOS |
 | First-party Rust and helper commands | `Mercury` types, `mercury-*` packages, `mercury-gateway`, `mercury-python-host`, and `mercury-cliproxyapi-*` |
-| OS identity | Proposed `io.github.itsflownium.mercury` bundle and Linux desktop ID, `mercury-desktop` Debian package, and `mercury://` launch and sign-in |
+| OS identity | `io.github.itsflownium.mercury` bundle and Linux desktop ID, `mercury-desktop` Debian package, and `mercury://` launch and sign-in |
 | Release assets | `Mercury-windows-AMD64-setup.exe`, `Mercury-windows-AMD64.zip`, `Mercury-macOS.dmg`, `Mercury-macOS.zip`, `Mercury-linux-x86_64.tar.gz`, and `Mercury-linux-amd64.deb` |
 | Native configuration | `MERCURY_DATA_DIR`, `MERCURY_BASE_URL`, `MERCURY_MODEL`, `MERCURY_API_KEY`, and corresponding `MERCURY_*` build and gateway keys |
 | Native persistence | Mercury application data root and credential namespace, `.mercury-bot-owner.json`, `*.mercury-native.json`, `*.mercury-profile.tar.gz`, and JSON format ID `mercury.native.profile-backup` |
@@ -67,7 +67,7 @@ Replace the welcome wordmark with Mercury artwork. Update onboarding, About, win
 
 ### 5. Cut over installers, releases, and repository URLs
 
-Use the existing Windows installer `AppId` to identify upgrades and update shortcuts, file paths, and uninstall metadata. Coordinate the macOS bundle and executable names with signing and permissions. Align the Linux package, icon, desktop entry, notification identity, and Wayland application ID. Exercise the Debian upgrade from `hermes-rust` to `mercury-desktop`. Verify `mercury://` launch and browser sign-in on all three platforms. [Windows installer](../packaging/windows/hermes.iss) · [macOS package](../scripts/package-macos.sh) · [Linux package](../scripts/package-linux.sh)
+Use the existing Windows installer `AppId` to identify upgrades and update shortcuts, file paths, and uninstall metadata. Coordinate the macOS bundle and executable names with signing and permissions. Align the Linux package, icon, desktop entry, notification identity, and Wayland application ID. Exercise the Debian upgrade from `hermes-rust` to `mercury-desktop`. Verify `mercury://` launch and browser sign-in on all three platforms. [Windows installer](../packaging/windows/mercury.iss) · [macOS package](../scripts/package-macos.sh) · [Linux package](../scripts/package-linux.sh)
 
 Publish both filename sets during the transition. Test the legacy-named files with old updaters and scripted installs, including the archive layout they expect. Update package smoke tests, daily prerelease asset collection, and signing paths with the cutover. [Release workflow](../.github/workflows/daily-prerelease.yml) · [Build workflow](../.github/workflows/build.yml)
 
@@ -80,6 +80,21 @@ Rehome the pinned `glib` patch to a neutral source URL and verify the pinned sou
 - Run stock gateway, Python plugin, SSH, and MCP compatibility fixtures. Verify catalog provenance, REST session filters, and Warlock hook handling.
 - Check installed names, help and version output, release metadata, and new files. Remove the naming baseline once the tracked text and path scan passes. Retire transitional aliases and artifact names after the supported upgrade window and document the manual upgrade route for older builds.
 
+### Implementation checkpoint
+
+The implementation base `58da297aba` had 521 matching text files, four matching paths and 407 matching Rust nodes. Its 58 incoming dependency edges and 58 import edges revealed no consumers outside the text inventory. Commit `005feba253` installed the naming gate before the sweep. The temporary baseline was retired after a zero-suppression run. The [exception registry](../tools/pitlord/naming-exceptions.json) now limits each allowance by path, exact literal and count, with a reason and retirement condition.
+
+| Check | Local result |
+| --- | --- |
+| Tracked paths and text | Zero matching paths. Of 194 matching text files, 57 are Markdown, two define enforcement and 135 have approved exceptions. The registry covers 789 occurrences in 397 entries. |
+| Lexicon and Arcana | Snapshot `sha256:3116874d4e3d420cd71153af240201af293a3a095ff6ef0d48cd67a8440e7797` has three remaining matching nodes, all imports of external Reliquary types. The adapter exposes neutral aliases. No incoming dependency or import edge targets those nodes. |
+| Pitlord | All 13 architecture rules passed across 554 owned files in 12 areas. All 45 area dependency pairs were preserved. The local graph commands used a 300-second timeout during the Windows build. |
+| Cargo | All 17 packages use Mercury names. All 34 production and build edges, 53 edges including development dependencies, and 1,187 locked package versions were preserved. |
+| Interoperability | Stock Node, Python, Ink and classifier fixtures passed against `caafe5389ae5`. The composer differential still reports the three pre-existing profile cases described below. |
+| Windows staging | Both filename layouts passed help, version, license and bundled CPython 3.13.18 checks with local debug binaries. The embedded terminal reattached to the original shell and child after gateway restart. |
+
+The pinned stock composer accepts an empty `profile`, reports malformed values with code 4001 and returns `profile_mismatch` for another profile. Mercury rejects empty or mismatched profile selectors with `unsupported_profile` and rejects malformed values with code -32602. These behaviors predate the rename. Preserve the [native profile contract](../crates/gateway/tests/shell_exec.rs) when interpreting the [differential check](../scripts/verify_stock_composer_shell.py).
+
 ## Related docs
 
 - [Build, test, and release](development.md)
@@ -91,4 +106,6 @@ Rehome the pinned `glib` patch to a neutral source URL and verify the pinned sou
 
 ## Notes
 
-The names in the spec describe the rollout target. Confirm the proposed repository slug and application identity before cutting over packages. Re-run the text and graph scans on the implementation base so references added since the pinned audit enter the sweep or receive a scoped exception.
+The [glib backport](../vendor/glib/Cargo.toml) is vendored from commit `036f8720136dac1200992639b648b968623e6583`, tree `999c295118614c63ec6119e073b18a8947ddc816`. The [audit](../scripts/audit-glib-backport.py) verifies its contents before applying the existing advisory exception. A future neutral Git URL must supply the same reviewed source.
+
+Keep the current repository links and both artifact sets until release owners confirm the new repository slug and upgrade window. Before publishing, verify signed packages on clean and existing Windows, macOS and Linux installations, including Debian replacement, OS credential prompts, protocol launch and browser sign-in. Exercise a shipped client through the bridge and retain a manual [upgrade and recovery route](local-runtime.md#upgrade-an-existing-installation) when aliases retire.

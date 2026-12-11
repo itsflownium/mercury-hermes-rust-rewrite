@@ -17,7 +17,7 @@ const PORTAL: &str = "https://portal.nousresearch.com";
 const CLIENT_ID: &str = "hermes-cli";
 const SCOPE: &str = "inference:invoke";
 
-fn client() -> Result<Client> { Ok(Client::builder().user_agent(concat!("HermesRust/",env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none()).build()?) }
+fn client() -> Result<Client> { Ok(Client::builder().user_agent(concat!("Mercury/",env!("CARGO_PKG_VERSION"))).timeout(Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none()).build()?) }
 
 fn inference_url(value: &str) -> Result<&str> {
     let value = value.trim_end_matches('/');
@@ -351,7 +351,7 @@ mod tests {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "portal::tests::cached_inference_endpoint_requires_a_usable_session"])
             .env("MERCURY_PORTAL_ENDPOINT_FIXTURE", dir.path())
-            .env("HERMES_RUST_DATA_DIR", dir.path())
+            .env("MERCURY_DATA_DIR", dir.path())
             .env("HERMES_HOME", dir.path())
             .output().unwrap();
         assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),

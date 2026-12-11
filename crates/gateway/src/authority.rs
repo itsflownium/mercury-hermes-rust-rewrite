@@ -35,7 +35,7 @@ pub(super) struct ChannelExecution {
     #[serde(skip)]
     pub model_route_pinned: bool,
     #[serde(skip)]
-    pub policy: hermes_engine::ChannelTurnPolicy,
+    pub policy: mercury_engine::ChannelTurnPolicy,
     #[serde(skip)]
     pub first_tool_feedback: Option<messaging::FirstToolFeedback>,
     #[serde(skip)]
@@ -88,7 +88,7 @@ pub(super) struct Receipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) capture: Option<PendingMemoryCapture>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) memory_retention: Option<hermes_engine::memory_capture::MemoryRetentionBinding>,
+    pub(super) memory_retention: Option<mercury_engine::memory_capture::MemoryRetentionBinding>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) ordinary_chat: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,16 +135,16 @@ impl Receipt {
         GroupRoundOutcome { status, error }
     }
 
-    pub(super) fn bound_route(&self, home: &Path, mut current: Config) -> Result<hermes_engine::inference::ProviderRoute> {
+    pub(super) fn bound_route(&self, home: &Path, mut current: Config) -> Result<mercury_engine::inference::ProviderRoute> {
         if let Some(endpoint) = &self.admitted_endpoint {
             current = endpoint.load(home, &current)?;
         } else if self.channel.is_none()
-            && (self.options.provider_group.is_some() || current.kind == hermes_engine::ProviderKind::CliProxyApi)
+            && (self.options.provider_group.is_some() || current.kind == mercury_engine::ProviderKind::CliProxyApi)
         {
             anyhow::bail!("The older admission has no saved provider binding. Select a provider and submit it again.");
         }
         current.model.clone_from(&self.model);
-        Ok(hermes_engine::inference::ProviderRoute::new(current, self.options.provider_group.clone()))
+        Ok(mercury_engine::inference::ProviderRoute::new(current, self.options.provider_group.clone()))
     }
 
     fn matches_submission(&self, candidate: &Receipt) -> bool {
@@ -921,7 +921,7 @@ impl Shared {
         &self,
         session: &LiveSession,
         source: &str,
-        turn: &hermes_engine::Turn,
+        turn: &mercury_engine::Turn,
         before_publish: impl FnOnce() -> Result<()>,
     ) -> Result<bool> {
         // Read the workspace before taking the view: `info`/`snapshot` hold settings
@@ -1035,8 +1035,8 @@ impl Shared {
             && accepts_profile_memory && self.prepare_plain_memory(&session, &summary).await;
         let python_selection = if matches!(origin, AdmissionOrigin::Chat { .. })
             && attachments.is_empty()
-            && hermes_engine::references::parse(&text).is_empty()
-            && !hermes_engine::memory_capture::contains_inline_data(&text)
+            && mercury_engine::references::parse(&text).is_empty()
+            && !mercury_engine::memory_capture::contains_inline_data(&text)
             && !config.contains_credential(&text)
             && self.python_source_is_active(&summary, &lock(&session.settings))
         {
@@ -1795,7 +1795,7 @@ mod publication_tests {
         let workspace = root.path().join("replacement-workspace");
         std::fs::create_dir_all(source.join("attachments")).unwrap();
         std::fs::create_dir(&workspace).unwrap();
-        std::fs::write(workspace.join(".hermes.md"), "Use the resumed project instructions.").unwrap();
+        std::fs::write(workspace.join(".mercury.md"), "Use the resumed project instructions.").unwrap();
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX6kAAAAASUVORK5CYII=";
         let media = base64::engine::general_purpose::STANDARD.decode(png).unwrap();
         std::fs::write(source.join("attachments/pixel.png"), &media).unwrap();
@@ -1810,10 +1810,10 @@ mod publication_tests {
         drop(db);
 
         let library = Library::open(root.path().join("native")).unwrap();
-        let reviewed = hermes_library::preview_hermes_profile(&source).unwrap();
+        let reviewed = mercury_library::preview_upstream_profile(&source).unwrap();
         let remaps = std::collections::BTreeMap::from([(missing, workspace)]);
-        let imported = library.import_hermes_profile_with_workspaces(&source, &reviewed, &remaps).unwrap();
-        assert!(imported.pending.iter().all(|item| item.kind != hermes_library::PreviewKind::Attachment));
+        let imported = library.import_upstream_profile_with_workspaces(&source, &reviewed, &remaps).unwrap();
+        assert!(imported.pending.iter().all(|item| item.kind != mercury_library::PreviewKind::Attachment));
         let sid = &imported.conversations[0].session.id;
 
         let requests = Arc::new(StdMutex::new(Vec::<Value>::new()));
@@ -1852,10 +1852,10 @@ mod publication_tests {
         gateway.shutdown().await.unwrap();
         server.abort();
 
-        let repeated = library.import_hermes_profile_with_workspaces(&source, &reviewed, &remaps).unwrap();
+        let repeated = library.import_upstream_profile_with_workspaces(&source, &reviewed, &remaps).unwrap();
         assert_eq!(&repeated.conversations[0].session.id, sid);
         let directory = library.session_dir(sid).unwrap();
-        let (history, _) = hermes_engine::read_conversation(&directory).unwrap();
+        let (history, _) = mercury_engine::read_conversation(&directory).unwrap();
         assert_eq!(history.turns.len(), 2);
         assert_eq!(history.turns[0].attachments.len(), 1);
         assert_eq!(history.turns[0].attachments[0].data(&directory).unwrap(), media);
@@ -2011,7 +2011,7 @@ mod publication_tests {
         let gateway = Gateway::start(GatewayConfig::new(dir.path(), config())).await.unwrap();
         let chat = gateway.shared.library.create_session(None, None).unwrap();
         let session = gateway.shared.session(&chat.id).await.unwrap();
-        let turn = hermes_engine::Turn { message_times: vec![], context: String::new(), attachments: vec![], prompt: "scheduled".into(), model: "fixture".into(), entries: vec![hermes_engine::Entry::Assistant { continuation: None, text: "done".into(), calls: vec![] }], status: hermes_engine::Status::Complete };
+        let turn = mercury_engine::Turn { message_times: vec![], context: String::new(), attachments: vec![], prompt: "scheduled".into(), model: "fixture".into(), entries: vec![mercury_engine::Entry::Assistant { continuation: None, text: "done".into(), calls: vec![] }], status: mercury_engine::Status::Complete };
         assert!(gateway.shared.try_publish_background_turn(&session, "run-1", &turn, || Ok(())).unwrap());
         assert!(gateway.shared.try_publish_background_turn(&session, "run-1", &turn, || Ok(())).unwrap());
         assert_eq!(lock(&session.view).history.turns.len(), 1);
@@ -2034,7 +2034,7 @@ mod publication_tests {
         let gateway = Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap();
         let chat = gateway.shared.library.create_session(None, None).unwrap();
         let session = gateway.shared.session(&chat.id).await.unwrap();
-        let turn = hermes_engine::Turn { message_times: vec![], context: String::new(), attachments: vec![], prompt: "scheduled".into(), model: "fixture".into(), entries: vec![hermes_engine::Entry::Assistant { continuation: None, text: "done".into(), calls: vec![] }], status: hermes_engine::Status::Complete };
+        let turn = mercury_engine::Turn { message_times: vec![], context: String::new(), attachments: vec![], prompt: "scheduled".into(), model: "fixture".into(), entries: vec![mercury_engine::Entry::Assistant { continuation: None, text: "done".into(), calls: vec![] }], status: mercury_engine::Status::Complete };
         // A session read holds settings while waiting for view, so publication must not
         // need settings after it has taken view.
         let settings = lock(&session.settings);

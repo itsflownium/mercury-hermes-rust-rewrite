@@ -29,8 +29,8 @@ pub const LABEL: &str = "Nous · free tier";
 const PORTAL: &str = "https://portal.nousresearch.com";
 const SECRET_HEADER: &str = "x-anonymous-api-secret";
 // A deployment secret, so it comes from the environment only (the Python agent reads the same name).
-const SECRET_ENV: &str = "HERMES_ANON_API_SECRET";
-const PREVIEW_ENV: &str = "HERMES_PREVIEW_FULL_CONNECTORS";
+const SECRET_ENV: &str = "MERCURY_ANON_API_SECRET";
+const PREVIEW_ENV: &str = "MERCURY_PREVIEW_FULL_CONNECTORS";
 const STORE: &str = "portal-guest.json";
 /// Written at this OS user's first launch: the install that may claim the trial.
 const RESERVED: &str = "free-tier-reserved";
@@ -57,7 +57,7 @@ fn copy(code: &str, retry_after: Option<f64>) -> String {
     const FREE: &str = "Signing in is free.";
     match code {
         GATE_CLOSED => format!("This version can't be used without a Nous account. {FREE}"),
-        GATE_PAUSED => format!("Using Hermes without signing in is paused for a moment. {FREE}"),
+        GATE_PAUSED => format!("Using Mercury without signing in is paused for a moment. {FREE}"),
         RATE_LIMITED => format!("Lots of people are getting started right now. Try again in {}. Signing in is free and skips the wait.", friendly_wait(retry_after.unwrap_or(60.0))),
         POW_REQUIRED => "The Nous server asked for a proof of work, but that isn't implemented in your Agent yet. Sign in with a Nous account to continue.".into(),
         CHALLENGE_REQUIRED => "Finish the quick check in your browser, then try again.".into(),
@@ -205,7 +205,7 @@ impl FreeTier {
     /// written, so a later claim (or the user's retry of a failed one) knows this was a new install.
     pub fn reserve(&self) -> Result<()> {
         std::fs::create_dir_all(&self.dir)?;
-        std::fs::write(self.dir.join(RESERVED), b"First launch of Hermes for this user\n")?;
+        std::fs::write(self.dir.join(RESERVED), b"First launch of Mercury for this user\n")?;
         Ok(())
     }
 
@@ -216,7 +216,7 @@ impl FreeTier {
     pub fn blocker(&self, install: Install) -> Option<&'static str> {
         if install.signed_in || self.guest().is_some() { return Some("a Nous identity exists"); }
         if install.provider_configured { return Some("a provider is configured"); }
-        if !self.dir.join(RESERVED).exists() || self.dir.join(CLAIMED).exists() { return Some("Hermes was used on this machine"); }
+        if !self.dir.join(RESERVED).exists() || self.dir.join(CLAIMED).exists() { return Some("Mercury was used on this machine"); }
         None
     }
 
@@ -257,7 +257,7 @@ impl FreeTier {
     }
 
     async fn mint(&self) -> Result<Guest, Failure> {
-        let body = match std::env::var(PREVIEW_ENV).ok().as_deref().map(str::trim) {
+        let body = match crate::environment::var(PREVIEW_ENV).ok().flatten().as_deref().map(str::trim) {
             Some(raw @ ("1" | "true" | "0" | "false")) => json!({"preview_full_connectors": matches!(raw, "1" | "true")}),
             _ => json!({}),
         };
@@ -268,7 +268,7 @@ impl FreeTier {
 
     async fn post(&self, path: &str, body: &Value) -> Result<Value, Refused> {
         let mut request = self.client.post(format!("{}{path}", self.portal)).json(body);
-        if let Some(secret) = std::env::var(SECRET_ENV).ok().filter(|secret| !secret.trim().is_empty()) {
+        if let Some(secret) = crate::environment::var(SECRET_ENV).ok().flatten().filter(|secret| !secret.trim().is_empty()) {
             request = request.header(SECRET_HEADER, secret.trim());
         }
         let response = request.send().await.map_err(|_| Refused::Unreachable)?;

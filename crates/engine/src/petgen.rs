@@ -69,7 +69,7 @@ pub async fn generate_image(config: &Config, model: &str, prompt: &str, referenc
     if let Some(png) = reference {
         content.push(json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))}}));
     }
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(240)).user_agent(concat!("HermesRust/", env!("CARGO_PKG_VERSION"))).redirect(reqwest::redirect::Policy::none()).build()?;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(240)).user_agent(concat!("Mercury/", env!("CARGO_PKG_VERSION"))).redirect(reqwest::redirect::Policy::none()).build()?;
     let mut request = client.post(format!("{}/chat/completions", config.base_url.trim_end_matches('/')))
         .json(&json!({"model":model,"messages":[{"role":"user","content":content}],"modalities":["image","text"],"stream":false}));
     if !config.api_key.trim().is_empty() { request = request.bearer_auth(config.api_key.trim()); }

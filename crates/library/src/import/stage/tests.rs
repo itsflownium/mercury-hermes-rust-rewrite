@@ -9,8 +9,8 @@ fn write(path: &Path, text: &str) {
 }
 
 fn import(library: &Library, root: &Path) -> ProfileImportReport {
-    let preview = preview_hermes_profile(root).unwrap();
-    library.import_hermes_profile(root, &preview).unwrap()
+    let preview = preview_upstream_profile(root).unwrap();
+    library.import_upstream_profile(root, &preview).unwrap()
 }
 
 /// The persona and note files among `items`; settings have their own tests.
@@ -185,8 +185,8 @@ fn an_unreadable_mercury_file_stops_the_import_and_stays_as_it_was() {
     let soul = library.root().join("SOUL.md");
     write(&soul, "Mine.\n");
     fs::set_permissions(&soul, fs::Permissions::from_mode(0o000)).unwrap();
-    let preview = preview_hermes_profile(&fixture.root).unwrap();
-    let result = library.import_hermes_profile(&fixture.root, &preview);
+    let preview = preview_upstream_profile(&fixture.root).unwrap();
+    let result = library.import_upstream_profile(&fixture.root, &preview);
     fs::set_permissions(&soul, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(format!("{:#}", result.unwrap_err()).contains("SOUL.md"));
     assert_eq!(fs::read_to_string(&soul).unwrap(), "Mine.\n");

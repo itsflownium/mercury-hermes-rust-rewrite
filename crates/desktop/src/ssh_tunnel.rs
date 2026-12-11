@@ -1,4 +1,4 @@
-//! Settings › Gateways › SSH: reach Hermes on another machine the way the
+//! Settings › Gateways › SSH: reach the upstream agent on another machine the way the
 //! desktop's SSH mode does (hermes_cli/gateway_connections_ssh_remote.py):
 //! upload a one-use session token under ~/.hermes/desktop-ssh/<ownership>/,
 //! start `hermes serve --isolated --host 127.0.0.1 --port 0` with that token
@@ -32,8 +32,13 @@ impl Drop for Guard {
 }
 
 /// `value` as one POSIX shell word: an apostrophe in a path is kept, not dropped.
-pub(super) fn quoted(value: &str) -> String {
+fn quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+pub(super) fn agent_command(ssh: &Ssh) -> String {
+    if ssh.agent_path.trim().is_empty() { "\"$(command -v hermes || echo $HOME/.local/bin/hermes)\"".to_owned() }
+        else { quoted(ssh.agent_path.trim()) }
 }
 
 fn hex(bytes: usize) -> String {
@@ -98,8 +103,7 @@ pub(super) fn connect(root: &Path, ssh: Ssh) -> Result<Tunnel, String> {
     let nonce = hex(8);
     let token = hex(32);
     let dir = format!("$HOME/.hermes/desktop-ssh/{oid}");
-    let hermes = if ssh.hermes_path.trim().is_empty() { "\"$(command -v hermes || echo $HOME/.local/bin/hermes)\"".to_owned() }
-        else { quoted(ssh.hermes_path.trim()) };
+    let agent = agent_command(&ssh);
     // From the first remote write on, giving up removes what was left there, even if the launch
     // or its PID reply fails.
     let guard = Guard { remote_pid: Mutex::new(None), files: format!("{dir}/{nonce}"), ssh: ssh.clone(), forward: Mutex::new(None) };
@@ -108,22 +112,22 @@ pub(super) fn connect(root: &Path, ssh: Ssh) -> Result<Tunnel, String> {
     // 2. The serve, detached, logging its ready line.
     // `cd` stands alone: in `cd && nohup … &` a subshell would hold the session open until the serve
     // exits, and `$!` would be that subshell.
-    let spawn = format!("cd \"$HOME\" || exit 1; nohup env HERMES_DESKTOP=1 {hermes} serve --isolated --host 127.0.0.1 --port 0 \
+    let spawn = format!("cd \"$HOME\" || exit 1; nohup env HERMES_DESKTOP=1 {agent} serve --isolated --host 127.0.0.1 --port 0 \
         --ssh-session-token-file \"{dir}/{nonce}.token\" --ssh-owner-nonce {nonce} </dev/null >> \"{dir}/{nonce}.log\" 2>&1 & echo $! > \"{dir}/{nonce}.pid\"; cat \"{dir}/{nonce}.pid\"");
     let remote_pid = run(&ssh, &spawn, None)?.trim().to_owned();
-    if remote_pid.is_empty() || !remote_pid.bytes().all(|b| b.is_ascii_digit()) { return Err("The remote Hermes did not start.".into()); }
+    if remote_pid.is_empty() || !remote_pid.bytes().all(|b| b.is_ascii_digit()) { return Err("The remote agent did not start.".into()); }
     // From here on, giving up also stops what was started.
     if let Ok(mut pid) = guard.remote_pid.lock() { *pid = Some(remote_pid.clone()); }
     // 3. Wait for the port announcement.
     let deadline = Instant::now() + Duration::from_secs(120);
     let remote_port = loop {
-        let log = run(&ssh, &format!("cat \"{dir}/{nonce}.log\" 2>/dev/null; kill -0 {remote_pid} 2>/dev/null || echo HERMES_SERVE_EXITED"), None)?;
+        let log = run(&ssh, &format!("cat \"{dir}/{nonce}.log\" 2>/dev/null; kill -0 {remote_pid} 2>/dev/null || echo MERCURY_SERVE_EXITED"), None)?;
         if let Some(port) = ready_port(&log) { break port; }
-        if log.contains("HERMES_SERVE_EXITED") {
-            let last = log.lines().rev().find(|l| !l.trim().is_empty() && !l.contains("HERMES_SERVE_EXITED")).unwrap_or("no output");
-            return Err(format!("The remote Hermes serve exited before announcing its port: {last}"));
+        if log.contains("MERCURY_SERVE_EXITED") {
+            let last = log.lines().rev().find(|l| !l.trim().is_empty() && !l.contains("MERCURY_SERVE_EXITED")).unwrap_or("no output");
+            return Err(format!("The remote agent exited before announcing its port: {last}"));
         }
-        if Instant::now() > deadline { return Err("Timed out waiting for the remote Hermes serve to announce its port (120s).".into()); }
+        if Instant::now() > deadline { return Err("Timed out waiting for the remote agent to announce its port (120s).".into()); }
         std::thread::sleep(Duration::from_millis(700));
     };
     // 4. A free local port and the forward.
@@ -158,7 +162,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_path_with_an_apostrophe_stays_one_unchanged_shell_word() {
-        let path = "/opt/O'Brien tools/hermes";
+        let path = "/opt/O'Brien tools/mercury";
         let word = quoted(path);
         let echoed = std::process::Command::new("sh").arg("-c").arg(format!("printf %s {word}")).output().unwrap();
         assert_eq!(String::from_utf8(echoed.stdout).unwrap(), path);
@@ -183,8 +187,8 @@ mod tests {
         fs::create_dir(at("home")).unwrap();
         // Stands in for `hermes serve`: announces a port this test listens on, and stays up.
         let remote = TcpListener::bind("127.0.0.1:0").unwrap();
-        fs::write(at("hermes"), format!("#!/bin/sh\necho \"$@\" > \"$HOME/args\"\necho HERMES_BACKEND_READY port={}\nexec sleep 300\n", remote.local_addr().unwrap().port())).unwrap();
-        fs::set_permissions(at("hermes"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(at("custom agent"), format!("#!/bin/sh\necho \"$@\" > \"$HOME/args\"\necho HERMES_BACKEND_READY port={}\nexec sleep 300\n", remote.local_addr().unwrap().port())).unwrap();
+        fs::set_permissions(at("custom agent"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(at("command"), format!("#!/bin/sh\nexport HOME='{}'\nexec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"\n", at("home").display())).unwrap();
         fs::set_permissions(at("command"), fs::Permissions::from_mode(0o755)).unwrap();
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -204,7 +208,10 @@ mod tests {
         }
         KNOWN_HOSTS.set(at("known_hosts")).unwrap();
         let user = String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap().trim().to_owned();
-        let ssh = Ssh { host: "127.0.0.1".into(), user, port: port.to_string(), key: at("user").display().to_string(), hermes_path: at("hermes").display().to_string(), ..Default::default() };
+        let ssh: Ssh = serde_json::from_value(serde_json::json!({
+            "host": "127.0.0.1", "user": user, "port": port.to_string(), "key": at("user"),
+            "hermes_path": at("custom agent")
+        })).unwrap();
         let connecting = Instant::now();
         let tunnel = connect(dir.path(), ssh.clone()).unwrap();
         assert!(connecting.elapsed() < Duration::from_secs(30), "starting the remote server must not wait for it to exit");

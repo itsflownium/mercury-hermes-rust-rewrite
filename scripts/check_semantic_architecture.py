@@ -14,7 +14,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = Path("tools/pitlord/policy.json")
@@ -109,27 +108,11 @@ def check_naming(repo: Path, pitlord: str, deadline: float) -> None:
     tracked = set(paths.decode().split("\0")) - {""}
     allowed = naming_exceptions(json.loads(registry.read_text("utf-8")), tracked, pattern)
     with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        current, original = root / "tracked", root / "original"
-        current.mkdir()
-        args = ["--policy", str(policy)]
-        base = policy.with_name("naming-base.txt")
-        if base.exists():
-            revision = base.read_text().strip()
-            if not re.fullmatch("[0-9a-f]{40}", revision):
-                raise ValueError("Expected full naming baseline commit")
-            archive = root / "base.zip"
-            run(["git", "archive", "--format=zip", "-o", str(archive), revision], repo, deadline)
-            with zipfile.ZipFile(archive) as source:
-                source.extractall(original)
-            baseline = str(root / "baseline.json")
-            run([pitlord, "baseline", *args, "--repo", str(original), "--output", baseline], repo, deadline)
-            args += ["--baseline", baseline]
-
+        current = Path(directory)
         violations = []
         for path in sorted(tracked):
-            source, previous = repo / path, original / path
-            if pattern.search(path) and not previous.is_file():
+            source = repo / path
+            if pattern.search(path):
                 violations.append(path)
             if source.is_symlink():
                 raise ValueError(f"Unexpected tracked symlink: {path}")
@@ -141,14 +124,12 @@ def check_naming(repo: Path, pitlord: str, deadline: float) -> None:
             target.write_bytes(masked.encode())
             if path.lower().endswith(".md") or source in (policy, registry) or not pattern.search(masked):
                 continue
-            # Pitlord's baseline fingerprints locations, so verify the text there too.
-            old = previous.read_bytes().decode("utf-8", "replace").splitlines() if previous.is_file() else []
-            for index, line in enumerate(masked.splitlines()):
-                if pattern.search(line) and (index >= len(old) or old[index] != line):
-                    violations.append(f"{path}:{index + 1}")
-        print(run([pitlord, "check", *args, "--repo", str(current)], repo, deadline), end="")
+            # Some file types and long lines are skipped by the pinned scanner.
+            violations.extend(f"{path}:{number}" for number, line in enumerate(masked.splitlines(), 1)
+                              if pattern.search(line))
+        print(run([pitlord, "check", "--policy", str(policy), "--repo", str(current)], repo, deadline), end="")
         if violations:
-            raise ValueError("New or edited legacy names:\n" + "\n".join(violations))
+            raise ValueError("Unapproved legacy names:\n" + "\n".join(violations))
 
 
 def main() -> int:

@@ -1,13 +1,13 @@
-//! hermes-python-host: runs one Python Hermes plugin (`plugin.yaml` + `__init__.py` with
+//! mercury-python-host: runs one upstream Python plugin (`plugin.yaml` + `__init__.py` with
 //! `register(ctx)`) in CPython embedded in this process, and serves the tools and hooks it
 //! registered to the desktop engine over MCP stdio (newline-delimited JSON-RPC).
 //!
-//!   hermes-python-host serve <plugin dir> [<packages dir>]
-//!   hermes-python-host install <packages dir> <requirement>...
-//!   hermes-python-host --version
+//!   mercury-python-host serve <plugin dir> [<packages dir>]
+//!   mercury-python-host install <packages dir> <requirement>...
+//!   mercury-python-host --version
 //!
 //! The interpreter is the CPython runtime packaged with the app (Resources/python on macOS,
-//! lib/hermes/python on Linux, python\ next to the executable on Windows), so plugins need no
+//! lib/mercury/python on Linux, python\ next to the executable on Windows), so plugins need no
 //! separate Python install; an unpackaged build uses the interpreter it was linked against.
 //! The process owns the Python registrations and calls the gateway for profile services.
 //! Unsupported registrations are reported with the plugin metadata.
@@ -22,7 +22,7 @@ mod wire;
 
 const HOST: &str = include_str!("host.py");
 const COMPAT: &str = include_str!("compat.py");
-const VERSION: &str = env!("HERMES_PYTHON_VERSION");
+const VERSION: &str = env!("MERCURY_PYTHON_VERSION");
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -36,7 +36,7 @@ fn main() {
         Some("serve") if args.len() >= 2 => serve(Path::new(&args[1]), args.get(2).map(PathBuf::from)),
         Some("run") if args.len() == 2 => run(Path::new(&args[1])),
         Some("install") if args.len() >= 3 => install(Path::new(&args[1]), &args[2..]),
-        _ => { eprintln!("usage: hermes-python-host serve <plugin dir> [<packages dir>] | install <packages dir> <requirement>... | run <script>"); 2 }
+        _ => { eprintln!("usage: mercury-python-host serve <plugin dir> [<packages dir>] | install <packages dir> <requirement>... | run <script>"); 2 }
     };
     std::process::exit(code);
 }
@@ -60,13 +60,13 @@ fn bundled_home() -> Option<PathBuf> {
     let exe = if cfg!(windows) { exe } else { exe.canonicalize().ok()? };
     let (dir, up) = (exe.parent()?, exe.parent()?.parent()?);
     let stdlib = if cfg!(windows) { PathBuf::from("Lib/os.py") } else { PathBuf::from(format!("lib/python{VERSION}/os.py")) };
-    [up.join("Resources/python"), up.join("lib/hermes/python"), dir.join("python")].into_iter().find(|home| home.join(&stdlib).is_file())
+    [up.join("Resources/python"), up.join("lib/mercury/python"), dir.join("python")].into_iter().find(|home| home.join(&stdlib).is_file())
 }
 
 fn start() {
     // SAFETY: single-threaded; nothing else has started yet.
     unsafe {
-        if let Some(home) = bundled_home().or_else(|| option_env!("HERMES_PYTHON_BUILD_HOME").map(PathBuf::from)) { std::env::set_var("PYTHONHOME", home); }
+        if let Some(home) = bundled_home().or_else(|| option_env!("MERCURY_PYTHON_BUILD_HOME").map(PathBuf::from)) { std::env::set_var("PYTHONHOME", home); }
         // Isolated like `python -I`: no user site-packages, no PYTHONPATH from the caller.
         std::env::set_var("PYTHONNOUSERSITE", "1");
         // The runtime may sit in a signed app bundle; never write .pyc files into it.
@@ -91,7 +91,7 @@ fn start() {
 
 fn helper(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let code = CString::new(HOST).expect("host.py has no NUL");
-    PyModule::from_code(py, &code, c"hermes_python_host.py", c"hermes_python_host")
+    PyModule::from_code(py, &code, c"mercury_python_host.py", c"mercury_python_host")
 }
 
 fn install(target: &Path, requirements: &[String]) -> i32 {
@@ -142,7 +142,7 @@ def run(path):
         sys.stdout.flush()
 ";
     Python::attach(|py| -> PyResult<i32> {
-        let module = PyModule::from_code(py, code, c"hermes_run.py", c"hermes_run")?;
+        let module = PyModule::from_code(py, code, c"mercury_run.py", c"mercury_run")?;
         module.getattr("run")?.call1((script.to_string_lossy(),))?.extract()
     }).unwrap_or_else(|error| { eprintln!("{error}"); 1 })
 }
@@ -277,7 +277,7 @@ def run(source, rest, expose):
             pass
 ";
     Python::attach(|py| -> PyResult<i32> {
-        let module = PyModule::from_code(py, code, c"hermes_run_code.py", c"hermes_run_code")?;
+        let module = PyModule::from_code(py, code, c"mercury_run_code.py", c"mercury_run_code")?;
         let expose = helper(py)?.getattr("expose_plugin_to_worker")?;
         module.getattr("run")?.call1((source, rest.to_vec(), expose))?.extract()
     }).unwrap_or_else(|error| { eprintln!("{error}"); 1 })
@@ -330,7 +330,7 @@ fn serve(plugin_dir: &Path, packages: Option<PathBuf>) -> i32 {
         let helper = helper(py)?;
         let compat = if home.is_some() {
             let code = CString::new(COMPAT).expect("compat.py has no NUL");
-            Some(PyModule::from_code(py, &code, c"hermes_python_compat.py", c"hermes_python_compat")?)
+            Some(PyModule::from_code(py, &code, c"mercury_python_compat.py", c"mercury_python_compat")?)
         } else {
             None
         };

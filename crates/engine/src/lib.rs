@@ -4,8 +4,10 @@ pub use attachment::{Attachment, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTA
 pub const MAX_PROMPT_BYTES: usize = 262_144;
 mod channel_attachments;
 pub use channel_attachments::{ChannelAttachment, ChannelAttachments, MAX_CHANNEL_ATTACHMENT_READ};
+pub mod environment;
 pub mod herdr;
 mod history;
+pub mod native_root;
 pub mod history_search;
 mod hosted_effects;
 #[cfg(feature = "warlock")]
@@ -14,12 +16,12 @@ mod native_warlock;
 /// Reads the linked Warlock manual or one of its tool and skill topics.
 #[cfg(feature = "warlock")]
 pub fn warlock_help(args: &Value) -> Value {
-    hermes_warlock_tools::help(args).unwrap_or_else(|error| error.value())
+    mercury_warlock_tools::help(args).unwrap_or_else(|error| error.value())
 }
 
 /// Lists the native Warlock definitions for profile capability discovery.
 #[cfg(feature = "warlock")]
-pub use hermes_warlock_tools::tool_specs as warlock_tool_specs;
+pub use mercury_warlock_tools::tool_specs as warlock_tool_specs;
 pub use hosted_effects::HostedEffectUnconfirmed;
 pub mod db;
 mod file_lock;
@@ -449,7 +451,7 @@ impl Session {
 
     fn system_instructions(&self, input: SessionInput, persona: &str) -> String {
         let base = if input == SessionInput::TextOnly {
-            "You are Hermes, a helpful conversation assistant. Reply with plain text."
+            "You are Mercury, a helpful conversation assistant. Reply with plain text."
         } else {
             provider::SYSTEM_PROMPT
         };

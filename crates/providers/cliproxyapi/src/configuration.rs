@@ -1,5 +1,5 @@
 //! Read the upstream plugin's profile settings and keep its key references local.
-use hermes_engine::{
+use mercury_engine::{
     CLIPROXYAPI, Config, ProviderKind,
     cliproxyapi::{
         BillingGateway, CatalogMetadataPreference, CliproxyApiOptions, GroupOverride,
