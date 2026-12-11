@@ -243,7 +243,7 @@ pub struct ReviewedCatalogPlugin {
     profile: PathBuf,
     entry: CatalogEntry,
     checkout: tempfile::TempDir,
-    pub unavailable_desktop_areas: Vec<String>,
+    pub unavailable_desktop_areas: Option<String>,
 }
 
 impl ReviewedCatalogPlugin {
@@ -272,9 +272,9 @@ fn review_catalog_checkout(profile: PathBuf, entry: CatalogEntry, source: &Path)
     let package = read_package(checkout.path())?;
     let pin = PluginSource::from_catalog(&entry)?;
     PluginPolicy::read(&profile)?.check_candidate(&entry.name, &pin, &package.python_dependencies)?;
-    let unavailable_desktop_areas = desktop::parts(checkout.path())
-        .map(|parts| parts.unsupported.into_iter().collect())
-        .unwrap_or_default();
+    let unavailable_desktop_areas = desktop::parts(checkout.path()).and_then(|parts| {
+        (!parts.unsupported.is_empty()).then(|| parts.unsupported.into_iter().collect::<Vec<_>>().join(", "))
+    });
     Ok(ReviewedCatalogPlugin { profile, entry, checkout, unavailable_desktop_areas })
 }
 
@@ -1589,6 +1589,25 @@ mod tests {
         assert!(valid_name("hermes_otel") && !valid_name("_hidden") && !valid_name("Hermes_Otel"));
     }
     #[test]
+    fn installing_rejects_a_missing_catalog_name() {
+        let profile = tempfile::tempdir().unwrap();
+        let error = install(profile.path(), &CatalogEntry::default()).unwrap_err();
+        assert!(error.to_string().contains("plugin name is not valid"), "{error}");
+    }
+
+    #[test]
+    fn a_review_requires_a_successful_pinned_checkout() {
+        let staging = tempfile::tempdir().unwrap();
+        let mut entry = CatalogEntry {
+            name: "fixture".into(), repo: "https://example.test/plugins".into(),
+            sha: "a".repeat(40), ..Default::default()
+        };
+        let pin = PluginSource::from_catalog(&entry).unwrap();
+        entry.repo = "./missing-fixture-repository".into();
+        assert!(checked_catalog_source(staging.path(), &entry, &pin).is_err());
+    }
+
+    #[test]
     fn stock_desktop_plugins_install_as_pages_or_say_what_mercury_cannot_show() {
         let dir = tempfile::tempdir().unwrap();
         let package = |name: &str, yaml: &str, desktop: Option<&str>, python: bool| {
@@ -1616,10 +1635,10 @@ mod tests {
 
         let page = package("page", "name: page-kit\nversion: 1.0.0\n", Some("ctx.register({ area: ROUTES_AREA, render })"), false);
         let reviewed_page = review("page-kit", &page).unwrap();
-        assert!(reviewed_page.unavailable_desktop_areas.is_empty());
+        assert!(reviewed_page.unavailable_desktop_areas.is_none());
         let mixed = package("mixed", "name: mixed-kit\n", Some("ctx.register({ area: 'composer.top' })"), true);
         let reviewed_mixed = review("mixed-kit", &mixed).unwrap();
-        assert_eq!(reviewed_mixed.unavailable_desktop_areas, ["composer.top"]);
+        assert_eq!(reviewed_mixed.unavailable_desktop_areas.as_deref(), Some("composer.top"));
         assert!(!super::dir(&profile).exists(), "review published an installation");
         let other = tempfile::tempdir().unwrap();
         assert!(reviewed_page.install(other.path()).unwrap_err().to_string().contains("different profile"));
