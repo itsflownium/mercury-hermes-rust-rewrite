@@ -690,6 +690,9 @@ mod tests {
         assert_eq!((saved.deliveries.len(), saved.session_id.as_deref()), (1, Some("s1")));
         let sub_id = hook.subscription_id().to_owned();
         assert_eq!(rotated.subscription_id(), sub_id);
+        assert_eq!(sub_id, hook.id);
+        assert_eq!(Webhook { created_at: "legacy-date".into(), ..Default::default() }.subscription_id(), "legacy-date");
+        assert_eq!(Webhook { secret: "fixture-only".into(), ..Default::default() }.subscription_id(), "fixture-only");
         let rotated_again = library.rotate_webhook_secret("github-push").unwrap();
         assert_ne!(rotated_again.secret, rotated.secret);
         library.update_delivery_status("github-push", &sub_id, "d-rot", "ran (complete)").unwrap();
@@ -707,6 +710,79 @@ mod tests {
         assert_eq!(library.webhooks().unwrap()[0].deliveries[0].status, "received");
         assert!(library.record_delivery_checked("github-push", &rotated_again.secret, Delivery { at: "later".into(), event: "push".into(), status: "received".into(), id: Some("old".into()) }, Some("old-session".into())).is_err());
         assert!(library.webhooks().unwrap()[0].session_id.is_none());
+    }
+
+    #[test]
+    fn burst_receipts_only_settle_the_matching_subscription_group_and_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(dir.path()).unwrap();
+        let hook = library.create_webhook(Webhook { name: "main".into(), ..Default::default() }).unwrap();
+        let other = library.create_webhook(Webhook { name: "other".into(), ..Default::default() }).unwrap();
+        let add = |route: &Webhook, group, id, now| {
+            library.upsert_pending_coalesced(
+                &route.name, &route.secret, group, id, "push".into(), serde_json::json!({}),
+                b"{}", None, "now".into(), now,
+            )
+        };
+        let (first, retry) = add(&hook, "a", "a1", 1).unwrap();
+        assert!(!retry);
+        assert_eq!(first.count, 1);
+        let (independent, retry) = add(&hook, "b", "b1", 2).unwrap();
+        assert!(!retry);
+        let (burst, retry) = add(&hook, "a", "a2", 3).unwrap();
+        assert!(!retry);
+        assert_eq!(burst.count, 2);
+        assert_eq!(burst.seen_ids, ["a1", "a2"]);
+        let (same, retry) = add(&hook, "a", "a1", 4).unwrap();
+        assert!(retry);
+        assert_eq!((same.generation, same.last_at_ms), (burst.generation, 3));
+        add(&other, "a", "other-a", 1).unwrap();
+        assert!(add(&Webhook { secret: other.secret.clone(), ..hook.clone() }, "a", "refused", 4).is_err());
+
+        let current = || library.webhooks().unwrap().into_iter().find(|row| row.name == hook.name).unwrap();
+        let finalize = |route: &str, subscription: &str, key: &str, generation, id: &str, count, seen: &[String]| {
+            library.finalize_coalesced_group(route, subscription, key, generation, "run", id, count, seen).unwrap();
+        };
+        for (route, subscription) in [(&hook.name, other.subscription_id()), (&other.name, hook.subscription_id())] {
+            finalize(route, subscription, "a", burst.generation, "a2", 2, &burst.seen_ids);
+            library.clear_pending_coalesced(route, subscription, "a", burst.generation).unwrap();
+        }
+        assert!(library.webhooks().unwrap().iter().all(|row| row.bindings.is_empty()));
+        assert_eq!(current().pending_coalesced.len(), 2);
+
+        let prior = |id: &str, chat: &str| {
+            library.record_delivery(&hook.name, Delivery {
+                at: "now".into(), event: "push".into(), status: "received".into(), id: Some(id.into()),
+            }, Some(chat.into())).unwrap();
+        };
+        prior("a1", "prior-chat");
+        prior("a2", "run");
+        prior("unrelated", "elsewhere");
+        finalize(&hook.name, hook.subscription_id(), "a", first.generation, "a2", 2, &burst.seen_ids);
+        assert_eq!(current().pending_coalesced.len(), 2, "a stale settlement keeps the current group");
+        finalize(&hook.name, hook.subscription_id(), "a", burst.generation, "a2", 2, &burst.seen_ids);
+
+        let saved = current();
+        assert_eq!(saved.pending_coalesced.len(), 1);
+        assert_eq!(saved.pending_coalesced[0].group_key, "b");
+        assert_eq!(saved.bindings.len(), 3);
+        let binding = |id| saved.bindings.iter().find(|binding| binding.delivery == id).unwrap();
+        assert_eq!(binding("a1").chat, "run");
+        assert_eq!(binding("a1").superseded_by.as_deref(), Some("a2"));
+        assert_eq!(binding("a2").coalesced_count, Some(2));
+        assert_eq!(binding("a2").superseded_by, None);
+        assert_eq!(binding("unrelated").coalesced_count, None);
+
+        finalize(&hook.name, hook.subscription_id(), "b", independent.generation, "b1", 1, &independent.seen_ids);
+        let saved = current();
+        assert!(saved.pending_coalesced.is_empty());
+        assert_eq!(saved.bindings.iter().find(|binding| binding.delivery == "b1").unwrap().coalesced_count, None);
+        let (again, _) = add(&hook, "a", "next", 5).unwrap();
+        let (keep, _) = add(&hook, "b", "keep", 5).unwrap();
+        library.clear_pending_coalesced(&hook.name, hook.subscription_id(), "a", keep.generation).unwrap();
+        assert_eq!(current().pending_coalesced.len(), 2);
+        library.clear_pending_coalesced(&hook.name, hook.subscription_id(), "a", again.generation).unwrap();
+        assert_eq!(current().pending_coalesced.iter().map(|group| group.group_key.as_str()).collect::<Vec<_>>(), ["b"]);
     }
 
     #[test]
@@ -767,7 +843,14 @@ mod tests {
 
         let whsec = format!("whsec_{}", base64::engine::general_purpose::STANDARD.encode(b"super-secret-bytes"));
         let std_sig = sign_standard(&whsec, "msg_1", now, body).unwrap();
+        assert!(timestamp_fresh(&now.to_string(), now, 0));
+        assert_eq!(decode_hex(""), None);
+        assert_eq!(decode_hex("abb"), None);
+        assert_eq!(verify_standard(&whsec, "msg_1", &now.to_string(), "", body, now), Err(VerifyFailure::InvalidSignature));
         let mut svix = HashMap::new();
+        svix.insert("svix-id", "msg_1".into());
+        assert_eq!(verify_request(SignatureScheme::Generic, &whsec, body, now, lookup(&svix)), Err(VerifyFailure::MissingTimestamp));
+        svix.clear();
         svix.insert("svix-id", "msg_1".into());
         svix.insert("svix-timestamp", now.to_string());
         svix.insert("svix-signature", format!("v1,invalid {std_sig} v2,ignored"));
@@ -846,6 +929,9 @@ mod tests {
             ]), ..Default::default() }]), ..Default::default() },
         ];
         assert!(filters_match(&filters, &payload, "push", lookup(&headers)));
+        assert!(!filters_match(&filters, &payload, "deleted", lookup(&headers)));
+        assert_eq!(resolve_filter_field("event_type", &payload, "push", lookup(&headers)), Some(serde_json::json!("push")));
+        assert!(!value_contains(&payload["payload"]["labels"], &serde_json::json!("missing")));
         let flat = serde_json::json!({"ref": "refs/heads/main", "count": 42});
         assert!(filters_match(&[
             WebhookFilter { field: Some("payload.ref".into()), equals: Some(serde_json::json!("refs/heads/main")), ..Default::default() },

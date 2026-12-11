@@ -150,7 +150,6 @@ pub(super) async fn receive(State(shared): State<Arc<Shared>>, Path(name): Path<
         let count = pending.count;
         if let Some(coalesce) = hook.coalesce.clone() {
             let sub_id = hook.subscription_id().to_owned();
-            drop(creation);
             schedule_coalesced_flush(&shared, hook.name, sub_id, pending, coalesce, false).await;
         }
         return (StatusCode::ACCEPTED, axum::Json(serde_json::json!({"status": "coalesced", "delivery_id": delivery_id, "coalesced_count": count}))).into_response();
@@ -166,14 +165,14 @@ pub(super) async fn receive(State(shared): State<Arc<Shared>>, Path(name): Path<
         ) else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
+        // Keep persistence and timer replacement in the same order.
         let count = pending.count;
         let sub_id = hook.subscription_id().to_owned();
-        drop(creation);
         schedule_coalesced_flush(&shared, hook.name, sub_id, pending, coalesce, true).await;
         return (StatusCode::ACCEPTED, axum::Json(serde_json::json!({"status": "coalesced", "delivery_id": delivery_id, "coalesced_count": count}))).into_response();
     }
     let saved_count = hook.bindings.iter().find(|b| b.delivery == delivery_id).and_then(|b| b.coalesced_count).unwrap_or(1);
-    admit_turn(&shared, hook, event, payload, body, delivery_id, destination, at, saved_count, None, Some(creation)).await
+    admit_turn(&shared, hook, event, payload, body, delivery_id, destination, at, saved_count, None, creation).await
 }
 
 fn already_admitted(shared: &Shared, hook: &Webhook, delivery_id: &str) -> bool {
@@ -222,11 +221,21 @@ async fn schedule_coalesced_flush(
         if !delay.is_zero() {
             tokio::select! { _ = owner.shutdown.cancelled() => return, _ = tokio::time::sleep(delay) => {} }
         }
+        let backoff = Duration::from_millis(250);
         loop {
-            if owner.shutdown.is_cancelled() { break; }
+            let creation = tokio::select! {
+                _ = owner.shutdown.cancelled() => break,
+                creation = owner.creates.lock() => creation,
+            };
             let current = match owner.library.webhooks() {
                 Ok(hooks) => hooks.into_iter().find(|w| w.name == name && w.subscription_id() == subscription_id),
-                Err(_) => None,
+                Err(_) => {
+                    drop(creation);
+                    tokio::select! {
+                        _ = owner.shutdown.cancelled() => break,
+                        _ = tokio::time::sleep(backoff) => continue,
+                    }
+                },
             };
             let Some(hook) = current else { break; };
             let Some(entry) = hook.pending_coalesced.iter().find(|p| p.group_key == group_key && p.generation == generation).cloned() else {
@@ -256,7 +265,7 @@ async fn schedule_coalesced_flush(
                 entry.at,
                 entry.count,
                 Some(flush),
-                None,
+                creation,
             ).await.status();
             if status == StatusCode::ACCEPTED {
                 break;
@@ -267,7 +276,7 @@ async fn schedule_coalesced_flush(
             }
             // Transient failure (e.g. full session queue or draining): keep the durable pending
             // burst on disk and retry after a short backoff.
-            tokio::select! { _ = owner.shutdown.cancelled() => break, _ = tokio::time::sleep(Duration::from_millis(250)) => {} }
+            tokio::select! { _ = owner.shutdown.cancelled() => break, _ = tokio::time::sleep(backoff) => {} }
         }
         let mut coalescer = owner.webhook_coalescer.lock().await;
         if coalescer.timers.get(&timer_key_clone).is_some_and(|(current_gen, _)| *current_gen == generation) {
@@ -295,20 +304,8 @@ async fn admit_turn<'a>(
     at: String,
     coalesced_count: usize,
     flush: Option<FlushGroup>,
-    creation_guard: Option<tokio::sync::MutexGuard<'a, HashMap<String, (String, String)>>>,
+    creation: tokio::sync::MutexGuard<'a, HashMap<String, (String, String)>>,
 ) -> Response {
-    let (creation, hook) = match creation_guard {
-        Some(guard) => (guard, hook),
-        None => {
-            let guard = shared.creates.lock().await;
-            let Ok(hooks) = shared.library.webhooks() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response(); };
-            let sub_id = hook.subscription_id().to_owned();
-            let Some(latest) = hooks.into_iter().find(|w| w.name == hook.name && w.enabled && w.subscription_id() == sub_id) else {
-                return StatusCode::NOT_FOUND.into_response();
-            };
-            (guard, latest)
-        }
-    };
     // Serialize chat creation and its mapping. A retry after a crash can find the
     // same session even if the process died before acknowledging admission.
     let submission_id = format!("webhook:{}:{}", hook.name, delivery_id);
@@ -798,6 +795,38 @@ mod tests {
         let receipts = super::super::read_record(&chat.directory).unwrap().authority.unwrap().receipts;
         assert_eq!(receipts.len(), 1);
         assert_eq!(receipts[0].input_id.as_deref(), Some("webhook:std-replay:msg_signed_1"));
+        gateway.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_pending_burst_retries_after_a_temporary_registry_read_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = super::super::Gateway::start(super::super::GatewayConfig::new(dir.path(), test_config())).await.unwrap();
+        let library = &gateway.shared.library;
+        let config = CoalesceConfig { key: "group".into(), window_seconds: 0.1, max_wait_seconds: 1.0 };
+        let hook = library.create_webhook(Webhook {
+            name: "retry-registry".into(), coalesce: Some(config.clone()), ..Default::default()
+        }).unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        let (pending, _) = library.upsert_pending_coalesced(
+            &hook.name, &hook.secret, "group", "retry-1", "update".into(),
+            serde_json::json!({}), b"{}", None, String::new(), now - 1000,
+        ).unwrap();
+        let registry = library.root().join("webhooks.json");
+        let saved = std::fs::read(&registry).unwrap();
+        std::fs::write(&registry, b"[").unwrap();
+        schedule_coalesced_flush(
+            &gateway.shared, hook.name.clone(), hook.subscription_id().to_owned(), pending, config, false,
+        ).await;
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        std::fs::write(&registry, saved).unwrap();
+
+        until(|| library.webhooks().unwrap()[0].pending_coalesced.is_empty()).await;
+        let saved = library.webhooks().unwrap().pop().unwrap();
+        let chat = library.session(saved.session_id.as_deref().unwrap()).unwrap();
+        let receipts = super::super::read_record(&chat.directory).unwrap().authority.unwrap().receipts;
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].input_id.as_deref(), Some("webhook:retry-registry:retry-1"));
         gateway.shutdown().await.unwrap();
     }
 

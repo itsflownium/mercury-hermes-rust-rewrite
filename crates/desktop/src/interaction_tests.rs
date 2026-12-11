@@ -769,14 +769,25 @@ fn connections_opens_webhooks_from_the_default_shell() {
         click(&mut app, "New webhook");
         assert!(texts(&app).iter().any(|label| label == "Log only"), "the creation form is reachable");
         click(&mut app, "GitHub");
-        let _ = app.update(Message::Webhook(webhooks::Action::Name("gh-events".into())));
+        for action in [
+            webhooks::Action::Name("gh-events".into()),
+            webhooks::Action::Description("Build completed".into()),
+            webhooks::Action::Prompt("Review the latest report.".into()),
+            webhooks::Action::Events("push, workflow_run".into()),
+            webhooks::Action::Skills("reports, checks".into()),
+            webhooks::Action::DeliverOnly(true),
+        ] {
+            let _ = app.update(Message::Webhook(action));
+        }
         click(&mut app, "Create");
-        assert!(
-            app.library.as_ref().unwrap().webhooks().unwrap().iter().any(|hook| {
-                hook.name == "gh-events" && hook.signature == hermes_library::webhooks::SignatureScheme::Github
-            }),
-            "selected provider signature scheme persists on create"
-        );
+        let hooks = app.library.as_ref().unwrap().webhooks().unwrap();
+        let saved = hooks.iter().find(|hook| hook.name == "gh-events").unwrap();
+        assert_eq!(saved.signature, hermes_library::webhooks::SignatureScheme::Github);
+        assert_eq!(saved.description, "Build completed");
+        assert_eq!(saved.prompt, "Review the latest report.");
+        assert_eq!(saved.events, ["push", "workflow_run"]);
+        assert_eq!(saved.skills, ["reports", "checks"]);
+        assert!(saved.deliver_only);
         click(&mut app, "Messaging");
         assert_eq!(app.screen, Screen::Messaging, "the tabs also return to messaging");
     });
