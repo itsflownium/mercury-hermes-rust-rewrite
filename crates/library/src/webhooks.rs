@@ -636,7 +636,7 @@ where
     if let Some(expected) = &filter.equals { return resolved.as_ref().is_some_and(|v| v == expected); }
     if let Some(disallowed) = &filter.not_equals { return resolved.as_ref().is_none_or(|v| v != disallowed); }
     if let Some(needle) = &filter.contains { return resolved.as_ref().is_some_and(|v| value_contains(v, needle)); }
-    if let Some(allowed) = &filter.in_values { return resolved.as_ref().is_some_and(|v| allowed.iter().any(|item| item == v)); }
+    if let Some(allowed) = &filter.in_values { return resolved.as_ref().is_some_and(|v| allowed.contains(v)); }
     false
 }
 
@@ -954,11 +954,12 @@ mod tests {
         let payload = serde_json::json!({"ref": "refs/heads/main", "payload": {"labels": ["hermes", "urgent"], "meta": {"owner": "ops"}, "priority": 4}, "items": [{"id": "first"}]});
         let mut headers = HashMap::new();
         headers.insert("x-source", "ci-bot".into());
+        let approved_item = WebhookFilter { field: Some("items.0.id".into()), in_values: Some(vec![serde_json::json!("first"), serde_json::json!("second")]), ..Default::default() };
         let filters = vec![
             WebhookFilter { field: Some("ref".into()), equals: Some(serde_json::json!("refs/heads/main")), ..Default::default() },
             WebhookFilter { field: Some("payload.labels".into()), contains: Some(serde_json::json!("hermes")), ..Default::default() },
             WebhookFilter { field: Some("payload.meta".into()), contains: Some(serde_json::json!("owner")), ..Default::default() },
-            WebhookFilter { field: Some("items.0.id".into()), in_values: Some(vec![serde_json::json!("first"), serde_json::json!("second")]), ..Default::default() },
+            approved_item.clone(),
             WebhookFilter { field: Some("headers.X-Source".into()), contains: Some(serde_json::json!("ci-")), ..Default::default() },
             WebhookFilter { field: Some("event".into()), not_equals: Some(serde_json::json!("deleted")), ..Default::default() },
             WebhookFilter { field: Some("absent.path".into()), missing: Some(true), ..Default::default() },
@@ -969,6 +970,8 @@ mod tests {
         ];
         assert!(filters_match(&filters, &payload, "push", lookup(&headers)));
         assert!(!filters_match(&filters, &payload, "deleted", lookup(&headers)));
+        let unlisted = serde_json::json!({"items": [{"id": "third"}]});
+        assert!(!filters_match(&[approved_item], &unlisted, "push", lookup(&headers)));
         assert_eq!(resolve_filter_field("event_type", &payload, "push", lookup(&headers)), Some(serde_json::json!("push")));
         assert!(!value_contains(&payload["payload"]["labels"], &serde_json::json!("missing")));
         let flat = serde_json::json!({"ref": "refs/heads/main", "count": 42});
