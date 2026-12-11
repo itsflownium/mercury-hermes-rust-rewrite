@@ -1174,7 +1174,11 @@ async fn a_tool_free_channel_can_use_a_fallback_without_tools() {
         let fallback = body["model"] == "secondary";
         seen.lock().unwrap().push(body);
         if !fallback {
-            return (StatusCode::TOO_MANY_REQUESTS, "Fixture rate limit").into_response();
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(axum::http::header::RETRY_AFTER, "60")],
+                "Fixture rate limit",
+            ).into_response();
         }
         model_reply(json!({"content":"Finished on fallback"}), "stop")
     }
@@ -1224,15 +1228,27 @@ async fn a_tool_free_channel_can_use_a_fallback_without_tools() {
     let image = hermes_engine::Attachment::capture_bytes(&image_dir, "fixture.png".into(), &png).unwrap();
     let image_config = Config { model: "vision-primary".into(), ..config };
     image_session.turn_with_attachments(
-        image_config, "Inspect the image".into(), vec![image], tx, CancellationToken::new(),
+        image_config.clone(), "Inspect the image".into(), vec![image.clone()], tx.clone(), CancellationToken::new(),
     ).await.unwrap();
     assert!(matches!(
         &image_session.history().turns[0].status,
         Status::Failed(reason) if reason.contains("does not advertise image input"),
     ));
-    let image_requests = seen.lock().unwrap();
+    let image_requests = std::mem::take(&mut *seen.lock().unwrap());
     assert!(image_requests.iter().any(|body| body["messages"].to_string().contains("data:image/png")));
     assert!(image_requests.iter().all(|body| body["model"] == "vision-primary"));
+
+    // The previous response left this route in cooldown. Mercury checks the
+    // attachment before it can pick a fallback at the start of the next turn.
+    image_session.turn_with_attachments(
+        image_config, "Check the image again".into(), vec![image], tx, CancellationToken::new(),
+    ).await.unwrap();
+    assert!(matches!(
+        &image_session.history().turns[1].status,
+        Status::Failed(reason) if reason.contains("Provider requested a wait")
+            && reason.contains("does not advertise image input"),
+    ));
+    assert!(seen.lock().unwrap().is_empty());
     server.abort();
 }
 
