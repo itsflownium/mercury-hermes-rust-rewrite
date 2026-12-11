@@ -283,14 +283,12 @@ impl Store {
                 false
             });
             // Evict older Inbox items before shortening or failing when shared store space is tight.
-            if excess > 0 {
-                next.records.retain(|(kind, id, body)| {
-                    if excess == 0 || kind != "inbox" || !previously_inbox.contains(id) { return true; }
-                    let output_bytes = body.len().saturating_sub(inbox_read_state[id.as_str()]);
-                    excess = excess.saturating_sub(output_bytes);
-                    false
-                });
-            }
+            next.records.retain(|(kind, id, body)| {
+                if excess == 0 || kind != "inbox" || !previously_inbox.contains(id) { return true; }
+                let output_bytes = body.len().saturating_sub(inbox_read_state[id.as_str()]);
+                excess = excess.saturating_sub(output_bytes);
+                false
+            });
             // Preserve an acknowledged keyed result. Only the result currently being committed
             // may be shortened when old history cannot be evicted.
             let inbox_by_id: HashMap<_, _> = document.inbox.iter().map(|item| (item.id.as_str(), item)).collect();
@@ -300,13 +298,13 @@ impl Store {
                     if let Some(item) = inbox_by_id.get(id.as_str())
                         && item.output.len() > 4096
                     {
+                        const SHORTENED: &str = "… (output shortened)";
+                        const KEEP: usize = 4096 - SHORTENED.len() - 2; // JSON escapes the newline using two bytes.
                         let mut compact = (*item).clone();
-                        compact.output = format!("{}\n… (output shortened)", &item.output[..item.output.floor_char_boundary(4096)]);
+                        compact.output = format!("{}\n{SHORTENED}", &item.output[..item.output.floor_char_boundary(KEEP)]);
                         let encoded = serde_json::to_string(&compact)?;
-                        if encoded.len() < body.len() {
-                            excess = excess.saturating_sub(body.len() - encoded.len());
-                            *body = encoded;
-                        }
+                        excess = excess.saturating_sub(body.len().saturating_sub(encoded.len()));
+                        *body = encoded;
                     }
                     continue;
                 }
@@ -800,16 +798,18 @@ fn upsert_inbox_item(
 }
 
 fn inbox_item_bytes(item: &InboxItem) -> usize {
-    item.id.len()
-        + item.run_id.len()
-        + item.job_id.len()
-        + item.job_name.len()
-        + item.session_id.as_ref().map_or(0, String::len)
-        + item.routine_session_id.as_ref().map_or(0, String::len)
-        + item.delivered_at.len()
-        + item.preview.len()
-        + item.output.len()
-        + 128
+    [
+        item.id.len(),
+        item.run_id.len(),
+        item.job_id.len(),
+        item.job_name.len(),
+        item.session_id.as_ref().map_or(0, String::len),
+        item.routine_session_id.as_ref().map_or(0, String::len),
+        item.delivered_at.len(),
+        item.preview.len(),
+        item.output.len(),
+        128,
+    ].into_iter().sum()
 }
 
 /// Allow bounded read receipts in addition to the result budget so opening a retained item does
@@ -1548,6 +1548,91 @@ mod gateway_recovery_tests {
         assert_eq!((page.total_count, page.unread_count), (2, 1));
         assert!(page.items.iter().any(|item| item.id == "old-result" && item.unread && item.output == "Earlier output"));
         assert!(page.items.iter().any(|item| item.id == "new-result" && !item.unread && item.output == "Latest output"));
+        assert_eq!(store.inbox_page(1, 1).unwrap().next_offset, None);
+    }
+
+    #[test]
+    fn inbox_keeps_items_at_its_exact_budget_and_separates_read_receipts() {
+        let now = Utc::now();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let job = store.create(Draft { prompt: "Summarize".into(), paused: true, ..Default::default() }, now).unwrap();
+        let mut inbox = Vec::new();
+        upsert_inbox_item(&mut inbox, "first", &job, None, None, "Earlier", now);
+        upsert_inbox_item(&mut inbox, "second", &job, None, None, "Latest", now);
+        let budget = inbox.iter().map(inbox_item_bytes).sum();
+        assert_eq!(inbox_read_state_bytes(&inbox[0]), 0);
+        let unread = serde_json::to_string(&inbox[0]).unwrap().len();
+        inbox[0].unread = false;
+        inbox[0].read_at = Some(stamp(now));
+        let read = serde_json::to_string(&inbox[0]).unwrap().len();
+        assert_eq!(inbox_read_state_bytes(&inbox[0]), read - unread);
+        retain_inbox_within_budget(&mut inbox, 2, budget);
+        assert_eq!(inbox.len(), 2);
+        upsert_inbox_item(&mut inbox, "third", &job, None, None, "Newest", now);
+        retain_inbox_within_budget(&mut inbox, 1, usize::MAX);
+        assert_eq!(inbox.len(), 1);
+        assert_eq!(inbox[0].id, "third");
+    }
+
+    #[test]
+    fn scheduled_channel_delivery_requires_a_complete_route_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let now = Utc::now();
+        for invalid in ["a".repeat(63), "z".repeat(64)] {
+            let draft = Draft {
+                prompt: "Summarize".into(), paused: true, deliver: format!("channel:route-{invalid}"),
+                ..Default::default()
+            };
+            assert!(store.create(draft, now).is_err());
+        }
+    }
+
+    #[test]
+    fn shared_inbox_quota_evicts_prior_results_before_shortening_a_new_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let now = Utc::now();
+        let job = store.create(Draft { prompt: "Summarize".into(), paused: true, ..Default::default() }, now).unwrap();
+        store.transaction(|doc| {
+            upsert_inbox_item(&mut doc.inbox, "older", &job, None, None, &"first".repeat(3000), now);
+            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
+            let remaining = MAX_BYTES as usize - saved_size(&doc.to_saved()?);
+            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
+            Ok(())
+        }).unwrap();
+        store.transaction(|doc| {
+            upsert_inbox_item(&mut doc.inbox, "latest", &job, None, None, "Complete result", now);
+            Ok(())
+        }).unwrap();
+        let items = store.inbox_items(10).unwrap().0;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "latest");
+        assert_eq!(items[0].output, "Complete result");
+    }
+
+    #[test]
+    fn shared_inbox_quota_keeps_a_shortened_result_when_history_cannot_make_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let now = Utc::now();
+        let job = store.create(Draft { prompt: "Summarize".into(), paused: true, ..Default::default() }, now).unwrap();
+        store.transaction(|doc| {
+            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
+            let remaining = MAX_BYTES as usize - 6144 - saved_size(&doc.to_saved()?);
+            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
+            Ok(())
+        }).unwrap();
+        store.transaction(|doc| {
+            upsert_inbox_item(&mut doc.inbox, "large-result", &job, None, None, &"内容".repeat(2000), now);
+            Ok(())
+        }).unwrap();
+        let item = store.inbox_items(10).unwrap().0.pop().unwrap();
+        assert_eq!(item.id, "large-result");
+        assert!(item.output.starts_with("内容"));
+        assert!(item.output.ends_with("… (output shortened)"));
+        assert!(item.output.len() <= 4096);
     }
 
     #[test]
@@ -1664,7 +1749,7 @@ mod gateway_recovery_tests {
             Ok(())
         }).unwrap();
         let big_page = store.inbox_page(INBOX_LIST_MAX, 0).unwrap();
-        assert!(big_page.total_count < 40 && big_page.total_count >= 1, "byte retention evicted older large items: {}", big_page.total_count);
+        assert_eq!(big_page.total_count, 31, "the 8 MiB Inbox keeps 31 full 256 KiB results");
         assert_eq!(big_page.items[0].id, "big-039", "newest large delivery is retained");
         let total_bytes: usize = big_page.items.iter().map(inbox_item_bytes).sum();
         assert!(total_bytes <= MAX_INBOX_BYTES, "inbox stays within byte budget: {total_bytes}");
