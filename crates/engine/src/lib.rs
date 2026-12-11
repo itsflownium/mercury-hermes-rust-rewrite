@@ -75,6 +75,7 @@ pub mod accounts;
 pub mod references;
 pub mod starmap;
 pub mod subagents;
+pub mod usage;
 pub mod petgen;
 
 pub use history::{Entry, History, Status, ToolCall, Turn, read_conversation, read_history, read_original_conversation, conversation_json, conversation_may_have_turns, conversation_turns, create_conversation, delete_conversation, has_conversation, restore_conversation, saved_conversation};
@@ -103,6 +104,8 @@ pub enum Event {
     Subagent(subagents::Progress),
     /// The selected provider contributed recall context to the current turn.
     MemoryRecall(RecallStatus),
+    /// A provider request finished and reported the tokens it used.
+    Usage(usage::Record),
 }
 
 #[derive(Clone, Debug)]
@@ -441,6 +444,25 @@ impl Session {
     /// The actual conversational route attempted most recently in this turn.
     pub fn effective_route(&self) -> Option<&inference::ModelIdentity> {
         self.effective_route.as_ref()
+    }
+
+    /// Keep what one request spent with the model and route that served it, and tell the client.
+    fn record_usage(&self, turn: usize, usage: usage::Usage, events: &Sender<Event>) -> Result<()> {
+        let identity = self.effective_route.as_ref().context("A reply arrived before its route was chosen")?;
+        let route = match &identity.group {
+            Some(group) => format!("{}/{group}", identity.provider),
+            None => identity.provider.clone(),
+        };
+        let record = usage::Record {
+            at_ms: chrono::Utc::now().timestamp_millis(),
+            turn,
+            model: identity.model.clone(),
+            route,
+            usage,
+        };
+        usage::append(&self.directory, &record)?;
+        let _ = events.try_send(Event::Usage(record));
+        Ok(())
     }
 
     /// Install a snapshot already written through this session's exclusive writer.
@@ -1196,6 +1218,9 @@ impl Session {
                     reply => break reply?,
                 }
             };
+            if let Some(usage) = output.usage {
+                self.record_usage(index, usage, events)?;
+            }
             if output.rejected_reasoning && let Some(route) = continuation_route.as_deref() {
                 for entry in self.history.turns.iter_mut().flat_map(|turn| &mut turn.entries) {
                     if let Entry::Assistant { continuation, .. } = entry
