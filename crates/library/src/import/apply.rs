@@ -25,11 +25,32 @@ impl Library {
         root: &Path,
         reviewed: &ImportPreview,
     ) -> Result<ProfileImportReport> {
+        self.import_hermes_profile_with_workspaces(root, reviewed, &BTreeMap::new())
+    }
+
+    /// Import the reviewed profile with replacement folders for unavailable workspaces.
+    pub fn import_hermes_profile_with_workspaces(
+        &self,
+        root: &Path,
+        reviewed: &ImportPreview,
+        replacements: &BTreeMap<PathBuf, PathBuf>,
+    ) -> Result<ProfileImportReport> {
         let current = preview_hermes_profile(root)?;
         ensure!(
             &current == reviewed,
             "The Hermes profile changed after it was previewed. Review the new preview before importing"
         );
+        let replacements = replacements.iter().map(|(source, target)| {
+            ensure!(
+                !source.is_dir() && kept(&current, PreviewKind::Conversation)
+                    .any(|item| item.workspace.as_ref() == Some(source)),
+                "Only an unavailable workspace from the reviewed plan can be remapped"
+            );
+            let target = target.canonicalize().context("Choose an existing replacement workspace")?;
+            ensure!(target.is_dir(), "The replacement workspace must be a folder");
+            Ok((source.clone(), target))
+        }).collect::<Result<Vec<_>>>()?;
+
         let mut projects = vec![];
         let mut by_folder = HashMap::new();
         for item in kept(&current, PreviewKind::Project) {
@@ -39,7 +60,18 @@ impl Library {
                 projects.push(project);
             }
         }
+        for (original, replacement) in replacements {
+            let project = match self.projects()?.into_iter().find(|project| project.path == replacement) {
+                Some(project) => project,
+                None => self.create_project(&replacement, None, false)?,
+            };
+            by_folder.insert(original, project.id.clone());
+            if !projects.iter().any(|existing| existing.id == project.id) {
+                projects.push(project);
+            }
+        }
         let mut conversations = vec![];
+        let mut copied_attachments = HashSet::new();
         let sessions: Vec<&PreviewItem> = kept(&current, PreviewKind::Conversation).collect();
         if !sessions.is_empty() {
             let history = HermesHistory::open(&root.join("state.db"))?;
@@ -53,14 +85,22 @@ impl Library {
                     .as_ref()
                     .and_then(|folder| by_folder.get(folder))
                     .map(String::as_str);
-                conversations.push(self.import_hermes(&history, id, project)?);
+                let (mut report, copied) = self.import_hermes_with_attachments(
+                    &history, id, project, Some(&current.attachment_digests),
+                )?;
+                if project.is_none() && item.workspace.as_ref().is_some_and(|folder| !folder.is_dir()) {
+                    report.warnings.push("Choose a replacement for the unavailable workspace, or continue without a project".to_owned());
+                }
+                copied_attachments.extend(copied);
+                conversations.push(report);
             }
         }
         let pending = current
             .items
             .into_iter()
             .filter(|item| {
-                item.disposition != Disposition::Skip
+                (item.disposition != Disposition::Skip || item.kind == PreviewKind::Attachment)
+                    && !item.destination.as_ref().is_some_and(|target| item.kind == PreviewKind::Attachment && copied_attachments.contains(target))
                     && !matches!(
                         item.kind,
                         PreviewKind::Project

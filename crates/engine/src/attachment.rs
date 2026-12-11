@@ -13,9 +13,9 @@ use std::{
 use tempfile::NamedTempFile;
 
 pub const MAX_ATTACHMENTS: usize = 8;
-const MAX_IMAGE: u64 = 4 * 1024 * 1024;
+pub const MAX_ATTACHMENT_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_TEXT: usize = 128 * 1024;
-const MAX_TOTAL: usize = 8 * 1024 * 1024;
+pub const MAX_ATTACHMENT_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
@@ -93,7 +93,7 @@ impl Attachment {
         let file = fs::File::open(selected).context("Could not read the selected file")?;
         let meta = file.metadata()?;
         ensure!(
-            meta.is_file() && meta.len() <= MAX_IMAGE,
+            meta.is_file() && meta.len() <= MAX_ATTACHMENT_BYTES,
             "Attachments must be regular files of 4 MiB or smaller"
         );
         let name = selected
@@ -106,9 +106,9 @@ impl Attachment {
             "Unsupported filename"
         );
         let mut data = Vec::new();
-        file.take(MAX_IMAGE + 1).read_to_end(&mut data)?;
+        file.take(MAX_ATTACHMENT_BYTES + 1).read_to_end(&mut data)?;
         ensure!(
-            data.len() as u64 <= MAX_IMAGE,
+            data.len() as u64 <= MAX_ATTACHMENT_BYTES,
             "Attachment grew past 4 MiB while reading"
         );
         Self::capture_bytes(session, name, &data)
@@ -117,13 +117,13 @@ impl Attachment {
     pub fn capture_data_url(session: &Path, name: String, url: &str) -> Result<Self> {
         let (header, encoded) = url.split_once(',').context("Invalid data URL")?;
         ensure!(header.starts_with("data:") && header.ends_with(";base64"), "Expected a base64 data URL");
-        ensure!(encoded.len() <= 4 * (MAX_IMAGE as usize).div_ceil(3), "File exceeds the attachment limit");
+        ensure!(encoded.len() <= 4 * (MAX_ATTACHMENT_BYTES as usize).div_ceil(3), "File exceeds the attachment limit");
         let data = STANDARD.decode(encoded).context("Invalid attachment encoding")?;
         Self::capture_bytes(session, name, &data)
     }
 
     pub fn validate_bytes(name: &str, data: &[u8]) -> Result<&'static str> {
-        ensure!(data.len() <= MAX_IMAGE as usize, "Attachments must be 4 MiB or smaller");
+        ensure!(data.len() <= MAX_ATTACHMENT_BYTES as usize, "Attachments must be 4 MiB or smaller");
         ensure!(!name.is_empty() && name.len() <= 1024 && !name.chars().any(char::is_control), "Unsupported filename");
         media_type(data)
     }
@@ -134,7 +134,7 @@ impl Attachment {
     }
 
     pub(crate) fn capture_tool_media(session: &Path, mime: &str, data: &[u8]) -> Result<Self> {
-        ensure!(data.len() <= MAX_IMAGE as usize && !data.is_empty(), "Invalid tool attachment size");
+        ensure!(data.len() <= MAX_ATTACHMENT_BYTES as usize && !data.is_empty(), "Invalid tool attachment size");
         ensure!(tool_type(data)? == mime, "Tool attachment does not match its media type");
         let extension = match mime {
             "application/pdf" => "pdf", "audio/mpeg" => "mp3", "audio/wav" => "wav",
@@ -185,13 +185,13 @@ impl Attachment {
         let meta = fs::symlink_metadata(&path).context("An attached file snapshot is missing")?;
         ensure!(
             meta.file_type().is_file()
-                && meta.len() <= MAX_IMAGE
+                && meta.len() <= MAX_ATTACHMENT_BYTES
                 && meta.len() == self.bytes as u64,
             "Invalid attachment snapshot"
         );
         let mut data = Vec::new();
         fs::File::open(&path)?
-            .take(MAX_IMAGE + 1)
+            .take(MAX_ATTACHMENT_BYTES + 1)
             .read_to_end(&mut data)?;
         ensure!(
             hash(&data) == self.digest && identify(&data)? == self.media_type,
@@ -217,7 +217,7 @@ impl Attachment {
         for (index, file) in files.enumerate() {
             ensure!(index < MAX_ATTACHMENTS, "Attach up to eight files per message");
             total = total.checked_add(file.bytes).context("Invalid attachment sizes")?;
-            ensure!(total <= MAX_TOTAL, "Combined attachments must be 8 MiB or smaller");
+            ensure!(total <= MAX_ATTACHMENT_TOTAL_BYTES, "Combined attachments must be 8 MiB or smaller");
         }
         Ok(())
     }
@@ -249,8 +249,8 @@ impl Attachment {
 fn intact(path: &Path, key: &str) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else { return false };
     let mut data = Vec::new();
-    meta.file_type().is_file() && meta.len() <= MAX_IMAGE
-        && fs::File::open(path).and_then(|file| file.take(MAX_IMAGE + 1).read_to_end(&mut data)).is_ok()
+    meta.file_type().is_file() && meta.len() <= MAX_ATTACHMENT_BYTES
+        && fs::File::open(path).and_then(|file| file.take(MAX_ATTACHMENT_BYTES + 1).read_to_end(&mut data)).is_ok()
         && hash(&data) == key
 }
 

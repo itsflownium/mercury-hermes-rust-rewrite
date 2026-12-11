@@ -16,6 +16,7 @@ use std::{
 use tempfile::TempDir;
 
 mod apply;
+mod attachments;
 mod preview;
 pub use apply::ProfileImportReport;
 pub use preview::{Disposition, ImportPreview, PreviewItem, PreviewKind, preview_hermes_profile};
@@ -344,8 +345,18 @@ impl Library {
         id: &str,
         project_id: Option<&str>,
     ) -> Result<ImportReport> {
+        self.import_hermes_with_attachments(source, id, project_id, None).map(|(report, _)| report)
+    }
+
+    fn import_hermes_with_attachments(
+        &self,
+        source: &HermesHistory,
+        id: &str,
+        project_id: Option<&str>,
+        attachment_plan: Option<&BTreeMap<String, String>>,
+    ) -> Result<(ImportReport, HashSet<String>)> {
         let archive = source.read_session(id)?;
-        let (history, imported_messages, warnings) = convert_history(&archive);
+        let (mut history, imported_messages, mut warnings) = convert_history(&archive);
         let title = archive
             .sessions
             .iter()
@@ -357,7 +368,12 @@ impl Library {
             let upstream_ids: HashSet<_> = archive.sessions.iter().map(|session| session.id.as_str()).collect();
             if let Some(existing) = catalog.sessions.iter().find(|session| matches!(&session.source,
                 SessionSource::Hermes { database, session_id, .. } if database == &source.database && upstream_ids.contains(session_id.as_str()))) {
-                return Ok(ImportReport { session: self.summary(existing), imported_messages: 0, archive_path: self.checked_directory(&existing.id)?.join("hermes-source.json"), already_imported: true, warnings: vec!["This Hermes conversation has already been imported. The existing native copy was retained.".to_owned()] });
+                let directory = self.checked_directory(&existing.id)?;
+                let copied = match attachment_plan {
+                    Some(plan) => attachments::already_captured(&directory, plan)?,
+                    None => HashSet::new(),
+                };
+                return Ok((ImportReport { session: self.summary(existing), imported_messages: 0, archive_path: directory.join("hermes-source.json"), already_imported: true, warnings: vec!["This Hermes conversation has already been imported. The existing native copy was retained.".to_owned()] }, copied));
             }
             let mut record = self.new_record(project_id, title, SessionSource::Hermes { database: source.database.clone(), session_id: id.to_owned(), imported_at: archive.imported_at.clone() });
             if record.title == "New chat" && let Some(title) = title_from_history(&history) {
@@ -365,22 +381,38 @@ impl Library {
             }
             let directory = self.create_directory(&record.id)?;
             let archive_path = directory.join("hermes-source.json");
-            let save = (|| -> Result<()> {
+            let save = (|| -> Result<HashSet<String>> {
+                let captured = match attachment_plan {
+                    Some(plan) => {
+                        let root = source.database.parent().context("Hermes database has no profile folder")?;
+                        attachments::capture(root, &directory, &mut history, plan, &mut warnings)?
+                    }
+                    None => HashSet::new(),
+                };
                 atomic_json(&archive_path, &archive)?;
-                hermes_engine::create_conversation(&directory, &history)
+                hermes_engine::create_conversation(&directory, &history)?;
+                Ok(captured)
             })();
-            if let Err(error) = save {
-                // Only this freshly-created private directory is removed.
-                let _ = fs::remove_file(&archive_path);
-                let _ = hermes_engine::delete_conversation(&directory);
-                let _ = fs::remove_dir(&directory);
-                return Err(error).context("Could not save the imported conversation");
-            }
+            let captured = match save {
+                Ok(captured) => captured,
+                Err(error) => {
+                    // Only this freshly-created private directory and its generated files are removed.
+                    let _ = fs::remove_file(&archive_path);
+                    let _ = hermes_engine::delete_conversation(&directory);
+                    let attachment_dir = directory.join("attachments");
+                    if let Ok(files) = fs::read_dir(&attachment_dir) {
+                        for file in files.flatten() { let _ = fs::remove_file(file.path()); }
+                        let _ = fs::remove_dir(attachment_dir);
+                    }
+                    let _ = fs::remove_dir(&directory);
+                    return Err(error).context("Could not save the imported conversation");
+                }
+            };
             catalog.active_session = Some(record.id.clone());
             catalog.selected_project = record.project_id.clone();
             let report = ImportReport { session: self.summary(&record), imported_messages, archive_path, already_imported: false, warnings };
             catalog.sessions.push(record);
-            Ok(report)
+            Ok((report, captured))
         })
     }
 }

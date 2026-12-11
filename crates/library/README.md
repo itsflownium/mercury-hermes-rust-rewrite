@@ -178,17 +178,22 @@ changed, so the operator approves exactly what gets imported.
 Each kept Hermes project folder becomes a Mercury project. A folder the library
 already has keeps its project and its name. Each kept conversation, with its
 compression continuations joined in, is imported into the project whose folder
-holds its working directory. A conversation with no such folder is imported
-without a project.
+holds its working directory. If the recorded workspace is unavailable, pass a
+map from the old folder to an existing local folder to
+`Library::import_hermes_profile_with_workspaces`. A conversation with no available
+or remapped project folder is imported without a project.
 
-Running it again reuses those projects and conversations, so new Mercury turns
-are kept and nothing is duplicated. Other kept items (attachments, persona,
-memory, skills, routines, settings and credentials) come back in `pending` so a
-caller can show them. This step does not bring them over yet.
+Referenced supported files inside the source profile's `attachments/` folder
+are hashed during review and copied into the native transcript. Missing files
+are reported with recovery guidance. Reviewed files that cannot be linked to an
+imported turn remain in `pending`.
+
+Running the same import again reuses its projects and conversations and retains
+new Mercury turns. Persona, memory, skills, routines, settings and credentials
+remain in `pending`.
+
 ## Intentional follow-up scope
 
-- Media attachments are preserved as upstream row references, not copied or
-  rendered as native image/audio messages.
 - Imported sessions are snapshots; there is no bidirectional SQLite sync or
   automatic import of a profile.
 - Legacy unmarked compression forks and advanced upstream display/checkpoint

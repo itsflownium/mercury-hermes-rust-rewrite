@@ -69,9 +69,15 @@ fn a_reviewed_plan_brings_projects_and_conversations_and_reports_the_rest() {
         "a conversation with no project folder is unassigned"
     );
 
+    let directory = root.archive_path.parent().unwrap();
+    let (history, _) = hermes_engine::read_conversation(directory).unwrap();
+    let attachment = history.turns.iter().flat_map(|turn| &turn.attachments).next().unwrap();
+    assert_eq!(attachment.name, "diagram.png");
+    assert_eq!(attachment.data(directory).unwrap(), b"png bytes");
+    assert!(!report.pending.iter().any(|item| item.origin == "hermes:file:attachments/diagram.png"));
+
     let pending: Vec<_> = report.pending.iter().map(|item| item.kind).collect();
     for kind in [
-        PreviewKind::Attachment,
         PreviewKind::Persona,
         PreviewKind::Skill,
         PreviewKind::Routine,
@@ -123,6 +129,40 @@ fn importing_again_reuses_what_the_first_import_made() {
         first.conversations.len()
     );
     assert_eq!(library.projects().unwrap(), first.projects);
+    assert!(!second.pending.iter().any(|item| item.origin == "hermes:file:attachments/diagram.png"));
+}
+
+#[test]
+fn changing_attachment_bytes_requires_review_again() {
+    let fixture = profile();
+    let (_directory, library) = library();
+    let reviewed = preview_hermes_profile(&fixture.root).unwrap();
+    fs::write(fixture.root.join("attachments/diagram.png"), "PNG BYTES").unwrap();
+
+    let error = library.import_hermes_profile(&fixture.root, &reviewed).unwrap_err();
+    assert!(error.to_string().contains("Review the new preview"));
+    assert!(library.sessions(None).unwrap().is_empty());
+}
+
+#[test]
+fn an_unavailable_workspace_can_be_remapped_to_a_local_project() {
+    let fixture = profile();
+    let (_directory, library) = library();
+    let missing = fixture.root.join("missing-workspace");
+    let replacement = fixture.root.join("replacement-workspace");
+    fs::create_dir(&replacement).unwrap();
+    let database = Connection::open(fixture.root.join("state.db")).unwrap();
+    database.execute("UPDATE sessions SET cwd = ?1 WHERE id = 'branch'", [missing.to_str().unwrap()]).unwrap();
+    drop(database);
+    let reviewed = preview_hermes_profile(&fixture.root).unwrap();
+    let branch = reviewed.items.iter().find(|item| item.origin == "hermes:session:branch").unwrap();
+    assert_eq!(branch.workspace.as_deref(), Some(missing.as_path()));
+    assert!(branch.reason.contains("Remap the unavailable workspace"));
+    let report = library.import_hermes_profile_with_workspaces(
+        &fixture.root, &reviewed, &BTreeMap::from([(missing, replacement.canonicalize().unwrap())]),
+    ).unwrap();
+    let branch = report.conversations.iter().find(|report| origin(report) == "branch").unwrap();
+    assert_eq!(library.workspace_for_session(&branch.session.id).unwrap(), Some(replacement.canonicalize().unwrap()));
 }
 
 #[test]
