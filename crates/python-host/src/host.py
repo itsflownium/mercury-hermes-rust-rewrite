@@ -185,48 +185,21 @@ _SDK_CONTRACT = {
 _UPSTREAM_ROOTS = {"agent", "hermes_cli", "hermes_constants", "hermes_state"}
 # A startup exception becomes the reply a client reads, so it can carry a credential a plugin
 # echoed in its own error. Replace the shapes a secret takes before the text leaves the host.
-_SECRET_PATTERNS = (
-    re.compile(r"(?i)\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}"),
-    re.compile(r"\bghp_[A-Za-z0-9]{16,}"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}"),
-    re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{8,}"),
-    re.compile(r"\bAKIA[0-9A-Z]{12,}"),
-    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._-]{8,}"),
-    # A key may be quoted ("password":) or bare (password=), the separator may be prose ("password
-    # is"), and the value may be a quoted string with escapes or a bare run that keeps its spaces:
-    # masking only up to the first space would leave the rest of the value in the reply.
-    re.compile(
-        r"(?i)\b(?P<label>api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|"
-        r"client[_-]?secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|"
-        r"token|secret|password|passwd|pwd|authorization)\b"
-        r"(?:[\"']?\s*[:=]\s*|\s+(?:is|was|equals|set\s+to)\s+)"
-        r"(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|[^\n\r,;}\]]+)"
-    ),
-    re.compile(r"\b[0-9a-fA-F]{32,}\b"),
-    re.compile(r"\b[A-Za-z0-9+/_=-]{40,}\b"),
-)
-_MAX_FAILURE_CHARS = 500
-
-
-def _mask(match):
-    """Keep the key so the client still knows what failed; drop everything that follows it."""
-    label = match.groupdict().get("label")
-    return f"{label}=<redacted>" if label else "<redacted>"
-
-
-def redact(text):
-    """The text a client may read from a failure: credential shapes replaced, length bounded."""
-    for pattern in _SECRET_PATTERNS:
-        text = pattern.sub(_mask, text)
-    return text[:_MAX_FAILURE_CHARS]
+class DuplicateContribution(ValueError):
+    def __init__(self, kind):
+        self.kind = kind
 
 
 def failure_note(exc, provided):
-    """An import the host cannot satisfy names what to change; any other failure is redacted."""
-    if isinstance(exc, (ModuleNotFoundError, ImportError)):
+    """Expose host-generated diagnostics without relaying plugin exception text."""
+    if type(exc) in (ImportError, ModuleNotFoundError):
         return compatibility_note(exc, provided)
-    detail = redact(str(exc).strip()) or "no detail"
-    return f"Plugin activation failed: {exc.__class__.__name__}: {detail}"
+    if type(exc) is DuplicateContribution and isinstance(exc.kind, ContributionKind):
+        return f"Duplicate {exc.kind.value} contribution"
+    kind = type(exc)
+    if kind in (RuntimeError, ValueError, TypeError, NameError, AttributeError, OSError):
+        return f"Plugin activation failed: {kind.__name__}"
+    return "Plugin activation failed"
 
 
 # A plugin calling one of these asked for a class the contract declares unsupported, so the
@@ -250,15 +223,22 @@ _UNSUPPORTED_REGISTRATIONS = {
 def compatibility_note(exc, provided):
     """One actionable sentence for a package that needs an interface this host does not have."""
     contract = _SDK_CONTRACT
-    detail = redact(str(exc).strip()) or exc.__class__.__name__
-    module = str(getattr(exc, "name", "") or "")
-    root = module.split(".")[0]
-    what = "the private upstream module" if root in _UPSTREAM_ROOTS else "the Python module"
-    if isinstance(exc, ModuleNotFoundError) and module:
-        reason = f"This plugin requires {what} {module!r}, which the native host does not provide."
-    else:
-        # A missing name from a module that exists names its own import: keep that text.
-        reason = f"This plugin could not be imported: {detail}."
+    module = getattr(exc, "name", None)
+    reason = "This plugin could not be imported."
+    if (isinstance(module, str) and len(module) <= 200
+            and all(part.isidentifier() for part in module.split("."))):
+        root = module.split(".")[0]
+        what = "the private upstream module" if root in _UPSTREAM_ROOTS else "the Python module"
+        if isinstance(exc, ModuleNotFoundError):
+            reason = f"This plugin requires {what} {module!r}, which the native host does not provide."
+        else:
+            # Python names the missing symbol in a standard message. Keep the symbol and module only.
+            first_line = str(exc).partition("\n")[0]
+            missing = re.match(r"^cannot import name '([A-Za-z_][A-Za-z0-9_]{0,127})' from ", first_line)
+            if missing is not None:
+                reason = f"This plugin cannot import name {missing[1]!r} from {module!r}."
+            else:
+                reason = f"This plugin could not import {module!r}."
     accepted = [row["class"] for row in contract["classes"] if row["status"] != "unsupported"]
     return (
         f"{reason} {contract['contract']} {contract['version']} accepts "
@@ -401,7 +381,7 @@ class PluginHost:
 
     def _add(self, registry, kind, key, value):
         if key in registry:
-            raise ValueError(f"Duplicate {kind.value} contribution: {key}")
+            raise DuplicateContribution(kind)
         registry[key] = value
 
         def remove():

@@ -334,21 +334,18 @@ fn a_startup_failure_does_not_publish_a_credential() {
     std::fs::create_dir_all(&plugin).unwrap();
     std::fs::write(plugin.join("__init__.py"), r#"
 def register(ctx):
-    raise RuntimeError("broker refused api_key=***FIXTURE***, sk-live-FIXTURE0000abcd and token=ghp_fixture0000000000000000")
+    raise RuntimeError("private fixture context and unlabeled-note")
 "#).unwrap();
     let mut host = Host::spawn(fixture_command(&dir, &plugin));
     let reply = host.request("initialize", json!({"protocolVersion": "2025-06-18"}));
     let message = reply["error"]["message"].as_str().unwrap_or_else(|| panic!("{reply}"));
     assert!(message.contains("Plugin activation failed: RuntimeError"), "{message}");
-    assert!(message.contains("<redacted>"), "the shape is named, not the value: {message}");
-    assert!(!message.contains("sk-live-FIXTURE0000"), "a secret does not reach the client: {message}");
-    assert!(!message.contains("ghp_fixture0000000000000000"), "nor a token: {message}");
-    assert!(!message.contains("FIXTURE"), "nor the value it was pasted into: {message}");
+    assert!(!message.contains("unlabeled-note"), "arbitrary startup detail must stay private");
     host.expect_exit();
 }
 
 #[test]
-fn a_startup_failure_redacts_quoted_credentials() {
+fn a_startup_failure_keeps_quoted_credentials_private() {
     let dir = tempfile::tempdir().unwrap();
     let plugin = dir.path().join("quoted");
     std::fs::create_dir_all(&plugin).unwrap();
@@ -365,8 +362,7 @@ def register(ctx):
     let mut host = Host::spawn(fixture_command(&dir, &plugin));
     let reply = host.request("initialize", json!({"protocolVersion": "2025-06-18"}));
     let message = reply["error"]["message"].as_str().unwrap_or_else(|| panic!("{reply}"));
-    assert!(message.contains("<redacted>"), "{message}");
-    assert!(message.contains("password="), "the key still names what failed: {message}");
+    assert!(message.contains("Plugin activation failed: RuntimeError"), "{message}");
     for value in ["hunter2", "swordfish", "spaced", "correct", "horse", "battery", "tok3nvalue", "b c"] {
         assert!(!message.contains(value), "no part of a value reaches the client: {message}");
     }
