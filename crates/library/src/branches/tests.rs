@@ -39,6 +39,10 @@ fn a_branch_keeps_its_own_turns_files_and_lineage_and_the_parent_is_unchanged() 
     let before = hermes_engine::read_history(&parent.directory).unwrap();
 
     let branch = library.branch_session(&parent.id, 2, None).unwrap();
+    assert!(
+        branch.last_active.is_some(),
+        "a branch with turns is listed as active"
+    );
     assert_eq!(branch.title, "Plan the launch · branch");
     assert_eq!(branch.project_id.as_deref(), Some(project.id.as_str()));
     let mut copied = hermes_engine::read_history(&branch.directory).unwrap();
@@ -121,6 +125,7 @@ fn a_branch_keeps_its_own_turns_files_and_lineage_and_the_parent_is_unchanged() 
         .branch_session(&branch.id, 0, Some("Start over"))
         .unwrap();
     assert_eq!(grandchild.title, "Start over");
+    assert_eq!(grandchild.last_active, None, "an empty branch is a draft");
     assert!(
         hermes_engine::read_history(&grandchild.directory)
             .unwrap()
@@ -190,4 +195,26 @@ fn a_branch_is_refused_past_the_end_through_a_running_turn_or_from_a_missing_cha
             .len(),
         1
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_attachments_stop_the_branch() {
+    use std::os::unix::fs::PermissionsExt;
+    let temporary = tempfile::tempdir().unwrap();
+    let library = Library::open(temporary.path()).unwrap();
+    let parent = library.create_session(None, Some("Files")).unwrap();
+    Attachment::capture_bytes(&parent.directory, "a.txt".into(), b"bytes").unwrap();
+    let mut history = History::default();
+    history.turns.push(turn("one", Status::Complete, vec![]));
+    save_history(&parent.directory, &history);
+    let attachments = parent.directory.join("attachments");
+    fs::set_permissions(&attachments, fs::Permissions::from_mode(0o000)).unwrap();
+    let result = library.branch_session(&parent.id, 1, None);
+    fs::set_permissions(&attachments, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        result.unwrap_err().to_string().contains("attachments"),
+        "a branch never starts without the files it may need"
+    );
+    assert_eq!(library.branches(&parent.id).unwrap().len(), 0);
 }
