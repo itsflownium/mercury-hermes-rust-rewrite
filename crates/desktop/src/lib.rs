@@ -2848,11 +2848,23 @@ mod sidebar_row_tests {
     fn a_paste_that_missed_its_chat_removes_its_copy() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _boot) = Hermes::new();
+            let library = app.library.as_ref().unwrap();
+            let old = library.create_session(None, Some("Old draft")).unwrap();
+            let new = library.create_session(None, Some("New draft")).unwrap();
+            let new_id = new.id.clone();
+            app.open_gateway_chat(old);
+            let stale = app.run_id;
+            app.open_gateway_chat(new);
+            assert_ne!(stale, app.run_id);
+            assert_eq!(app.current.as_ref().unwrap().id, new_id);
+            app.chat.ready = true;
+
             let source = tempfile::tempdir().unwrap();
             let path = source.path().join("paste.png");
             std::fs::write(&path, b"png").unwrap();
-            let stale = app.run_id.wrapping_add(1);
-            let _ = app.update_inner(Message::PastedImage(stale, true, Ok(Some(path.clone()))));
+            let out = app.update_inner(Message::PastedImage(stale, true, Ok(Some(path.clone()))));
+            assert!(iced_runtime::task::into_stream(out).is_none(), "the new draft starts no capture");
+            assert_eq!(app.draft_files.pending, 0);
             assert!(!path.exists(), "the copy leaves with the chat it was pasted into");
             app.current = None;
             std::fs::write(&path, b"png").unwrap();
