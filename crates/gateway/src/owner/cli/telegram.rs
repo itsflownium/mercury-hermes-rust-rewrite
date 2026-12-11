@@ -12,8 +12,7 @@ use std::{
 
 const HELP: &str = "Headless Telegram for a native profile
 
-hermes-gateway gateway telegram configure [--data-dir PATH] --bot-token-file PATH --allow-id ID [--allow-id ID ...] [--tools | --cpa-operator-id ID ...]
-hermes-gateway gateway telegram disconnect-legacy [--data-dir PATH]
+hermes-gateway gateway telegram configure [--data-dir PATH] --bot-token-file PATH --allow-id ID [--allow-id ID ...] [--tools --operator-id ID ... | --cpa-operator-id ID ...]
 hermes-gateway gateway telegram status [--data-dir PATH]
 hermes-gateway gateway telegram resolve-delivery [--data-dir PATH] --bot-id ID --update-id ID --attempt N --resolution delivered|discard
 hermes-gateway gateway telegram resolve-execution [--data-dir PATH] --bot-id ID --update-id ID";
@@ -27,7 +26,7 @@ pub(super) async fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     ensure!(
         matches!(
             command.as_str(),
-            "configure" | "disconnect-legacy" | "status" | "resolve-delivery" | "resolve-execution"
+            "configure" | "status" | "resolve-delivery" | "resolve-execution"
         ),
         "Unknown Telegram command. Use --help"
     );
@@ -35,6 +34,7 @@ pub(super) async fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut token_path = None;
     let mut allowed = Vec::new();
     let mut cpa_operators = Vec::new();
+    let mut operators = Vec::new();
     let mut tools = false;
     let mut bot = None;
     let mut update = None;
@@ -57,6 +57,7 @@ pub(super) async fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             ("configure", "--bot-token-file") => token_path = Some(PathBuf::from(value)),
             ("configure", "--allow-id") => allowed.push(value),
             ("configure", "--cpa-operator-id") => cpa_operators.push(value),
+            ("configure", "--operator-id") => operators.push(value),
             ("resolve-delivery" | "resolve-execution", "--bot-id") => {
                 bot = Some(value.parse::<i64>().context("Invalid bot ID")?)
             }
@@ -80,10 +81,12 @@ pub(super) async fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         let allowed = parse_allowlist(&allowed)?;
         if tools {
             ensure!(cpa_operators.is_empty(), "Use the text-only Telegram mode to configure CPA operators");
-            let result = configure_native(&root, token, allowed).await?;
+            ensure!(!operators.is_empty(), "--tools requires at least one --operator-id to answer approvals");
+            let result = configure_native(&root, token, allowed, parse_allowlist(&operators)?).await?;
             println!("{}", serde_json::to_string_pretty(&result)?);
             return Ok(());
         }
+        ensure!(operators.is_empty(), "--operator-id requires --tools");
         let cpa_operators = if cpa_operators.is_empty() { Default::default() } else { parse_allowlist(&cpa_operators)? };
         fs::create_dir_all(&root).context("Could not create the profile data directory")?;
         let root = fs::canonicalize(&root)?;
@@ -114,7 +117,6 @@ pub(super) async fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let result =
         match command.as_str() {
             "status" => client.request("telegram.status", json!({})).await?,
-            "disconnect-legacy" => client.request("telegram.disconnect", json!({})).await?,
             "resolve-delivery" => {
                 let bot = bot
                     .filter(|id| *id > 0)
@@ -156,22 +158,23 @@ async fn profile_client(root: &Path) -> Result<GatewayClient> {
     Ok(client)
 }
 
-fn native_settings(bot_id: i64, allowed: BTreeSet<i64>) -> Result<Value> {
+fn native_settings(bot_id: i64, allowed: BTreeSet<i64>, operators: BTreeSet<i64>) -> Result<Value> {
     ensure!(!allowed.is_empty() && allowed.iter().all(|id| *id > 0), "Enter at least one positive Telegram user ID for tool access");
+    ensure!(!operators.is_empty() && operators.is_subset(&allowed), "Every Telegram approval operator needs a matching --allow-id");
     let users: BTreeSet<_> = allowed.iter().map(i64::to_string).collect();
+    let operators: BTreeSet<_> = operators.iter().map(i64::to_string).collect();
     Ok(json!({
         "bot_id": bot_id, "intake":{"mode":"polling"},
-        "access":{"users":users,"direct_tools":true}
+        "access":{"users":users,"operators":operators,"direct_tools":true}
     }))
 }
 
-async fn configure_native(root: &Path, token: Token, allowed: BTreeSet<i64>) -> Result<Value> {
+async fn configure_native(root: &Path, token: Token, allowed: BTreeSet<i64>, operators: BTreeSet<i64>) -> Result<Value> {
     let bot_id = token.bot_id().context("Invalid Telegram bot ID")?;
-    let settings = native_settings(bot_id, allowed)?;
+    let settings = native_settings(bot_id, allowed, operators)?;
     let root = fs::canonicalize(root).context("Could not open the profile data directory")?;
-    let legacy = Store::new(&root).load_settings().map_err(anyhow::Error::msg)?;
-    ensure!(!legacy.is_some_and(|saved| saved.enabled && saved.token.as_ref().and_then(Token::bot_id) == Some(bot_id)),
-        "Run gateway telegram disconnect-legacy for this profile before configuring tools for the same bot");
+    ensure!(!Store::new(&root).has_native_state(bot_id).map_err(anyhow::Error::msg)?,
+        "This bot has legacy polling state. Use a separate bot to enable tools and keep its saved deliveries available");
 
     let client = profile_client(&root).await?;
     let name = format!("telegram-tools-{bot_id}");
@@ -184,6 +187,7 @@ async fn configure_native(root: &Path, token: Token, allowed: BTreeSet<i64>) -> 
             && connection["settings"]["bot_id"] == bot_id
             && connection["settings"]["intake"]["mode"] == "polling"
             && connection["settings"]["access"]["users"] == settings["access"]["users"]
+            && connection["settings"]["access"]["operators"] == settings["access"]["operators"]
             && connection["settings"]["access"]["direct_tools"] == true,
             "This bot already has a native Telegram connection. Edit it in the private profile client");
     } else {
@@ -200,12 +204,14 @@ async fn configure_native(root: &Path, token: Token, allowed: BTreeSet<i64>) -> 
 #[cfg(test)]
 #[test]
 fn native_telegram_enables_tools_only_for_allowlisted_users() {
-    let settings = native_settings(42, BTreeSet::from([13, 73])).unwrap();
+    let settings = native_settings(42, BTreeSet::from([13, 73]), BTreeSet::from([73])).unwrap();
     assert_eq!(settings, json!({
         "bot_id":42,"intake":{"mode":"polling"},
-        "access":{"users":["13","73"],"direct_tools":true}
+        "access":{"users":["13","73"],"operators":["73"],"direct_tools":true}
     }));
-    assert!(native_settings(42, BTreeSet::from([-100])).is_err());
+    assert!(native_settings(42, BTreeSet::from([-100]), BTreeSet::from([-100])).is_err());
+    assert!(native_settings(42, BTreeSet::from([13]), BTreeSet::from([73])).is_err());
+    assert!(native_settings(42, BTreeSet::from([13]), BTreeSet::new()).is_err());
 }
 
 async fn resolve_execution(client: &GatewayClient, bot: i64, update: i64) -> Result<Value> {

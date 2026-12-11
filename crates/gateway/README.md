@@ -398,13 +398,13 @@ Use the private profile client to review a proposal. `skill.review.list` lists p
 
 ### Tools and approvals
 
-With the profile gateway running, add `--tools` to the configure command to use the native Telegram adapter. This enables tools for the allowlisted direct users. Mercury uses the profile's tool and approval settings, and Telegram shows requests for approval with inline buttons.
+With the profile gateway running, add `--tools` to the configure command to use the native Telegram adapter. This enables tools for the allowlisted direct users. Mercury uses the profile's tool and approval settings. Specify an allowlisted user with `--operator-id` to answer approval requests through Telegram's inline buttons.
 
 ```sh
-hermes-gateway gateway telegram configure --tools --data-dir /path/to/profile --bot-token-file /path/to/private-token --allow-id 123456789
+hermes-gateway gateway telegram configure --tools --data-dir /path/to/profile --bot-token-file /path/to/private-token --allow-id 123456789 --operator-id 123456789
 ```
 
-For a bot already using the legacy bridge, run `hermes-gateway gateway telegram disconnect-legacy --data-dir /path/to/profile` first while the gateway is running. The native adapter polls Telegram, so the bot needs to be free of any existing webhook.
+If the legacy bridge has saved polling state for a bot, use a separate bot for the native adapter. Both connections keep their own delivery history. The native adapter polls Telegram and needs a bot without an active webhook.
 
 ### Plain-text replies
 
