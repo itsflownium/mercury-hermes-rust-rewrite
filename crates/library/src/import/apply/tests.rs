@@ -17,6 +17,7 @@ fn origin(report: &ImportReport) -> String {
 #[test]
 fn a_reviewed_plan_brings_projects_and_conversations_and_reports_the_rest() {
     let fixture = profile();
+    fs::write(fixture.root.join("attachments/unlinked.txt"), "A file without a conversation reference").unwrap();
     let (_directory, library) = library();
     let preview = preview_hermes_profile(&fixture.root).unwrap();
     let report = library
@@ -75,10 +76,12 @@ fn a_reviewed_plan_brings_projects_and_conversations_and_reports_the_rest() {
     assert_eq!(attachment.name, "diagram.png");
     assert_eq!(attachment.data(directory).unwrap(), b"png bytes");
     assert!(!report.pending.iter().any(|item| item.origin == "hermes:file:attachments/diagram.png"));
+    assert!(report.pending.iter().any(|item| item.origin == "hermes:file:attachments/unlinked.txt"));
+    assert!(report.copied.iter().any(|item| item.kind == PreviewKind::Persona));
 
     let pending: Vec<_> = report.pending.iter().map(|item| item.kind).collect();
     for kind in [
-        PreviewKind::Persona,
+        PreviewKind::Attachment,
         PreviewKind::Skill,
         PreviewKind::Routine,
         PreviewKind::Credential,
