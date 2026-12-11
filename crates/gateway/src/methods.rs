@@ -22,6 +22,8 @@ pub(super) const METHODS: &[&str] = &[
     "free_tier.provision",
     "free_tier.status",
     "i18n.languages",
+    "inbox.list",
+    "inbox.read",
     "insights.get",
     "llm.oneshot",
     "mcp.servers.list",
@@ -526,10 +528,11 @@ impl Shared {
                         "contributions":if provenance.state == plugins::ProvenanceState::Trusted {
                             live.map_or_else(Vec::new, |status| status.contribution_catalog())
                         } else { Vec::new() },
+                        "unsupported":live.map_or_else(Vec::new, |status| status.unsupported.clone()),
                         "error":provenance.reason.clone().or_else(|| live.and_then(|status| status.issue.clone())),
                         "source_pin":plugin.provenance.as_ref().map(|evidence| &evidence.source),
                         "provenance":provenance})
-                }).collect::<Vec<_>>(),"toolsets":[],"portable_mcp_servers":installed.iter()
+                }).collect::<Vec<_>>(),"contract":plugins::contract::table(),"toolsets":[],"portable_mcp_servers":installed.iter()
                     .filter(|(plugin, status)| plugin.enabled && status.state == plugins::ProvenanceState::Trusted)
                     .flat_map(|(plugin, _)| plugin.servers.iter()).filter(|kind| *kind != "python").collect::<Vec<_>>()}))
             }
@@ -666,6 +669,8 @@ impl Shared {
                 }
             }
             "cron.manage" => self.manage_cron(params).await,
+            "inbox.list" => self.inbox_list(params).await,
+            "inbox.read" => self.inbox_read(params).await,
             "rollback.list" | "rollback.diff" | "rollback.restore" => {
                 self.workspace_recovery(method, params, peer).await
             }
@@ -863,6 +868,62 @@ impl Shared {
         self.scheduler_notify.notify_one();
         Ok(result)
     }
+
+    async fn inbox_list(self: &Arc<Self>, params: &Value) -> RpcResult {
+        let limit = match &params["limit"] {
+            Value::Null => cron::INBOX_LIST_LIMIT,
+            value => match value.as_u64() {
+                Some(n) if (1..=cron::INBOX_LIST_MAX as u64).contains(&n) => n as usize,
+                _ => return Err(RpcError::invalid(format!("limit must be an integer 1..{}", cron::INBOX_LIST_MAX))),
+            },
+        };
+        let offset = match &params["offset"] {
+            Value::Null => 0,
+            value => match value.as_u64() {
+                Some(n) => usize::try_from(n).map_err(|_| RpcError::invalid("offset is out of range"))?,
+                None => return Err(RpcError::invalid("offset must be a non-negative integer")),
+            },
+        };
+        let store = self.scheduler.clone();
+        blocking(move || {
+            let page = store.inbox_page(limit, offset)?;
+            Ok(json!({
+                "items": page.items,
+                "unread_count": page.unread_count,
+                "total_count": page.total_count,
+                "offset": page.offset,
+                "next_offset": page.next_offset,
+            }))
+        }).await
+    }
+
+    async fn inbox_read(self: &Arc<Self>, params: &Value) -> RpcResult {
+        let id = optional_string(params, "id")?
+            .or(optional_string(params, "run_id")?)
+            .or(optional_string(params, "session_id")?)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| RpcError::invalid("id, run_id, or session_id is required"))?
+            .to_owned();
+        let read = match &params["read"] {
+            Value::Null => true,
+            Value::Bool(flag) => *flag,
+            _ => return Err(RpcError::invalid("read must be a boolean")),
+        };
+        let store = self.scheduler.clone();
+        let updated = blocking(move || store.set_inbox_read(&id, read, chrono::Utc::now())).await?;
+        let Some(item) = updated else {
+            return Err(RpcError::new(4404, "not_found", "Inbox item not found in this profile"));
+        };
+        Ok(json!({
+            "id": item.id,
+            "run_id": item.run_id,
+            "session_id": item.session_id,
+            "routine_session_id": item.routine_session_id,
+            "unread": item.unread,
+            "read_at": item.read_at,
+        }))
+    }
 }
 
 fn toolsets(settings: &ProfileSettings) -> Vec<Value> {
@@ -1002,6 +1063,7 @@ mod tests {
         let client = peer(true);
         let mut stream = TurnStream {
             first_tool_feedback: None, unattended: false, approval_context: None, id: "turn".into(),
+            actor: EffectActor::operator(None), workspace: None,
             segment: 0, offset: 0, sealed: Default::default(), tools: Default::default(), results: Default::default(),
         };
         let cancel = CancellationToken::new();
@@ -1294,6 +1356,7 @@ mod tests {
             "free_tier.challenge_result", "display.start", "display.lease.acquire",
         ];
         let exercised_with_arguments = [
+            "inbox.read",
             "profiles.create", "projects.create", "projects.update", "projects.get",
             "skill.curator.configure", "skill.curator.pin", "skill.curator.restore",
             "skill.protect", "skill.review.get", "skill.review.approve", "skill.review.reject",
