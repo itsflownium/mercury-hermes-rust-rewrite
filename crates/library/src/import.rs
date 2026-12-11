@@ -364,13 +364,20 @@ impl Library {
             .rev()
             .find(|session| !session.title.is_empty())
             .map(|session| session.title.as_str());
-        self.with_catalog(true, |catalog| {
+        let mut workspace_lock = None;
+        let report = self.with_catalog(true, |catalog| {
             if let Some(id) = project_id { ensure_project(catalog, id)?; }
             let upstream_ids: HashSet<_> = archive.sessions.iter().map(|session| session.id.as_str()).collect();
             if let Some(existing) = catalog.sessions.iter_mut().find(|session| matches!(&session.source,
                 SessionSource::Hermes { database, session_id, .. } if database == &source.database && upstream_ids.contains(session_id.as_str()))) {
-                if remap_existing { existing.project_id = project_id.map(str::to_owned); }
                 let directory = self.checked_directory(&existing.id)?;
+                if remap_existing && existing.project_id.as_deref() != project_id {
+                    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+                        .open(directory.join("session.lock"))?;
+                    lock.try_lock_exclusive().context("Close the imported chat before changing its workspace")?;
+                    workspace_lock = Some(lock);
+                    existing.project_id = project_id.map(str::to_owned);
+                }
                 let copied = match attachment_plan {
                     Some(plan) => attachments::already_captured(&directory, plan)?,
                     None => HashSet::new(),
@@ -415,7 +422,9 @@ impl Library {
             let report = ImportReport { session: self.summary(&record), imported_messages, archive_path, already_imported: false, warnings };
             catalog.sessions.push(record);
             Ok((report, captured))
-        })
+        });
+        drop(workspace_lock);
+        report
     }
 }
 

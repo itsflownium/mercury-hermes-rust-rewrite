@@ -163,10 +163,14 @@ fn an_unavailable_workspace_can_be_remapped_to_a_local_project() {
     assert!(first.session.project_id.is_none());
     let directory = library.session_dir(&first.session.id).unwrap();
     let (before, _) = hermes_engine::read_conversation(&directory).unwrap();
+    let replacements = BTreeMap::from([(missing, replacement.canonicalize().unwrap())]);
+    let active = hermes_engine::Session::open(&directory).unwrap();
+    let error = library.import_hermes_profile_with_workspaces(&fixture.root, &reviewed, &replacements).unwrap_err();
+    assert!(format!("{error:#}").contains("Close the imported chat"));
+    assert!(library.workspace_for_session(&first.session.id).unwrap().is_none());
+    drop(active);
 
-    let report = library.import_hermes_profile_with_workspaces(
-        &fixture.root, &reviewed, &BTreeMap::from([(missing, replacement.canonicalize().unwrap())]),
-    ).unwrap();
+    let report = library.import_hermes_profile_with_workspaces(&fixture.root, &reviewed, &replacements).unwrap();
     let branch = report.conversations.iter().find(|report| origin(report) == "branch").unwrap();
     assert_eq!(library.workspace_for_session(&branch.session.id).unwrap(), Some(replacement.canonicalize().unwrap()));
     assert_eq!(branch.session.id, first.session.id);

@@ -181,7 +181,7 @@ compression continuations joined in, is imported into the project whose folder
 holds its working directory. If the recorded workspace is unavailable, pass a
 map from the old folder to an existing local folder to
 `Library::import_hermes_profile_with_workspaces`. A conversation with no available
-or remapped project folder is imported without a project.
+or remapped project folder is imported without a project. Close an existing chat before remapping its workspace.
 
 Referenced supported files inside the source profile's `attachments/` folder
 are hashed during review and copied into the native transcript. Missing files
