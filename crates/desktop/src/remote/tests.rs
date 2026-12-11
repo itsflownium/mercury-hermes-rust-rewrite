@@ -386,6 +386,16 @@ async fn each_stock_dialect_gets_the_payload_its_contract_declares() {
     let mut reasoning = json!({"session_id":"saved","key":"show_reasoning","value":"1"});
     conn.prepare_stock_request("config.set", &mut reasoning).await.unwrap();
     assert_eq!(reasoning, json!({"session_id":"live","key":"show_reasoning","value":"1"}));
+
+    let mut polling = json!({"session_id":"saved","key":"show_reasoning","value":"1"});
+    let original = polling.clone();
+    conn.prepare_stock_request_for("config.set", &mut polling, true).await.unwrap();
+    assert_eq!(polling, original);
+
+    let mut preferences = json!({"key":"theme","value":"dark"});
+    let original = preferences.clone();
+    conn.prepare_stock_request_for("config.set", &mut preferences, false).await.unwrap();
+    assert_eq!(preferences, original);
     assert!(conn.uses_canonical_stock());
     // A staged image rides the admission as {path, mime}; the polling contract declares no such key.
     let mut images = json!({"session_id":"saved","text":"Hello","submission_id":"send",

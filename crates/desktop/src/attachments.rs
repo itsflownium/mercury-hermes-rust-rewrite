@@ -102,8 +102,11 @@ pub(super) fn clipboard_image() -> Result<Option<PathBuf>, String> {
     let Ok(image) = clipboard.get_image() else { return Ok(None) };
     let buffer = image::RgbaImage::from_raw(image.width as u32, image.height as u32, image.bytes.into_owned())
         .ok_or("The clipboard image is malformed")?;
-    let path = std::env::temp_dir().join(format!("hermes-paste-{}.png", uuid::Uuid::new_v4()));
-    buffer.save(&path).map_err(|error| format!("Could not save the pasted image: {error}"))?;
+    let mut file = tempfile::Builder::new().prefix("hermes-paste-").suffix(".png").tempfile()
+        .map_err(|error| format!("Could not create the pasted image: {error}"))?;
+    buffer.write_to(file.as_file_mut(), image::ImageFormat::Png)
+        .map_err(|error| format!("Could not save the pasted image: {error}"))?;
+    let (_, path) = file.keep().map_err(|error| format!("Could not keep the pasted image: {error}"))?;
     Ok(Some(path))
 }
 
@@ -116,6 +119,7 @@ impl super::Hermes {
         use super::Message;
         use iced::Task;
         let Some(chat) = self.current.as_ref() else {
+            if let Action::Pasted(path) = action { let _ = std::fs::remove_file(path); }
             return Task::none();
         };
         let id = chat.id.clone();

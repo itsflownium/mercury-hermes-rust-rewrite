@@ -467,7 +467,7 @@ enum Message {
     CatalogSessionChanged(u64, String, bool, Result<serde_json::Value, String>),
     RenameFor(String),
     CommandSearch(String), CommandSource(command_center::Source), CommandRefresh, CommandOpenSession(String),
-    ToggleSessionFilter, ToggleAgentsMenu, PickAgent(String), ToggleThinking(usize, usize), PasteImageCheck, PastedImage(u64, bool, Result<Option<std::path::PathBuf>, String>), ArchiveFilter(ArchiveFilter), SessionOrder(session_order::SessionOrder),
+    ToggleSessionFilter, ToggleAgentsMenu, PickAgent(String), ToggleThinking(usize, usize), PasteImageCheck(iced::window::Id), PastedImage(u64, bool, Result<Option<std::path::PathBuf>, String>), ArchiveFilter(ArchiveFilter), SessionOrder(session_order::SessionOrder),
     Statusbar(statusbar::Action),
     Appearance(appearance::Action),
     Tab(tabs::Action),
@@ -511,7 +511,7 @@ impl fmt::Debug for Message {
             Self::SessionMenu(_) => "SessionMenu", Self::TogglePin(_) => "TogglePin", Self::ArchiveSession(..) => "ArchiveSession",
             Self::MessageMenu(..) => "MessageMenu", Self::Resend(..) => "Resend", Self::ToggleToolRun(..) => "ToggleToolRun", Self::TogglePinnedSection => "TogglePinnedSection", Self::ToggleAgentChats(_) => "ToggleAgentChats", Self::ToggleFolder(_) => "ToggleFolder",
             Self::ComposerMenu => "ComposerMenu", Self::ComposerCut => "ComposerCut", Self::ComposerCopy => "ComposerCopy", Self::ComposerPaste => "ComposerPaste", Self::ComposerSelectAll => "ComposerSelectAll", Self::PasteIntoComposer(..) => "PasteIntoComposer",
-            Self::CatalogPinned(..) => "CatalogPinned", Self::PinDrag(_) => "PinDrag", Self::FreeTier(action) => return write!(f, "{action:?}"), Self::PinMoved(..) => "PinMoved", Self::CatalogSessionChanged(..) => "CatalogSessionChanged", Self::RenameFor(_) => "RenameFor", Self::ToggleSessionFilter => "ToggleSessionFilter", Self::ToggleAgentsMenu => "ToggleAgentsMenu", Self::PickAgent(_) => "PickAgent", Self::ToggleThinking(..) => "ToggleThinking", Self::PasteImageCheck => "PasteImageCheck", Self::PastedImage(..) => "PastedImage", Self::ArchiveFilter(_) => "ArchiveFilter", Self::SessionOrder(_) => "SessionOrder",
+            Self::CatalogPinned(..) => "CatalogPinned", Self::PinDrag(_) => "PinDrag", Self::FreeTier(action) => return write!(f, "{action:?}"), Self::PinMoved(..) => "PinMoved", Self::CatalogSessionChanged(..) => "CatalogSessionChanged", Self::RenameFor(_) => "RenameFor", Self::ToggleSessionFilter => "ToggleSessionFilter", Self::ToggleAgentsMenu => "ToggleAgentsMenu", Self::PickAgent(_) => "PickAgent", Self::ToggleThinking(..) => "ToggleThinking", Self::PasteImageCheck(..) => "PasteImageCheck", Self::PastedImage(..) => "PastedImage", Self::ArchiveFilter(_) => "ArchiveFilter", Self::SessionOrder(_) => "SessionOrder",
             Self::CommandSearch(_) => "CommandSearch", Self::CommandSource(_) => "CommandSource", Self::CommandRefresh => "CommandRefresh", Self::CommandOpenSession(_) => "CommandOpenSession",
             Self::Statusbar(_) => "Statusbar",
             Self::Appearance(_) => "Appearance",
@@ -1530,11 +1530,13 @@ impl Hermes {
             // The menu's Paste falls back to text; the Ctrl+V listener does not, because the text
             // editor already pasted the text itself and a second paste would duplicate it.
             Message::ComposerPaste => return self.paste_clipboard(true),
-            Message::PasteImageCheck => {
+            Message::PasteImageCheck(window) => {
                 // The composer is the only input that takes an image. iced 0.14 exposes no query for
                 // the focused widget, so the guard reads the inputs that can sit in front of it: the
                 // sidebar's search and the rename field keep Ctrl+V as the text editor's paste.
-                if self.screen != Screen::Chat || self.chat_search || self.rename.is_some() {
+                if self.webview.window != Some(window) || self.current.is_none()
+                    || self.screen != Screen::Chat || self.chat_search || self.rename.is_some()
+                {
                     return Task::none();
                 }
                 return self.paste_clipboard(false);
@@ -1561,6 +1563,10 @@ impl Hermes {
             Message::PickAgent(profile) => {
                 self.agents_menu = false;
                 if self.connections.stock_profile() != profile {
+                    if self.draft_files.pending > 0 {
+                        self.note("Wait for the attachment to finish before switching agents.");
+                        return Task::none();
+                    }
                     self.connections.select_agent(&profile);
                     self.refresh_gateway_route();
                 }
@@ -2458,10 +2464,10 @@ fn palette_keyboard_event(event: iced::Event, status: iced::event::Status, _: ic
 /// Ctrl+V with an image on the clipboard: an attachment, not text. The text editor owns the key,
 /// so this is only a notification - when the clipboard holds no image it emits nothing and the
 /// editor's own paste stands.
-fn paste_image_event(event: iced::Event, _status: iced::event::Status, _window: iced::window::Id) -> Option<Message> {
+fn paste_image_event(event: iced::Event, _status: iced::event::Status, window: iced::window::Id) -> Option<Message> {
     let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { modifiers, key, .. }) = event else { return None };
     let paste = matches!(&key, iced::keyboard::Key::Character(text) if text.eq_ignore_ascii_case("v"));
-    (paste && modifiers.command() && !modifiers.alt()).then_some(Message::PasteImageCheck)
+    (paste && modifiers.command() && !modifiers.alt()).then_some(Message::PasteImageCheck(window))
 }
 
 /// Whether a listing row is hidden because it is the open draft. A draft is a local, never-sent
@@ -2743,6 +2749,14 @@ mod sidebar_row_tests {
             assert_eq!(app.connections.stock_profile(), "worker", "a pick switches the agent");
             assert!(!app.agents_menu, "and closes the menu");
 
+            app.draft_files.pending = 1;
+            let epoch = app.run_id;
+            let _ = app.update_inner(Message::PickAgent("other".into()));
+            assert_eq!(app.connections.stock_profile(), "worker");
+            assert_eq!(app.run_id, epoch);
+            assert_eq!(app.draft_files.pending, 1);
+            app.draft_files.pending = 0;
+
             // Picking the agent that is already selected changes nothing.
             let _ = app.update_inner(Message::PickAgent("worker".into()));
             assert_eq!(app.connections.stock_profile(), "worker", "a second pick keeps the selection");
@@ -2768,21 +2782,28 @@ mod sidebar_row_tests {
     fn a_paste_aimed_at_another_input_does_not_read_the_clipboard() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _boot) = Hermes::new();
+            let summary = app.library.as_ref().unwrap().create_session(None, Some("Paste")).unwrap();
+            app.open_gateway_chat(summary);
             app.screen = Screen::Chat;
+            let main = iced::window::Id::unique();
+            app.webview.window = Some(main);
             app.composer_menu = true;
 
+            let other = app.update_inner(Message::PasteImageCheck(iced::window::Id::unique()));
+            assert!(iced_runtime::task::into_stream(other).is_none(), "a second window keeps its own paste");
+
             app.chat_search = true;
-            let out = app.update_inner(Message::PasteImageCheck);
+            let out = app.update_inner(Message::PasteImageCheck(main));
             assert!(iced_runtime::task::into_stream(out).is_none(), "the sidebar's search keeps the paste");
             assert!(app.composer_menu, "and leaves the composer's menu alone");
 
             app.chat_search = false;
             app.rename = Some("Renaming".into());
-            let out = app.update_inner(Message::PasteImageCheck);
+            let out = app.update_inner(Message::PasteImageCheck(main));
             assert!(iced_runtime::task::into_stream(out).is_none(), "a rename keeps the paste");
 
             app.rename = None;
-            let out = app.update_inner(Message::PasteImageCheck);
+            let out = app.update_inner(Message::PasteImageCheck(main));
             assert!(iced_runtime::task::into_stream(out).is_some(), "the composer's paste reads the clipboard");
             assert!(!app.composer_menu, "the composer's own menu closes for it");
         });
@@ -2833,6 +2854,10 @@ mod sidebar_row_tests {
             let stale = app.run_id.wrapping_add(1);
             let _ = app.update_inner(Message::PastedImage(stale, true, Ok(Some(path.clone()))));
             assert!(!path.exists(), "the copy leaves with the chat it was pasted into");
+            app.current = None;
+            std::fs::write(&path, b"png").unwrap();
+            let _ = app.update_inner(Message::PastedImage(app.run_id, true, Ok(Some(path.clone()))));
+            assert!(!path.exists(), "a paste without a chat also releases its copy");
         });
     }
 
@@ -2845,7 +2870,11 @@ mod sidebar_row_tests {
             })
         };
         let command = iced::keyboard::Modifiers::COMMAND;
-        assert!(matches!(paste_image_event(press(iced::keyboard::Key::Character("v".into()), command), iced::event::Status::Ignored, iced::window::Id::unique()), Some(Message::PasteImageCheck)));
+        let source = iced::window::Id::unique();
+        assert!(matches!(
+            paste_image_event(press(iced::keyboard::Key::Character("v".into()), command), iced::event::Status::Ignored, source),
+            Some(Message::PasteImageCheck(window)) if window == source
+        ));
         assert!(paste_image_event(press(iced::keyboard::Key::Character("c".into()), command), iced::event::Status::Ignored, iced::window::Id::unique()).is_none(), "copy is not a paste");
         assert!(paste_image_event(press(iced::keyboard::Key::Character("v".into()), iced::keyboard::Modifiers::SHIFT), iced::event::Status::Ignored, iced::window::Id::unique()).is_none(), "a bare v is typing");
         assert!(paste_image_event(press(iced::keyboard::Key::Character("v".into()), command | iced::keyboard::Modifiers::ALT), iced::event::Status::Ignored, iced::window::Id::unique()).is_none(), "AltGr-less alt+v is not a paste");
