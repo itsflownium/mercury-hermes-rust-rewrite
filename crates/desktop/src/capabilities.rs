@@ -30,7 +30,21 @@ pub(super) enum Action {
     Hero(isize), Open(String), CloseDetail, Install(String), Installed(String, Result<skill_catalog::Status, String>),
     Enable(String, bool), Remove(String), EnableAll(bool),
     PluginCategory(Facet), Toolset(&'static str, bool),
-    PluginInstall(String), PluginInstalled(String, Result<String, String>), PluginEnable(String, bool), PluginRemove(String), PluginsInstalledOnly(bool),
+    #[cfg(feature = "warlock")]
+    WarlockEnable(bool),
+    #[cfg(feature = "warlock")]
+    WarlockUseMcp(bool),
+    #[cfg(feature = "warlock")]
+    WarlockBundle(String),
+    #[cfg(feature = "warlock")]
+    WarlockSaveBundle,
+    #[cfg(feature = "warlock")]
+    WarlockManual,
+    /// Open the review of a catalog row before installing or updating it.
+    PluginReview(String), PluginReviewCancel,
+    /// Install the plugin at the revision the user reviewed: (name, commit).
+    PluginConfirm(String, String),
+    PluginInstalled(String, Result<String, String>), PluginEnable(String, bool), PluginRemove(String), PluginsInstalledOnly(bool),
     PluginsCheck, PluginsChecked(Result<hermes_engine::plugins::updates::Status, String>),
     LaunchPluginsChecked(Result<hermes_engine::plugins::updates::Status, String>),
     PluginOpen(String), PluginClose, PluginField(String, String), PluginClearSecret(String), PluginSaveConfig, PluginSignIn(String), PluginSignedIn(String, Result<usize, String>),
@@ -56,8 +70,15 @@ pub(super) struct State {
     status: skill_catalog::Status, installing: BTreeSet<String>, detail: Option<String>, document: Option<String>,
     sources: Vec<Facet>, categories: Vec<Facet>, plugin_category: Option<String>,
     plugins_installed: Vec<hermes_engine::plugins::Installed>, plugin_catalog: Vec<Plugin>, plugin_updates: hermes_engine::plugins::updates::Status, plugin_checking: bool, plugin_busy: BTreeSet<String>, plugins_installed_only: bool, plugin_pages: Vec<super::plugin_pages::Page>,
-    plugin_detail: Option<String>, plugin_form: std::collections::BTreeMap<String, String>, plugin_clear_secrets: BTreeSet<String>, gateway_plugins: Vec<Value>,
+    plugin_detail: Option<String>,
+    /// The catalog row under review: its name and the exact commit shown.
+    plugin_review: Option<(String, String)>,
+    plugin_form: std::collections::BTreeMap<String, String>, plugin_clear_secrets: BTreeSet<String>, gateway_plugins: Vec<Value>,
     review: review::State,
+    #[cfg(feature = "warlock")]
+    warlock_bundle: String,
+    #[cfg(feature = "warlock")]
+    warlock_manual: bool,
     local: Vec<Value>, url: String, saved_url: String, token: String, has_token: bool, environment: bool, tools: Vec<String>, busy: bool, revision: u64,
 }
 
@@ -96,6 +117,12 @@ pub(super) fn open(app: &mut Hermes) -> Task<Message> {
     let root = app.library.as_ref().map(|lib| lib.root().to_owned());
     let state = &mut app.capabilities;
     state.detail = None; state.document = None; state.error = None; state.token.clear(); state.limit = PAGE;
+    #[cfg(feature = "warlock")]
+    {
+        state.warlock_bundle = app.profile_settings.saved.warlock.as_ref()
+            .and_then(|config| config.bundle.as_ref()).map(|path| path.display().to_string()).unwrap_or_default();
+        state.warlock_manual = false;
+    }
     if let Some(root) = &root {
         match skill_catalog::status(root) { Ok(status) => state.status = status, Err(e) => state.error = Some(format!("Could not read installed skills: {e:#}")) }
         match connector::summary(root) {
@@ -281,8 +308,32 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
             state.plugin_busy.remove(&name);
             match result { Ok(n) => { state.notice = Some(format!("Signed in to {n} server{}.", if n == 1 { "" } else { "s" })); state.error = None; } Err(e) => { state.notice = None; state.error = Some(e); } }
         }
-        Action::PluginInstall(name) => {
-            let (Some(root), Some(plugin)) = (root, state.plugin_catalog.iter().find(|p| p.name == name).cloned()) else { return Task::none() };
+        Action::PluginReview(name) => {
+            let Some(plugin) = state.plugin_catalog.iter().find(|p| p.name == name) else { return Task::none() };
+            state.plugin_review = Some((name, plugin.entry.sha.clone()));
+            state.error = None;
+        }
+        Action::PluginReviewCancel => state.plugin_review = None,
+        Action::PluginConfirm(name, sha) => {
+            let Some(root) = root else { return Task::none() };
+            // A refresh may have moved or withdrawn the row while it was on screen.
+            state.plugin_catalog = hermes_engine::plugins::updates::catalog(&root);
+            let plugin = match recheck(&state.plugin_catalog, &name, &sha) {
+                Recheck::Reviewed(plugin) => plugin.clone(),
+                Recheck::Moved(plugin) => {
+                    state.plugin_review = Some((name, plugin.entry.sha.clone()));
+                    state.error = None;
+                    state.notice = Some(format!("The catalog moved {} to a new revision while you were reviewing it. Review it again before installing.", display(plugin)));
+                    return Task::none();
+                }
+                Recheck::Withdrawn => {
+                    state.plugin_review = None;
+                    state.notice = None;
+                    state.error = Some(format!("{name} is no longer offered by the plugin catalog, so nothing was installed."));
+                    return Task::none();
+                }
+            };
+            state.plugin_review = None;
             if !state.plugin_busy.insert(name.clone()) { return Task::none(); }
             state.error = None; state.notice = Some(format!("Installing {}…", display(&plugin)));
             let entry = plugin.entry.clone();
@@ -344,6 +395,27 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
             return Task::perform(async move {
                 tokio::task::spawn_blocking(move || hermes_engine::plugins::uninstall(&root, &removed).map(|()| "Plugin removed.".to_owned()).map_err(|e| format!("{e:#}"))).await.unwrap_or_else(|e| Err(e.to_string()))
             }, move |result| pressed(Action::PluginInstalled(name.clone(), result)));
+        }
+        #[cfg(feature = "warlock")]
+        Action::WarlockBundle(value) => state.warlock_bundle = value,
+        #[cfg(feature = "warlock")]
+        Action::WarlockManual => state.warlock_manual = !state.warlock_manual,
+        #[cfg(feature = "warlock")]
+        Action::WarlockEnable(_) | Action::WarlockUseMcp(_) | Action::WarlockSaveBundle => {
+            let Some(root) = root else { return Task::none() };
+            let update = ProfileSettings::update_warlock(&root, |warlock| match action {
+                Action::WarlockEnable(enabled) => warlock.enabled = enabled,
+                Action::WarlockUseMcp(use_mcp) => warlock.use_mcp = use_mcp,
+                Action::WarlockSaveBundle => {
+                    let path = state.warlock_bundle.trim();
+                    warlock.bundle = (!path.is_empty()).then(|| std::path::PathBuf::from(path));
+                }
+                _ => unreachable!("Warlock settings control"),
+            });
+            match update {
+                Ok(saved) => app.profile_settings.saved = saved,
+                Err(error) => state.error = Some(error.to_string()),
+            }
         }
         Action::Toolset(key, on) => {
             let Some(root) = root else { return Task::none() };
@@ -661,6 +733,46 @@ fn detail<'a>(app: &'a Hermes, id: &'a str) -> Element<'a, Message> {
         .push(actions).push(rule::horizontal(1)).push(meta).push(doc).spacing(14).into()
 }
 
+/// What became of a reviewed catalog row by the time the user confirmed it.
+#[derive(Debug, PartialEq)]
+enum Recheck<'a> {
+    /// Still at the reviewed commit.
+    Reviewed(&'a Plugin),
+    /// Offered at another commit, which needs its own review.
+    Moved(&'a Plugin),
+    Withdrawn,
+}
+
+fn recheck<'a>(catalog: &'a [Plugin], name: &str, sha: &str) -> Recheck<'a> {
+    match catalog.iter().find(|plugin| plugin.name == name) {
+        Some(plugin) if plugin.entry.sha == sha => Recheck::Reviewed(plugin),
+        Some(plugin) => Recheck::Moved(plugin),
+        None => Recheck::Withdrawn,
+    }
+}
+
+/// The whole reviewed description and the exact revision, before anything is fetched.
+fn plugin_review<'a>(app: &'a Hermes, name: &'a str, sha: &'a str) -> Element<'a, Message> {
+    let state = &app.capabilities; let p = ui::palette(app.dark);
+    let Some(plugin) = state.plugin_catalog.iter().find(|plugin| plugin.name == name) else { return Space::new().into() };
+    let update = state.plugins_installed.iter().any(|installed| installed.name == name);
+    let source = if plugin.entry.subdir.is_empty() { plugin.entry.repo.clone() } else { format!("{} · {}", plugin.entry.repo, plugin.entry.subdir) };
+    let mut body = column![
+        text(display(plugin)).size(18).font(ui::medium()),
+        text(format!("Revision {sha}")).size(12).color(p.muted),
+        text(source).size(12).color(p.muted),
+    ].spacing(8);
+    if !plugin.platforms.is_empty() { body = body.push(text(format!("Runs on {}", plugin.platforms.join(", "))).size(12).color(p.muted)); }
+    body = body.push(text(if plugin.description.trim().is_empty() { "The catalog gives no description for this plugin.".to_owned() } else { plugin.description.clone() }).size(13));
+    let confirm = text(if update { "Update to this revision" } else { "Install this revision" }).size(12);
+    body = body.push(row![
+        button(confirm).padding([5, 12]).on_press(pressed(Action::PluginConfirm(name.to_owned(), sha.to_owned()))),
+        Space::new().width(Fill),
+        button(text("Cancel").size(12)).padding([5, 10]).style(ui::quiet_button).on_press(pressed(Action::PluginReviewCancel)),
+    ].spacing(8).align_y(Alignment::Center));
+    container(body).padding(14).width(Fill).style(move |_| ui::panel(p.card, 8.0, Some(p.border))).into()
+}
+
 fn display(plugin: &Plugin) -> String { if plugin.entry.title.is_empty() { plugin.name.clone() } else { plugin.entry.title.clone() } }
 
 fn plugin_field_placeholder<'a>(
@@ -689,7 +801,7 @@ fn plugin_detail<'a>(app: &'a Hermes, name: &'a str) -> Element<'a, Message> {
     let busy = state.plugin_busy.contains(name);
     let mut actions = row![].spacing(8).align_y(Alignment::Center);
     if let Some(entry) = catalog && hermes_engine::plugins::update_available(record, &entry.entry.sha) {
-        actions = actions.push(button(text(if busy { "Updating…" } else { "Update" }).size(12)).padding([5, 12]).on_press_maybe((!busy).then(|| pressed(Action::PluginInstall(name.to_owned())))));
+        actions = actions.push(button(text(if busy { "Updating…" } else { "Update" }).size(12)).padding([5, 12]).on_press_maybe((!busy).then(|| pressed(Action::PluginReview(name.to_owned())))));
     }
     let http = hermes_engine::plugins::http_servers(&root, name).unwrap_or_default();
     if !http.is_empty() {
@@ -817,6 +929,7 @@ fn plugins(app: &Hermes) -> Element<'_, Message> {
         }
         col = col.push(container(list).padding(14).width(Fill).style(move |_| ui::panel(p.card, 8.0, Some(p.border))));
     }
+    if let Some((name, sha)) = &state.plugin_review { col = col.push(plugin_review(app, name, sha)); }
     if let Some(name) = &state.plugin_detail { col = col.push(plugin_detail(app, name)); }
     let mut grid = column![].spacing(12);
     for chunk in rows.iter().take(state.limit).collect::<Vec<_>>().chunks(3) {
@@ -831,7 +944,7 @@ fn plugins(app: &Hermes) -> Element<'_, Message> {
                 None if busy => text("Installing…").size(11).color(p.muted).into(),
                 None if plugin.entry.sha.is_empty() => Space::new().into(),
                 None => button(row![ui::icon("add", 11, p.foreground), text("Install").size(11)].spacing(3).align_y(Alignment::Center)).padding([2, 7])
-                    .style(ui::quiet_button).on_press(pressed(Action::PluginInstall(plugin.name.clone()))).into(),
+                    .style(ui::quiet_button).on_press(pressed(Action::PluginReview(plugin.name.clone()))).into(),
             };
             let body = column![
                 row![container(text(plugin.category.clone()).size(10).color(p.muted)).padding([2, 6]).style(move |_| ui::panel(p.secondary, 4.0, None)), Space::new().width(Fill), control].align_y(Alignment::Center),
@@ -915,12 +1028,115 @@ fn toolsets(app: &Hermes) -> Element<'_, Message> {
             toggler(on).size(16).on_toggle(move |v| pressed(Action::Toolset(key, v))),
         ].align_y(Alignment::Center)).padding(14).width(Fill).style(move |_| ui::panel(p.card, 10.0, Some(p.border))));
     }
+    #[cfg(feature = "warlock")]
+    {
+        let state = &app.capabilities;
+        let enabled = saved.warlock.as_ref().is_some_and(|config| config.enabled);
+        let mut warlock = column![
+            row![
+                column![text("Warlock").size(14).font(ui::medium()),
+                    text("Repository indexing, graph queries, and architecture policy").size(12).color(p.muted)].width(Fill),
+                toggler(enabled).size(16).on_toggle(|on| pressed(Action::WarlockEnable(on))),
+            ].align_y(Alignment::Center),
+            row![
+                toggler(saved.warlock.as_ref().is_some_and(|config| config.use_mcp))
+                    .size(15).on_toggle(|on| pressed(Action::WarlockUseMcp(on))),
+                text("Use MCP for Warlock").size(13),
+            ].spacing(8).align_y(Alignment::Center),
+            row![
+                text_input("Absolute path to Warlock bundle", &state.warlock_bundle)
+                    .on_input(|value| pressed(Action::WarlockBundle(value))).size(13).padding([7, 10]).width(Fill),
+                button(text("Save bundle").size(13)).on_press(pressed(Action::WarlockSaveBundle)),
+                button(text(if state.warlock_manual { "Hide manual" } else { "Manual" }).size(13))
+                    .on_press(pressed(Action::WarlockManual)),
+            ].spacing(8).align_y(Alignment::Center),
+        ].spacing(8);
+        if state.warlock_manual {
+            let manual = hermes_engine::warlock_help(&json!({"topic":"manual"}));
+            warlock = warlock.push(text(manual["text"].as_str().unwrap_or_default().to_owned()).size(13));
+        }
+        col = col.push(container(warlock).padding(14).width(Fill).style(move |_| ui::panel(p.card, 10.0, Some(p.border))));
+    }
     col.into()
 }
 
 #[cfg(test)]
 mod catalog_tests {
     use super::*;
+
+    fn row(name: &str, sha: char, description: &str) -> Plugin {
+        let entry = hermes_engine::plugins::CatalogEntry {
+            name: name.into(), title: format!("{name} title"), repo: "https://github.com/example/plugin".into(),
+            sha: sha.to_string().repeat(40), subdir: String::new(),
+        };
+        Plugin { name: name.into(), description: description.into(), category: "tools".into(), url: String::new(), platforms: vec![], entry }
+    }
+
+    #[test]
+    fn a_confirmed_review_installs_only_the_revision_that_was_shown() {
+        let reviewed = 'a'.to_string().repeat(40);
+        let same = [row("kit", 'a', "")];
+        assert_eq!(recheck(&same, "kit", &reviewed), Recheck::Reviewed(&same[0]));
+        let moved = [row("kit", 'b', "")];
+        assert_eq!(recheck(&moved, "kit", &reviewed), Recheck::Moved(&moved[0]), "a refresh during confirmation goes back to review");
+        assert_eq!(recheck(&[row("other", 'a', "")], "kit", &reviewed), Recheck::Withdrawn);
+    }
+
+    #[test]
+    fn an_installed_plugin_reviews_its_update_and_sign_in_results_settle() {
+        crate::interaction_tests::isolated_ui_test(|| {
+            let (mut app, _) = Hermes::new();
+            let mut newer = row("kit", 'b', "Kit");
+            newer.platforms = vec!["windows".into()];
+            app.capabilities.plugin_catalog = vec![newer, row("fresh", 'c', "Fresh")];
+            app.capabilities.plugins_installed = vec![hermes_engine::plugins::Installed {
+                name: "kit".into(), title: "Kit".into(), sha: 'a'.to_string().repeat(40), enabled: true, ..Default::default()
+            }];
+
+            // The detail panel's Update opens the review, which names it an update.
+            let pressed_update = crate::interaction_tests::click_label(plugin_detail(&app, "kit"), "Update");
+            assert!(matches!(pressed_update.as_slice(), [Message::Capability(Action::PluginReview(name))] if name == "kit"), "{pressed_update:?}");
+            let reviewed = crate::interaction_tests::element_texts(plugin_review(&app, "kit", &'b'.to_string().repeat(40)));
+            assert!(reviewed.iter().any(|line| line == "Update to this revision"));
+            assert!(reviewed.iter().any(|line| line == "Runs on windows"));
+            let install = crate::interaction_tests::element_texts(plugin_review(&app, "fresh", &'c'.to_string().repeat(40)));
+            assert!(install.iter().any(|line| line == "Install this revision"));
+            assert!(install.iter().all(|line| !line.starts_with("Runs on")), "a plugin for every system names none");
+
+            app.capabilities.plugin_busy.insert("kit".into());
+            let _ = update(&mut app, Action::PluginSignedIn("kit".into(), Ok(2)));
+            assert!(app.capabilities.plugin_busy.is_empty());
+            assert_eq!(app.capabilities.notice.as_deref(), Some("Signed in to 2 servers."));
+        });
+    }
+
+    #[test]
+    fn install_shows_the_whole_disclosure_and_starts_nothing_until_confirmed() {
+        crate::interaction_tests::isolated_ui_test(|| {
+            let (mut app, _) = Hermes::new();
+            let disclosure = format!("{} Reviewer note: it reads your clipboard and runs only on Windows.", "A pet that lives on the desktop. ".repeat(6));
+            assert!(disclosure.chars().count() > 100, "longer than the card preview");
+            app.capabilities.plugin_catalog = vec![row("fixture-pet", 'c', &disclosure)];
+
+            let _ = update(&mut app, Action::PluginReview("fixture-pet".into()));
+            assert_eq!(app.capabilities.plugin_review, Some(("fixture-pet".into(), 'c'.to_string().repeat(40))));
+            assert!(app.capabilities.plugin_busy.is_empty(), "reviewing installs nothing");
+            let shown = crate::interaction_tests::element_texts(plugins(&app));
+            assert!(shown.iter().any(|line| line == &disclosure), "the full description is shown");
+            assert!(shown.iter().any(|line| line == &format!("Revision {}", 'c'.to_string().repeat(40))));
+
+            let _ = update(&mut app, Action::PluginReviewCancel);
+            assert_eq!(app.capabilities.plugin_review, None);
+            assert!(app.capabilities.plugin_busy.is_empty(), "cancelling installs nothing");
+
+            // The fixture row is not in this profile's catalog on disk: confirming finds it withdrawn.
+            let _ = update(&mut app, Action::PluginReview("fixture-pet".into()));
+            let _ = update(&mut app, Action::PluginConfirm("fixture-pet".into(), 'c'.to_string().repeat(40)));
+            assert_eq!(app.capabilities.plugin_review, None);
+            assert!(app.capabilities.plugin_busy.is_empty(), "a withdrawn revision is not installed");
+            assert!(app.capabilities.error.as_deref().is_some_and(|error| error.contains("no longer offered")));
+        });
+    }
 
     #[test]
     fn plugin_runtime_view_describes_each_activation_boundary() {
@@ -1027,6 +1243,51 @@ mod catalog_tests {
             assert!(app.capabilities.plugin_detail.is_none());
             assert!(app.capabilities.plugin_form.is_empty());
             assert!(app.capabilities.plugin_clear_secrets.is_empty());
+        });
+    }
+}
+
+#[cfg(all(test, feature = "warlock"))]
+mod warlock_tests {
+    use super::*;
+
+    #[test]
+    fn controls_apply_only_their_field_to_current_profile_settings() {
+        crate::interaction_tests::isolated_ui_test(|| {
+            let (mut app, _) = Hermes::new();
+            let root = app.library.as_ref().unwrap().root().to_owned();
+            let _ = open(&mut app);
+            let bundle = root.join("warlock-bundle");
+            let presets = root.join("allowed-consumers.json");
+            let executable = root.join("warlock-mcp");
+            let externally_saved = ProfileSettings::update_warlock(&root, |config| {
+                config.bundle = Some(root.join("old-bundle"));
+                config.consumer_presets = Some(presets.clone());
+                config.mcp_executable = Some(executable.clone());
+                config.embedding_endpoint = Some("http://127.0.0.1:8000/v1".into());
+            }).unwrap();
+            assert_ne!(app.profile_settings.saved.warlock, externally_saved.warlock);
+
+            let _ = update(&mut app, Action::WarlockEnable(true));
+            assert!(ProfileSettings::load(&root).unwrap().warlock.unwrap().enabled);
+            let _ = update(&mut app, Action::WarlockUseMcp(true));
+            assert!(ProfileSettings::load(&root).unwrap().warlock.unwrap().use_mcp);
+            let _ = update(&mut app, Action::WarlockBundle(format!(" {} ", bundle.display())));
+            let _ = update(&mut app, Action::WarlockSaveBundle);
+            let saved = ProfileSettings::load(&root).unwrap().warlock.unwrap();
+            assert_eq!(saved.bundle, Some(bundle));
+            assert_eq!(saved.consumer_presets, Some(presets));
+            assert_eq!(saved.mcp_executable, Some(executable));
+            assert_eq!(saved.embedding_endpoint.as_deref(), Some("http://127.0.0.1:8000/v1"));
+            assert_eq!(app.profile_settings.saved.warlock, Some(saved));
+
+            let _ = update(&mut app, Action::WarlockBundle(String::new()));
+            let _ = update(&mut app, Action::WarlockSaveBundle);
+            assert!(ProfileSettings::load(&root).unwrap().warlock.unwrap().bundle.is_none());
+            let _ = update(&mut app, Action::WarlockManual);
+            assert!(app.capabilities.warlock_manual);
+            let _ = update(&mut app, Action::WarlockManual);
+            assert!(!app.capabilities.warlock_manual);
         });
     }
 }
