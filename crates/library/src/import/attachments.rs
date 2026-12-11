@@ -17,10 +17,8 @@ pub(super) fn read(root: &Path, relative: &str) -> Result<Vec<u8>> {
     let file = profile.open(path)?;
     let metadata = file.metadata()?;
     ensure!(metadata.is_file() && metadata.len() <= MAX_ATTACHMENT_BYTES, "The attachment exceeds the native file limit");
-    let mut data = Vec::new();
-    file.take(MAX_ATTACHMENT_BYTES + 1).read_to_end(&mut data)?;
-    Attachment::validate_bytes(path.file_name().and_then(|name| name.to_str()).context("Invalid attachment filename")?, &data)?;
-    Ok(data)
+    let name = path.file_name().and_then(|name| name.to_str()).context("Invalid attachment filename")?;
+    Attachment::read_validated(name, file)
 }
 
 pub(super) fn capture(

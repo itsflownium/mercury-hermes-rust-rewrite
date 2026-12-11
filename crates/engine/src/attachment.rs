@@ -129,6 +129,13 @@ impl Attachment {
         media_type(data)
     }
 
+    /// Read a source attachment with a bounded read and validate its filename and media.
+    pub fn read_validated(name: &str, file: impl Read) -> Result<Vec<u8>> {
+        let data = read_attachment_bytes(file)?;
+        Self::validate_bytes(name, &data)?;
+        Ok(data)
+    }
+
     pub fn capture_bytes(session: &Path, name: String, data: &[u8]) -> Result<Self> {
         let media_type = Self::validate_bytes(&name, data)?.to_owned();
         Self::store(session, name, media_type, data)
@@ -332,6 +339,16 @@ mod tests {
     fn attachment_reads_keep_one_byte_beyond_the_file_limit() {
         let source = std::io::repeat(b'x').take(MAX_ATTACHMENT_BYTES + 2);
         assert_eq!(read_attachment_bytes(source).unwrap().len() as u64, MAX_ATTACHMENT_BYTES + 1);
+    }
+
+    #[test]
+    fn validated_attachment_reads_reject_growth_past_the_limit() {
+        let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+        data.resize(MAX_ATTACHMENT_BYTES as usize, 0);
+        assert_eq!(Attachment::read_validated("large.png", data.as_slice()).unwrap(), data);
+        data.push(0);
+        let error = Attachment::read_validated("large.png", data.as_slice()).unwrap_err();
+        assert_eq!(error.to_string(), "Attachments must be 4 MiB or smaller");
     }
 
     #[test]
