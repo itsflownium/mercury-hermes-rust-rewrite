@@ -877,10 +877,12 @@ mod tests {
 
         let whsec = format!("whsec_{}", base64::engine::general_purpose::STANDARD.encode(b"super-secret-bytes"));
         let std_sig = sign_standard(&whsec, "msg_1", now, body).unwrap();
+        let unknown_version = std_sig.replacen("v1,", "v2,", 1);
         assert!(timestamp_fresh(&now.to_string(), now, 0));
         assert_eq!(decode_hex(""), None);
         assert_eq!(decode_hex("abb"), None);
         assert_eq!(verify_standard(&whsec, "msg_1", &now.to_string(), "", body, now), Err(VerifyFailure::InvalidSignature));
+        assert_eq!(verify_standard(&whsec, "msg_1", &now.to_string(), &unknown_version, body, now), Err(VerifyFailure::InvalidSignature));
         let mut svix = HashMap::new();
         svix.insert("svix-id", "msg_1".into());
         assert_eq!(verify_request(SignatureScheme::Generic, &whsec, body, now, lookup(&svix)), Err(VerifyFailure::MissingTimestamp));
@@ -889,6 +891,7 @@ mod tests {
         svix.insert("svix-timestamp", now.to_string());
         svix.insert("svix-signature", format!("v1,invalid {std_sig} v2,ignored"));
         assert_eq!(verify_request(SignatureScheme::Generic, &whsec, body, now, lookup(&svix)), Ok(Some("msg_1".into())));
+        assert_eq!(verify_request(SignatureScheme::Generic, &whsec, b"changed body", now, lookup(&svix)), Err(VerifyFailure::InvalidSignature));
         assert_eq!(verify_request(SignatureScheme::Gitlab, &whsec, body, now, lookup(&svix)), Ok(Some("msg_1".into())));
         assert_eq!(verify_request(SignatureScheme::Github, &whsec, body, now, lookup(&svix)), Err(VerifyFailure::SchemeMismatch));
         assert_eq!(verify_request(SignatureScheme::Generic, &whsec, body, now + 301, lookup(&svix)), Err(VerifyFailure::ExpiredTimestamp));
