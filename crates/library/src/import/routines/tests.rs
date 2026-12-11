@@ -10,7 +10,8 @@ const JOBS: &str = r#"{"jobs":[
   {"id":"odd","prompt":"Odd","schedule":{"kind":"lunar"}},
   {"id":"bare","prompt":"Bare"},
   {"id":"watch","prompt":"Report changes","schedule":"every 5m","script":"watch.sh"},
-  {"id":"empty","name":"No prompt","schedule":"0 9 * * *"}
+  {"id":"empty","name":"No prompt","schedule":"0 9 * * *"},
+  {"id":"twin","name":"Morning brief","prompt":"Summarize my calendar","schedule":"0 8 * * *"}
 ]}"#;
 
 fn import(library: &Library, root: &Path) -> ProfileImportReport {
@@ -31,7 +32,8 @@ fn reason<'a>(report: &'a ProfileImportReport, label: &str) -> &'a str {
 fn routines_arrive_paused_and_never_run_before_they_are_resumed() {
     let fixture = profile();
     let workdir = fixture.root.join("memories");
-    let jobs = JOBS.replace("WORKDIR", &workdir.display().to_string());
+    let path = serde_json::to_string(&workdir.display().to_string()).unwrap();
+    let jobs = JOBS.replace("\"WORKDIR\"", &path);
     fs::write(fixture.root.join("cron/jobs.json"), jobs).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let library = Library::open(directory.path().join("mercury")).unwrap();
@@ -42,7 +44,8 @@ fn routines_arrive_paused_and_never_run_before_they_are_resumed() {
         .iter()
         .map(|(item, _)| item.label.as_str())
         .collect();
-    assert_eq!(labels, ["Morning brief", "pulse", "Renew"]);
+    // The twin shares a name and schedule with the brief but asks for something else.
+    assert_eq!(labels, ["Morning brief", "pulse", "Renew", "Morning brief"]);
     let brief = &first.routines[0].0.reason;
     assert!(
         brief.starts_with("Imported paused")
@@ -63,10 +66,10 @@ fn routines_arrive_paused_and_never_run_before_they_are_resumed() {
 
     let store = Store::open_view(library.root()).unwrap();
     let jobs = store.jobs().unwrap();
-    assert_eq!(jobs.len(), 3);
+    assert_eq!(jobs.len(), 4);
     let draft = jobs
         .iter()
-        .find(|job| job.name == "Morning brief")
+        .find(|job| job.prompt == "Summarize my inbox")
         .unwrap()
         .draft();
     assert!(draft.paused);
@@ -137,5 +140,5 @@ fn routines_arrive_paused_and_never_run_before_they_are_resumed() {
             .iter()
             .all(|(item, _)| item.reason.starts_with("Already imported"))
     );
-    assert_eq!(reopened.jobs().unwrap().len(), 3);
+    assert_eq!(reopened.jobs().unwrap().len(), 4);
 }

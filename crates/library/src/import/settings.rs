@@ -39,9 +39,11 @@ impl Library {
         root: &Path,
         preview: &ImportPreview,
     ) -> Result<Vec<Staged>> {
-        let Some(item) = preview.items.iter().find(|item| {
-            item.kind == PreviewKind::Settings && item.disposition != Disposition::Skip
-        }) else {
+        let Some(item) = preview
+            .items
+            .iter()
+            .find(|item| item.kind == PreviewKind::Settings)
+        else {
             return Ok(vec![]);
         };
         let pending = |reason: String| {

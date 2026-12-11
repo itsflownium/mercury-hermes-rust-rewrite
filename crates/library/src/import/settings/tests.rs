@@ -22,6 +22,8 @@ display:
   personality: ''
 tool_output:
   max_bytes: 100
+security:
+  redact_secrets: null
 ";
 
 fn import(library: &Library, root: &Path) -> ProfileImportReport {
@@ -88,6 +90,11 @@ fn supported_settings_carry_over_and_mercury_keeps_its_own_choices() {
         "{}",
         config.reason
     );
+    assert!(
+        !config.reason.contains("redact_secrets"),
+        "a null setting is not a choice: {}",
+        config.reason
+    );
     let model = find(&report.pending, "hermes:setting:model").unwrap();
     assert_eq!(
         model.reason,
@@ -127,6 +134,22 @@ fn a_plain_config_is_applied_and_its_model_named() {
             .unwrap()
             .reason,
         "Every supported setting already matches"
+    );
+
+    // A value Mercury refuses, with nothing else to apply, still needs a look.
+    fs::write(
+        fixture.root.join("config.yaml"),
+        "tool_output:\n  max_lines: 0\n",
+    )
+    .unwrap();
+    let refused = import(&library, &fixture.root);
+    let config = find(&refused.pending, "hermes:file:config.yaml").unwrap();
+    assert!(
+        config
+            .reason
+            .starts_with("Not applied: tool_output_lines ("),
+        "{}",
+        config.reason
     );
 }
 

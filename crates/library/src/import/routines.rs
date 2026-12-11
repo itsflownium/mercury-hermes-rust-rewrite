@@ -14,9 +14,7 @@ impl Library {
         let wanted: HashMap<&str, &PreviewItem> = preview
             .items
             .iter()
-            .filter(|item| {
-                item.kind == PreviewKind::Routine && item.disposition != Disposition::Skip
-            })
+            .filter(|item| item.kind == PreviewKind::Routine)
             .map(|item| (item.origin.as_str(), item))
             .collect();
         if wanted.is_empty() {
@@ -125,15 +123,12 @@ fn routine_draft(job: &Value) -> std::result::Result<(Draft, Vec<String>), Strin
         None => return Err("It has no schedule".into()),
     };
     let mut notes = vec![];
-    let deliver = match text("deliver") {
-        None | Some("local") => "local".to_owned(),
-        Some(target) => {
-            notes.push(format!(
-                "It delivered to {target} in Hermes and delivers locally until you choose a channel"
-            ));
-            "local".to_owned()
-        }
-    };
+    // Channel routes do not move, so every routine starts with the default local delivery.
+    if let Some(target) = text("deliver").filter(|target| *target != "local") {
+        notes.push(format!(
+            "It delivered to {target} in Hermes and delivers locally until you choose a channel"
+        ));
+    }
     let workdir = text("workdir").map(PathBuf::from).filter(|folder| {
         let present = folder.is_dir();
         if !present {
@@ -163,7 +158,6 @@ fn routine_draft(job: &Value) -> std::result::Result<(Draft, Vec<String>), Strin
                 .and_then(|repeat| repeat.get("times"))
                 .and_then(Value::as_u64)
                 .and_then(|times| u32::try_from(times).ok()),
-            deliver,
             catch_up: job.get("catch_up").and_then(Value::as_bool),
             grace_minutes: number("grace_minutes"),
             paused: true,

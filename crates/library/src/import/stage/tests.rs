@@ -37,6 +37,12 @@ fn persona_notes_and_skills_arrive_and_skills_wait_for_review() {
             .join("skills/ops/deploy-check/references/steps.md"),
         "1. Build\n2. Smoke test\n",
     );
+    let references = fixture.root.join("skills/ops/deploy-check/references");
+    write(&references.join("a/b/c/deep.md"), "Four folders down.\n");
+    write(
+        &references.join("a/b/c/d/deeper.md"),
+        "Too deep to carry.\n",
+    );
     let directory = tempfile::tempdir().unwrap();
     let library = Library::open(directory.path().join("mercury")).unwrap();
 
@@ -81,6 +87,31 @@ fn persona_notes_and_skills_arrive_and_skills_wait_for_review() {
     assert_eq!(labels(&second.copied), labels(&first.copied));
     assert_eq!(second.reviews[0].1.id, review.id);
     assert_eq!(store.reviews().unwrap().len(), 1);
+
+    // Once accepted, the same skill is already there and nothing new is proposed.
+    store.resolve(&review.id, &review.revision, true).unwrap();
+    let files: Vec<String> = store
+        .read_snapshot("deploy-check")
+        .unwrap()
+        .files
+        .into_keys()
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "SKILL.md",
+            "references/a/b/c/deep.md",
+            "references/steps.md"
+        ]
+    );
+    let third = import(&library, &fixture.root);
+    assert!(third.reviews.is_empty(), "{:?}", third.reviews);
+    assert!(
+        third
+            .copied
+            .iter()
+            .any(|item| item.label == "ops/deploy-check")
+    );
 }
 
 #[test]
