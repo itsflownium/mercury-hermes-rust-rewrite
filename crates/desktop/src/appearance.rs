@@ -1059,14 +1059,22 @@ fn layout_button(label: &'static str, classic: bool, classic_now: bool) -> Eleme
     button(text(label).size(12))
         .on_press(Message::PortalLayout { classic })
         .padding([6, 10])
-        .style(move |theme, status| {
-            let mut s = button::text(theme, status);
-            if classic == classic_now {
-                s.background = Some(Color { a: 0.1, ..theme.palette().primary }.into());
-            }
-            s
-        })
+        .style(layout_style(layout_showing(classic, classic_now)))
         .into()
+}
+
+/// Whether the button for `classic` stands for the layout showing.
+fn layout_showing(classic: bool, classic_now: bool) -> bool { classic == classic_now }
+
+/// A text button, tinted with the accent while its layout is the one showing.
+fn layout_style(selected: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let mut s = button::text(theme, status);
+        if selected {
+            s.background = Some(Color { a: 0.1, ..theme.palette().primary }.into());
+        }
+        s
+    }
 }
 
 fn mode_button(label: &'static str, mode: Mode, selected: Mode) -> Element<'static, Message> {

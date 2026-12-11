@@ -191,3 +191,15 @@ fn appearance_switches_between_the_current_and_classic_layouts() {
         assert_eq!(app.artwork, Some(crate::shell_art::Artwork::Ascend), "the chosen artwork comes back");
     });
 }
+
+#[test]
+fn only_the_showing_layout_is_tinted() {
+    let theme = iced::Theme::Light;
+    let active = iced::widget::button::Status::Active;
+    let tinted = super::layout_style(true)(&theme, active).background;
+    assert_eq!(tinted, Some(Color { a: 0.1, ..theme.palette().primary }.into()));
+    assert_eq!(super::layout_style(false)(&theme, active).background, iced::widget::button::text(&theme, active).background);
+    // Only the button for the layout showing is tinted.
+    assert!(super::layout_showing(false, false) && super::layout_showing(true, true));
+    assert!(!super::layout_showing(true, false) && !super::layout_showing(false, true));
+}
