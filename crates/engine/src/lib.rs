@@ -588,7 +588,7 @@ impl Session {
             let required = fallback::RequiredCapabilities {
                 tools,
                 images: history_has_images,
-                reasoning: options.reasoning_effort.is_some(),
+                reasoning: options.requires_reasoning(),
                 structured_output: false,
             };
             let routes = match (controls.model_route_pinned, self.delegation_grant.as_ref().map(subagents::ChildGrant::may_fallback)) {

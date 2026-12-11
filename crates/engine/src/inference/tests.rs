@@ -439,7 +439,7 @@ fn effective_identity_distinguishes_destinations_without_leaking_route_data() {
 #[tokio::test]
 async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_policy() {
     use crate::fallback::{FallbackProvider, ProviderRoutingPolicy, RoutingRule};
-    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::post};
+    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::{get, post}};
     use serde_json::json;
 
     let profile_a = tempfile::tempdir().unwrap();
@@ -456,6 +456,16 @@ async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_p
             .route("/expired/v1/chat/completions", post(|| async {
                 (StatusCode::UNAUTHORIZED, Json(json!({"error":{"message":"expired token"}}))).into_response()
             }))
+            .route("/limited/v1/models", get(|| async {
+                Json(json!({"data":[{"id":"m-limited","pricing":{"prompt":"0","completion":"0"}}]}))
+            }))
+            .route("/healthy/v1/models", get(|| async {
+                Json(json!({"data":[
+                    {"id":"m-healthy","pricing":{"prompt":"0","completion":"0"},
+                     "capabilities":{"reasoning":{"supported":false}}},
+                    {"id":"m-pretends:free","pricing":{"prompt":"1","completion":"1"}}
+                ]}))
+            }))
             .route("/limited/v1/chat/completions", post(|| async {
                 (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":{"message":"rate limited"}}))).into_response()
             }))
@@ -470,17 +480,19 @@ async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_p
     let limited = store_a.save(None, "Limited", &Config { base_url: format!("http://{addr}/limited/v1"), model: "m-limited".into(), api_key: "k1".into(), ..Default::default() }).unwrap();
     let blocked = store_a.save(None, "Blocked", &Config { base_url: format!("http://{addr}/healthy/v1"), model: "m-blocked".into(), api_key: "k2".into(), ..Default::default() }).unwrap();
     let healthy = store_a.save(None, "Healthy", &Config { base_url: format!("http://{addr}/healthy/v1"), model: "m-healthy".into(), api_key: "k3".into(), ..Default::default() }).unwrap();
+    let paid = store_a.save(None, "Paid", &Config { base_url: format!("http://{addr}/healthy/v1"), model: "m-pretends:free".into(), api_key: "fixture".into(), ..Default::default() }).unwrap();
     let store_b = crate::credentials::EndpointStore::open(&profile_b.path().join("providers")).unwrap();
     let other_only = store_b.save(None, "Other", &Config { base_url: format!("http://{addr}/healthy/v1"), model: "m-other".into(), api_key: "k4".into(), ..Default::default() }).unwrap();
 
     let routing_policy = ProviderRoutingPolicy {
-        defaults: RoutingRule { ignore: vec![blocked.id.clone()], ..Default::default() },
+        defaults: RoutingRule { ignore: vec![blocked.id.clone()], free_only: Some(true), ..Default::default() },
         ..Default::default()
     };
     let initial_fallbacks = vec![
         FallbackProvider { provider: format!("endpoint:{}", other_only.id), model: "m-other".into(), provider_group: None, api_mode: None, base_url: None },
         FallbackProvider { provider: format!("endpoint:{}", blocked.id), model: "m-blocked".into(), provider_group: None, api_mode: None, base_url: None },
         FallbackProvider { provider: format!("endpoint:{}", limited.id), model: "m-limited".into(), provider_group: None, api_mode: None, base_url: None },
+        FallbackProvider { provider: format!("endpoint:{}", paid.id), model: "m-pretends:free".into(), provider_group: None, api_mode: None, base_url: None },
         FallbackProvider { provider: format!("endpoint:{}", healthy.id), model: "m-healthy".into(), provider_group: None, api_mode: None, base_url: None },
     ];
     let patch = serde_json::json!({
@@ -490,10 +502,11 @@ async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_p
     crate::settings::ProfileSettings::update(profile_a.path(), patch.as_object().unwrap()).unwrap();
 
     let primary = Config { base_url: format!("http://{addr}/expired/v1"), model: "m-expired".into(), api_key: "expired-key".into(), ..Default::default() };
-    let inference = CompletionInference::open(profile_a.path(), &primary, &InferenceTarget::Chat, None, None).await.unwrap();
+    let inference = CompletionInference::open(profile_a.path(), &primary, &InferenceTarget::Chat, None, Some("none")).await.unwrap();
     assert_eq!(inference.classification().protocol, crate::fallback::ProtocolFamily::ChatCompletions);
     let schema = json!({"type":"object","properties":{"ok":{"type":"boolean"},"model":{"type":"string"}},"required":["ok","model"]});
-    let reply = inference.complete_json("system", "hello", "probe", &schema).await.unwrap();
+    let (reply, route) = inference.complete_json_with_route("system", "hello", "probe", &schema).await.unwrap();
+    assert_eq!(route.model, "m-healthy");
     assert_eq!(reply["ok"], true);
     assert_eq!(reply["model"], "m-healthy");
 

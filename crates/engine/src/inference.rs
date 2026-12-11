@@ -251,7 +251,7 @@ pub struct CompletionInference {
 }
 
 macro_rules! run_structured {
-    ($self:expr, $tools:expr, $may_fallback:expr, |$provider:ident| $call:expr) => {{
+    ($self:expr, $tools:expr, $may_fallback:expr, |$provider:ident| $call:expr) => { async {
         let (active_identity, first_error) = match $self.task.refreshed_checked().await {
             Ok(refreshed) => {
                 let active = refreshed.as_ref().unwrap_or(&$self.task.provider);
@@ -260,7 +260,7 @@ macro_rules! run_structured {
                     $call
                 };
                 match first {
-                    Ok(value) => return Ok(value),
+                    Ok(value) => return Ok((value, effective_identity(active))),
                     Err(error) if !$may_fallback || !provider::can_fallback(&error) => return Err(error),
                     Err(error) => (active.route_identity(), error),
                 }
@@ -282,13 +282,13 @@ macro_rules! run_structured {
                 $call
             };
             match attempt {
-                Ok(value) => return Ok(value),
+                Ok(value) => return Ok((value, effective_identity(&next))),
                 Err(err) if $may_fallback && provider::can_fallback(&err) => last_error = err,
                 Err(err) => return Err(err),
             }
         }
         Err(chain.exhaustion_error(last_error))
-    }};
+    }.await };
 }
 
 impl CompletionInference {
@@ -378,7 +378,7 @@ impl CompletionInference {
         let required = RequiredCapabilities {
             tools,
             images: false,
-            reasoning: self.options.reasoning_effort.is_some(),
+            reasoning: self.options.requires_reasoning(),
             structured_output: true,
         };
         Some(
@@ -395,6 +395,16 @@ impl CompletionInference {
         name: &str,
         schema: &Value,
     ) -> Result<Value> {
+        self.complete_json_with_route(system, input, name, schema).await.map(|(value, _)| value)
+    }
+
+    pub(crate) async fn complete_json_with_route(
+        &self,
+        system: &str,
+        input: &str,
+        name: &str,
+        schema: &Value,
+    ) -> Result<(Value, ModelIdentity)> {
         run_structured!(self, false, true, |provider| {
             provider.complete_json(system, input, name, schema).await
         })
@@ -418,7 +428,7 @@ impl CompletionInference {
             provider
                 .complete_json_with_tool(system, input, name, schema, StructuredTool { ..tool }, &mut tracked)
                 .await
-        })
+        }).map(|(value, _)| value)
     }
 }
 

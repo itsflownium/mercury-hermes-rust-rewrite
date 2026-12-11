@@ -310,15 +310,18 @@ impl ProviderRoutingPolicy {
         model: Option<&Model>,
         effective_zdr: bool,
     ) -> Result<(), String> {
+        let rule = self.check_candidate_access(route, config, effective_zdr)?;
+        check_candidate_cost(&rule, config, model)
+    }
+
+    fn check_candidate_access(
+        &self,
+        route: &FallbackProvider,
+        config: &Config,
+        effective_zdr: bool,
+    ) -> Result<RoutingRule, String> {
         let rule = self.effective_for_model(&config.model);
         let openrouter = is_openrouter_url(&config.base_url);
-        if rule.free_only == Some(true) {
-            let confirmed_free = model.is_some_and(|m| m.free)
-                || (openrouter && config.model.trim().ends_with(":free"));
-            if !confirmed_free {
-                return Err("excluded by free_only cost policy (route pricing is not confirmed free)".into());
-            }
-        }
         if rule.data_collection.as_deref() == Some("deny")
             && config.kind.is_commandcode()
             && !effective_zdr
@@ -337,8 +340,17 @@ impl ProviderRoutingPolicy {
         if rule.ignore.iter().any(|blocked| slugs.iter().any(|s| s == &blocked.to_ascii_lowercase())) {
             return Err("blocked by profile routing ignore list".into());
         }
-        Ok(())
+        Ok(rule)
     }
+}
+
+fn check_candidate_cost(rule: &RoutingRule, config: &Config, model: Option<&Model>) -> Result<(), String> {
+    let confirmed_free = model.is_some_and(|model| model.advertised_free)
+        || (is_openrouter_url(&config.base_url) && config.model.trim().ends_with(":free"));
+    if rule.free_only == Some(true) && !confirmed_free {
+        return Err("excluded by free_only cost policy (route pricing is not confirmed free)".into());
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -534,9 +546,22 @@ impl Chain {
                 self.skipped.push(format!("{label}: proxy selection failed"));
                 continue;
             }
-            let model_meta = catalog_model(&config, group.as_deref());
             let effective_zdr = config.commandcode_env_zdr.unwrap_or(native.zdr);
-            if let Err(reason) = self.routing.check_candidate(&route, &config, model_meta.as_ref(), effective_zdr) {
+            let rule = match self.routing.check_candidate_access(&route, &config, effective_zdr) {
+                Ok(rule) => rule,
+                Err(reason) => {
+                    self.skipped.push(format!("{label}: {reason}"));
+                    continue;
+                }
+            };
+            let model_meta = if proxy {
+                catalog_model(&config, group.as_deref())
+            } else {
+                tokio::time::timeout(std::time::Duration::from_secs(3), crate::models::discover(config.clone()))
+                    .await.ok().and_then(Result::ok)
+                    .and_then(|models| models.into_iter().find(|model| model.id == config.model))
+            };
+            if let Err(reason) = check_candidate_cost(&rule, &config, model_meta.as_ref()) {
                 self.skipped.push(format!("{label}: {reason}"));
                 continue;
             }
@@ -775,7 +800,9 @@ mod route_selection_tests {
         };
         assert!(free_policy.check_candidate(&route, &local_proxy, Some(&text_only), true).is_err());
         assert!(free_policy.check_candidate(&route, &local_proxy, None, true).is_err());
-        let cataloged_free = Model { free: true, ..text_only.clone() };
+        let named_free = Model { free: true, ..text_only.clone() };
+        assert!(free_policy.check_candidate(&route, &local_proxy, Some(&named_free), true).is_err());
+        let cataloged_free = Model { advertised_free: true, ..named_free };
         assert!(free_policy.check_candidate(&route, &local_proxy, Some(&cataloged_free), true).is_ok());
 
         let zdr_policy = ProviderRoutingPolicy { defaults: RoutingRule { data_collection: Some("deny".into()), ..Default::default() }, ..Default::default() };
