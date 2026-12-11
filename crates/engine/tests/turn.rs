@@ -1168,6 +1168,51 @@ async fn provider_fallback_uses_the_same_prompt_and_ordered_tools() {
 }
 
 #[tokio::test]
+async fn a_tool_free_channel_can_use_a_fallback_without_tools() {
+    hermes_cliproxyapi_plugin::register();
+    async fn model(State(seen): State<Requests>, Json(body): Json<Value>) -> Response {
+        let primary = body["model"] == "primary";
+        seen.lock().unwrap().push(body);
+        if primary {
+            return (StatusCode::TOO_MANY_REQUESTS, "Fixture rate limit").into_response();
+        }
+        model_reply(json!({"content":"Finished on fallback"}), "stop")
+    }
+
+    let profile = tempdir().unwrap();
+    hermes_engine::settings::ProfileSettings::update(profile.path(), json!({
+        "fallback_providers":[{"provider":"chat","model":"secondary"}],
+    }).as_object().unwrap()).unwrap();
+    let seen = Requests::default();
+    let app = Router::new()
+        .route("/v1/models", axum::routing::get(|| async { Json(json!({"data":[
+            {"id":"primary","owned_by":"fixture"},
+            {"id":"secondary","owned_by":"fixture","capabilities":{"tools":{"supported":false}}}
+        ]})) }))
+        .route("/v1/chat/completions", post(model)).with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let config = Config {
+        kind: hermes_engine::ProviderKind::CliProxyApi,
+        model: "primary".into(), api_key: "fixture-token".into(),
+        base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+        ..Default::default()
+    };
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+    let models = hermes_engine::models::discover(config.clone()).await.unwrap();
+    assert_eq!(models.iter().find(|row| row.id == "secondary").unwrap().supports_tools, Some(false));
+    let (tx, _rx) = async_channel::unbounded();
+    let mut session = Session::open_channel(&profile.path().join("channel"), profile.path()).unwrap();
+    session.turn(config, "Return text".into(), tx, CancellationToken::new()).await.unwrap();
+    assert_eq!(session.history().turns[0].status, Status::Complete);
+    assert_eq!(session.history().turns[0].model, "secondary");
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.first().unwrap()["model"], "primary");
+    assert_eq!(requests.last().unwrap()["model"], "secondary");
+    assert!(requests.iter().all(|body| body["tools"].as_array().is_none_or(Vec::is_empty)));
+    server.abort();
+}
+
+#[tokio::test]
 async fn fallback_preflights_the_smaller_reported_context_window() {
     async fn model(State(requests): State<Requests>, Json(body): Json<Value>) -> Response {
         let summary = body["messages"][0]["content"].as_str().unwrap().starts_with("You compress");

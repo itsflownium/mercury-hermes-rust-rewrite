@@ -579,8 +579,14 @@ impl Session {
                         Entry::Tool { content: Some(content), .. } if content.has_image()
                     ))
             });
+            let tools = !controls.restricted && match self.input {
+                SessionInput::Native => true,
+                SessionInput::Channel => controls.channel_tools
+                    || (controls.clarify && self.settings.tool_enabled("clarify")),
+                SessionInput::TextOnly => false,
+            };
             let required = fallback::RequiredCapabilities {
-                tools: !controls.restricted && self.input != SessionInput::TextOnly,
+                tools,
                 images: history_has_images,
                 reasoning: options.reasoning_effort.is_some(),
                 structured_output: false,
@@ -1142,6 +1148,7 @@ impl Session {
                         ).await?;
                     }
                     Err(error) if !streamed && provider::can_fallback(&error) => {
+                        fallbacks.set_tools(!advertised.is_empty());
                         fallbacks.set_images(messages_have_images(&messages));
                         tried.insert(provider.route_identity());
                         let protected = provider.failed_credentials();

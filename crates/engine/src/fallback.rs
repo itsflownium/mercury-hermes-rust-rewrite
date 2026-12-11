@@ -243,12 +243,6 @@ fn normalize_model_key(model: &str) -> String {
     stripped.replace('.', "-")
 }
 
-fn is_local_url(base_url: &str) -> bool {
-    reqwest::Url::parse(base_url)
-        .ok()
-        .is_some_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "::1")))
-}
-
 fn is_openrouter_url(base_url: &str) -> bool {
     reqwest::Url::parse(base_url)
         .ok()
@@ -320,7 +314,6 @@ impl ProviderRoutingPolicy {
         let openrouter = is_openrouter_url(&config.base_url);
         if rule.free_only == Some(true) {
             let confirmed_free = model.is_some_and(|m| m.free)
-                || is_local_url(&config.base_url)
                 || (openrouter && config.model.trim().ends_with(":free"));
             if !confirmed_free {
                 return Err("excluded by free_only cost policy (route pricing is not confirmed free)".into());
@@ -490,6 +483,10 @@ impl Chain {
         self
     }
 
+    pub(crate) fn set_tools(&mut self, tools: bool) {
+        self.required.tools = tools;
+    }
+
     pub(crate) fn set_images(&mut self, images: bool) {
         self.required.images = images;
     }
@@ -533,6 +530,10 @@ impl Chain {
                 continue;
             }
             let group = route.provider_group.clone().or(named_group);
+            if proxy && configure_selection(&mut config, group.clone(), route.base_url.clone()).is_err() {
+                self.skipped.push(format!("{label}: proxy selection failed"));
+                continue;
+            }
             let model_meta = catalog_model(&config, group.as_deref());
             let effective_zdr = config.commandcode_env_zdr.unwrap_or(native.zdr);
             if let Err(reason) = self.routing.check_candidate(&route, &config, model_meta.as_ref(), effective_zdr) {
@@ -543,10 +544,6 @@ impl Chain {
                 && let Err(reason) = self.required.check_model(meta)
             {
                 self.skipped.push(format!("{label}: {reason}"));
-                continue;
-            }
-            if proxy && configure_selection(&mut config, group.clone(), route.base_url).is_err() {
-                self.skipped.push(format!("{label}: proxy selection failed"));
                 continue;
             }
             let mut options = fallback_options(&self.options, group, &native, proxy);
@@ -772,8 +769,14 @@ mod route_selection_tests {
         assert!(free_policy.check_candidate(&or_route, &or_paid, None, true).is_err(), "unknown OpenRouter pricing must fail closed under free_only");
         let or_free = Config { base_url: crate::OPENROUTER.into(), model: "meta-llama/llama-3:free".into(), api_key: "sk-or".into(), ..Default::default() };
         assert!(free_policy.check_candidate(&or_route, &or_free, None, true).is_ok());
-        let local_cfg = Config { base_url: "http://127.0.0.1:11434/v1".into(), model: "llama3".into(), ..Default::default() };
-        assert!(free_policy.check_candidate(&route, &local_cfg, None, true).is_ok());
+        let local_proxy = Config {
+            kind: ProviderKind::CliProxyApi, base_url: "http://127.0.0.1:8317/v1".into(),
+            model: "text-only".into(), ..Default::default()
+        };
+        assert!(free_policy.check_candidate(&route, &local_proxy, Some(&text_only), true).is_err());
+        assert!(free_policy.check_candidate(&route, &local_proxy, None, true).is_err());
+        let cataloged_free = Model { free: true, ..text_only.clone() };
+        assert!(free_policy.check_candidate(&route, &local_proxy, Some(&cataloged_free), true).is_ok());
 
         let zdr_policy = ProviderRoutingPolicy { defaults: RoutingRule { data_collection: Some("deny".into()), ..Default::default() }, ..Default::default() };
         assert!(zdr_policy.check_candidate(&route, &cc_cfg, None, false).is_err(), "saved NativeRoute zdr=false is rejected");
