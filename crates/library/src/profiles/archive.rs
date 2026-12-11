@@ -165,6 +165,24 @@ mod tests {
     }
 
     #[test]
+    fn mixed_live_and_snapshot_databases_never_publish_a_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(dir.path().join("target")).unwrap();
+        let profile = dir.path().join("work");
+        fs::create_dir(&profile).unwrap();
+        drop(db::open(&profile).unwrap());
+        db::snapshot(&profile, &profile.join(crate::profiles::EXPORTED_DATABASE)).unwrap();
+        let archive = dir.path().join("work.tar.gz");
+        let status = std::process::Command::new("tar")
+            .arg("-czf").arg(&archive).arg("-C").arg(dir.path()).arg("work")
+            .status().unwrap();
+        assert!(status.success());
+        let error = library.import_profile(&archive).unwrap_err();
+        assert!(error.to_string().contains("mixes a database snapshot"), "{error:#}");
+        assert!(!library.profile_path("work").unwrap().exists());
+    }
+
+    #[test]
     fn named_profile_archives_relocate_only_proven_private_workspaces() {
         let temporary = tempfile::tempdir().unwrap();
         let source = Library::open(temporary.path().join("source")).unwrap();

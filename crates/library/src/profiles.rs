@@ -1008,21 +1008,6 @@ mod tests {
     }
 
     #[test]
-    fn mixed_live_and_snapshot_databases_never_publish_a_profile() {
-        let dir = tempfile::tempdir().unwrap();
-        let library = Library::open(dir.path().join("target")).unwrap();
-        let profile = dir.path().join("work");
-        fs::create_dir(&profile).unwrap();
-        drop(mercury_engine::db::open(&profile).unwrap());
-        mercury_engine::db::snapshot(&profile, &profile.join(EXPORTED_DATABASE)).unwrap();
-        let archive = dir.path().join("work.tar.gz");
-        assert!(Command::new("tar").arg("-czf").arg(&archive).arg("-C").arg(dir.path()).arg("work").status().unwrap().success());
-        let error = library.import_profile(&archive).unwrap_err();
-        assert!(error.to_string().contains("mixes a database snapshot"), "{error:#}");
-        assert!(!library.profile_path("work").unwrap().exists());
-    }
-
-    #[test]
     fn create_rename_soul_export_import_delete() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path()).unwrap();
