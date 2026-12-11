@@ -97,3 +97,83 @@ pub(super) fn already_captured(directory: &Path, plan: &BTreeMap<String, String>
     }
     Ok(captured)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native_backup::sha256;
+    use hermes_engine::{History, Status, Turn};
+
+    fn turn(prompt: impl Into<String>) -> Turn {
+        Turn {
+            prompt: prompt.into(), status: Status::Complete, model: "fixture".into(),
+            context: String::new(), entries: vec![], attachments: vec![], message_times: vec![],
+        }
+    }
+
+    #[test]
+    fn cached_attachments_respect_each_turns_remaining_budget() {
+        let source = tempfile::tempdir().unwrap();
+        let native = tempfile::tempdir().unwrap();
+        fs::create_dir(source.path().join("attachments")).unwrap();
+        let notes = b"cached";
+        let image_cap = MAX_ATTACHMENT_BYTES as usize;
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.resize(image_cap, 0);
+        let second_size = MAX_ATTACHMENT_TOTAL_BYTES - image_cap - notes.len();
+        let plan = [
+            ("attachments/cached.txt", notes.as_slice()),
+            ("attachments/first.png", png.as_slice()),
+            ("attachments/second.png", &png[..second_size]),
+            ("attachments/extra.txt", b"x".as_slice()),
+        ].into_iter().map(|(path, bytes)| {
+            fs::write(source.path().join(path), bytes).unwrap();
+            (path.to_owned(), sha256(bytes))
+        }).collect();
+
+        let images = "@file:attachments/first.png @file:attachments/second.png";
+        let mut history = History::default();
+        history.turns = vec![
+            turn("@file:attachments/cached.txt"),
+            turn(format!("{images} @file:attachments/cached.txt")),
+            turn(format!("{images} @file:attachments/extra.txt @file:attachments/cached.txt")),
+        ];
+        let mut warnings = vec![];
+        capture(source.path(), native.path(), &mut history, &plan, &mut warnings).unwrap();
+
+        let exact = &history.turns[1].attachments;
+        assert_eq!(exact.len(), 3);
+        assert_eq!(exact[2].name, "cached.txt");
+        let over = &history.turns[2].attachments;
+        assert_eq!(over.len(), 3);
+        assert_eq!(over[2].name, "extra.txt");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("cached.txt"));
+    }
+
+    #[test]
+    fn a_captured_attachment_needs_the_reviewed_name_and_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let plan = BTreeMap::from([
+            ("attachments/report.txt".into(), sha256(b"report")),
+            ("attachments/notes.txt".into(), sha256(b"notes")),
+            ("attachments/ready.txt".into(), sha256(b"ready")),
+        ]);
+        let mut saved = turn("@file:attachments/report.txt @file:attachments/notes.txt @file:attachments/ready.txt");
+        saved.attachments = [
+            ("other.txt", b"report".as_slice()),
+            ("notes.txt", b"changed".as_slice()),
+            ("ready.txt", b"ready".as_slice()),
+        ].into_iter().map(|(name, data)| {
+            Attachment::capture_bytes(directory.path(), name.into(), data).unwrap()
+        }).collect();
+        let mut history = History::default();
+        history.turns.push(saved);
+        hermes_engine::create_conversation(directory.path(), &history).unwrap();
+
+        assert_eq!(
+            already_captured(directory.path(), &plan).unwrap(),
+            HashSet::from(["attachments/ready.txt".into()]),
+        );
+    }
+}

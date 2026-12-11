@@ -174,7 +174,14 @@ fn an_unavailable_workspace_can_be_remapped_to_a_local_project() {
     let branch = report.conversations.iter().find(|report| origin(report) == "branch").unwrap();
     assert_eq!(library.workspace_for_session(&branch.session.id).unwrap(), Some(replacement.canonicalize().unwrap()));
     assert_eq!(branch.session.id, first.session.id);
+    let project_id = branch.session.project_id.as_ref().unwrap();
+    assert_eq!(report.projects.iter().filter(|project| &project.id == project_id).count(), 1);
     assert_eq!(hermes_engine::read_conversation(&directory).unwrap().0, before);
+
+    let _active = hermes_engine::Session::open(&directory).unwrap();
+    library.import_hermes_profile_with_workspaces(&fixture.root, &reviewed, &replacements).unwrap();
+    library.import_hermes_profile(&fixture.root, &reviewed).unwrap();
+    assert_eq!(library.workspace_for_session(&branch.session.id).unwrap(), Some(replacement.canonicalize().unwrap()));
 }
 
 #[test]

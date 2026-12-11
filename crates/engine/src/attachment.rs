@@ -312,4 +312,26 @@ mod tests {
         fs::write(&path, b"other").unwrap();
         assert_eq!(attach().data(dir.path()).unwrap(), b"notes", "the fresh copy replaced the changed one");
     }
+
+    #[test]
+    fn a_snapshot_at_the_file_limit_is_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+        data.resize(MAX_ATTACHMENT_BYTES as usize, 0);
+        let attachment = Attachment::capture_bytes(dir.path(), "large.png".into(), &data).unwrap();
+        let path = attachment.snapshot_path(dir.path()).unwrap();
+        assert!(intact(&path, &attachment.digest));
+    }
+
+    #[test]
+    fn attachment_groups_enforce_both_size_and_file_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let small = Attachment::capture_bytes(dir.path(), "notes.txt".into(), b"notes").unwrap();
+        let large = Attachment { bytes: MAX_ATTACHMENT_BYTES as usize, ..small.clone() };
+
+        assert!(Attachment::validate_set(&[large.clone(), large.clone()]).is_ok());
+        assert!(Attachment::validate_set(&[large.clone(), large, small.clone()]).is_err());
+        assert!(Attachment::validate_set(&vec![small.clone(); MAX_ATTACHMENTS]).is_ok());
+        assert!(Attachment::validate_set(&vec![small; MAX_ATTACHMENTS + 1]).is_err());
+    }
 }
