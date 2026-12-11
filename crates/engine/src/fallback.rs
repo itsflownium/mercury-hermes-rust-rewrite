@@ -814,6 +814,12 @@ mod route_selection_tests {
         assert!(allow_policy.check_candidate(&or_route, &or_paid, None, true).is_ok(), "OpenRouter enforces upstream `only` providers");
         let ignore_policy = ProviderRoutingPolicy { defaults: RoutingRule { ignore: vec!["cc-1".into()], ..Default::default() }, ..Default::default() };
         assert!(ignore_policy.check_candidate(&route, &cc_cfg, None, true).is_err());
+
+        let labeled_host = Config { base_url: "https://api.Studio.com./v1".into(), ..cc_cfg };
+        assert_eq!(
+            candidate_slugs(&route, &labeled_host),
+            ["endpoint:cc-1", "cc-1", "api.studio.com.", "studio"],
+        );
     }
 
     #[test]
