@@ -203,3 +203,11 @@ fn only_the_showing_layout_is_tinted() {
     assert!(super::layout_showing(false, false) && super::layout_showing(true, true));
     assert!(!super::layout_showing(true, false) && !super::layout_showing(false, true));
 }
+
+#[test]
+fn text_outside_the_bundled_fonts_falls_back_to_system_fonts() {
+    // Mona Sans has no CJK, Cyrillic or Arabic glyphs. Basic shaping never looks past the chosen
+    // font, so such text would render as empty boxes. The default must choose per string: cheap
+    // shaping for ASCII, shaping with font fallback for anything else.
+    assert_eq!(iced::widget::text::Shaping::default(), iced::widget::text::Shaping::Auto);
+}

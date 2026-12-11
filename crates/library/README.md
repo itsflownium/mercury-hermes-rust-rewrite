@@ -91,6 +91,12 @@ An original one-conversation Rust `conversation.json` at the library root is
 copied into the catalog once. Its source file is retained unchanged.
 
 
+## Branch a conversation
+
+`Library::branch_session(id, keep_turns, title)` starts a new native conversation from the first `keep_turns` turns of another one, in the same project. The parent is only read: its transcript, attachment files and lineage stay as they were. The branch gets its own copy of the stored attachments, so editing, rewinding or deleting either conversation leaves the other unchanged. A branch through a turn that is still running is refused, and so is a bot chat.
+
+The branch records where it came from. `branch_origin(id)` returns the parent and the number of turns copied, and `branches(id)` lists a conversation's branches, oldest first. Both survive a restart. A branch pins its own system instructions when its first new turn starts, so it reads the project instructions of its own workspace.
+
 ## Roster transcripts
 
 Creating a named profile reports an occupied name when another profile owns the destination. A storage failure such as denied write access includes the operating system error.
@@ -162,6 +168,23 @@ request to finish the active turn or close Hermes. Each item's `origin`
 preview of the same source. The preview holds no credential values. It shows no
 private path except project folders, which the operator confirms.
 
+
+## Import a reviewed profile
+
+`Library::import_hermes_profile(root, &preview)` applies a preview the operator
+reviewed. It previews the profile again first and refuses to run if anything
+changed, so the operator approves exactly what gets imported.
+
+Each kept Hermes project folder becomes a Mercury project. A folder the library
+already has keeps its project and its name. Each kept conversation, with its
+compression continuations joined in, is imported into the project whose folder
+holds its working directory. A conversation with no such folder is imported
+without a project.
+
+Running it again reuses those projects and conversations, so new Mercury turns
+are kept and nothing is duplicated. Other kept items (attachments, persona,
+memory, skills, routines, settings and credentials) come back in `pending` so a
+caller can show them. This step does not bring them over yet.
 ## Intentional follow-up scope
 
 - Media attachments are preserved as upstream row references, not copied or
