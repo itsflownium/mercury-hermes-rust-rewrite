@@ -140,7 +140,7 @@ pub(super) async fn receive(State(shared): State<Arc<Shared>>, Path(name): Path<
                 "status": "superseded",
                 "delivery_id": delivery_id,
                 "superseded_by": winner,
-                "receipt": receipt,
+                "receipt": shared.admission_value(&receipt, &summary.id),
             }))).into_response();
         }
         return (StatusCode::CONFLICT, "winning webhook receipt is unavailable").into_response();
@@ -758,11 +758,27 @@ mod tests {
         assert!(receipts[0].text.contains("bbb") && receipts[0].text.contains("2 webhook events for this item arrived"), "{}", receipts[0].text);
 
         // Retrying the winning coalesced delivery returns 202 (not 409); tampering still conflicts.
-        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_b, Some("ev-2")), body_b).await.status(), StatusCode::ACCEPTED);
+        let winning_retry = receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_b, Some("ev-2")), body_b).await;
+        assert_eq!(winning_retry.status(), StatusCode::ACCEPTED);
+        let winner: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(winning_retry.into_body(), MAX_PAYLOAD).await.unwrap(),
+        ).unwrap();
+        assert_eq!(winner["receipt"]["admission_id"], receipts[0].id);
+        assert_eq!(winner["receipt"]["ref"]["session_id"], chat.id);
         let tampered_b = Bytes::from_static(br#"{"ref":"refs/heads/main","repo":"acme/app","pr":{"number":7},"sha":"tampered"}"#);
         assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &tampered_b, Some("ev-2")), tampered_b).await.status(), StatusCode::CONFLICT);
-        // Retrying a superseded burst member never runs the older payload again.
-        assert_eq!(receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_a, Some("ev-1")), body_a).await.status(), StatusCode::ACCEPTED);
+        // Retrying a superseded burst member returns the winning admission without running again.
+        let superseded_retry = receive(State(gateway.shared.clone()), Path(hook.name.clone()), v2_headers(&hook.secret, now, &body_a, Some("ev-1")), body_a).await;
+        assert_eq!(superseded_retry.status(), StatusCode::ACCEPTED);
+        let superseded: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(superseded_retry.into_body(), MAX_PAYLOAD).await.unwrap(),
+        ).unwrap();
+        assert_eq!(superseded["status"], "superseded");
+        assert_eq!(superseded["delivery_id"], "ev-1");
+        assert_eq!(superseded["superseded_by"], "ev-2");
+        assert_eq!(superseded["receipt"]["admission_id"], winner["receipt"]["admission_id"]);
+        assert_eq!(superseded["receipt"]["ref"], winner["receipt"]["ref"]);
+        assert!(superseded["receipt"].get("text").is_none());
         assert_eq!(super::super::read_record(&chat.directory).unwrap().authority.unwrap().receipts.len(), 1);
 
         let unkeyed = Bytes::from_static(br#"{"ref":"refs/heads/main","note":"no-pr"}"#);
