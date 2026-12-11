@@ -349,11 +349,7 @@ impl LoopState {
         } else if self.settle_until(outcome, text, judgment) {
             return;
         }
-        if self
-            .spec
-            .run_limit
-            .is_some_and(|limit| self.runs.saturating_sub(self.window_start) >= limit)
-        {
+        if self.budget_spent() {
             if self.spec.pause_at_limit {
                 self.close(LoopStatus::Paused, "The wakeup budget was reached");
             } else {
@@ -402,6 +398,12 @@ impl LoopState {
         }
     }
 
+    fn budget_spent(&self) -> bool {
+        self.spec
+            .run_limit
+            .is_some_and(|limit| self.runs.saturating_sub(self.window_start) >= limit)
+    }
+
     /// Applies a goal judgment. Returns true when it closed or parked the goal,
     /// so the caller schedules nothing else.
     fn settle_goal(
@@ -413,6 +415,7 @@ impl LoopState {
         let Some(judgment) = judgment else {
             return false;
         };
+        let spent = self.budget_spent();
         let goal = self.goal.as_mut().expect("a goal loop");
         if judgment.revision != Some(goal.revision) {
             // The criteria changed while the judge read the reply.
@@ -451,6 +454,8 @@ impl LoopState {
                 );
                 true
             }
+            // The caller pauses a goal whose budget is spent.
+            UntilVerdict::Wait { .. } if spent => false,
             UntilVerdict::Wait { seconds, reason } => {
                 let seconds = seconds
                     .unwrap_or(PARK_FLOOR_SECONDS)
@@ -494,7 +499,13 @@ impl LoopState {
             _ => unreachable!("only criteria edits"),
         }
         goal.revise();
-        if self.status == LoopStatus::Completed && !goal.complete() {
+        if goal.complete() && matches!(self.status, LoopStatus::Running | LoopStatus::Paused) {
+            // Removing the last open criterion achieves the goal.
+            if let Some(goal) = &mut self.goal {
+                goal.parked = None;
+            }
+            self.close(LoopStatus::Completed, "Every criterion has evidence");
+        } else if self.status == LoopStatus::Completed && !goal.complete() {
             // A new open criterion reopens the goal with a fresh budget.
             self.status = LoopStatus::Running;
             self.reason = None;
@@ -573,7 +584,12 @@ fn goal_reply(s: &LoopState, goal: &Goal) -> String {
                 "·"
             };
             let text = &criterion.text[..criterion.text.floor_char_boundary(180)];
-            format!("{mark} {}. {text}", index + 1)
+            let evidence = criterion
+                .evidence
+                .as_ref()
+                .map(|evidence| format!(" — {} (wakeup #{})", evidence.reason, evidence.wakeup))
+                .unwrap_or_default();
+            format!("{mark} {}. {text}{evidence}", index + 1)
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -699,7 +715,7 @@ impl Shared {
             let previous_id = retire
                 .then(|| next.session_loop.as_ref().map(|state| state.id.clone()))
                 .flatten();
-            let released = previous_id
+            let mut released = previous_id
                 .as_deref()
                 .is_some_and(|id| next.cancel_queued_loop_occurrences(id));
             if released && let Some(state) = &mut next.session_loop {
@@ -749,6 +765,21 @@ impl Shared {
                             RpcError::new(4001, "goal_inactive", "Set a goal with /goal first")
                         })?
                         .edit_criteria(&command, now_ms)?;
+                    let achieved = next
+                        .session_loop
+                        .as_ref()
+                        .filter(|state| state.status == LoopStatus::Completed)
+                        .map(|state| state.id.clone());
+                    match achieved {
+                        Some(id) if next.cancel_queued_loop_occurrences(&id) => {
+                            released = true;
+                            if let Some(state) = &mut next.session_loop {
+                                state.active = None;
+                            }
+                        }
+                        Some(_) => {}
+                        None => next.refresh_queued_loop_prompts(),
+                    }
                 }
                 LoopCommand::Status => unreachable!("status is read-only"),
             }
@@ -1141,5 +1172,94 @@ mod tests {
         assert_eq!(error.data["reason"], "goal_inactive");
         state.close(LoopStatus::Stopped, "cleared");
         assert!(state.edit_criteria(&LoopCommand::ClearCriteria, 0).is_err());
+    }
+
+    #[test]
+    fn a_waiting_goal_still_stops_at_its_budget() {
+        let mut state = LoopState::new(LoopSpec::goal("Watch CI".into()), 0);
+        let revision = state.goal.as_ref().unwrap().revision;
+        let mut now = 0;
+        for _ in 1..GOAL_TURN_BUDGET {
+            let wakeup = wake(&mut state, now);
+            state.settle(
+                &wakeup,
+                "complete",
+                "CI still running",
+                judged("wait", revision, &[]),
+                now,
+            );
+            assert!(state.goal.as_ref().unwrap().parked.is_some());
+            now = state.next_due_ms.unwrap();
+        }
+        let last = wake(&mut state, now);
+        state.settle(
+            &last,
+            "complete",
+            "CI still running",
+            judged("wait", revision, &[]),
+            now,
+        );
+        assert_eq!(state.status, LoopStatus::Paused);
+        assert_eq!(
+            state.reason.as_deref(),
+            Some("The wakeup budget was reached")
+        );
+        assert!(state.due(i64::MAX).is_none());
+    }
+
+    #[test]
+    fn removing_the_last_open_criterion_achieves_the_goal() {
+        for verdict in ["blocked", "continue"] {
+            let mut state = LoopState::new(LoopSpec::goal("Ship".into()), 0);
+            state
+                .edit_criteria(&LoopCommand::AddCriterion("Announce".into()), 0)
+                .unwrap();
+            let first = wake(&mut state, 0);
+            state.settle(
+                &first,
+                "complete",
+                "Shipped",
+                judged(verdict, 2, &[(1, "release is live")]),
+                1_000,
+            );
+            assert_ne!(state.status, LoopStatus::Completed, "{verdict}");
+            state
+                .edit_criteria(&LoopCommand::RemoveCriterion(2), 2_000)
+                .unwrap();
+            assert_eq!(state.status, LoopStatus::Completed, "{verdict}");
+            assert!(state.due(i64::MAX).is_none());
+        }
+    }
+
+    #[test]
+    fn goal_status_shows_each_criterions_evidence() {
+        let mut state = LoopState::new(LoopSpec::goal("Ship".into()), 0);
+        state
+            .edit_criteria(&LoopCommand::AddCriterion("Announce".into()), 0)
+            .unwrap();
+        let first = wake(&mut state, 0);
+        state.settle(
+            &first,
+            "complete",
+            "Shipped",
+            judged("continue", 2, &[(1, "release page is live")]),
+            1_000,
+        );
+        let output = loop_reply(Some(&state))["output"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            output.contains("✓ 1. Ship — release page is live (wakeup #1)"),
+            "{output}"
+        );
+        assert!(
+            output.contains("· 2. Announce\n") || output.ends_with("· 2. Announce"),
+            "{output}"
+        );
+        assert!(
+            output.starts_with("Goal running · 1/2 criteria met · 1/20 turns"),
+            "{output}"
+        );
     }
 }
