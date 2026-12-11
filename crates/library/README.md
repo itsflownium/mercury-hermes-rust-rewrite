@@ -175,9 +175,20 @@ compression continuations joined in, is imported into the project whose folder
 holds its working directory. A conversation with no such folder is imported
 without a project.
 
-Running it again reuses those projects and conversations, so new Mercury turns
-are kept and nothing is duplicated. Other kept items (attachments, persona,
-memory, skills, routines, settings and credentials) come back in `pending` so a
+The persona (`SOUL.md`) and note files (`memories/`) are copied into the
+Mercury profile and listed in `copied`. A file Mercury already holds with
+different text is left alone and comes back in `pending`, with a reason asking
+the operator to merge the two. An empty Mercury file is filled in.
+
+Each skill folder becomes a managed-skill review, listed in `reviews`. Nothing
+in it is used until that review is accepted. A skill Mercury already has with
+the same files counts as copied. A skill with a different version, or one that
+breaks the managed-skill rules (frontmatter, supporting folders, size), comes
+back in `pending` with the reason.
+
+Running it again reuses those projects, conversations and reviews, so new
+Mercury turns are kept and nothing is duplicated. Other kept items
+(attachments, routines, settings and credentials) come back in `pending` so a
 caller can show them. This step does not bring them over yet.
 ## Intentional follow-up scope
 
