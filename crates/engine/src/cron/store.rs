@@ -712,7 +712,7 @@ impl Store {
         let next_offset = (start + page_items.len() < total_count).then_some(start + page_items.len());
         Ok(InboxPage { items: page_items, unread_count, total_count, offset: start, next_offset })
     }
-    /// Mark an Inbox item read or unread by item/run ID or linked session ID.
+    /// Mark an Inbox item read or unread by item/run ID or its run's session ID.
     /// Returns `Ok(None)` when the item does not exist in this profile's Inbox.
     pub fn set_inbox_read(&self, id: &str, read: bool, now: DateTime<Utc>) -> Result<Option<InboxItem>> {
         self.transaction(|document| {
@@ -720,7 +720,6 @@ impl Store {
                 item.id == id
                     || item.run_id == id
                     || item.session_id.as_deref() == Some(id)
-                    || item.routine_session_id.as_deref() == Some(id)
             }) else {
                 return Ok(None);
             };
@@ -1609,6 +1608,11 @@ mod gateway_recovery_tests {
         assert_eq!(page.len(), 1);
         assert_eq!(page[0].id, item2.id, "newest item first");
         assert_eq!(unread_total, 2, "unread_count covers the full inbox");
+        assert!(restarted.set_inbox_read("routine-chat-1", true, now).unwrap().is_none());
+        assert_eq!(restarted.inbox_items(10).unwrap().1, 2, "the shared routine ID cannot acknowledge either run");
+        let read = restarted.set_inbox_read("run-chat-2", true, now).unwrap().unwrap();
+        assert_eq!(read.id, item2.id);
+        assert!(!read.unread);
         assert!(validate_gateway_delivery(DeliveryStatus::Delivered, None).is_err());
         assert!(validate_gateway_delivery(DeliveryStatus::Delivered, Some("id")).is_ok());
     }

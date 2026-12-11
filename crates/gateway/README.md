@@ -370,8 +370,8 @@ Run history and native `cron.trigger` results expose `delivery` separately from 
 
 Set `deliver: "inbox"` when creating a scheduled routine (for example via `cron.manage` or `gateway admin routines create`) to publish completed results into the owning profile's durable Inbox in `mercury.db` without sending to external messaging channels. Explicit `channel:<route>` jobs continue to deliver only to their selected channel.
 
-- `inbox.list` (optional `limit`, 1–200, default 50) returns `{items, unread_count}` newest-first for the served profile. Each item includes `id`, `run_id`, `job_id`, `job_name`, `session_id` (run chat), `routine_session_id` (originating routine chat), `delivered_at`, `preview` (up to 280 characters), `output`, `unread`, and `read_at`.
-- `inbox.read` (`id`, `run_id`, or `session_id`; optional `read` boolean, default `true`) updates the profile's shared read state and returns `{id, run_id, session_id, routine_session_id, unread, read_at}`. Items belonging to another profile return `not_found`.
+- `inbox.list` accepts `limit` (1–200, default 50) and `offset` (default 0). It returns `{items, unread_count, total_count, offset, next_offset}` newest-first for the served profile. Each item includes `id`, `run_id`, `job_id`, `job_name`, `session_id` (run chat), `routine_session_id` (originating routine chat), `delivered_at`, `preview` (up to 280 characters), `output`, `unread`, and `read_at`.
+- `inbox.read` (`id`, `run_id`, or `session_id`; optional `read` boolean, default `true`) updates the profile's shared read state and returns `{id, run_id, session_id, routine_session_id, unread, read_at}`. Use the run chat's session ID to acknowledge an individual result. Identifiers outside the profile or for a shared routine chat return `not_found`.
 - Native CLI access: `hermes-gateway gateway admin inbox list` and `hermes-gateway gateway admin inbox read --params '{"id":"<run_id>","read":true}'`.
 
 ## Managed skills
