@@ -546,6 +546,11 @@ async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_p
     assert_eq!(reply["ok"], true);
     assert_eq!(reply["model"], "m-healthy");
 
+    let explicit = CompletionInference::open(
+        profile_a.path(), &primary, &InferenceTarget::Endpoint(limited.id.clone()), None, Some("none"),
+    ).await.unwrap();
+    assert!(explicit.complete_json("system", "hello", "probe", &schema).await.is_err());
+
     // Remove the healthy fallback: exhaustion error explains why no eligible route remained.
     let reduced_patch = serde_json::json!({
         "fallback_providers": vec![

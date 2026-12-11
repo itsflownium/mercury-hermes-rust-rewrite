@@ -294,4 +294,16 @@ mod tests {
         assert_eq!(responses[1]["type"], "input_file");
         assert_eq!(legacy_parts(&raw.to_string(), home.path()).unwrap(), data);
     }
+
+    #[test]
+    fn captured_tool_image_requires_image_input() {
+        let home = tempfile::tempdir().unwrap();
+        let image = json!({"content":[{
+            "type":"image",
+            "mimeType":"image/png",
+            "data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        }]});
+        let (_, saved) = ToolContent::capture(&image, home.path(), &ProfileSettings::default()).unwrap();
+        assert!(saved.has_image());
+    }
 }

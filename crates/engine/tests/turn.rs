@@ -1228,6 +1228,19 @@ async fn a_tool_free_channel_can_use_a_fallback_without_tools() {
     ));
     assert!(seen.lock().unwrap().is_empty());
 
+    let mut tool_channel = Session::open_channel(&profile.path().join("tool-channel"), profile.path()).unwrap();
+    let controls = hermes_engine::TurnControls { channel_tools: true, ..Default::default() };
+    tool_channel.run_controlled_turn(
+        config.clone(), Default::default(), "Use a tool if needed".into(), vec![],
+        tx.clone(), CancellationToken::new(), controls,
+    ).await.unwrap();
+    assert!(matches!(
+        &tool_channel.history().turns[0].status,
+        Status::Failed(reason) if reason.contains("Provider requested a wait")
+            && reason.contains("does not advertise tool calling"),
+    ));
+    assert!(seen.lock().unwrap().is_empty());
+
     let image_dir = profile.path().join("image-channel");
     let mut image_session = Session::open_channel(&image_dir, profile.path()).unwrap();
     let png = base64::Engine::decode(

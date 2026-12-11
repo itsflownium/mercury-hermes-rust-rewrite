@@ -798,6 +798,10 @@ mod route_selection_tests {
 
         let mut chain = Chain::new(Config::default(), GenerationOptions::default(), Vec::new());
         assert!(chain.required.check_model(&text_only).is_ok());
+        chain.set_tools(true);
+        assert_eq!(chain.required.check_model(&text_only), Err("model does not advertise tool calling"));
+        chain.set_tools(false);
+        assert!(chain.required.check_model(&text_only).is_ok());
         chain.set_images(true);
         assert_eq!(chain.required.check_model(&text_only), Err("model does not advertise image input"));
         chain.set_images(false);

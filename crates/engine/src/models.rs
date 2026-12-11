@@ -1234,6 +1234,9 @@ mod tests {
     #[test]
     fn picked_effort_reaches_the_request() {
         let high = GenerationOptions { reasoning_effort: Some("high".into()), ..Default::default() };
+        assert!(high.requires_reasoning());
+        assert!(!GenerationOptions { reasoning_effort: Some("None".into()), ..Default::default() }.requires_reasoning());
+        assert!(!GenerationOptions::default().requires_reasoning());
         assert_eq!(body(high.clone())["reasoning_effort"], "high");
         assert_eq!(body(GenerationOptions { reasoning_object: true, ..high })["reasoning"], json!({"effort": "high"}));
         // Ultra is clamped to the strongest wire level, and Thinking off disables reasoning.
