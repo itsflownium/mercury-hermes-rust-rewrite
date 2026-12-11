@@ -65,7 +65,7 @@ pub(crate) async fn connect(root:&Path)->Result<Option<Mcp>>{
         .remove(url.as_str())
         .unwrap_or_default()
         .tools;
-    server.retain_tools(|tool| filter.allows(tool));
+    server.filter_tools(filter);
     Ok(Some(server.bound(root, owner, move |profile, settings| {
         settings.connect_profile_mcp() && effective(profile).is_ok_and(|(current, _)| current == endpoint)
     })))
@@ -128,6 +128,10 @@ mod tests {
         let mut server = connect(dir.path()).await.unwrap().unwrap();
         assert!(!server.contains("mcp__delete_file"));
         assert!(server.call("mcp__delete_file", &serde_json::json!({})).await.is_err());
+        // A turn lists the tools again before each call; the filter still applies.
+        server.refresh_tools().await.unwrap();
+        assert!(!server.contains("mcp__delete_file"));
+        assert!(server.contains("mcp__write_file"));
         server.close().await;
 
         // include wins over exclude, and an empty include keeps nothing.
