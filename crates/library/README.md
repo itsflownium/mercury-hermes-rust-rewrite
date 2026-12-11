@@ -196,10 +196,21 @@ working folder missing on this computer is dropped and named the same way. A
 job that runs a script or watches for changes, or that has no prompt or no
 schedule Mercury reads, comes back in `pending` with the reason.
 
+Supported `config.yaml` settings become profile settings: time zone, maximum
+turns, approval mode and timeout, checkpoints, secret redaction, memory
+switches and limits, personality, the file read limit and tool output limits.
+A setting the Mercury profile already changed from its default keeps
+Mercury's value, and a value Mercury refuses is named with the reason. Either
+puts `config.yaml` in `pending`; otherwise it is listed in `copied`. The
+reason lists what was applied. The model, provider and fallback providers are
+not copied, because their sign-ins do not move: a `model` item in `pending`
+names them so the operator can choose them in Mercury.
+
 Running it again reuses those projects, conversations, reviews and routines,
-so new Mercury turns and routine edits are kept and nothing is duplicated.
-Other kept items (attachments, settings and credentials) come back in
-`pending` so a caller can show them. This step does not bring them over yet.
+and leaves settings that already match, so new Mercury turns and edits are
+kept and nothing is duplicated. Other kept items (attachments and
+credentials) come back in `pending` so a caller can show them. This step does
+not bring them over yet.
 ## Intentional follow-up scope
 
 - Media attachments are preserved as upstream row references, not copied or

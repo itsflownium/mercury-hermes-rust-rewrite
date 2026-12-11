@@ -18,6 +18,7 @@ use tempfile::TempDir;
 mod apply;
 mod preview;
 mod routines;
+mod settings;
 mod stage;
 pub use apply::ProfileImportReport;
 pub use preview::{Disposition, ImportPreview, PreviewItem, PreviewKind, preview_hermes_profile};

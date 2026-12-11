@@ -13,8 +13,13 @@ fn import(library: &Library, root: &Path) -> ProfileImportReport {
     library.import_hermes_profile(root, &preview).unwrap()
 }
 
+/// The persona and note files among `items`; settings have their own tests.
 fn labels(items: &[PreviewItem]) -> Vec<&str> {
-    let mut labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+    let mut labels: Vec<&str> = items
+        .iter()
+        .filter(|item| matches!(item.kind, PreviewKind::Persona | PreviewKind::Memory))
+        .map(|item| item.label.as_str())
+        .collect();
     labels.sort_unstable();
     labels
 }

@@ -89,6 +89,7 @@ impl Library {
                         | PreviewKind::Memory
                         | PreviewKind::Skill
                         | PreviewKind::Routine
+                        | PreviewKind::Settings
                 )
         }));
         Ok(ProfileImportReport {

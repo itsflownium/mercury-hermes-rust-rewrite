@@ -36,6 +36,7 @@ impl Library {
             });
         }
         staged.extend(self.stage_routines(root, preview)?);
+        staged.extend(self.stage_settings(root, preview)?);
         Ok(staged)
     }
 
