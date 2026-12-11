@@ -380,6 +380,13 @@ async fn each_stock_dialect_gets_the_payload_its_contract_declares() {
     let mut submit = json!({"session_id":"saved","text":"Hello","submission_id":"send","client_model":"fixture"});
     conn.prepare_stock_request("prompt.submit", &mut submit).await.unwrap();
     assert_eq!(submit, json!({"session_id":"live","text":"Hello","submission_id":"send"}));
+    let mut upload = json!({"session_id":"saved","content_base64":"Zml4dHVyZQ==","filename":"image.png"});
+    conn.prepare_stock_request("image.attach_bytes", &mut upload).await.unwrap();
+    assert_eq!(upload, json!({"session_id":"live","content_base64":"Zml4dHVyZQ==","filename":"image.png"}));
+    let mut reasoning = json!({"session_id":"saved","key":"show_reasoning","value":"1"});
+    conn.prepare_stock_request("config.set", &mut reasoning).await.unwrap();
+    assert_eq!(reasoning, json!({"session_id":"live","key":"show_reasoning","value":"1"}));
+    assert!(conn.uses_canonical_stock());
     // A staged image rides the admission as {path, mime}; the polling contract declares no such key.
     let mut images = json!({"session_id":"saved","text":"Hello","submission_id":"send",
         "attachments":[{"path":"/srv/images/upload-1.png","mime":"image/png"}]});
@@ -399,6 +406,7 @@ async fn each_stock_dialect_gets_the_payload_its_contract_declares() {
     assert_eq!(stop, json!({"session_id":"live","execution_generation":3}));
     // The older polling contract: no `scope`/`query`, `idempotency_key`, no project.
     conn.legacy.store(true, Ordering::SeqCst);
+    assert!(!conn.uses_canonical_stock());
     let mut polling = list();
     conn.prepare_stock_request("session.list", &mut polling).await.unwrap();
     assert_eq!(polling, json!({"limit":1000}), "the polling dialect has no picker and pages to 1,000");

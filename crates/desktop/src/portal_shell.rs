@@ -54,6 +54,11 @@ fn portal_sidebar_keeps_stock_profiles_separate_from_local_agents() {
         assert!(labels.contains(&"worker-model".to_owned()));
         assert!(!labels.contains(&"default-model".to_owned()));
 
+        app.agents_menu = true;
+        let menu = element_texts(app.portal_sidebar());
+        assert!(menu.contains(&"default-model".to_owned()), "open menu includes the selected profile");
+        app.agents_menu = false;
+
         gateway_oauth::save_stock_fixture_login(&root, dashboard);
         app.connections.config.mode = connections::Mode::Remote;
         app.refresh_gateway_route();
@@ -296,6 +301,7 @@ mod sidebar_click_tests {
         });
     }
 
+    #[test]
     fn the_agents_menu_lists_the_host_profiles_only_when_it_is_open_and_has_them() {
         isolated_ui_test(|| {
             use crate::interaction_tests::element_texts;

@@ -882,7 +882,7 @@ impl Hermes {
                     // `image.attach_bytes` is scoped to the socket's subscription, which a reconnect
                     // drops; `prompt.submit` repairs itself, an upload did not.
                     conn.attach_session(&sid).await?;
-                    let canonical = conn.is_stock();
+                    let canonical = conn.uses_canonical_stock();
                     let mut staged = Vec::with_capacity(files.len());
                     for file in files {
                         let bytes = file.data(&directory).map_err(|e| format!("Could not stage {}: {e}", file.name))?;
@@ -909,11 +909,11 @@ impl Hermes {
                 }
                 if local { conn.submit_selected(&sid, params, &provider, &options, selection, explicit, text_only_endpoint.as_deref()).await }
                 else {
-                    if conn.is_stock() {
+                    if conn.uses_canonical_stock() {
                         // The canonical gateway only streams `reasoning.delta` while the session's
                         // verbose reasoning mode is on; the reply's thinking pane reads it.
                         let _ = conn.request("config.set", json!({"session_id":params["session_id"],
-                            "key":"show_reasoning","value":true,"scope":"session"})).await;
+                            "key":"show_reasoning","value":"1"})).await;
                     }
                     conn.request("prompt.submit", params).await
                 }
