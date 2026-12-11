@@ -44,6 +44,8 @@ Choose a package on the [releases page](https://github.com/itsflownium/mercury-h
 | macOS (Apple Silicon) | `Mercury-macOS.dmg` | `Mercury-macOS.zip` |
 | Linux (x86_64) | `Mercury-linux-amd64.deb` | `Mercury-linux-x86_64.tar.gz` |
 
+On macOS, open `Mercury-macOS.dmg` and drag `Mercury.app` to Applications. You can keep the official `Hermes.app` alongside it. The legacy ZIP preserves the old bundle name for scripts. Avoid extracting that archive over the official app.
+
 **Settings › About** can find an update, download it and check its checksum. Before switching versions, read the [upgrade and recovery steps](docs/local-runtime.md#upgrade-an-existing-installation).
 
 Mercury is a native rewrite of the [Hermes Agent](https://github.com/NousResearch/hermes-agent) desktop app in Rust. The UI is [Iced](https://iced.rs) and the agent engine (turns, streaming, tools, approvals, MCP, subagents) is Rust too, so the app is one native program: no Electron, Tauri, Node or bundled Chromium, and no separate Python backend to install. The only Python is the CPython interpreter embedded to run Python plugins (see [Python plugins](#python-plugins)).

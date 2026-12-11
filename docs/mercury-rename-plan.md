@@ -87,9 +87,10 @@ The implementation base `58da297aba` had 521 matching text files, four matching 
 | Check | Local result |
 | --- | --- |
 | Tracked paths and text | Zero matching paths. Of 194 matching text files, 57 are Markdown, two define enforcement and 135 have approved exceptions. The registry covers 789 occurrences in 397 entries. |
-| Lexicon and Arcana | Snapshot `sha256:3116874d4e3d420cd71153af240201af293a3a095ff6ef0d48cd67a8440e7797` has three remaining matching nodes, all imports of external Reliquary types. The adapter exposes neutral aliases. No incoming dependency or import edge targets those nodes. |
-| Pitlord | All 13 architecture rules passed across 554 owned files in 12 areas. All 45 area dependency pairs were preserved. The local graph commands used a 300-second timeout during the Windows build. |
+| Lexicon and Arcana | Snapshot `sha256:b73257bab2c6e035fa270103dc04f8bd8b59f9fc5501dfdf6e13c559dfab23f8` has three remaining matching nodes, all imports of external Reliquary types. The adapter exposes neutral aliases. No incoming dependency or import edge targets those nodes. |
+| Pitlord | All 13 architecture rules passed across 555 owned files in 12 areas. All 45 area dependency pairs were preserved. The local graph commands used a 300-second timeout during the Windows build. |
 | Cargo | All 17 packages use Mercury names. All 34 production and build edges, 53 edges including development dependencies, and 1,187 locked package versions were preserved. |
+| Windows tests | The locked workspace with CLIProxyAPI gateway and Warlock enabled passed 2,168 tests with 30 ignored. A concurrent rebuild locked the gateway-core test binary. Its 271 tests passed on a separate run and are included in the total. All ten tests selected for the merge of `b847d35074` passed. |
 | Interoperability | Stock Node, Python, Ink and classifier fixtures passed against `caafe5389ae5`. The composer differential still reports the three pre-existing profile cases described below. |
 | Windows staging | Both filename layouts passed help, version, license and bundled CPython 3.13.18 checks with local debug binaries. The embedded terminal reattached to the original shell and child after gateway restart. |
 

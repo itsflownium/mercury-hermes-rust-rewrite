@@ -723,10 +723,11 @@ impl Mercury {
                     border: Border { radius: 3.0.into(), ..Default::default() }, ..Default::default() }), text(label).size(11), tooltip::Position::Bottom).into()
         };
         let head = row![
-            column![text("Mercury").size(30).font(appearance::DISPLAY_FONT).line_height(1.2),
-                text(caption("// Nous Research")).size(11).font(mono()).color(muted)].spacing(4).width(Fill),
+            iced::widget::image(ui::static_image(include_bytes!("../../../assets/icon.png").as_slice()))
+                .width(32).height(32),
+            text("Mercury").size(30).font(appearance::DISPLAY_FONT).line_height(1.2).width(Fill),
             head_button("search", "Search chats", Message::ToggleChatSearch),
-        ].spacing(6).align_y(Alignment::Start);
+        ].spacing(10).align_y(Alignment::Center);
 
         let stock = self.connections.config.mode == connections::Mode::Cloud
             || self.chat.connection().is_some_and(|conn| conn.is_stock());
