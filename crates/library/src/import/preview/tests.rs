@@ -537,6 +537,28 @@ fn small_files_are_read_up_to_the_preview_limit() {
 }
 
 #[test]
+fn the_preview_counts_all_reviewed_attachment_bytes() {
+    let fixture = tempfile::tempdir().unwrap();
+    write(&fixture.path().join("config.yaml"), "{}\n");
+    let folder = fixture.path().join("attachments");
+    fs::create_dir(&folder).unwrap();
+    let max_file = hermes_engine::MAX_ATTACHMENT_BYTES as usize;
+    let count = super::MAX_TRANSCRIPT_BYTES / max_file;
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.resize(max_file, 0);
+    for index in 0..=count {
+        fs::write(folder.join(format!("image-{index:02}.png")), &png).unwrap();
+    }
+
+    let preview = preview_hermes_profile(fixture.path()).unwrap();
+    assert_eq!(preview.attachment_digests.len(), count);
+    let skipped = preview.items.iter()
+        .filter(|item| item.kind == PreviewKind::Attachment && item.disposition == Disposition::Skip)
+        .count();
+    assert_eq!(skipped, 1);
+}
+
+#[test]
 fn a_profile_with_settings_only_previews_without_a_history() {
     let directory = tempfile::tempdir().unwrap();
     write(&directory.path().join("config.yaml"), "{}\n");

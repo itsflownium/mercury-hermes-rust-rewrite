@@ -107,8 +107,7 @@ impl Attachment {
             !name.chars().any(char::is_control) && name.len() <= 1024,
             "Unsupported filename"
         );
-        let mut data = Vec::new();
-        file.take(ATTACHMENT_READ_LIMIT).read_to_end(&mut data)?;
+        let data = read_attachment_bytes(file)?;
         ensure!(
             data.len() as u64 <= MAX_ATTACHMENT_BYTES,
             "Attachment grew past 4 MiB while reading"
@@ -191,10 +190,7 @@ impl Attachment {
                 && meta.len() == self.bytes as u64,
             "Invalid attachment snapshot"
         );
-        let mut data = Vec::new();
-        fs::File::open(&path)?
-            .take(ATTACHMENT_READ_LIMIT)
-            .read_to_end(&mut data)?;
+        let data = read_attachment_bytes(fs::File::open(&path)?)?;
         ensure!(
             hash(&data) == self.digest && identify(&data)? == self.media_type,
             "The saved attachment has changed"
@@ -247,13 +243,17 @@ impl Attachment {
     }
 }
 
+fn read_attachment_bytes(file: impl Read) -> std::io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    file.take(ATTACHMENT_READ_LIMIT).read_to_end(&mut data)?;
+    Ok(data)
+}
+
 /// Whether a saved snapshot is a regular file holding exactly the content its name is the hash of.
 fn intact(path: &Path, key: &str) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else { return false };
-    let mut data = Vec::new();
     meta.file_type().is_file() && meta.len() <= MAX_ATTACHMENT_BYTES
-        && fs::File::open(path).and_then(|file| file.take(ATTACHMENT_READ_LIMIT).read_to_end(&mut data)).is_ok()
-        && hash(&data) == key
+        && fs::File::open(path).and_then(read_attachment_bytes).is_ok_and(|data| hash(&data) == key)
 }
 
 pub(crate) fn anthropic_user_content(content: &Value) -> Result<Vec<Value>> {
@@ -326,6 +326,12 @@ mod tests {
         assert_eq!(attachment.data(dir.path()).unwrap(), data);
         let path = attachment.snapshot_path(dir.path()).unwrap();
         assert!(intact(&path, &attachment.digest));
+    }
+
+    #[test]
+    fn attachment_reads_keep_one_byte_beyond_the_file_limit() {
+        let source = std::io::repeat(b'x').take(MAX_ATTACHMENT_BYTES + 2);
+        assert_eq!(read_attachment_bytes(source).unwrap().len() as u64, MAX_ATTACHMENT_BYTES + 1);
     }
 
     #[test]
