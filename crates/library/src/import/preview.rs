@@ -86,13 +86,21 @@ pub fn preview_hermes_profile(root: &Path) -> Result<ImportPreview> {
         root.join("state.db").is_file() || root.join("config.yaml").is_file(),
         "This folder is not a Hermes profile: it has neither state.db nor config.yaml"
     );
+    stable_read(|| profile_stamps(&root), || read_preview(&root))
+}
+
+/// Runs `read` until the inputs `stamps` describes stay the same across it.
+/// A file read while Hermes rewrites it can fail to parse, so only a failure
+/// on unchanged inputs is reported.
+fn stable_read<S: PartialEq, T>(
+    mut stamps: impl FnMut() -> Result<S>,
+    mut read: impl FnMut() -> Result<T>,
+) -> Result<T> {
     for _ in 0..ATTEMPTS {
-        let before = profile_stamps(&root)?;
-        // A file read while Hermes rewrites it can fail to parse. Only a
-        // failure on inputs that stayed the same is reported.
-        let preview = read_preview(&root);
-        if before == profile_stamps(&root)? {
-            return preview;
+        let before = stamps()?;
+        let result = read();
+        if before == stamps()? {
+            return result;
         }
     }
     bail!(

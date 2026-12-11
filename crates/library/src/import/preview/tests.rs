@@ -653,33 +653,80 @@ fn conversations_join_only_projects_the_import_keeps() {
 }
 
 #[test]
-fn a_file_rewritten_while_it_is_read_is_retried_not_reported_as_broken() {
-    let fixture = profile();
-    let stop = Arc::new(AtomicBool::new(false));
-    let writer = {
-        let stop = stop.clone();
-        let jobs = fixture.root.join("cron/jobs.json");
-        thread::spawn(move || {
-            let mut round = 0usize;
-            while !stop.load(Ordering::SeqCst) {
-                round += 1;
-                // Hermes writes in place: a reader can see the truncated file.
-                fs::write(&jobs, "{").unwrap();
-                fs::write(&jobs, format!(r#"{{"jobs":[{{"id":"job-{round}"}}]}}"#)).unwrap();
+fn a_read_that_fails_while_inputs_change_is_retried() {
+    use std::cell::Cell;
+    // The first read fails mid-rewrite; the inputs changed, so it is retried.
+    let stamp = Cell::new(0);
+    let reads = Cell::new(0);
+    let result = super::stable_read(
+        || {
+            stamp.set(stamp.get() + 1);
+            Ok(if stamp.get() <= 2 { stamp.get() } else { 9 })
+        },
+        || {
+            reads.set(reads.get() + 1);
+            if reads.get() == 1 {
+                Err(anyhow::anyhow!("half-written file"))
+            } else {
+                Ok("whole")
             }
-        })
-    };
-    let errors: Vec<String> = (0..10)
-        .filter_map(|_| preview_hermes_profile(&fixture.root).err())
-        .map(|error| format!("{error:#}"))
-        .collect();
-    stop.store(true, Ordering::SeqCst);
-    writer.join().unwrap();
+        },
+    );
+    assert_eq!(result.unwrap(), "whole");
+    assert_eq!(reads.get(), 2);
+
+    // A failure on inputs that stayed the same is the real error.
+    let error =
+        super::stable_read(|| Ok(1), || Err::<(), _>(anyhow::anyhow!("broken file"))).unwrap_err();
+    assert_eq!(error.to_string(), "broken file");
+
+    // Inputs that never settle are refused.
+    let churn = Cell::new(0);
+    let error = super::stable_read(
+        || {
+            churn.set(churn.get() + 1);
+            Ok(churn.get())
+        },
+        || Ok(()),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("changed during the preview"));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_profile_folder_is_an_error_not_an_empty_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = profile();
+    let attachments = fixture.root.join("attachments");
+    fs::set_permissions(&attachments, fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = fs::read_dir(&attachments).is_ok();
+    let result = preview_hermes_profile(&fixture.root);
+    fs::set_permissions(&attachments, fs::Permissions::from_mode(0o755)).unwrap();
+    if !readable {
+        assert!(result.is_err(), "{result:?}");
+    }
+}
+
+#[test]
+fn too_many_project_folders_are_refused() {
+    let fixture = profile();
+    let projects = Connection::open(fixture.root.join("projects.db")).unwrap();
+    projects.execute_batch("BEGIN").unwrap();
+    {
+        let mut insert = projects
+            .prepare("INSERT INTO project_folders(project_id, path, added_at) VALUES ('p2', ?1, 1)")
+            .unwrap();
+        for index in 0..=20_000 {
+            insert.execute([format!("/folders/{index}")]).unwrap();
+        }
+    }
+    projects.execute_batch("COMMIT").unwrap();
+    drop(projects);
+    let error = preview_hermes_profile(&fixture.root).unwrap_err();
     assert!(
-        errors
-            .iter()
-            .all(|error| error.contains("changed during the preview")),
-        "{errors:?}"
+        format!("{error:#}").contains("more than 20000 project folders"),
+        "{error:#}"
     );
 }
 
