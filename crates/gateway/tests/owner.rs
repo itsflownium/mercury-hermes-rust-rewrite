@@ -69,6 +69,23 @@ async fn cli_output(command: &mut tokio::process::Command) -> Output {
         .await.expect("profile CLI did not exit").unwrap()
 }
 
+#[tokio::test]
+async fn invalid_provider_never_creates_the_gateway_home() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("uninitialized");
+    let output = cli_output(tokio::process::Command::new(env!("CARGO_BIN_EXE_mercury-gateway"))
+        .args(["gateway", "run", "--ephemeral-token", "--port", "0"])
+        .env("MERCURY_DATA_DIR", &root)
+        .env("MERCURY_PROVIDER_KIND", "auto")
+        .env("MERCURY_COMMANDCODE_ZDR", "on")
+        .env(mercury_engine::environment::legacy("MERCURY_BASE_URL").unwrap(), "http://127.0.0.1:1")
+        .env("MERCURY_BASE_URL", "file:///invalid")
+        .kill_on_drop(true)).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("Invalid MERCURY_BASE_URL"), "{stderr}");
+    assert!(!root.try_exists().unwrap());
+}
+
 async fn assert_cli_profile(command: &mut tokio::process::Command, expected: &str) {
     let output = cli_output(command).await;
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

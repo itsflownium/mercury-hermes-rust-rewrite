@@ -3,7 +3,20 @@
 set -eu
 app=$1; picture=$2
 work=$(mktemp -d)
-cmp "$(dirname "$app")/Mercury-macOS.dmg" "$(dirname "$app")/Hermes-macOS.dmg"
+image="$(dirname "$app")/Hermes-macOS.dmg"
+cmp "$(dirname "$app")/Mercury-macOS.dmg" "$image"
+# Exercise the exact disk image requested by previously installed updaters.
+(
+    mount="$work/image"
+    mkdir "$mount"
+    hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
+    trap 'hdiutil detach "$mount" || hdiutil detach -force "$mount"' EXIT
+    trap 'exit 1' HUP INT TERM
+    bundle="$mount/Mercury.app"
+    test -x "$bundle/Contents/MacOS/mercury"
+    codesign --verify --deep --strict "$bundle"
+    MERCURY_DATA_DIR="$work/data" "$bundle/Contents/MacOS/mercury" gateway --help
+)
 ditto -x -k "$(dirname "$app")/Hermes-macOS.zip" "$work"
 codesign --verify --deep --strict "$work/Hermes.app"
 MERCURY_DATA_DIR="$work/data" "$work/Hermes.app/Contents/MacOS/hermes-desktop" gateway --help

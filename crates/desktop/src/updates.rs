@@ -75,11 +75,11 @@ impl State {
 }
 
 /// The build number CI stamps into a build of main (its run number); 0 for any other build.
-fn build() -> u64 { option_env!("MERCURY_BUILD").and_then(|build| build.parse().ok()).unwrap_or(0) }
+fn build_number(value: Option<&str>) -> u64 { value.and_then(|build| build.parse().ok()).unwrap_or(0) }
 
 /// This app's version as its release is tagged: `0.2.0`, or `0.2.0-main.57` for a build of main.
 pub(super) fn current() -> String {
-    match build() { 0 => env!("CARGO_PKG_VERSION").to_owned(), build => format!("{}-main.{build}", env!("CARGO_PKG_VERSION")) }
+    match build_number(option_env!("MERCURY_BUILD")) { 0 => env!("CARGO_PKG_VERSION").to_owned(), build => format!("{}-main.{build}", env!("CARGO_PKG_VERSION")) }
 }
 
 /// `(1, 2, 3, 0)` from `v1.2.3`, `(1, 2, 3, 57)` from `v1.2.3-main.57`: a build of main orders by
@@ -94,8 +94,8 @@ fn version(text: &str) -> Option<(u64, u64, u64, u64)> {
 }
 
 /// The file to offer on this system.
-fn asset_name() -> Option<&'static str> {
-    Some(match (std::env::consts::OS, std::env::consts::ARCH) {
+fn asset_name(os: &str, arch: &str) -> Option<&'static str> {
+    Some(match (os, arch) {
         ("macos", "aarch64") => "Mercury-macOS.dmg",
         ("windows", "x86_64") => "Mercury-windows-AMD64-setup.exe",
         ("linux", "x86_64") => "Mercury-linux-x86_64.tar.gz",
@@ -156,7 +156,8 @@ async fn check() -> Result<Option<Update>, String> {
         return Err(format!("GitHub answered {} when asked for updates.", response.status()));
     }
     let releases: Vec<Release> = response.json().await.map_err(|_| "The release information could not be read.".to_owned())?;
-    Ok(newest(releases).and_then(|release| newer(release, &current(), asset_name().unwrap_or_default())))
+    let wanted = asset_name(std::env::consts::OS, std::env::consts::ARCH).unwrap_or_default();
+    Ok(newest(releases).and_then(|release| newer(release, &current(), wanted)))
 }
 
 /// The newest published release, by version and then build.
@@ -399,6 +400,24 @@ mod tests {
                 assert!(!app.updates.busy);
             }
         });
+    }
+
+    #[test]
+    fn build_number_matches_the_compiled_version() {
+        assert_eq!(build_number(None), 0);
+        assert_eq!(build_number(Some("0")), 0);
+        assert_eq!(build_number(Some("57")), 57);
+        let build = build_number(option_env!("MERCURY_BUILD"));
+        assert_eq!(version(&current()).unwrap().3, build);
+    }
+
+    #[test]
+    fn select_the_exact_installer_for_each_supported_platform() {
+        assert_eq!(asset_name("macos", "aarch64"), Some("Mercury-macOS.dmg"));
+        assert_eq!(asset_name("windows", "x86_64"), Some("Mercury-windows-AMD64-setup.exe"));
+        assert_eq!(asset_name("linux", "x86_64"), Some("Mercury-linux-x86_64.tar.gz"));
+        assert_eq!(asset_name("macos", "x86_64"), None);
+        assert_eq!(asset_name("freebsd", "x86_64"), None);
     }
 
     fn release(tag: &str, digest: &str, url: &str) -> Release {

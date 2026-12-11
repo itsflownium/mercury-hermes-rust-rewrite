@@ -89,12 +89,52 @@ mod tests {
 
     #[test]
     fn token_roles_never_share_an_alias() {
-        let keys = ["MERCURY_GATEWAY_SERVER_TOKEN", "MERCURY_GATEWAY_TOKEN", "MERCURY_DASHBOARD_SESSION_TOKEN"];
-        for selected in keys {
-            for key in keys {
-                let value = lookup(key, |name| (Some(name) == legacy(selected)).then(|| "token".into()));
-                assert_eq!(value.is_some(), key == selected);
+        for (key, alias) in [
+            ("MERCURY_GATEWAY_SERVER_TOKEN", "HERMES_RUST_GATEWAY_TOKEN"),
+            ("MERCURY_GATEWAY_TOKEN", "HERMES_GATEWAY_TOKEN"),
+            ("MERCURY_DASHBOARD_SESSION_TOKEN", "HERMES_DASHBOARD_SESSION_TOKEN"),
+        ] {
+            assert_eq!(legacy(key), Some(alias));
+            assert_eq!(lookup(key, |name| (name == alias).then(|| "token".into())), Some("token".into()));
+        }
+    }
+
+    #[test]
+    fn provider_validation_checks_the_selected_value() {
+        const CHILD: &str = "MERCURY_TEST_PROVIDER_VALIDATION";
+        if let Ok(expected) = std::env::var(CHILD) {
+            let result = validate_provider();
+            if expected == "valid" {
+                result.unwrap();
+            } else {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains(&expected), "{error}");
             }
+            return;
+        }
+        for (key, value, expected) in [
+            ("MERCURY_PROVIDER_KIND", "commandcode", "valid"),
+            ("MERCURY_PROVIDER_KIND", "unknown", "Invalid MERCURY_PROVIDER_KIND"),
+            ("MERCURY_COMMANDCODE_ZDR", " true ", "valid"),
+            ("MERCURY_COMMANDCODE_ZDR", "sometimes", "Invalid MERCURY_COMMANDCODE_ZDR"),
+            ("MERCURY_BASE_URL", "https://example.test/v1", "valid"),
+            ("MERCURY_BASE_URL", "  ", "MERCURY_BASE_URL must not be empty"),
+            ("MERCURY_BASE_URL", "file:///invalid", "Invalid MERCURY_BASE_URL"),
+            ("MERCURY_BASE_URL", "not a URL", "Invalid MERCURY_BASE_URL"),
+        ] {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "environment::tests::provider_validation_checks_the_selected_value"])
+                .env(CHILD, expected)
+                .env("MERCURY_API_KEY", "")
+                .env("MERCURY_MODEL", "")
+                .env("MERCURY_PROVIDER_KIND", "auto")
+                .env("MERCURY_COMMANDCODE_ZDR", "off")
+                .env("MERCURY_BASE_URL", "http://127.0.0.1:1")
+                .env(legacy(key).unwrap(), "invalid-legacy")
+                .env(key, value)
+                .output().unwrap();
+            assert!(child.status.success(), "{key}={value}: {}{}", String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr));
         }
     }
 }

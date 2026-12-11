@@ -54,3 +54,58 @@ pub fn resolve() -> Result<(PathBuf, Option<PathBuf>)> {
     let needs_upgrade = populated(&old)? || pending(&old).try_exists()?;
     Ok((root, needs_upgrade.then_some(old)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upgrade_paths_distinguish_profiles_from_shared_leases() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let old = dir.path().join("earlier");
+        assert!(!populated(&old)?);
+        assert_eq!(pending(&old), dir.path().join("mercury-upgrade-pending"));
+        assert_eq!(backup(&old), dir.path().join("mercury-upgrade-backup"));
+        fs::create_dir_all(old.join("status-report-leases"))?;
+        assert!(!populated(&old)?);
+        let file = old.join("SOUL.md");
+        fs::write(&file, "profile")?;
+        assert!(populated(&old)?);
+        assert!(populated(&file).is_err());
+        #[cfg(unix)]
+        assert!(populated(&file.join("child")).is_err());
+        Ok(())
+    }
+
+    // Exercise the real platform resolver without changing the test runner's environment.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pending_alone_requires_recovery() -> Result<()> {
+        const CHILD: &str = "MERCURY_TEST_XDG_ROOT";
+        if let Some(dir) = std::env::var_os(CHILD) {
+            let dir = PathBuf::from(dir);
+            let old = legacy_dir()?;
+            let new = application_dir()?;
+            assert_eq!(new, dir.join("mercury"));
+            assert_eq!(old.parent(), Some(dir.as_path()));
+            assert_ne!(old, new);
+            assert_eq!(resolve()?, (new.clone(), None));
+            fs::create_dir(pending(&old))?;
+            assert_eq!(resolve()?, (new.clone(), Some(old.clone())));
+            fs::rename(pending(&old), &old)?;
+            fs::write(old.join("SOUL.md"), "profile")?;
+            assert_eq!(resolve()?, (new, Some(old)));
+            return Ok(());
+        }
+        let root = tempfile::tempdir()?;
+        let result = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "native_root::tests::pending_alone_requires_recovery"])
+            .env(CHILD, root.path())
+            .env("XDG_DATA_HOME", root.path())
+            .env_remove("MERCURY_DATA_DIR")
+            .env_remove(crate::environment::legacy("MERCURY_DATA_DIR").unwrap())
+            .status()?;
+        assert!(result.success());
+        Ok(())
+    }
+}

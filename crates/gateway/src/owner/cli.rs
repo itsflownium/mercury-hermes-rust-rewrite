@@ -146,6 +146,7 @@ pub async fn serve(
         host.is_loopback() || tls.is_some(),
         "Remote mode requires --tls-cert and --tls-key"
     );
+    mercury_engine::environment::validate_provider()?;
     let root = match root {
         Some(root) => root,
         None => default_dir().await?,
@@ -158,7 +159,6 @@ pub async fn serve(
     if discover(&root).await?.is_some() {
         return Ok(());
     }
-    mercury_engine::environment::validate_provider()?;
     let provider = Config::from_profile_env((!bound_provider).then_some(root.as_path()));
     let mut config = GatewayConfig::new(&root, provider);
     config.hosted_rooms = hosted_rooms;
