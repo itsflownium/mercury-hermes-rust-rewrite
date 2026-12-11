@@ -875,7 +875,8 @@ impl Session {
                     std::fs::read_to_string(self.profile_root.join("SOUL.md")).unwrap_or_default()
                 };
                 // Read when the prompt is pinned, so the conversation keeps them until a refresh.
-                let project = (!controls.restricted && input != SessionInput::TextOnly)
+                // A restricted turn is text-only, so it never sees them either.
+                let project = (input != SessionInput::TextOnly)
                     .then(|| project_instructions::load(self.tools.workspace_root()))
                     .flatten()
                     .map(|section| format!("\n\n{section}"))

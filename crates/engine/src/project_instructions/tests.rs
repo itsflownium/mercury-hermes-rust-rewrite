@@ -141,3 +141,21 @@ fn many_cursor_rules_are_capped() {
     assert!(context.contains(&format!("rule {:03}", MAX_CURSOR_RULES - 1)));
     assert!(!context.contains(&format!("rule {MAX_CURSOR_RULES:03}")));
 }
+
+#[test]
+fn a_file_is_read_up_to_one_mebibyte() {
+    let (_root, workspace) = repository();
+    let path = workspace.join("AGENTS.md");
+    write(&path, &format!("START{}END", "x".repeat(100_000)));
+    let context = load(&workspace).unwrap();
+    assert!(
+        context.trim_end().ends_with("END"),
+        "the whole file is read"
+    );
+
+    write(&path, &format!("START{}END", "x".repeat(2 * 1024 * 1024)));
+    let context = load(&workspace).unwrap();
+    assert!(!context.contains("END"), "reading stops at the cap");
+    let omitted = 1024 * 1024 - MAX_FILE_CHARS * 7 / 10 - MAX_FILE_CHARS / 5;
+    assert!(context.contains(&format!("[… {omitted} characters omitted …]")));
+}

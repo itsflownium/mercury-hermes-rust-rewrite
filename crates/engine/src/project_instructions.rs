@@ -53,8 +53,15 @@ pub(crate) fn load(workspace: &Path) -> Option<String> {
         .filter_map(|path| {
             let text = read_inside(path, &project)?;
             let text = text.trim();
-            let relative = path.strip_prefix(&project).unwrap_or(path);
-            (!text.is_empty()).then(|| format!("## {}\n\n{}", relative.display(), truncate(text)))
+            // Labels use `/` on every platform so the prompt reads the same everywhere.
+            let label = path
+                .strip_prefix(&project)
+                .unwrap_or(path)
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            (!text.is_empty()).then(|| format!("## {label}\n\n{}", truncate(text)))
         })
         .collect();
     (!sections.is_empty()).then(|| {
