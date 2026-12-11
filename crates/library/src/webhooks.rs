@@ -546,7 +546,7 @@ fn verify_hmac_hex(secret: &str, parts: &[&[u8]], hex: &str) -> bool {
 fn verify_standard(secret: &str, msg_id: &str, timestamp: &str, signature_header: &str, body: &[u8], now_secs: i64) -> Result<(), VerifyFailure> {
     if timestamp.trim().is_empty() { return Err(VerifyFailure::MissingTimestamp); }
     if !timestamp_fresh(timestamp, now_secs, REPLAY_WINDOW_SECS) { return Err(VerifyFailure::ExpiredTimestamp); }
-    if msg_id.is_empty() || signature_header.trim().is_empty() { return Err(VerifyFailure::InvalidSignature); }
+    if [msg_id, signature_header.trim()].contains(&"") { return Err(VerifyFailure::InvalidSignature); }
     let Some(key) = decode_standard_secret(secret) else { return Err(VerifyFailure::InvalidSignature); };
     let expected = hmac_sha256_bytes(&key, &[msg_id.as_bytes(), b".", timestamp.as_bytes(), b".", body]);
     let expected_b64 = base64::engine::general_purpose::STANDARD.encode(expected.as_ref());
@@ -885,9 +885,6 @@ mod tests {
         assert_eq!(verify_standard(&whsec, "msg_1", &now.to_string(), &unknown_version, body, now), Err(VerifyFailure::InvalidSignature));
         let mut svix = HashMap::new();
         svix.insert("svix-id", "msg_1".into());
-        assert_eq!(verify_request(SignatureScheme::Generic, &whsec, body, now, lookup(&svix)), Err(VerifyFailure::MissingTimestamp));
-        svix.clear();
-        svix.insert("svix-id", "msg_1".into());
         svix.insert("svix-timestamp", now.to_string());
         svix.insert("svix-signature", format!("v1,invalid {std_sig} v2,ignored"));
         assert_eq!(verify_request(SignatureScheme::Generic, &whsec, body, now, lookup(&svix)), Ok(Some("msg_1".into())));
@@ -899,9 +896,14 @@ mod tests {
         assert!(sign_standard(&zero_whsec, "msg_1", now, body).is_err());
         assert_eq!(verify_request(SignatureScheme::Generic, &zero_whsec, body, now, lookup(&svix)), Err(VerifyFailure::InvalidSignature));
         assert!(sign_standard("whsec_!!!", "msg_1", now, body).is_err());
-        let mut partial_svix = HashMap::new();
-        partial_svix.insert("svix-id", "msg_1".into());
-        assert_eq!(verify_request(SignatureScheme::Generic, &whsec, body, now, lookup(&partial_svix)), Err(VerifyFailure::MissingTimestamp));
+        for (name, value, failure) in [
+            ("svix-id", "msg_1".into(), VerifyFailure::MissingTimestamp),
+            ("svix-timestamp", now.to_string(), VerifyFailure::InvalidSignature),
+            ("svix-signature", std_sig, VerifyFailure::MissingTimestamp),
+        ] {
+            let partial_svix = HashMap::from([(name, value)]);
+            assert_eq!(verify_request(SignatureScheme::Generic, &whsec, body, now, lookup(&partial_svix)), Err(failure), "{name} alone");
+        }
         let raw_std_sig = sign_standard(secret, "wh_2", now, body).unwrap();
         let mut std_h = HashMap::new();
         std_h.insert("webhook-id", "wh_2".into());
