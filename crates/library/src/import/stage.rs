@@ -11,6 +11,8 @@ pub(super) enum Staged {
     Copied(PreviewItem),
     /// Waiting in a managed-skill review; it is used once that review is accepted.
     Review(PreviewItem, ReviewSummary),
+    /// A paused routine in Mercury, by its id.
+    Routine(PreviewItem, String),
     /// Not brought over; the item's reason says what the operator should do.
     Pending(PreviewItem),
 }
@@ -33,6 +35,7 @@ impl Library {
                 _ => continue,
             });
         }
+        staged.extend(self.stage_routines(root, preview)?);
         Ok(staged)
     }
 

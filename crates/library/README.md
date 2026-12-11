@@ -186,10 +186,20 @@ the same files counts as copied. A skill with a different version, or one that
 breaks the managed-skill rules (frontmatter, supporting folders, size), comes
 back in `pending` with the reason.
 
-Running it again reuses those projects, conversations and reviews, so new
-Mercury turns are kept and nothing is duplicated. Other kept items
-(attachments, routines, settings and credentials) come back in `pending` so a
-caller can show them. This step does not bring them over yet.
+Each routine in `cron/jobs.json` becomes a Mercury routine, created paused and
+listed in `routines` with its Mercury id, so a moved profile never runs the
+same job on both installations. Its schedule, time zone, prompt, model,
+provider, repeat count and catch-up settings carry over. A delivery target
+from Hermes is not a Mercury channel route, so the routine delivers locally
+until the operator chooses a channel, and the reason names the old target. A
+working folder missing on this computer is dropped and named the same way. A
+job that runs a script or watches for changes, or that has no prompt or no
+schedule Mercury reads, comes back in `pending` with the reason.
+
+Running it again reuses those projects, conversations, reviews and routines,
+so new Mercury turns and routine edits are kept and nothing is duplicated.
+Other kept items (attachments, settings and credentials) come back in
+`pending` so a caller can show them. This step does not bring them over yet.
 ## Intentional follow-up scope
 
 - Media attachments are preserved as upstream row references, not copied or

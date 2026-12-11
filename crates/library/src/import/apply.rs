@@ -17,6 +17,9 @@ pub struct ProfileImportReport {
     /// Skills waiting in a managed-skill review. None is used until its review
     /// is accepted.
     pub reviews: Vec<(PreviewItem, ReviewSummary)>,
+    /// Routines now in Mercury, paused, with their Mercury ids. The reason
+    /// says what changed, such as a delivery target to choose again.
+    pub routines: Vec<(PreviewItem, String)>,
     /// Kept items this import does not bring over, such as attachments,
     /// routines and files Mercury already has its own version of. Each reason
     /// says what to do. Callers show them so nothing is silently dropped.
@@ -66,11 +69,12 @@ impl Library {
                 conversations.push(self.import_hermes(&history, id, project)?);
             }
         }
-        let (mut copied, mut reviews, mut pending) = (vec![], vec![], vec![]);
+        let (mut copied, mut reviews, mut routines, mut pending) = (vec![], vec![], vec![], vec![]);
         for staged in self.stage_profile_files(root, &current)? {
             match staged {
                 Staged::Copied(item) => copied.push(item),
                 Staged::Review(item, review) => reviews.push((item, review)),
+                Staged::Routine(item, id) => routines.push((item, id)),
                 Staged::Pending(item) => pending.push(item),
             }
         }
@@ -84,6 +88,7 @@ impl Library {
                         | PreviewKind::Persona
                         | PreviewKind::Memory
                         | PreviewKind::Skill
+                        | PreviewKind::Routine
                 )
         }));
         Ok(ProfileImportReport {
@@ -91,6 +96,7 @@ impl Library {
             conversations,
             copied,
             reviews,
+            routines,
             pending,
         })
     }
