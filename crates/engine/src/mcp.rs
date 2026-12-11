@@ -294,6 +294,11 @@ impl Mcp {
         msg.get("result").cloned().context("Missing MCP result")
     }
 
+    /// Keep only the tools `allows` accepts, by the server's own tool names.
+    pub(crate) fn retain_tools(&mut self, allows: impl Fn(&str) -> bool) {
+        self.tools.retain(|_, tool| tool["name"].as_str().is_some_and(&allows));
+    }
+
     pub fn specs(&self) -> Vec<Value> {
         self.tools.iter().map(|(name, tool)| Self::spec(name, tool)).collect()
     }

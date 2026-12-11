@@ -171,6 +171,62 @@ pub struct McpServerSettings {
     pub supports_parallel_tool_calls: bool,
     pub sampling: McpCallbackSettings,
     pub elicitation: McpCallbackSettings,
+    pub tools: McpToolFilter,
+}
+
+/// Which of a server's tools the agent may use, by the server's own tool names. Entries are exact
+/// names or `*`/`?` patterns. `include` keeps only matching tools (an empty list keeps none) and
+/// wins over `exclude`, which drops matching tools.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpToolFilter {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+}
+
+impl McpToolFilter {
+    pub fn allows(&self, tool: &str) -> bool {
+        let matches = |patterns: &[String]| patterns.iter().any(|pattern| glob(pattern, tool));
+        match &self.include {
+            Some(include) => matches(include),
+            None => !matches(&self.exclude),
+        }
+    }
+
+    fn validate(&self) -> Result<()> {
+        let entries: Vec<&String> = self.include.iter().flatten().chain(&self.exclude).collect();
+        ensure!(entries.len() <= 256, "An MCP tool filter can hold at most 256 names");
+        ensure!(
+            entries.iter().all(|entry| !entry.trim().is_empty() && entry.len() <= 128),
+            "MCP tool filter names must be 1 to 128 characters"
+        );
+        Ok(())
+    }
+}
+
+/// `*` matches any run of characters and `?` any one character.
+fn glob(pattern: &str, text: &str) -> bool {
+    let (pattern, text): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    let (mut p, mut t, mut star, mut mark) = (0, 0, None, 0);
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
+            p += 1;
+            t += 1;
+        } else if p < pattern.len() && pattern[p] == '*' {
+            star = Some(p);
+            mark = t;
+            p += 1;
+        } else if let Some(at) = star {
+            p = at + 1;
+            mark += 1;
+            t = mark;
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|ch| *ch == '*')
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -210,10 +266,11 @@ impl ProfileSettings {
         }
     }
     pub fn validate(&self)->Result<()>{
-        for url in self.mcp_server_settings.keys() {
+        for (url, server) in &self.mcp_server_settings {
             let endpoint = crate::connector::validated(url)
                 .context("Invalid MCP server settings URL")?;
             ensure!(endpoint.as_str() == url, "Use the canonical MCP server settings URL {endpoint}");
+            server.tools.validate()?;
         }
         if let Some(routes) = &self.fallback_providers {
             crate::fallback::validate(routes)?;
@@ -1038,5 +1095,39 @@ mod tool_result_preview_tests {
         assert!(text.lines().all(|line| line.chars().count() <= 40), "every retained line obeys the character limit");
         assert!(text.lines().count() <= settings.tool_output_lines, "the line limit holds");
         assert!(text.contains("omitted"), "the elision is marked");
+    }
+}
+
+#[cfg(test)]
+mod mcp_tool_filter_tests {
+    use super::*;
+
+    #[test]
+    fn patterns_match_whole_names() {
+        for (pattern, name, matches) in [
+            ("delete_*", "delete_file", true),
+            ("delete_*", "undelete_file", false),
+            ("*_file", "read_file", true),
+            ("read_?ile", "read_file", true),
+            ("read", "read_file", false),
+            ("*", "anything", true),
+            ("a*b*c", "aXbYc", true),
+            ("a*b*c", "aXbY", false),
+        ] {
+            assert_eq!(glob(pattern, name), matches, "{pattern} {name}");
+        }
+    }
+
+    #[test]
+    fn an_empty_or_oversized_filter_is_refused() {
+        let filter = |include: Option<Vec<&str>>, exclude: Vec<&str>| McpToolFilter {
+            include: include.map(|names| names.into_iter().map(str::to_owned).collect()),
+            exclude: exclude.into_iter().map(str::to_owned).collect(),
+        };
+        assert!(filter(None, vec![" "]).validate().is_err());
+        assert!(filter(None, vec!["x"; 257]).validate().is_err());
+        assert!(filter(Some(vec![]), vec!["write_*"]).validate().is_ok());
+        assert!(!filter(Some(vec![]), vec![]).allows("read_file"));
+        assert!(filter(None, vec![]).allows("read_file"));
     }
 }
