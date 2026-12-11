@@ -173,6 +173,9 @@ fn appearance_switches_between_the_current_and_classic_layouts() {
     crate::interaction_tests::isolated_ui_test(|| {
         let (mut app, _) = Hermes::new();
         assert!(app.artwork.is_some(), "the current layout is the default");
+        let texts = |element| crate::interaction_tests::element_texts(element);
+        assert!(texts(super::view(&app)).iter().any(|line| line == "Classic"), "Appearance offers the layouts");
+        assert!(!texts(super::make_it_yours(&app)).iter().any(|line| line == "Classic"), "onboarding keeps its own panel");
         let _ = app.update(Message::PortalLayout { classic: true });
         assert_eq!(app.artwork, None, "the classic layout draws no artwork");
         let (reopened, _) = Hermes::new();

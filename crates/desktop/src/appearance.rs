@@ -1010,8 +1010,12 @@ pub(super) fn view(app: &Hermes) -> Element<'_, Message> {
         grid.into()
     });
     let make_it_yours = make_it_yours(app);
+    // Settings only: onboarding shows the same panel above without this row.
+    let layout = row![column![text("Layout").size(13),text("Classic is the earlier Hermes desktop layout, without artwork. Choosing an artwork returns to the current one.").size(11).color(p.muted)].spacing(3).width(Fill),
+        row![layout_button("Current", false, app.artwork.is_none()), layout_button("Classic", true, app.artwork.is_none())].spacing(2)].spacing(16).align_y(Alignment::Center);
     let mut content=column![
         make_it_yours,
+        layout,
         rule::horizontal(1),
         text("Appearance").size(14).font(Font{weight:iced::font::Weight::Semibold,..font()}),
         text("Desktop-only. Mode is brightness; theme is palette and chat chrome.").size(12).color(p.muted),
@@ -1337,8 +1341,6 @@ pub(super) fn make_it_yours(app: &Hermes) -> Element<'_, Message> {
             super::settings::card_row("Color", "The accent for buttons, switches, links and selection.", swatches.into(), app.dark),
             super::settings::card_row("Background", "The base colour behind the shell and artwork.", grounds.into(), app.dark),
             super::settings::card_row("Light or dark", "", row![mode_button("Light", Mode::Light, prefs.mode), mode_button("Dark", Mode::Dark, prefs.mode), mode_button("System", Mode::System, prefs.mode)].spacing(2).into(), app.dark),
-            super::settings::card_row("Layout", "Classic is the earlier Hermes desktop layout, without artwork. Choosing an artwork returns to the current one.",
-                row![layout_button("Current", false, app.artwork.is_none()), layout_button("Classic", true, app.artwork.is_none())].spacing(2).into(), app.dark),
         ], app.dark),
     ].spacing(10);
     // The open custom picker sits directly under the card, for whichever slot opened it.
