@@ -543,7 +543,7 @@ Obsolete generic body-only signatures (`X-Webhook-Signature` or `X-Hermes-Signat
 1. Rotate the route's signing secret in **Connections → Webhooks → Rotate secret** (or via `Library::rotate_webhook_secret`) so any previously captured V1 MACs stop validating immediately.
 2. Compute `timestamp` as current Unix epoch seconds and sign the byte string `<timestamp>.<raw_body>` with HMAC-SHA256 using the new route secret.
 3. Send `X-Webhook-Timestamp: <timestamp>` and `X-Webhook-Signature-V2: <hex_digest>` (or Standard Webhooks `webhook-id`, `webhook-timestamp`, and `webhook-signature: v1,<base64>`), plus a stable delivery ID header such as `webhook-id` or `X-Request-ID` so retries deduplicate cleanly.
-4. For GitHub, GitLab, or Linear senders, pin the route's signature scheme to `github`, `gitlab`, or `linear` instead of `generic`.
+4. For GitHub, GitLab, or Linear senders, open **Connections → Webhooks → Edit signature** on the existing subscription and choose its provider. The route keeps its secret, chat, and delivery history.
 
 ## Verification
 

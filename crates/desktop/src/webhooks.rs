@@ -9,11 +9,13 @@ use iced::{Alignment, Color, Element, Fill, Task, widget::{Space, button, column
 #[derive(Debug, Clone)]
 pub(super) enum Action {
     New, Cancel, Name(String), Description(String), Prompt(String), Events(String), Skills(String), Signature(SignatureScheme), DeliverOnly(bool), Create,
+    EditSignature(String), SaveSignature(String, SignatureScheme),
     Enable(String, bool), RotateSecret(String), Delete(String), ConfirmDelete, OpenChat(String), Copy(String), Search(String), Refresh, DismissCreated,
 }
 
 #[derive(Default)]
 pub(super) struct State {
+    editing_signature: Option<String>,
     form: Option<Form>, created: Option<(String, String)>, deleting: Option<String>, error: Option<String>, search: String, list: Vec<Webhook>,
 }
 #[derive(Default, Clone)]
@@ -41,6 +43,13 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
                 Ok(hook) => { state.form = None; state.created = Some((hook.name, hook.secret)); state.error = None; }
                 Err(e) => state.error = Some(format!("{e:#}")),
             }
+        },
+        Action::EditSignature(name) => {
+            state.editing_signature = (state.editing_signature.as_deref() != Some(&name)).then_some(name);
+        }
+        Action::SaveSignature(name, signature) => match library.set_webhook_signature(&name, signature) {
+            Ok(()) => { state.editing_signature = None; state.error = None; }
+            Err(error) => state.error = Some(format!("{error:#}")),
         },
         Action::DismissCreated => state.created = None,
         Action::Enable(name, on) => if let Err(e) = library.set_webhook_enabled(&name, on) { state.error = Some(format!("{e:#}")) },
@@ -116,12 +125,20 @@ pub(super) fn view(app: &Hermes) -> Element<'_, Message> {
             text(shown_url(&hook.name)).size(12).font(iced::Font::MONOSPACE).color(p.muted),
             text(format!("Events: {events}{}", if hook.skills.is_empty() { String::new() } else { format!(" · Skills: {}", hook.skills.join(", ")) })).size(12).color(p.muted),
         ].spacing(6);
+        if state.editing_signature.as_deref() == Some(&hook.name) {
+            let schemes = SignatureScheme::ALL.into_iter().fold(row![].spacing(6), |row, scheme| {
+                row.push(button(text(scheme.label()).size(11)).style(ui::quiet_button)
+                    .on_press(act(Action::SaveSignature(hook.name.clone(), scheme))))
+            });
+            card = card.push(schemes);
+        }
         if !hook.description.is_empty() { card = card.push(text(hook.description.clone()).size(12)); }
         if !hook.prompt.is_empty() { card = card.push(container(text(hook.prompt.clone()).size(12)).padding([6, 9]).width(Fill).style(move |_| ui::panel(p.secondary, 4.0, None))); }
         for d in hook.deliveries.iter().take(3) { card = card.push(text(format!("{} · {} · {}", d.at.get(..19).unwrap_or(&d.at).replace('T', " "), if d.event.is_empty() { "—" } else { &d.event }, d.status)).size(11).color(p.muted)); }
         let mut actions = row![
             button(text("Copy URL").size(11)).style(ui::quiet_button).on_press_maybe(url(&hook.name).map(|u| act(Action::Copy(u)))),
             button(text("Rotate secret").size(11)).style(ui::quiet_button).on_press(act(Action::RotateSecret(hook.name.clone()))),
+            button(text("Edit signature").size(11)).style(ui::quiet_button).on_press(act(Action::EditSignature(hook.name.clone()))),
         ].spacing(6).align_y(Alignment::Center);
         if let Some(id) = &hook.session_id { actions = actions.push(button(text("Open chat").size(11)).style(ui::quiet_button).on_press(act(Action::OpenChat(id.clone())))); }
         actions = actions.push(Space::new().width(Fill));

@@ -761,6 +761,11 @@ fn connections_opens_webhooks_from_the_default_shell() {
         assert!(shown.iter().any(|label| label == "deployment-events"), "navigation loads saved subscriptions");
         assert!(shown.iter().any(|label| label == "Generic V2"), "subscriptions display their signature scheme");
         let original_secret = app.library.as_ref().unwrap().webhooks().unwrap()[0].secret.clone();
+        click(&mut app, "Edit signature");
+        click(&mut app, "GitLab");
+        let edited = app.library.as_ref().unwrap().webhooks().unwrap().pop().unwrap();
+        assert_eq!(edited.signature, hermes_library::webhooks::SignatureScheme::Gitlab);
+        assert_eq!(edited.secret, original_secret, "editing keeps the existing sender secret");
         click(&mut app, "Rotate secret");
         let rotated_secret = app.library.as_ref().unwrap().webhooks().unwrap()[0].secret.clone();
         assert_ne!(rotated_secret, original_secret, "rotating replaces the saved secret");

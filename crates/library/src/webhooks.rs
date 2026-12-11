@@ -194,6 +194,19 @@ pub struct Webhook {
     #[serde(default)] pub deliveries: Vec<Delivery>,
 }
 
+fn retain_delivery_bindings(bindings: &mut Vec<Binding>) {
+    let mut ordinary = 0;
+    bindings.retain(|binding| {
+        // A burst's members do not have their own session receipts. Keep their
+        // aliases and the winning receipt's count beyond the recent binding list.
+        if binding.superseded_by.is_some() || binding.coalesced_count.is_some() {
+            return true;
+        }
+        ordinary += 1;
+        ordinary <= MAX_BINDINGS
+    });
+}
+
 impl Webhook {
     /// Stable identity for this subscription instance across secret rotations.
     pub fn subscription_id(&self) -> &str {
@@ -265,6 +278,12 @@ impl Library {
         list.iter_mut().find(|w| w.name == name).context("No such webhook")?.enabled = enabled;
         self.save_webhooks(&list)
     }
+    pub fn set_webhook_signature(&self, name: &str, signature: SignatureScheme) -> Result<()> {
+        let _lock = self.lock_webhooks()?;
+        let mut list = self.webhooks()?;
+        list.iter_mut().find(|hook| hook.name == name).context("No such webhook")?.signature = signature;
+        self.save_webhooks(&list)
+    }
     pub fn delete_webhook(&self, name: &str) -> Result<()> {
         let _lock = self.lock_webhooks()?;
         let mut list = self.webhooks()?;
@@ -291,7 +310,7 @@ impl Library {
             && !hook.bindings.iter().any(|binding| &binding.delivery == id)
         {
             hook.bindings.insert(0, Binding { delivery: id.clone(), chat: chat.clone(), coalesced_count: None, superseded_by: None });
-            hook.bindings.truncate(MAX_BINDINGS);
+            retain_delivery_bindings(&mut hook.bindings);
         }
         if !delivery.id.as_ref().is_some_and(|id| hook.deliveries.iter().any(|item| item.id.as_ref() == Some(id))) {
             hook.deliveries.insert(0, delivery);
@@ -424,7 +443,7 @@ impl Library {
                 });
             }
         }
-        hook.bindings.truncate(MAX_BINDINGS);
+        retain_delivery_bindings(&mut hook.bindings);
         hook.pending_coalesced.retain(|p| !(p.group_key == group_key && p.generation == generation));
         self.save_webhooks(&list)
     }
@@ -688,6 +707,12 @@ mod tests {
         library.record_delivery("github-push", Delivery { at: "now".into(), event: "push".into(), status: "received".into(), id: Some("d-rot".into()) }, Some("s1".into())).unwrap();
         let saved = &library.webhooks().unwrap()[0];
         assert_eq!((saved.deliveries.len(), saved.session_id.as_deref()), (1, Some("s1")));
+        library.set_webhook_signature("github-push", SignatureScheme::Linear).unwrap();
+        let edited = &library.webhooks().unwrap()[0];
+        assert_eq!(edited.signature, SignatureScheme::Linear);
+        assert_eq!(edited.secret, rotated.secret);
+        assert_eq!(edited.session_id.as_deref(), Some("s1"));
+        assert_eq!(edited.deliveries.len(), 1);
         let sub_id = hook.subscription_id().to_owned();
         assert_eq!(rotated.subscription_id(), sub_id);
         assert_eq!(sub_id, hook.id);
@@ -772,6 +797,15 @@ mod tests {
         assert_eq!(binding("a2").coalesced_count, Some(2));
         assert_eq!(binding("a2").superseded_by, None);
         assert_eq!(binding("unrelated").coalesced_count, None);
+
+        let mut later = (0..=MAX_BINDINGS).map(|index| Binding {
+            delivery: format!("later-{index}"), chat: "later-chat".into(), coalesced_count: None, superseded_by: None,
+        }).collect::<Vec<_>>();
+        later.extend(saved.bindings);
+        retain_delivery_bindings(&mut later);
+        assert_eq!(later.len(), MAX_BINDINGS + 2);
+        assert!(later.iter().any(|binding| binding.delivery == "a2" && binding.coalesced_count == Some(2)));
+        assert!(later.iter().any(|binding| binding.delivery == "a1" && binding.superseded_by.as_deref() == Some("a2")));
 
         finalize(&hook.name, hook.subscription_id(), "b", independent.generation, "b1", 1, &independent.seen_ids);
         let saved = current();

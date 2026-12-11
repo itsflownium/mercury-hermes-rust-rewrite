@@ -143,6 +143,7 @@ pub(super) async fn receive(State(shared): State<Arc<Shared>>, Path(name): Path<
                 "receipt": receipt,
             }))).into_response();
         }
+        return (StatusCode::CONFLICT, "winning webhook receipt is unavailable").into_response();
     }
     // A retry of a member still sitting in a durable pending coalesced burst (including across
     // secret rotation or transient admission retry) reuses that burst without dropping it.
@@ -158,6 +159,25 @@ pub(super) async fn receive(State(shared): State<Arc<Shared>>, Path(name): Path<
         && let Some(group_key) = coalesce.resolve_key(&payload, &event)
         && !already_admitted(&shared, &hook, &delivery_id)
     {
+        if let Some(pending) = hook.pending_coalesced.iter().find(|pending| pending.group_key == group_key)
+            && let Some(binding) = hook.bindings.iter().find(|binding| binding.delivery == pending.delivery_id)
+        {
+            let summary = match shared.library.session(&binding.chat) {
+                Ok(summary) => summary,
+                Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            };
+            let submission = format!("webhook:{}:{}", hook.name, pending.delivery_id);
+            let Ok(record) = super::read_record(&summary.directory) else {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            };
+            if record.authority.is_some_and(|state| {
+                state.receipts.iter().any(|receipt| receipt.input_id.as_deref() == Some(submission.as_str()))
+            }) {
+                let sub_id = hook.subscription_id().to_owned();
+                schedule_coalesced_flush(&shared, hook.name, sub_id, pending.clone(), coalesce, false).await;
+                return (StatusCode::SERVICE_UNAVAILABLE, [(axum::http::header::RETRY_AFTER, "1")]).into_response();
+            }
+        }
         { let _admissions = lock(&shared.admissions); if !shared.is_accepting_work() { return draining(); } }
         let now_ms = chrono::Utc::now().timestamp_millis();
         let Ok((pending, _dup)) = shared.library.upsert_pending_coalesced(
@@ -370,15 +390,10 @@ async fn admit_turn<'a>(
         let settlement = accepting.then(|| shared.admitted_operations.token());
         (summary, settlement)
     };
-    // The chat and its delivery record exist: admission is keyed by the delivery, so it
-    // needs no lock, and a slow admission must not delay other chats being created.
-    drop(creation);
-    let effective_count = if coalesced_count > 1 {
-        coalesced_count
-    } else {
-        saved_coalesced_count(&summary.directory, &submission_id).unwrap_or(1)
-    };
-    let prompt = match prompt(&hook, &event, &payload, &body, effective_count) {
+    // Ordinary deliveries are independently keyed. Keep a burst sealed through
+    // admission and settlement so a new member cannot replace its admitted winner.
+    let creation = flush.is_some().then_some(creation);
+    let prompt = match prompt(&hook, &event, &payload, &body, coalesced_count) {
         Ok(prompt) => prompt,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
@@ -397,13 +412,14 @@ async fn admit_turn<'a>(
                     group.generation,
                     &summary.id,
                     &delivery_id,
-                    effective_count,
+                    coalesced_count,
                     &group.seen_ids,
                 ).is_err()
             {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
             watch(shared, session, hook.name.clone(), sub_id, delivery_id.clone(), destination).await;
+            drop(creation);
             (StatusCode::ACCEPTED, axum::Json(serde_json::json!({"delivery_id":delivery_id,"receipt":receipt}))).into_response()
         },
         Err(error) if error.data["reason"] == "owner_draining" => draining(),
@@ -425,16 +441,6 @@ fn admitted_receipt(directory: &std::path::Path, submission_id: &str) -> Option<
 /// Whether this chat already holds the admission for a delivery.
 fn admitted(directory: &std::path::Path, submission_id: &str) -> bool {
     admitted_receipt(directory, submission_id).is_some()
-}
-
-fn saved_coalesced_count(directory: &std::path::Path, submission_id: &str) -> Option<usize> {
-    let receipt = admitted_receipt(directory, submission_id)?;
-    let prefix = "(Note: ";
-    let suffix = " webhook events for this item arrived";
-    let start = receipt.text.find(prefix)? + prefix.len();
-    let rest = &receipt.text[start..];
-    let end = rest.find(suffix)?;
-    rest[..end].parse::<usize>().ok().filter(|n| *n > 1)
 }
 
 fn prompt(hook: &Webhook, event: &str, payload: &serde_json::Value, body: &[u8], coalesced_count: usize) -> anyhow::Result<String> {
@@ -541,7 +547,7 @@ async fn watch(shared: &Arc<Shared>, session: Arc<super::LiveSession>, name: Str
             // An already durable notification keeps its original outbox semantics.
             let observation = {
                 let view = lock(&session.view);
-                view.authority.receipts.iter().find(|receipt| receipt.input_id.as_deref() == Some(&submission)).map(|receipt| {
+                view.authority.receipts.iter().find(|receipt| receipt.input_id.as_deref() == Some(submission.as_str())).map(|receipt| {
                     let state = receipt.status.clone();
                     let status = if state == "terminal" {
                         if receipt.outcome.as_deref() == Some("complete")
@@ -795,6 +801,43 @@ mod tests {
         let receipts = super::super::read_record(&chat.directory).unwrap().authority.unwrap().receipts;
         assert_eq!(receipts.len(), 1);
         assert_eq!(receipts[0].input_id.as_deref(), Some("webhook:std-replay:msg_signed_1"));
+        gateway.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_receipted_burst_waits_for_settlement_before_accepting_more_members() {
+        let dir = tempfile::tempdir().unwrap();
+        let gateway = super::super::Gateway::start(super::super::GatewayConfig::new(dir.path(), test_config())).await.unwrap();
+        let library = &gateway.shared.library;
+        let hook = library.create_webhook(Webhook {
+            name: "seal-burst".into(),
+            coalesce: Some(CoalesceConfig { key: "group".into(), window_seconds: 30.0, max_wait_seconds: 60.0 }),
+            ..Default::default()
+        }).unwrap();
+        let now = chrono::Utc::now();
+        let chat = library.create_session(None, Some("Existing accepted burst")).unwrap();
+        let original = serde_json::json!({"group":"reports"});
+        library.upsert_pending_coalesced(
+            &hook.name, &hook.secret, "reports", "accepted-1", "update".into(),
+            original.clone(), original.to_string().as_bytes(), None, now.to_rfc3339(), now.timestamp_millis(),
+        ).unwrap();
+        library.record_delivery_checked(
+            &hook.name, &hook.secret, Delivery { at: now.to_rfc3339(), event: "update".into(),
+                status: "received".into(), id: Some("accepted-1".into()) },
+            Some(chat.id.clone()),
+        ).unwrap();
+        let session = gateway.shared.session(&chat.id).await.unwrap_or_else(|error| panic!("{}", error.message));
+        gateway.shared.submit_background(
+            session, "Accepted report".into(), "webhook:seal-burst:accepted-1".into(), true, false,
+        ).await.unwrap_or_else(|error| panic!("{}", error.message));
+
+        let body = Bytes::from_static(br#"{"group":"reports","action":"updated"}"#);
+        let headers = v2_headers(&hook.secret, now.timestamp(), &body, Some("next-2"));
+        let response = receive(State(gateway.shared.clone()), Path(hook.name), headers, body).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let pending = library.webhooks().unwrap().pop().unwrap().pending_coalesced.pop().unwrap();
+        assert_eq!(pending.delivery_id, "accepted-1");
+        assert_eq!(pending.count, 1);
         gateway.shutdown().await.unwrap();
     }
 
