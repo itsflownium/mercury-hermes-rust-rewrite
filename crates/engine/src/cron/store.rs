@@ -828,10 +828,8 @@ fn inbox_read_state_bytes(item: &InboxItem) -> usize {
 }
 
 fn retain_inbox_within_budget(inbox: &mut Vec<InboxItem>, max_items: usize, max_bytes: usize) {
-    if inbox.len() > max_items {
-        let drop_count = inbox.len() - max_items;
-        inbox.drain(..drop_count);
-    }
+    let drop_count = inbox.len().saturating_sub(max_items);
+    inbox.drain(..drop_count);
     let mut total: usize = inbox.iter().map(inbox_item_bytes).sum();
     while inbox.len() > 1 && total > max_bytes {
         total = total.saturating_sub(inbox_item_bytes(&inbox.remove(0)));
@@ -1585,6 +1583,8 @@ mod gateway_recovery_tests {
         upsert_inbox_item(&mut inbox, "third", &job, None, None, "Newest", now);
         retain_inbox_within_budget(&mut inbox, 1, usize::MAX);
         assert_eq!(inbox.len(), 1);
+        retain_inbox_within_budget(&mut inbox, 1, 0);
+        assert_eq!(inbox.len(), 1, "the newest item survives an exhausted byte budget");
         assert_eq!(inbox[0].id, "third");
     }
 
@@ -1632,6 +1632,16 @@ mod gateway_recovery_tests {
         let store = Store::open(dir.path()).unwrap();
         let now = Utc::now();
         let job = store.create(Draft { prompt: "Summarize".into(), paused: true, ..Default::default() }, now).unwrap();
+        let cutoff_result = format!("{}{}", "x".repeat(4064), "\"".repeat(32));
+        let full = store.transaction(|doc| {
+            upsert_inbox_item(&mut doc.inbox, "at-cutoff", &job, None, None, &cutoff_result, now);
+            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
+            let remaining = MAX_BYTES as usize + 1 - saved_size(&doc.to_saved()?);
+            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
+            Ok(())
+        });
+        assert!(full.is_err(), "an output at the compaction cutoff remains intact");
+        assert!(store.inbox_items(10).unwrap().0.is_empty());
         store.transaction(|doc| {
             doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
             let remaining = MAX_BYTES as usize - 6144 - saved_size(&doc.to_saved()?);
@@ -1650,6 +1660,28 @@ mod gateway_recovery_tests {
     }
 
     #[test]
+    fn tight_store_compacts_a_completing_channel_run_and_keeps_its_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Utc::now();
+        let store = Store::open_gateway(dir.path()).unwrap();
+        let job = store.create(Draft { prompt: "report".into(), deliver: channel(), ..Default::default() }, now).unwrap();
+        let claim = store.claim_gateway_now(&job.id, "script-report", now).unwrap();
+        store.begin(&claim, now).unwrap();
+        store.transaction(|doc| {
+            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
+            let remaining = MAX_BYTES as usize - RUN_COMPLETION_RESERVE - saved_size(&doc.to_saved()?);
+            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
+            Ok(())
+        }).unwrap();
+
+        store.finish_gateway_output(&claim, "result".repeat(20_000), now).unwrap();
+        let run = store.runs(&job.id).unwrap().pop().unwrap();
+        assert_eq!(run.status, RunStatus::Completed);
+        assert!(run.has_pending_delivery());
+        assert!(run.output.starts_with("result") && run.output.ends_with("… (output shortened)"));
+    }
+
+    #[test]
     fn pending_inbox_receipts_keep_space_for_their_output() {
         let dir = tempfile::tempdir().unwrap();
         let now = Utc::now();
@@ -1664,7 +1696,7 @@ mod gateway_recovery_tests {
             doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
             Ok(())
         });
-        assert!(fill(64 * 1024).is_err());
+        assert!(fill(96 * 1024).is_err());
         fill(128 * 1024).unwrap();
         store.finish_gateway_output(&claim, output.clone(), now).unwrap();
         assert!(fill(1024).is_err());
