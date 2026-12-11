@@ -20,6 +20,7 @@ const MAX_RUNS: usize = 5000;
 const MAX_INBOX: usize = 500;
 const MAX_INBOX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
+const RUN_COMPLETION_RESERVE: usize = 64 * 1024;
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
@@ -262,10 +263,16 @@ impl Store {
             document.jobs.len() <= MAX_JOBS && document.runs.len() <= MAX_RUNS + 32,
             "Scheduler store exceeds its limit"
         );
-        // A live execution still needs room for its bounded completion. Once that completion has
-        // become a durable publication receipt, only the final delivery annotation needs reserve.
+        // Pending Inbox receipts still need room for a second record before releasing the
+        // completion reserve. Channel publication only adds a delivery annotation.
         let reserved: usize = document.runs.iter().map(|run| {
-            if run.status.live() { 64 * 1024 } else if run.has_pending_delivery() { 1024 } else { 0 }
+            if run.status.live() {
+                RUN_COMPLETION_RESERVE
+            } else if let Some(delivery) = &run.delivery && delivery.status == DeliveryStatus::Pending {
+                if delivery.route == "inbox" { RUN_COMPLETION_RESERVE } else { 1024 }
+            } else {
+                0
+            }
         }).sum();
         let limit = (MAX_BYTES as usize).saturating_sub(reserved);
         let mut next = document.to_saved()?;
@@ -1595,6 +1602,7 @@ mod gateway_recovery_tests {
         let store = Store::open(dir.path()).unwrap();
         let now = Utc::now();
         let job = store.create(Draft { prompt: "Summarize".into(), paused: true, ..Default::default() }, now).unwrap();
+        assert!(!job.delivers_to_inbox());
         store.transaction(|doc| {
             upsert_inbox_item(&mut doc.inbox, "older", &job, None, None, &"first".repeat(3000), now);
             doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
@@ -1632,7 +1640,31 @@ mod gateway_recovery_tests {
         assert_eq!(item.id, "large-result");
         assert!(item.output.starts_with("内容"));
         assert!(item.output.ends_with("… (output shortened)"));
-        assert!(item.output.len() <= 4096);
+        assert!((4092..=4096).contains(&item.output.len()));
+    }
+
+    #[test]
+    fn pending_inbox_receipts_keep_space_for_their_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Utc::now();
+        let store = Store::open_gateway(dir.path()).unwrap();
+        let job = store.create(Draft { prompt: "report".into(), deliver: "inbox".into(), ..Default::default() }, now).unwrap();
+        let claim = store.claim_gateway_now(&job.id, "script-report", now).unwrap();
+        store.begin(&claim, now).unwrap();
+        let output = "a".repeat(8192);
+        store.finish_gateway_output(&claim, output.clone(), now).unwrap();
+
+        for (headroom, fits) in [(1024, false), (64 * 1024, true)] {
+            let result = store.transaction(|doc| {
+                doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
+                let remaining = MAX_BYTES as usize - headroom - saved_size(&doc.to_saved()?);
+                doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
+                Ok(())
+            });
+            assert_eq!(result.is_ok(), fits);
+        }
+        store.publish_inbox_delivery(&claim.run.id, now).unwrap();
+        assert_eq!(store.inbox_items(10).unwrap().0[0].output, output);
     }
 
     #[test]
