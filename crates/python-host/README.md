@@ -74,7 +74,7 @@ The host publishes one versioned contract, `hermes.plugin.sdk` version 1, so an 
 
 ### What a package gets when it asks for an unsupported interface
 
-- An import of a private upstream module the host does not provide fails the activation with an actionable message: the module name, the contract and its version, the stock modules the host does provide, and the advice to target the contract or run through the installed Hermes agent.
+- A written import of a private upstream module the host does not provide fails the activation and reports: the module name, the contract and its version, the stock modules the host does provide, and the advice to target the contract or run through the installed Hermes agent. A dynamic import failure reports the contract and keeps runtime values private.
 - Other startup failures report a host-owned message and a recognized error type. A duplicate registration names the contribution class. The client receives these diagnostics through the plugin inventory.
 - A call to an unsupported registration entry point (for example `register_browser_provider`) registers nothing and is reported as `class:browser_provider` in the `hermes/describe` reply, which `plugins.list` carries to the client as that plugin's `unsupported` list.
 - A supported registration is owned by its activation and disposed once when it is revoked, replaced or rolled back, whichever comes first.

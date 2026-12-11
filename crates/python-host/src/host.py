@@ -2,12 +2,12 @@
 
 import asyncio
 import copy
+import dis
 from contextvars import ContextVar
 import importlib.util
 import inspect
 import json
 import os
-import re
 import sys
 import threading
 import types
@@ -183,8 +183,6 @@ _SDK_CONTRACT = {
 # Roots of the stock Hermes package a plugin may import. Naming one in a compatibility result
 # tells an author the package targeted the upstream agent rather than this contract.
 _UPSTREAM_ROOTS = {"agent", "hermes_cli", "hermes_constants", "hermes_state"}
-# A startup exception becomes the reply a client reads, so it can carry a credential a plugin
-# echoed in its own error. Replace the shapes a secret takes before the text leaves the host.
 class DuplicateContribution(ValueError):
     def __init__(self, kind):
         self.kind = kind
@@ -192,13 +190,14 @@ class DuplicateContribution(ValueError):
 
 def failure_note(exc, provided):
     """Expose host-generated diagnostics without relaying plugin exception text."""
-    if type(exc) in (ImportError, ModuleNotFoundError):
-        return compatibility_note(exc, provided)
-    if type(exc) is DuplicateContribution and isinstance(exc.kind, ContributionKind):
-        return f"Duplicate {exc.kind.value} contribution"
     kind = type(exc)
-    if kind in (RuntimeError, ValueError, TypeError, NameError, AttributeError, OSError):
-        return f"Plugin activation failed: {kind.__name__}"
+    if kind is ImportError or kind is ModuleNotFoundError:
+        return compatibility_note(exc, provided)
+    if kind is DuplicateContribution and isinstance(exc.kind, ContributionKind):
+        return f"Duplicate {exc.kind.value} contribution"
+    for builtin in (RuntimeError, ValueError, TypeError, NameError, AttributeError, OSError):
+        if kind is builtin:
+            return f"Plugin activation failed: {builtin.__name__}"
     return "Plugin activation failed"
 
 
@@ -220,25 +219,40 @@ _UNSUPPORTED_REGISTRATIONS = {
 }
 
 
+def failed_import(exc):
+    """Read only names written in the import statement that actually failed."""
+    if exc.__traceback__ is None:
+        return None, None
+    code = dis.Bytecode.from_traceback(exc.__traceback__)
+    module = None
+    for instruction in code:
+        if instruction.offset > code.current_offset:
+            break
+        if instruction.opname == "IMPORT_NAME":
+            module = instruction.argval
+        if instruction.offset == code.current_offset:
+            if instruction.opname == "IMPORT_NAME":
+                return module, None
+            if instruction.opname == "IMPORT_FROM":
+                return module, instruction.argval
+            break
+    return None, None
+
+
 def compatibility_note(exc, provided):
     """One actionable sentence for a package that needs an interface this host does not have."""
     contract = _SDK_CONTRACT
-    module = getattr(exc, "name", None)
+    module, symbol = failed_import(exc)
     reason = "This plugin could not be imported."
-    if (isinstance(module, str) and len(module) <= 200
-            and all(part.isidentifier() for part in module.split("."))):
+    if module and len(module) <= 200:
         root = module.split(".")[0]
         what = "the private upstream module" if root in _UPSTREAM_ROOTS else "the Python module"
-        if isinstance(exc, ModuleNotFoundError):
+        if type(exc) is ModuleNotFoundError:
             reason = f"This plugin requires {what} {module!r}, which the native host does not provide."
+        elif symbol and len(symbol) <= 128:
+            reason = f"This plugin cannot import name {symbol!r} from {module!r}."
         else:
-            # Python names the missing symbol in a standard message. Keep the symbol and module only.
-            first_line = str(exc).partition("\n")[0]
-            missing = re.match(r"^cannot import name '([A-Za-z_][A-Za-z0-9_]{0,127})' from ", first_line)
-            if missing is not None:
-                reason = f"This plugin cannot import name {missing[1]!r} from {module!r}."
-            else:
-                reason = f"This plugin could not import {module!r}."
+            reason = f"This plugin could not import {module!r}."
     accepted = [row["class"] for row in contract["classes"] if row["status"] != "unsupported"]
     return (
         f"{reason} {contract['contract']} {contract['version']} accepts "

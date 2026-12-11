@@ -309,6 +309,22 @@ fn a_missing_name_from_a_provided_module_keeps_the_import_it_needs() {
 }
 
 #[test]
+fn a_dynamic_import_failure_keeps_runtime_values_private() {
+    let (_fixture, mut host) = launch_plugin(r#"
+import importlib
+
+def register(ctx):
+    importlib.import_module("fixture_private_setting")
+"#, false);
+    let reply = host.request("initialize", json!({"protocolVersion": "2025-06-18"}));
+    let message = reply["error"]["message"].as_str().unwrap_or_else(|| panic!("{reply}"));
+    assert!(message.contains("This plugin could not be imported."), "{message}");
+    assert!(message.contains("hermes.plugin.sdk 1"), "{message}");
+    assert!(!message.contains("fixture_private_setting"), "runtime configuration stays private");
+    host.expect_exit();
+}
+
+#[test]
 fn a_memory_plugin_reads_the_contract_when_a_session_reopens_it() {
     let (_fixture, mut host) = launch_plugin(r#"
 class Fixture:
