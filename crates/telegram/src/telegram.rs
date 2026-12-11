@@ -29,6 +29,9 @@ impl Token {
         }
         Ok(Self(value.to_owned()))
     }
+    pub fn bot_id(&self) -> Option<i64> {
+        self.0.split_once(':')?.0.parse().ok().filter(|id| *id > 0)
+    }
     fn value(&self) -> &str {
         &self.0
     }
