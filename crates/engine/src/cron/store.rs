@@ -1611,19 +1611,22 @@ mod gateway_recovery_tests {
         assert!(!job.delivers_to_inbox());
         store.transaction(|doc| {
             upsert_inbox_item(&mut doc.inbox, "older", &job, None, None, &"first".repeat(3000), now);
+            upsert_inbox_item(&mut doc.inbox, "retained", &job, None, None, "Retained result", now + Duration::seconds(1));
             doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
             let remaining = MAX_BYTES as usize - saved_size(&doc.to_saved()?);
             doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
             Ok(())
         }).unwrap();
         store.transaction(|doc| {
-            upsert_inbox_item(&mut doc.inbox, "latest", &job, None, None, "Complete result", now);
+            upsert_inbox_item(&mut doc.inbox, "latest", &job, None, None, "Complete result", now + Duration::seconds(2));
             Ok(())
         }).unwrap();
         let items = store.inbox_items(10).unwrap().0;
-        assert_eq!(items.len(), 1);
+        assert_eq!(items.len(), 2, "eviction stops after freeing enough space");
         assert_eq!(items[0].id, "latest");
         assert_eq!(items[0].output, "Complete result");
+        assert_eq!(items[1].id, "retained");
+        assert_eq!(items[1].output, "Retained result");
     }
 
     #[test]
