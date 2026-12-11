@@ -76,6 +76,7 @@ pub mod references;
 pub mod starmap;
 pub mod subagents;
 pub mod usage;
+pub mod prompt_cache;
 pub mod petgen;
 
 pub use history::{Entry, History, Status, ToolCall, Turn, read_conversation, read_history, read_original_conversation, conversation_json, conversation_may_have_turns, conversation_turns, create_conversation, delete_conversation, has_conversation, restore_conversation, saved_conversation};
@@ -509,6 +510,11 @@ impl Session {
         if options.session_id.is_empty() {
             options.session_id = self.opencode_session_id();
         }
+        let machine_paced = self.scheduled || self.child;
+        // An unreadable ledger only loses the history that would lengthen the cache; recording
+        // this turn's usage reports the problem, and the reply still goes out.
+        let earlier = usage::read(&self.directory).unwrap_or_default();
+        options.cache_tier = prompt_cache::Tier::choose(&self.settings.prompt_cache_ttl, machine_paced, &earlier, chrono::Utc::now().timestamp_millis());
         // A direct engine caller may supply only a Go endpoint and model. Recover the saved
         // native route so the base chat path does not silently use Chat Completions.
         if needs_saved_native_route(&options, &config) {
@@ -1199,7 +1205,7 @@ impl Session {
                     reply => break reply?,
                 }
             };
-            if let Some(usage) = output.usage { usage::record(&self.directory, self.effective_route.as_ref(), index, usage, events)?; }
+            if let Some(usage) = output.usage { usage::record(&self.directory, self.effective_route.as_ref(), index, (usage, provider.cache_marks()), events)?; }
             if output.rejected_reasoning && let Some(route) = continuation_route.as_deref() {
                 for entry in self.history.turns.iter_mut().flat_map(|turn| &mut turn.entries) {
                     if let Entry::Assistant { continuation, .. } = entry
