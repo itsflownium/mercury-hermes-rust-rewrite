@@ -179,6 +179,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn delivery_text_uses_the_last_nonempty_assistant_reply() {
+        let mut turn = Turn {
+            attachments: vec![],
+            prompt: "scheduled prompt".into(),
+            context: String::new(),
+            model: "fixture".into(),
+            entries: vec![],
+            status: Status::Complete,
+            message_times: vec![],
+        };
+        for (replies, expected) in [
+            (["[SILENT]", "complete", ""], "[SILENT]\ncomplete\n"),
+            (["working", "[SILENT]", " "], ""),
+        ] {
+            turn.entries = replies.into_iter().map(|text| Entry::Assistant {
+                text: text.into(), calls: vec![], continuation: None,
+            }).collect();
+            assert_eq!(assistant_output(&turn), expected);
+        }
+    }
+
+    #[test]
     fn a_quiet_reply_is_a_whole_marker_even_when_formatted_or_damaged() {
         for quiet in [
             "[SILENT]", "[ silent ]", "`[\u{200b}SILENT]`", "```text\n[SILENT]\n```",
