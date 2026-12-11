@@ -609,6 +609,19 @@ mod route_selection_tests {
     use crate::cliproxyapi::{CliproxyApiOptions, ImportedProfile};
 
     #[test]
+    fn model_routing_overrides_match_aliases_and_keep_unrelated_defaults() {
+        let policy = ProviderRoutingPolicy {
+            defaults: RoutingRule { sort: Some("price".into()), ..Default::default() },
+            models: BTreeMap::from([(
+                "openrouter/acme/model.4".into(),
+                RoutingRule { sort: Some("throughput".into()), ..Default::default() },
+            )]),
+        };
+        assert_eq!(policy.effective_for_model(" ACME/Model-4 ").sort.as_deref(), Some("throughput"));
+        assert_eq!(policy.effective_for_model("acme/model-5").sort.as_deref(), Some("price"));
+    }
+
+    #[test]
     fn cooldown_lookup_returns_only_live_deadlines() {
         let live = [201; 32];
         let expired = [202; 32];

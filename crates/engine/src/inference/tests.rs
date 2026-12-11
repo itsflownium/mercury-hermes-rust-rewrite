@@ -14,6 +14,42 @@ async fn serve(router: Router) -> (String, tokio::task::JoinHandle<()>) {
 }
 
 #[tokio::test]
+async fn task_refresh_reloads_managed_credentials_and_surfaces_errors() {
+    const FIXTURE: &str = "MERCURY_TASK_REFRESH_FIXTURE";
+    if let Some(home) = std::env::var_os(FIXTURE) {
+        let account = crate::accounts::provider("openai-codex").unwrap();
+        let mut task = TaskProvider::open(
+            Config { base_url: account.base_url.into(), model: account.default_model.into(), ..Default::default() },
+            Default::default(),
+        ).await.unwrap();
+        let error = task.refreshed().await.err().expect("the missing sign-in produces a refresh error");
+        assert!(error.to_string().contains("Sign in"));
+
+        std::fs::write(
+            PathBuf::from(home).join("auth.json"),
+            json!({"providers":{"openai-codex":{"access_token":"fixture-token"}}}).to_string(),
+        ).unwrap();
+        let provider = task.refreshed().await.unwrap().expect("the new managed credential is used");
+        assert_eq!(provider.config().api_key, "fixture-token");
+
+        task.identity.model = "different-model".into();
+        let error = task.refreshed().await.err().expect("a changed route requires a new binding");
+        assert!(error.to_string().contains("route changed"));
+        return;
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "inference::tests::task_refresh_reloads_managed_credentials_and_surfaces_errors"])
+        .env(FIXTURE, home.path())
+        .env("HERMES_HOME", home.path())
+        .env("HERMES_RUST_DATA_DIR", home.path())
+        .output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
+}
+
+#[tokio::test]
 async fn independently_selected_targets_use_exact_saved_credentials_and_model_overrides() {
     let (chat_tx, chat_rx) = mpsc::channel();
     let (embed_tx, embed_rx) = mpsc::channel();

@@ -1219,6 +1219,15 @@ async fn a_tool_free_channel_can_use_a_fallback_without_tools() {
     assert_eq!(text_requests.last().unwrap()["model"], "secondary");
     assert!(text_requests.iter().all(|body| body["tools"].as_array().is_none_or(Vec::is_empty)));
 
+    let mut native = Session::open_for_profile(&profile.path().join("native"), None, profile.path()).unwrap();
+    native.turn(config.clone(), "Use a tool if needed".into(), tx.clone(), CancellationToken::new()).await.unwrap();
+    assert!(matches!(
+        &native.history().turns[0].status,
+        Status::Failed(reason) if reason.contains("Provider requested a wait")
+            && reason.contains("does not advertise tool calling"),
+    ));
+    assert!(seen.lock().unwrap().is_empty());
+
     let image_dir = profile.path().join("image-channel");
     let mut image_session = Session::open_channel(&image_dir, profile.path()).unwrap();
     let png = base64::Engine::decode(

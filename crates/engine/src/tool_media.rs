@@ -275,6 +275,7 @@ mod tests {
         };
         let (text, saved) = ToolContent::capture(&raw, home.path(), &settings).unwrap();
         assert!(!text.contains(&STANDARD.encode(&wav)));
+        assert!(!saved.has_image());
         let data = saved.parts(home.path()).unwrap();
         let chat = chat_messages(vec![
             json!({"role":"tool","tool_call_id":"one","content":text,"tool_media":data}),
