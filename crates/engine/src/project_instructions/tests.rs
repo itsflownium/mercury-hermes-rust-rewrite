@@ -231,3 +231,21 @@ fn the_workspace_itself_and_paths_outside_it_bring_no_hint() {
         );
     }
 }
+
+#[test]
+fn a_session_and_its_cloned_tools_share_the_folders_already_hinted() {
+    let (_directory, root) = repository();
+    write(&root.join("backend/AGENTS.md"), "backend rules");
+    write(&root.join("backend/main.rs"), "");
+    let tools = crate::tools::Context::new(&root).unwrap();
+    let clone = tools.clone();
+
+    let hint = tools
+        .project_hints(r#"{"path":"backend/main.rs"}"#)
+        .unwrap();
+    assert!(
+        hint.contains("## backend/AGENTS.md\n\nbackend rules"),
+        "{hint}"
+    );
+    assert_eq!(clone.project_hints(r#"{"path":"backend"}"#), None);
+}
