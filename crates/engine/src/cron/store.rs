@@ -269,7 +269,10 @@ impl Store {
         }).sum();
         let limit = (MAX_BYTES as usize).saturating_sub(reserved);
         let mut next = document.to_saved()?;
-        let mut excess = saved_size(&next).saturating_sub(limit);
+        let inbox_read_state: HashMap<_, _> = document.inbox.iter()
+            .map(|item| (item.id.as_str(), inbox_read_state_bytes(item))).collect();
+        let read_state_bytes: usize = inbox_read_state.values().sum();
+        let mut excess = saved_size(&next).saturating_sub(read_state_bytes).saturating_sub(limit);
         if excess > 0 {
             let runs: HashMap<_, _> = document.runs.iter().map(|run| (run.id.as_str(), run)).collect();
             next.records.retain(|(kind, id, body)| {
@@ -283,7 +286,8 @@ impl Store {
             if excess > 0 {
                 next.records.retain(|(kind, id, body)| {
                     if excess == 0 || kind != "inbox" || !previously_inbox.contains(id) { return true; }
-                    excess = excess.saturating_sub(body.len());
+                    let output_bytes = body.len().saturating_sub(inbox_read_state[id.as_str()]);
+                    excess = excess.saturating_sub(output_bytes);
                     false
                 });
             }
@@ -806,8 +810,14 @@ fn inbox_item_bytes(item: &InboxItem) -> usize {
         + item.delivered_at.len()
         + item.preview.len()
         + item.output.len()
-        + item.read_at.as_ref().map_or(0, String::len)
         + 128
+}
+
+/// Allow bounded read receipts in addition to the result budget so opening a retained item does
+/// not evict history. The JSON field and the extra byte in false are included in the allowance.
+fn inbox_read_state_bytes(item: &InboxItem) -> usize {
+    let timestamp = item.read_at.as_ref().map_or(0, |time| time.len() + ",\"read_at\":\"\"".len());
+    (usize::from(!item.unread) + timestamp).min(64)
 }
 
 fn retain_inbox_within_budget(inbox: &mut Vec<InboxItem>, max_items: usize, max_bytes: usize) {
@@ -1514,6 +1524,31 @@ mod gateway_recovery_tests {
         edited.schedule = "every 2h".into();
         let edited = store.update(&paused.id, edited, now).unwrap();
         assert_eq!((edited.enabled, edited.next_run_at.as_deref()), (false, None));
+    }
+
+    #[test]
+    fn reading_an_item_at_capacity_preserves_both_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let now = Utc::now();
+        let job = store.create(Draft { name: "Fixture".into(), prompt: "Summarize".into(), paused: true, ..Default::default() }, now).unwrap();
+        store.transaction(|doc| {
+            upsert_inbox_item(&mut doc.inbox, "old-result", &job, None, None, "Earlier output", now);
+            upsert_inbox_item(&mut doc.inbox, "new-result", &job, None, None, "Latest output", now);
+            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
+            let remaining = MAX_BYTES as usize - saved_size(&doc.to_saved()?);
+            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
+            Ok(())
+        }).unwrap();
+
+        let marked = store.set_inbox_read("new-result", true, now).unwrap().unwrap();
+        assert!(!marked.unread && marked.read_at.is_some());
+        drop(store);
+        let store = Store::open(dir.path()).unwrap();
+        let page = store.inbox_page(2, 0).unwrap();
+        assert_eq!((page.total_count, page.unread_count), (2, 1));
+        assert!(page.items.iter().any(|item| item.id == "old-result" && item.unread && item.output == "Earlier output"));
+        assert!(page.items.iter().any(|item| item.id == "new-result" && !item.unread && item.output == "Latest output"));
     }
 
     #[test]
