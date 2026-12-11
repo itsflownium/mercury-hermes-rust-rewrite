@@ -1541,14 +1541,16 @@ mod gateway_recovery_tests {
         let job = store.create(Draft { name: "Fixture".into(), prompt: "Summarize".into(), paused: true, ..Default::default() }, now).unwrap();
         store.transaction(|doc| {
             upsert_inbox_item(&mut doc.inbox, "old-result", &job, None, None, "Earlier output", now);
-            upsert_inbox_item(&mut doc.inbox, "new-result", &job, None, None, "Latest output", now);
+            upsert_inbox_item(&mut doc.inbox, "new-run", &job, None, None, "Latest output", now);
+            doc.inbox.last_mut().unwrap().id = "new-result".into();
             doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
             let remaining = MAX_BYTES as usize - saved_size(&doc.to_saved()?);
             doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
             Ok(())
         }).unwrap();
 
-        let marked = store.set_inbox_read("new-result", true, now).unwrap().unwrap();
+        let marked = store.set_inbox_read("new-result", true, now).unwrap()
+            .expect("the item ID identifies the result independently of its run ID");
         assert!(!marked.unread && marked.read_at.is_some());
         drop(store);
         let store = Store::open(dir.path()).unwrap();
@@ -1557,6 +1559,9 @@ mod gateway_recovery_tests {
         assert!(page.items.iter().any(|item| item.id == "old-result" && item.unread && item.output == "Earlier output"));
         assert!(page.items.iter().any(|item| item.id == "new-result" && !item.unread && item.output == "Latest output"));
         assert_eq!(store.inbox_page(1, 1).unwrap().next_offset, None);
+        let unmarked = store.set_inbox_read("new-run", false, now).unwrap().unwrap();
+        assert_eq!(unmarked.id, "new-result");
+        assert!(unmarked.unread && unmarked.read_at.is_none());
     }
 
     #[test]
