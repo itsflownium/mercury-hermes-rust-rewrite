@@ -167,3 +167,24 @@ fn saved_theme_modes_and_system_changes_repaint_the_selected_brightness() {
         }
     });
 }
+
+#[test]
+fn appearance_switches_between_the_current_and_classic_layouts() {
+    crate::interaction_tests::isolated_ui_test(|| {
+        let (mut app, _) = Hermes::new();
+        assert!(app.artwork.is_some(), "the current layout is the default");
+        let _ = app.update(Message::PortalLayout { classic: true });
+        assert_eq!(app.artwork, None, "the classic layout draws no artwork");
+        let (reopened, _) = Hermes::new();
+        assert_eq!(reopened.artwork, None, "the classic layout is remembered");
+
+        let _ = app.update(Message::PortalArtwork(crate::shell_art::Artwork::Ascend));
+        assert_eq!(app.artwork, Some(crate::shell_art::Artwork::Ascend), "an artwork returns to the current layout");
+        let (reopened, _) = Hermes::new();
+        assert!(reopened.artwork.is_some());
+
+        let _ = app.update(Message::PortalLayout { classic: true });
+        let _ = app.update(Message::PortalLayout { classic: false });
+        assert_eq!(app.artwork, Some(crate::shell_art::Artwork::Ascend), "the chosen artwork comes back");
+    });
+}
