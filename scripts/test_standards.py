@@ -1,11 +1,69 @@
 #!/usr/bin/env python3
 """Exercise the contributor-facing Cargo boundary rules with real manifests."""
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
+import time
 import unittest
 
 from check_crate_boundaries import check, read_metadata
+from check_semantic_architecture import ROOT, check_naming
+
+
+class Naming(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("PITLORD") or shutil.which("pitlord"), "needs pinned Pitlord")
+    def test_scoped_rollout_and_cutover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            tools = repo / "tools/pitlord"
+            tools.mkdir(parents=True)
+            policy = tools / "naming.json"
+            shutil.copyfile(ROOT / "tools/pitlord/naming.json", policy)
+            legacy = json.loads(policy.read_text())["rules"][0]["regex"].removeprefix("(?i)")
+            mixed = legacy.title()[:-1] + legacy[-1].upper()
+            source = repo / "adapter.rs"
+            registry = tools / "naming-exceptions.json"
+            registry.write_text("[]")
+            source.write_text(f"old {legacy}\n")
+            (repo / "history.md").write_text(mixed)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+            def check_repo():
+                check_naming(repo, os.environ.get("PITLORD", "pitlord"), time.monotonic() + 30)
+
+            git("init", "-q")
+            git("add", ".")
+            base = tools / "naming-base.txt"
+            base.write_text(git("write-tree"))
+            check_repo()
+            source.write_text(f"new {mixed}\n")
+            with self.assertRaisesRegex(ValueError, "adapter.rs:1"):
+                check_repo()
+            source.write_text("clean")
+            git("mv", source.name, mixed + ".rs")
+            with self.assertRaises(RuntimeError):
+                check_repo()
+            git("mv", mixed + ".rs", source.name)
+            base.unlink()
+            literal = legacy.upper() + "_HOME"
+            registry.write_text(json.dumps([dict(path=source.name, literal=literal, count=1,
+                                                 reason="stock config", remove_when="key retired")]))
+            source.write_text(literal)
+            check_repo()
+            source.write_text(f"{literal} {mixed}")
+            with self.assertRaises(RuntimeError):
+                check_repo()
+            source.write_text(f"{literal} {literal}")
+            with self.assertRaisesRegex(ValueError, "expected"):
+                check_repo()
+            source.write_text(literal + "_SUFFIX")
+            with self.assertRaisesRegex(ValueError, "expected"):
+                check_repo()
 
 
 class CrateBoundaries(unittest.TestCase):

@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = Path("tools/pitlord/policy.json")
@@ -64,21 +68,109 @@ def require_evidence(analysis: dict, policy: Path) -> None:
     print(f"Verified {ownership['checked_nodes']} graph-owned files across {len(seen)} areas")
 
 
+def naming_exceptions(entries: list, tracked: set[str], pattern: re.Pattern) -> dict:
+    allowed = {}
+    for entry in entries:
+        path, literal, count = entry["path"], entry["literal"], entry["count"]
+        if (path not in tracked or path.lower().endswith(".md") or not pattern.search(literal)
+                or "\n" in literal or "\r" in literal or type(count) is not int or count < 1
+                or not entry["reason"].strip() or not entry["remove_when"].strip()
+                or literal in allowed.get(path, {})):
+            raise ValueError(f"Invalid naming exception: {entry}")
+        allowed.setdefault(path, {})[literal] = count
+    return allowed
+
+
+def mask_literals(path: str, content: str, allowed: dict) -> str:
+    if not allowed:
+        return content
+    found = Counter()
+
+    def mask(match):
+        found[match[0]] += 1
+        return " " * len(match[0])
+
+    literals = []
+    for literal in sorted(allowed, key=len, reverse=True):
+        start = r"(?<!\w)" if re.match(r"\w", literal) else ""
+        end = r"(?!\w)" if re.search(r"\w$", literal) else ""
+        literals.append(start + re.escape(literal) + end)
+    masked = re.sub("|".join(literals), mask, content)
+    if found != allowed:
+        raise ValueError(f"{path}: expected {allowed}, found {dict(found)}")
+    return masked
+
+
+def check_naming(repo: Path, pitlord: str, deadline: float) -> None:
+    policy = repo / POLICY.with_name("naming.json")
+    registry = policy.with_name("naming-exceptions.json")
+    pattern = re.compile(json.loads(policy.read_text("utf-8"))["rules"][0]["regex"])
+    paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=repo)
+    tracked = set(paths.decode().split("\0")) - {""}
+    allowed = naming_exceptions(json.loads(registry.read_text("utf-8")), tracked, pattern)
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        current, original = root / "tracked", root / "original"
+        current.mkdir()
+        args = ["--policy", str(policy)]
+        base = policy.with_name("naming-base.txt")
+        if base.exists():
+            revision = base.read_text().strip()
+            if not re.fullmatch("[0-9a-f]{40}", revision):
+                raise ValueError("Expected full naming baseline commit")
+            archive = root / "base.zip"
+            run(["git", "archive", "--format=zip", "-o", str(archive), revision], repo, deadline)
+            with zipfile.ZipFile(archive) as source:
+                source.extractall(original)
+            baseline = str(root / "baseline.json")
+            run([pitlord, "baseline", *args, "--repo", str(original), "--output", baseline], repo, deadline)
+            args += ["--baseline", baseline]
+
+        violations = []
+        for path in sorted(tracked):
+            source, previous = repo / path, original / path
+            if pattern.search(path) and not previous.is_file():
+                violations.append(path)
+            if source.is_symlink():
+                raise ValueError(f"Unexpected tracked symlink: {path}")
+            data = source.read_bytes()
+            content = data.decode("utf-8", "replace") if b"\0" not in data[:8000] else ""
+            masked = mask_literals(path, content, allowed.get(path))
+            target = current / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(masked.encode())
+            if path.lower().endswith(".md") or source in (policy, registry) or not pattern.search(masked):
+                continue
+            # Pitlord's baseline fingerprints locations, so verify the text there too.
+            old = previous.read_bytes().decode("utf-8", "replace").splitlines() if previous.is_file() else []
+            for index, line in enumerate(masked.splitlines()):
+                if pattern.search(line) and (index >= len(old) or old[index] != line):
+                    violations.append(f"{path}:{index + 1}")
+        print(run([pitlord, "check", *args, "--repo", str(current)], repo, deadline), end="")
+        if violations:
+            raise ValueError("New or edited legacy names:\n" + "\n".join(violations))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=ROOT)
     for name in ("lexicon", "arcana", "pitlord"):
         parser.add_argument(f"--{name}", help=f"pinned {name} executable")
-    parser.add_argument("--adapters", type=Path, required=True, help="adapter directory from the pinned Lexicon source")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--adapters", type=Path, help="adapter directory from the pinned Lexicon source")
+    mode.add_argument("--naming-only", action="store_true", help="check tracked names without loading the Rust graph")
     args = parser.parse_args()
 
     repo = args.repo.resolve(strict=True)
     policy = repo / POLICY
     deadline = time.monotonic() + 300
     try:
+        pitlord = executable(args.pitlord, "pitlord")
+        if args.naming_only:
+            check_naming(repo, pitlord, deadline)
+            return 0
         lexicon = executable(args.lexicon, "lexicon")
         arcana = executable(args.arcana, "arcana")
-        pitlord = executable(args.pitlord, "pitlord")
         print(run([pitlord, "validate", "--policy", str(policy)], repo, deadline), end="")
         lexicon_state = repo / ".lexicon"
         arcana_state = repo / ".arcana"
@@ -103,7 +195,7 @@ def main() -> int:
         print(run([pitlord, "check", *graph_args, "--policy", str(policy)], repo, deadline), end="")
 
         return 0
-    except (OSError, ValueError, KeyError, RuntimeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)
         return 1
 
