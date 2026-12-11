@@ -998,7 +998,7 @@ impl Hermes {
                         reasoning_field: self.models.options.reasoning_field.clone(),
                         reasoning_efforts: self.models.options.reasoning_efforts.clone(),
                         zdr: self.models.options.zdr,
-                        session_id: String::new(),
+                        ..Default::default()
                     };
                     self.models.save_options(&self.config)
                 })();
