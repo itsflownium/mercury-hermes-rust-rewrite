@@ -796,6 +796,13 @@ mod route_selection_tests {
         let uncataloged = Model { id: "custom".into(), ..Default::default() };
         assert!(RequiredCapabilities { tools: true, images: true, reasoning: true, structured_output: true }.check_model(&uncataloged).is_ok());
 
+        let mut chain = Chain::new(Config::default(), GenerationOptions::default(), Vec::new());
+        assert!(chain.required.check_model(&text_only).is_ok());
+        chain.set_images(true);
+        assert_eq!(chain.required.check_model(&text_only), Err("model does not advertise image input"));
+        chain.set_images(false);
+        assert!(chain.required.check_model(&text_only).is_ok());
+
         // Candidate policy checks free_only (fail-closed for unknown pricing), saved ZDR under
         // data_collection=deny, upstream OpenRouter `only` vs local allowlists, and ignore.
         let route = FallbackProvider { provider: "endpoint:cc-1".into(), model: "text-only".into(), provider_group: None, api_mode: None, base_url: None };
