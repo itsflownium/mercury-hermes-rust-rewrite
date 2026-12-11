@@ -94,6 +94,31 @@ pub struct Record {
     pub usage: Usage,
 }
 
+/// Keep what one request spent with the model and route that served it, and tell the client.
+pub(crate) fn record(
+    directory: &Path,
+    identity: Option<&crate::inference::ModelIdentity>,
+    turn: usize,
+    usage: Usage,
+    events: &async_channel::Sender<crate::Event>,
+) -> Result<()> {
+    let identity = identity.context("A reply arrived before its route was chosen")?;
+    let route = match &identity.group {
+        Some(group) => format!("{}/{group}", identity.provider),
+        None => identity.provider.clone(),
+    };
+    let record = Record {
+        at_ms: chrono::Utc::now().timestamp_millis(),
+        turn,
+        model: identity.model.clone(),
+        route,
+        usage,
+    };
+    append(directory, &record)?;
+    let _ = events.try_send(crate::Event::Usage(record));
+    Ok(())
+}
+
 pub(crate) fn append(directory: &Path, record: &Record) -> Result<()> {
     let mut line = serde_json::to_vec(record)?;
     line.push(b'\n');

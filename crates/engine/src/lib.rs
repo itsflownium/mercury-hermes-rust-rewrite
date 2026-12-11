@@ -446,25 +446,6 @@ impl Session {
         self.effective_route.as_ref()
     }
 
-    /// Keep what one request spent with the model and route that served it, and tell the client.
-    fn record_usage(&self, turn: usize, usage: usage::Usage, events: &Sender<Event>) -> Result<()> {
-        let identity = self.effective_route.as_ref().context("A reply arrived before its route was chosen")?;
-        let route = match &identity.group {
-            Some(group) => format!("{}/{group}", identity.provider),
-            None => identity.provider.clone(),
-        };
-        let record = usage::Record {
-            at_ms: chrono::Utc::now().timestamp_millis(),
-            turn,
-            model: identity.model.clone(),
-            route,
-            usage,
-        };
-        usage::append(&self.directory, &record)?;
-        let _ = events.try_send(Event::Usage(record));
-        Ok(())
-    }
-
     /// Install a snapshot already written through this session's exclusive writer.
     pub fn accept_committed_history(&mut self, history: History) { self.history = history; }
     pub fn writer(&self) -> Arc<ConversationWriter> { self.store.clone() }
@@ -1218,9 +1199,7 @@ impl Session {
                     reply => break reply?,
                 }
             };
-            if let Some(usage) = output.usage {
-                self.record_usage(index, usage, events)?;
-            }
+            if let Some(usage) = output.usage { usage::record(&self.directory, self.effective_route.as_ref(), index, usage, events)?; }
             if output.rejected_reasoning && let Some(route) = continuation_route.as_deref() {
                 for entry in self.history.turns.iter_mut().flat_map(|turn| &mut turn.entries) {
                     if let Entry::Assistant { continuation, .. } = entry
