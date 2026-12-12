@@ -510,11 +510,6 @@ impl Session {
         if options.session_id.is_empty() {
             options.session_id = self.opencode_session_id();
         }
-        let machine_paced = self.scheduled || self.child;
-        // An unreadable ledger only loses the history that would lengthen the cache; recording
-        // this turn's usage reports the problem, and the reply still goes out.
-        let earlier = usage::read(&self.directory).unwrap_or_default();
-        options.cache_tier = prompt_cache::Tier::choose(&self.settings.prompt_cache_ttl, machine_paced, &earlier, chrono::Utc::now().timestamp_millis());
         // A direct engine caller may supply only a Go endpoint and model. Recover the saved
         // native route so the base chat path does not silently use Chat Completions.
         if needs_saved_native_route(&options, &config) {
@@ -580,6 +575,13 @@ impl Session {
             let routing = self.settings.provider_routing.clone().unwrap_or_default();
             let mut options = options;
             options.openrouter_provider = routing.openrouter_provider_json(&original.model);
+            let machine_paced = self.scheduled || self.child;
+            // Only adaptive chats need history. A missing or damaged ledger starts at five minutes.
+            let earlier = match (self.settings.prompt_cache_ttl.as_str(), machine_paced) {
+                ("auto", false) => usage::read(&self.directory).unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            options.cache_tier = prompt_cache::Tier::choose(&self.settings.prompt_cache_ttl, machine_paced, &earlier, chrono::Utc::now().timestamp_millis());
             let skipped = self.history.summary.as_ref().map_or(0, |s| s.through).min(self.history.turns.len());
             let history_has_images = self.history.turns[skipped..].iter().any(|turn| {
                 turn.attachments.iter().any(|a| a.media_type.starts_with("image/"))

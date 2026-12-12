@@ -45,7 +45,7 @@ impl Tier {
                     .any(|record| record.cache_ttl == Some(Self::OneHour));
                 let paused = earlier
                     .last()
-                    .is_some_and(|record| now_ms - record.at_ms > UPGRADE_AFTER_MS);
+                    .is_some_and(|record| now_ms.saturating_sub(record.at_ms) > UPGRADE_AFTER_MS);
                 if upgraded || paused {
                     Self::OneHour
                 } else {

@@ -21,6 +21,8 @@ fn auto_moves_a_chat_to_one_hour_only_after_a_pause_past_five_minutes_and_keeps_
         Tier::FiveMinutes,
         "a new chat starts on five minutes"
     );
+    assert_eq!(choose(&[record(i64::MIN, None)], false), Tier::OneHour);
+    assert_eq!(choose(&[record(i64::MAX, None)], false), Tier::FiveMinutes);
     let recent = record(now - UPGRADE_AFTER_MS, Some(Tier::FiveMinutes));
     assert_eq!(
         choose(std::slice::from_ref(&recent), false),

@@ -258,6 +258,20 @@ async fn a_chat_paused_past_five_minutes_asks_the_cache_for_an_hour_and_keeps_it
     let patch = json!({"prompt_cache_ttl":"5m"});
     hermes_engine::settings::ProfileSettings::update(profile.path(), patch.as_object().unwrap())
         .unwrap();
+    session
+        .turn(
+            config.clone(),
+            "still open".into(),
+            events.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        marks(3),
+        json!({"type":"ephemeral"}),
+        "a live chat uses the new setting immediately"
+    );
     drop(session);
     let mut pinned = Session::open_for_profile(chat.path(), None, profile.path()).unwrap();
     pinned
@@ -265,7 +279,7 @@ async fn a_chat_paused_past_five_minutes_asks_the_cache_for_an_hour_and_keeps_it
         .await
         .unwrap();
     assert_eq!(
-        marks(3),
+        marks(4),
         json!({"type":"ephemeral"}),
         "a pinned tier overrides the chat's move"
     );
