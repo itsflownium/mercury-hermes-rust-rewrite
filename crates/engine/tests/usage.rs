@@ -255,6 +255,24 @@ async fn a_chat_paused_past_five_minutes_asks_the_cache_for_an_hour_and_keeps_it
     use hermes_engine::prompt_cache::Tier::{FiveMinutes, OneHour};
     assert_eq!(tiers, [Some(FiveMinutes), Some(OneHour), Some(OneHour)]);
 
+    let job = tempdir().unwrap();
+    std::fs::copy(&ledger, job.path().join("usage.jsonl")).unwrap();
+    let mut scheduled = Session::open_scheduled(job.path(), job.path(), profile.path()).unwrap();
+    scheduled
+        .turn(
+            config.clone(),
+            "scheduled".into(),
+            events.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        marks(3),
+        json!({"type":"ephemeral"}),
+        "scheduled turns stay at five minutes even with an earlier one-hour mark"
+    );
+
     let patch = json!({"prompt_cache_ttl":"5m"});
     hermes_engine::settings::ProfileSettings::update(profile.path(), patch.as_object().unwrap())
         .unwrap();
@@ -268,7 +286,7 @@ async fn a_chat_paused_past_five_minutes_asks_the_cache_for_an_hour_and_keeps_it
         .await
         .unwrap();
     assert_eq!(
-        marks(3),
+        marks(4),
         json!({"type":"ephemeral"}),
         "a live chat uses the new setting immediately"
     );
@@ -279,7 +297,7 @@ async fn a_chat_paused_past_five_minutes_asks_the_cache_for_an_hour_and_keeps_it
         .await
         .unwrap();
     assert_eq!(
-        marks(4),
+        marks(5),
         json!({"type":"ephemeral"}),
         "a pinned tier overrides the chat's move"
     );
