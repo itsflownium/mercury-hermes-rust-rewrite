@@ -81,6 +81,17 @@ pub fn boot(config: &Config) -> (State, Task<Message>) {
     (State { status: Some(status), opened: None }, claim)
 }
 
+#[test]
+fn capture_flag_only_suppresses_the_trial_in_ui_test_builds() {
+    if !crate::interaction_tests::in_profile_with(&[("MERCURY_TEST_CAPTURE", "1")]) { return; }
+    FreeTier::local().unwrap().reserve().unwrap();
+    let config = Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None,
+        base_url: portal::INFERENCE.into(), model: portal::AUTO_MODEL.into(), api_key: String::new() };
+    let (state, task) = boot(&config);
+    assert!(state.status.unwrap().enabled);
+    assert_eq!(iced_runtime::task::into_stream(task).is_none(), cfg!(feature = "ui-test"));
+}
+
 pub fn update(app: &mut Mercury, action: Action) -> Task<Message> {
     match action {
         Action::Claimed(Ok(status)) => settle(app, status),

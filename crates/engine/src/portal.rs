@@ -311,6 +311,12 @@ pub(crate) async fn resolve(mut config: Config) -> Result<Config> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn portal_requests_identify_mercury_and_refuse_redirects() {
+        crate::accounts::tests::check_oauth_client(client().unwrap()).await;
+    }
+
     use serde_json::json;
     #[test] fn verifies_credential_destination_and_scope() {
         let good=json!({"access_token":"sample","refresh_token":"refresh","expires_in":3600,"scope":"inference:invoke","inference_base_url":WELCOME});

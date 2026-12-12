@@ -274,6 +274,19 @@ pub async fn hatch(config: &Config, model: &str, base_png: &[u8], concept: &str,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn image_generation_decodes_inline_image_bytes() {
+        use axum::{Json, Router, routing::post};
+        let app = Router::new().route("/chat/completions", post(|| async {
+            Json(json!({"choices":[{"message":{"images":[{"image_url":{"url":"data:image/png;base64,iVBORw=="}}]}}]}))
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = Config { base_url: format!("http://{}", listener.local_addr().unwrap()), ..Default::default() };
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        assert_eq!(generate_image(&config, "model", "draw a pet", None).await.unwrap(), b"\x89PNG");
+    }
+
     #[test]
     fn keys_slices_and_composes_a_synthetic_strip() {
         // Magenta strip with three blue blobs separated by gutters.

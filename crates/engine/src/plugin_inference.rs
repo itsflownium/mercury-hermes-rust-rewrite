@@ -30,6 +30,17 @@ fn identity(route: &ModelIdentity) -> String {
     format!("mercury-{suffix}")
 }
 
+#[test]
+fn plugin_identity_is_stable_per_provider_across_models() {
+    let mut route = ModelIdentity { provider: "openai".into(), model: "first".into(), group: None, wire: None };
+    let id = identity(&route);
+    assert_eq!(id, "mercury-7d3194f79e645c42e4396dda38be0476");
+    route.model = "second".into();
+    assert_eq!(identity(&route), id);
+    route.provider = "another".into();
+    assert_ne!(identity(&route), id);
+}
+
 async fn embed(home: &Path, args: &Value, kwargs: &Value) -> Result<Value> {
     let config = ProfileSettings::load(home)?.memory_embedding.context("embedding_unconfigured")?;
     ensure!(kwargs["input_type"].as_str().is_none_or(|kind| matches!(kind, "query" | "document")), "Unsupported embedding input type");

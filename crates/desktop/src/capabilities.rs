@@ -1248,6 +1248,45 @@ mod catalog_tests {
     }
 
     #[test]
+    fn completed_install_refreshes_only_the_selected_skill() {
+        crate::interaction_tests::isolated_ui_test(|| {
+            let (mut app, _boot) = Mercury::new();
+            let id = "example/notes".to_owned();
+            let status = skill_catalog::put_documents(app.library.as_ref().unwrap().root(),
+                "example/", vec![(id.clone(), "Notes guide".into())]).unwrap();
+            app.capabilities.detail = Some(id.clone());
+            app.capabilities.installing.insert(id.clone());
+            let _ = update(&mut app, Action::Installed(id.clone(), Ok(status.clone())));
+            assert!(!app.capabilities.installing.contains(&id));
+            assert!(app.capabilities.status.installed.contains(&id));
+            assert_eq!(app.capabilities.notice.as_deref(), Some("Installed notes. Mercury can use it in your next message."));
+            assert_eq!(app.capabilities.document.as_deref(), Some("Notes guide"));
+
+            app.capabilities.detail = Some("example/calendar".into());
+            app.capabilities.document = Some("Calendar guide".into());
+            let _ = update(&mut app, Action::Installed(id, Ok(status)));
+            assert_eq!(app.capabilities.document.as_deref(), Some("Calendar guide"));
+        });
+    }
+
+    #[test]
+    fn environment_notice_requires_a_configured_connector() {
+        crate::interaction_tests::isolated_ui_test(|| {
+            let (mut app, _boot) = Mercury::new();
+            for (environment, url, shown) in [
+                (true, "https://example.test/mcp", true),
+                (false, "https://example.test/mcp", false),
+                (true, "", false),
+            ] {
+                app.capabilities.environment = environment;
+                app.capabilities.url = url.into();
+                let labels = crate::interaction_tests::element_texts(connectors(&app));
+                assert_eq!(labels.iter().any(|line| line.contains("MERCURY_MCP_URL")), shown, "{labels:?}");
+            }
+        });
+    }
+
+    #[test]
     fn discovery_requires_the_visible_connector_to_match_saved_settings() {
         let mut state = State { url:"https://example.test/new".into(), saved_url:"https://example.test/old".into(), ..Default::default() };
         assert!(!can_discover(&state));

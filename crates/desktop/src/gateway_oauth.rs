@@ -492,7 +492,9 @@ mod tests {
         assert!(supports_native(&base).await.unwrap());
         std::fs::write(store(root.path()), "unreadable sign-in file").unwrap();
         assert_eq!(status(root.path(), &base), Status::ResetAvailable);
-        assert!(sign_out(root.path(), &base).await.is_err());
+        let message = sign_out(root.path(), &base).await.unwrap_err();
+        assert!(message.contains("Unlock your system's keychain and restart Mercury"), "{message}");
+        assert!(message.contains("reset the saved sign-ins in Settings › Gateways"), "{message}");
         reset_unreadable(root.path()).unwrap();
         let other = "https://other-gateway.example";
         let legacy = SignIns::from([(other.to_owned(), json!({"access_token":"other-token"}))]);

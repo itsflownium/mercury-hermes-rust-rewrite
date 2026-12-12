@@ -232,6 +232,15 @@ mod provider_route_tests {
     use super::*;
 
     #[test]
+    fn only_the_text_channel_uses_the_plain_mercury_prompt() {
+        let root = tempfile::tempdir().unwrap();
+        let session = Session::open_text_only(root.path(), None, root.path()).unwrap();
+        let text = session.system_instructions(SessionInput::TextOnly, "");
+        assert!(text.starts_with("You are Mercury, a helpful conversation assistant. Reply with plain text."));
+        assert!(session.system_instructions(SessionInput::Native, "").starts_with(provider::SYSTEM_PROMPT));
+    }
+
+    #[test]
     fn only_a_go_route_without_a_protocol_recovers_the_saved_route() {
         let go = Config { kind: ProviderKind::OpenCodeGo, ..Default::default() };
         assert!(needs_saved_native_route(&models::GenerationOptions::default(), &go));

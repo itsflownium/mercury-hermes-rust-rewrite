@@ -469,3 +469,28 @@ fn user_agent() -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[tokio::test]
+async fn anonymous_requests_trim_secrets_and_omit_blank_headers() {
+    use axum::{Json, Router, http::HeaderMap, routing::post};
+    let Some(expected) = std::env::var_os("TEST_ANON_HEADER") else {
+        for (secret, expected) in [("  fixture  ", "fixture"), ("  ", "")] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "free_tier::anonymous_requests_trim_secrets_and_omit_blank_headers"])
+                .env(SECRET_ENV, secret).env("TEST_ANON_HEADER", expected)
+                .env("NO_PROXY", "127.0.0.1").status().unwrap();
+            assert!(status.success());
+        }
+        return;
+    };
+    let app = Router::new().route("/", post(|headers: HeaderMap| async move {
+        Json(json!({"secret": headers.get("x-anonymous-api-secret").map(|h| h.to_str().unwrap())}))
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let tier = FreeTier::at(dir.path(), &format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let reply = tier.post("/", &json!({})).await.unwrap_or_else(|_| panic!("anonymous request failed"));
+    assert_eq!(reply["secret"].as_str(), expected.to_str().filter(|s| !s.is_empty()));
+}

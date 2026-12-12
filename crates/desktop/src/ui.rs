@@ -1424,6 +1424,13 @@ mod composer_focus_tests {
     }
 
     #[test]
+    fn the_same_chat_switches_from_a_starter_to_a_follow_up() {
+        assert_eq!(composer_placeholder(Some("chat-3"), true), "Give Mercury a task");
+        assert_eq!(composer_placeholder(Some("chat-3"), false), "Add more context");
+        assert_eq!(composer_placeholder(None, true), "Ask anything");
+    }
+
+    #[test]
     fn opening_and_closing_the_composer_menu_keeps_keyboard_focus() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _boot) = Mercury::new();

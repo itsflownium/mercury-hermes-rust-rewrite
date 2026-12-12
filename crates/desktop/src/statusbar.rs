@@ -190,7 +190,17 @@ mod tests {
         assert_eq!(valid_revision(Some("abc1234")), Some("abc1234"));
         assert_eq!(valid_revision(Some("abc123")), None);
         assert_eq!(label_for(None, Some("abcdefg")), None);
-        assert_eq!(build_label(), label_for(option_env!("MERCURY_DESKTOP_VERSION"), source_revision()));
+    }
+
+    #[test]
+    fn about_and_status_show_the_compiled_build_metadata() {
+        let revision = valid_revision(option_env!("MERCURY_DESKTOP_SOURCE_REVISION"));
+        assert_eq!(source_revision(), revision);
+        let expected = match option_env!("MERCURY_DESKTOP_VERSION").map(str::trim) {
+            Some(version) if !version.is_empty() => Some((format!("v{}", version.trim_start_matches('v')), format!("Mercury {version}"))),
+            _ => revision.map(|sha| (format!("git.{}", &sha[..7]), format!("commit {sha}"))),
+        };
+        assert_eq!(build_label(), expected);
     }
 
     #[test]

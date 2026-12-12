@@ -166,8 +166,9 @@ pub unsafe fn capture_launch_environment() {
 }
 
 #[cfg(any(windows, test))]
-fn gateway_cli_needs_console(command: Option<&std::ffi::OsStr>, missing_output: bool, missing_error: bool) -> bool {
-    matches!(command.and_then(std::ffi::OsStr::to_str), Some("status" | "drain" | "-h" | "--help" | "-V" | "--version"))
+fn gateway_cli_needs_console(role: Option<&str>, action: Option<&std::ffi::OsStr>, missing_output: bool, missing_error: bool) -> bool {
+    let command = if role == Some("gateway") { action.and_then(std::ffi::OsStr::to_str) } else { role };
+    matches!(command, Some("status" | "drain" | "-h" | "--help" | "-V" | "--version"))
         && missing_output && missing_error
 }
 
@@ -180,13 +181,15 @@ fn gateway_control_attaches_only_when_neither_output_stream_was_inherited() {
                 _ => false,
             };
             assert_eq!(
-                gateway_cli_needs_console(Some(std::ffi::OsStr::new(command)), missing_output, missing_error),
+                gateway_cli_needs_console(Some("gateway"), Some(std::ffi::OsStr::new(command)), missing_output, missing_error),
                 expected,
                 "gateway {command} with missing output {missing_output} and missing error {missing_error}",
             );
         }
     }
-    assert!(!gateway_cli_needs_console(None, true, true));
+    assert!(!gateway_cli_needs_console(Some("gateway"), None, true, true));
+    assert!(gateway_cli_needs_console(Some("--version"), None, true, true));
+    assert!(!gateway_cli_needs_console(Some("--help"), None, false, true));
 }
 
 /// The HUD band names itself; the app window carries the build label, so a development build can be
@@ -260,8 +263,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let handle = unsafe { GetStdHandle(stream) };
                 [std::ptr::null_mut(), INVALID_HANDLE_VALUE].contains(&handle)
             });
-            let action = if role == Some("gateway") { std::env::args_os().nth(2) } else { command.clone() };
-            if gateway_cli_needs_console(action.as_deref(), missing_output, missing_error) {
+            if gateway_cli_needs_console(role, std::env::args_os().nth(2).as_deref(), missing_output, missing_error) {
                 unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
             }
         }
@@ -2038,7 +2040,7 @@ impl Mercury {
             Message::Terminal(action) => return self.terminal.update(action).map(Message::Terminal),
             Message::Artifacts(action) => {
                 let (task, effect) = self.artifacts.update(action, self.library.clone(), self.current.clone().map(|summary| (summary, self.history.clone())));
-                #[cfg(feature = "ui-test")]
+                #[cfg(any(test, feature = "ui-test"))]
                 if std::env::var_os("MERCURY_OPEN_ARTIFACT").is_some() && self.artifacts.html_preview().is_some() { self.screen = Screen::Artifacts; }
                 let effect = match effect {
                     Some(artifacts::Effect::OpenSession(id)) => {

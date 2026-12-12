@@ -169,6 +169,14 @@ fn card<'a>(item: Item, unseen: bool, renamed: bool, dark: bool) -> Element<'a, 
     ].spacing(16).align_y(Alignment::Center).padding([12, 0]).into()
 }
 
+#[test]
+fn introduction_distinguishes_an_upgrade_from_a_fresh_install() {
+    for (renamed, title) in [(true, "Mercury got a new look"), (false, "Meet Mercury")] {
+        let labels = crate::interaction_tests::element_texts(card(Item::Introduction, false, renamed, false));
+        assert!(labels.iter().any(|label| label == title), "{labels:?}");
+    }
+}
+
 /// The open tray, beside the bell; a press anywhere else closes it.
 pub(super) fn popover(app: &Mercury, left: f32, bottom: f32) -> Option<Element<'_, Message>> {
     if !app.tray.open { return None; }

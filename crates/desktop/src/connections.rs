@@ -1163,6 +1163,17 @@ mod tests {
         assert!(!path.exists());
     }
 
+    #[tokio::test]
+    async fn remote_probe_rejects_invalid_addresses_before_connecting() {
+        for (url, reason) in [
+            ("  ", "Enter a remote URL first."),
+            ("not a URL", "That URL is not valid."),
+            ("file:///tmp/gateway", "Use an https:// URL."),
+        ] {
+            assert_eq!(test_remote(url.into(), String::new(), String::new()).await.unwrap_err(), reason);
+        }
+    }
+
     #[test]
     fn ssh_rejects_option_injection() {
         assert!(test_ssh(Ssh { host: "-oProxyCommand=x".into(), ..Default::default() }).is_err());
@@ -1357,6 +1368,44 @@ fn cloud_agents(state: &State, dark: bool) -> Element<'_, Message> {
 
 #[cfg(all(test, unix))]
 mod probe_tests {
+    #[test]
+    fn ssh_probe_uses_the_selected_identity_and_reports_a_missing_agent() {
+        use std::os::unix::fs::PermissionsExt;
+        // Only this test's child sees the fake ssh. No real SSH client or host is used.
+        const CHILD: &str = "MERCURY_TEST_SSH_PATH";
+        if let Some(path) = std::env::var_os(CHILD) {
+            assert_eq!(std::env::var_os("PATH"), Some(path));
+            let probe = |host: &str, key: &str| super::test_ssh(super::Ssh {
+                host: host.into(), key: key.into(), ..Default::default()
+            });
+            assert_eq!(probe("ready", "  /my keys/id  ").unwrap(), "Reachable: ready (Linux) — Agent found · Agent v1");
+            for host in ["empty", "missing", "absent"] {
+                assert_eq!(probe(host, " ").unwrap_err(),
+                    format!("Reachable: {host} (Linux), but the remote agent was not found. Set the agent path."));
+            }
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join("ssh");
+        std::fs::write(&ssh, r#"#!/bin/sh
+shift 6
+case "$1:$2:$3:$4" in
+    "-i:/my keys/id:--:ready") version="Agent v1" ;;
+    --:empty:*) version="" ;;
+    --:missing:*) version="agent: not found" ;;
+    --:absent:*) version="agent: No such file" ;;
+    *) exit 1 ;;
+esac
+printf 'Linux\n%s\n' "$version"
+"#).unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env(CHILD, dir.path()).env("PATH", dir.path()).output().unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
     #[test]
     fn the_probe_runs_a_agent_path_with_spaces_and_runs_nothing_else() {
         use std::os::unix::fs::PermissionsExt;

@@ -226,6 +226,7 @@ mod tests {
         assert!(is_sealed(&sealed) && !sealed.contains("fixture"));
         assert_ne!(sealed, seal_with(&[7; 32], "sk-fixture-value").unwrap());
         assert_eq!(unseal_with(&[7; 32], &sealed).unwrap(), "sk-fixture-value");
+        assert_eq!(unseal(&sealed).unwrap(), "sk-fixture-value");
         assert!(unseal_with(&[8; 32], &sealed).is_err());
         assert!(sealed.starts_with(MARK));
         let legacy = seal_as(&[7; 32], "previous", LEGACY_MARK).unwrap();

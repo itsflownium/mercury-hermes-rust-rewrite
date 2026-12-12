@@ -74,29 +74,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn explicit_values_include_empty_and_never_fall_through() {
-        let key = "MERCURY_MODEL";
-        let old = legacy(key).unwrap();
-        for new in [None, Some(""), Some("new")] {
-            let value = lookup(key, |name| if name == key { new.map(Into::into) } else {
-                assert_eq!(name, old);
-                Some("old".into())
-            });
-            assert_eq!(value, Some(new.unwrap_or("old").into()));
-        }
-        assert_eq!(legacy("MERCURY_HOME"), None);
-    }
-
-    #[test]
-    fn token_roles_never_share_an_alias() {
+    fn native_settings_fall_back_only_to_their_own_legacy_alias() {
         for (key, alias) in [
+            ("MERCURY_DATA_DIR", "HERMES_RUST_DATA_DIR"),
+            ("MERCURY_BASE_URL", "HERMES_RUST_BASE_URL"),
+            ("MERCURY_MODEL", "HERMES_RUST_MODEL"),
+            ("MERCURY_API_KEY", "HERMES_RUST_API_KEY"),
+            ("MERCURY_PROVIDER_KIND", "HERMES_RUST_PROVIDER_KIND"),
+            ("MERCURY_COMMANDCODE_ZDR", "HERMES_RUST_COMMANDCODE_ZDR"),
+            ("MERCURY_CLIPROXYAPI_SETTINGS", "HERMES_RUST_CLIPROXYAPI_SETTINGS"),
+            ("MERCURY_MCP_URL", "HERMES_RUST_MCP_URL"),
+            ("MERCURY_MCP_TOKEN", "HERMES_RUST_MCP_TOKEN"),
             ("MERCURY_GATEWAY_SERVER_TOKEN", "HERMES_RUST_GATEWAY_TOKEN"),
             ("MERCURY_GATEWAY_TOKEN", "HERMES_GATEWAY_TOKEN"),
+            ("MERCURY_GATEWAY_URL", "HERMES_GATEWAY_URL"),
             ("MERCURY_DASHBOARD_SESSION_TOKEN", "HERMES_DASHBOARD_SESSION_TOKEN"),
+            ("MERCURY_DASHBOARD_PUBLIC_URL", "HERMES_DASHBOARD_PUBLIC_URL"),
+            ("MERCURY_DASHBOARD_BASIC_AUTH_USERNAME", "HERMES_DASHBOARD_BASIC_AUTH_USERNAME"),
+            ("MERCURY_DASHBOARD_BASIC_AUTH_PASSWORD", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"),
+            ("MERCURY_DASHBOARD_BASIC_AUTH_PASSWORD_HASH", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH"),
+            ("MERCURY_DASHBOARD_BASIC_AUTH_TTL_SECONDS", "HERMES_DASHBOARD_BASIC_AUTH_TTL_SECONDS"),
+            ("MERCURY_ANON_API_SECRET", "HERMES_ANON_API_SECRET"),
+            ("MERCURY_PREVIEW_FULL_CONNECTORS", "HERMES_PREVIEW_FULL_CONNECTORS"),
+            ("MERCURY_HERDR_CORE", "HERMES_HERDR_CORE"),
+            ("MERCURY_PYTHON_HOST", "HERMES_PYTHON_HOST"),
+            ("MERCURY_WAYLAND_IME", "HERMES_WAYLAND_IME"),
+            ("MERCURY_BACKDROP", "HERMES_RUST_BACKDROP"),
+            ("MERCURY_WEBVIEW_TRACE", "HERMES_RUST_WEBVIEW_TRACE"),
         ] {
-            assert_eq!(legacy(key), Some(alias));
-            assert_eq!(lookup(key, |name| (name == alias).then(|| "token".into())), Some("token".into()));
+            assert_eq!(legacy(key), Some(alias), "{key}");
+            for new in [None, Some(""), Some("new")] {
+                let value = lookup(key, |name| if name == key { new.map(Into::into) } else {
+                    assert_eq!(name, alias);
+                    Some("old".into())
+                });
+                assert_eq!(value, Some(new.unwrap_or("old").into()), "{key}");
+            }
         }
+        assert_eq!(legacy("MERCURY_HOME"), None);
     }
 
     #[test]

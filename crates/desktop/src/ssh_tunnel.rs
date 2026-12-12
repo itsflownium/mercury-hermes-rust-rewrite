@@ -97,14 +97,19 @@ pub(super) fn ready_port(log: &str) -> Option<u16> {
     regex.captures_iter(log).last().and_then(|c| c[1].parse().ok()).filter(|p| *p > 0)
 }
 
-fn startup_port(log: &str, expired: bool) -> Result<Option<u16>, String> {
+fn startup_port(log: &str, now: Instant, deadline: Instant) -> Result<Option<u16>, String> {
     if let Some(port) = ready_port(log) { return Ok(Some(port)); }
     if log.contains("MERCURY_SERVE_EXITED") {
         let last = log.lines().rev().find(|l| !l.trim().is_empty() && !l.contains("MERCURY_SERVE_EXITED")).unwrap_or("no output");
         return Err(format!("The remote agent exited before announcing its port: {last}"));
     }
-    if expired { return Err("Timed out waiting for the remote agent to announce its port (120s).".into()); }
+    if now > deadline { return Err("Timed out waiting for the remote agent to announce its port (120s).".into()); }
     Ok(None)
+}
+
+fn check_pid(pid: &str) -> Result<(), String> {
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) { return Err("The remote agent did not start.".into()); }
+    Ok(())
 }
 
 /// Start the remote serve and the local forward. Blocking: run off the UI thread.
@@ -125,14 +130,14 @@ pub(super) fn connect(root: &Path, ssh: Ssh) -> Result<Tunnel, String> {
     let spawn = format!("cd \"$HOME\" || exit 1; nohup env HERMES_DESKTOP=1 {agent} serve --isolated --host 127.0.0.1 --port 0 \
         --ssh-session-token-file \"{dir}/{nonce}.token\" --ssh-owner-nonce {nonce} </dev/null >> \"{dir}/{nonce}.log\" 2>&1 & echo $! > \"{dir}/{nonce}.pid\"; cat \"{dir}/{nonce}.pid\"");
     let remote_pid = run(&ssh, &spawn, None)?.trim().to_owned();
-    if remote_pid.is_empty() || !remote_pid.bytes().all(|b| b.is_ascii_digit()) { return Err("The remote agent did not start.".into()); }
+    check_pid(&remote_pid)?;
     // From here on, giving up also stops what was started.
     if let Ok(mut pid) = guard.remote_pid.lock() { *pid = Some(remote_pid.clone()); }
     // 3. Wait for the port announcement.
     let deadline = Instant::now() + Duration::from_secs(120);
     let remote_port = loop {
         let log = run(&ssh, &format!("cat \"{dir}/{nonce}.log\" 2>/dev/null; kill -0 {remote_pid} 2>/dev/null || echo MERCURY_SERVE_EXITED"), None)?;
-        if let Some(port) = startup_port(&log, Instant::now() > deadline)? { break port; }
+        if let Some(port) = startup_port(&log, Instant::now(), deadline)? { break port; }
         std::thread::sleep(Duration::from_millis(700));
     };
     // 4. A free local port and the forward.
@@ -217,9 +222,11 @@ mod tests {
             "host": "127.0.0.1", "user": user, "port": port.to_string(), "key": at("user"),
             "hermes_path": at("custom agent")
         })).unwrap();
-        let connecting = Instant::now();
-        let tunnel = connect(dir.path(), ssh.clone()).unwrap();
-        assert!(connecting.elapsed() < Duration::from_secs(30), "starting the remote server must not wait for it to exit");
+        let (send, receive) = std::sync::mpsc::channel();
+        let (root, settings) = (dir.path().to_owned(), ssh.clone());
+        std::thread::spawn(move || { let _ = send.send(connect(&root, settings)); });
+        let tunnel = receive.recv_timeout(Duration::from_secs(30))
+            .expect("starting the remote server must not wait for it to exit").unwrap();
         // Bytes sent to the local end arrive at the "remote" server.
         let local = tunnel.url.rsplit(':').next().unwrap().parse::<u16>().unwrap();
         let mut sent = std::net::TcpStream::connect(("127.0.0.1", local)).unwrap();
@@ -248,10 +255,16 @@ mod tests {
 
     #[test]
     fn reads_the_ready_port_and_rejects_bad_hosts() {
-        assert_eq!(startup_port("starting\nHERMES_BACKEND_READY port=48211\n", true).unwrap(), Some(48211));
-        assert_eq!(startup_port("starting", false).unwrap(), None);
-        assert!(startup_port("starting", true).unwrap_err().contains("Timed out"));
-        let failed = startup_port("starting\nport unavailable\n \nMERCURY_SERVE_EXITED", false).unwrap_err();
+        check_pid("123").unwrap();
+        assert!(check_pid("").is_err());
+        assert!(check_pid("123x").is_err());
+        let now = Instant::now();
+        let later = now + Duration::from_secs(1);
+        assert_eq!(startup_port("starting\nHERMES_BACKEND_READY port=48211\n", later, now).unwrap(), Some(48211));
+        assert_eq!(startup_port("starting", now, later).unwrap(), None);
+        assert_eq!(startup_port("starting", now, now).unwrap(), None);
+        assert!(startup_port("starting", later, now).unwrap_err().contains("Timed out"));
+        let failed = startup_port("starting\nport unavailable\n \nMERCURY_SERVE_EXITED", now, later).unwrap_err();
         assert!(failed.ends_with("port unavailable"));
         assert_eq!(ready_port("x HERMES_DASHBOARD_READY port=9119"), Some(9119));
         assert_eq!(ready_port("XHERMES_BACKEND_READY port=1"), None, "the marker must stand alone");

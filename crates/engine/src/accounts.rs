@@ -472,8 +472,28 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn account_clients_do_not_forward_sign_in_outside_allowed_hosts() {
+        check_oauth_client(client().unwrap()).await;
+        check_oauth_client(minimax_client().unwrap()).await;
+    }
+
+    pub(crate) async fn check_oauth_client(client: Client) {
+        use axum::{Router, http::HeaderMap, routing::post};
+        let app = Router::new().route("/login", post(|headers: HeaderMap| async move {
+            (axum::http::StatusCode::TEMPORARY_REDIRECT, [("location", "/other")],
+                headers.get("user-agent").map_or("", |h| h.to_str().unwrap()).to_owned())
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/login", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let response = client.post(&url).send().await.unwrap();
+        assert_eq!(response.status().as_u16(), 307);
+        assert_eq!(response.text().await.unwrap(), concat!("Mercury/", env!("CARGO_PKG_VERSION")));
+    }
 
     #[tokio::test]
     async fn managed_routes_resolve_only_their_own_oauth_credentials() {

@@ -564,6 +564,26 @@ mod tests {
     use mercury_engine::ProviderKind;
 
     #[test]
+    fn source_filters_distinguish_imported_chats_from_local_and_legacy_chats() {
+        let mut chat: SessionSummary = serde_json::from_value(serde_json::json!({
+            "id":"chat", "title":"Draft", "directory":".", "created_at":"", "updated_at":"",
+            "source":{"kind":"upstream","database":"state.db","session_id":"original","imported_at":""}
+        })).unwrap();
+        assert_eq!(source_label(&chat.source), "Imported");
+        assert!(Source::All.matches(&chat) && Source::Imported.matches(&chat));
+        assert!(!Source::Native.matches(&chat));
+        assert!(!Source::Archived.matches(&chat));
+        chat.archived = true;
+        assert!(Source::Archived.matches(&chat));
+        for (source, label) in [(SessionSource::Native, "Local"), (SessionSource::LegacyRust, "Legacy Rust")] {
+            chat.source = source;
+            assert_eq!(source_label(&chat.source), label);
+            assert!(Source::Native.matches(&chat));
+            assert!(!Source::Imported.matches(&chat));
+        }
+    }
+
+    #[test]
     fn provider_label_names_every_endpoint_the_panel_can_show() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _) = crate::Mercury::new();

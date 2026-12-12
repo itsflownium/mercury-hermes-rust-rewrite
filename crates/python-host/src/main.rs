@@ -63,6 +63,31 @@ fn bundled_home() -> Option<PathBuf> {
     [up.join("Resources/python"), up.join("lib/mercury/python"), dir.join("python")].into_iter().find(|home| home.join(&stdlib).is_file())
 }
 
+#[test]
+fn bundled_home_finds_the_packaged_standard_library() {
+    let exe = std::env::current_exe().unwrap();
+    if let Some(home) = std::env::var_os("TEST_PYTHON_BUNDLE") {
+        let expected = PathBuf::from(home);
+        assert_eq!(bundled_home().map(|p| p.canonicalize().unwrap()), Some(expected.canonicalize().unwrap()));
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let copy = bin.join(exe.file_name().unwrap());
+    std::fs::copy(&exe, &copy).unwrap();
+    let home = if cfg!(windows) { bin.join("python") } else if cfg!(target_os = "macos") {
+        root.path().join("Resources/python")
+    } else { root.path().join("lib/mercury/python") };
+    let lib = if cfg!(windows) { home.join("Lib") } else { home.join(format!("lib/python{VERSION}")) };
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("os.py"), "").unwrap();
+    let status = std::process::Command::new(copy)
+        .args(["--exact", "bundled_home_finds_the_packaged_standard_library"])
+        .env("TEST_PYTHON_BUNDLE", home).status().unwrap();
+    assert!(status.success());
+}
+
 fn start() {
     // SAFETY: single-threaded; nothing else has started yet.
     unsafe {

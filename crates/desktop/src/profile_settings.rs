@@ -732,6 +732,25 @@ pub(super) fn view(app:&Mercury,page:View)->Element<'_,Message>{
 mod switchboard_tests {
     use super::effective_route;
 
+    #[cfg(feature = "reliquary")]
+    #[test]
+    fn switchboard_rows_explain_their_distinct_routing_requirements() {
+        use super::{Mercury, ModelSlot, switchboard_route_row};
+        use crate::interaction_tests::{element_texts, isolated_ui_test};
+
+        isolated_ui_test(|| {
+            let (app, _boot) = Mercury::new();
+            for (slot, explanation) in [
+                (ModelSlot::General, "Default completion route for Reliquary"),
+                (ModelSlot::GeneralDecision, "Perception requires this route for verification and review"),
+                (ModelSlot::EntityResolution, "Required for completed-turn processing"),
+            ] {
+                let labels = element_texts(switchboard_route_row(&app, slot));
+                assert!(labels.iter().any(|label| label.contains(explanation)), "{labels:?}");
+            }
+        });
+    }
+
     #[test]
     fn staged_clear_hides_saved_route_and_staged_route_replaces_it() {
         let saved = String::from("saved");

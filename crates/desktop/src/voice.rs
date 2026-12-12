@@ -1161,6 +1161,41 @@ mod conversation_tests {
     use super::*;
 
     #[test]
+    fn speech_availability_follows_the_installed_voice_list() {
+        let mut state = State::default();
+        let reason = state.speech_unavailable().expect("missing voices need an explanation");
+        #[cfg(target_os = "linux")]
+        assert!(reason.contains("eSpeak"));
+        #[cfg(target_os = "windows")]
+        assert!(reason.contains("Windows System.Speech"));
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        assert!(reason.contains("system speech voice"));
+        state.voices.push(Voice { id: "fixture".into(), name: "Fixture".into() });
+        assert_eq!(state.speech_unavailable(), None);
+    }
+
+    #[test]
+    fn permission_denials_end_only_the_current_authorization() {
+        crate::interaction_tests::isolated_ui_test(|| {
+            let (mut app, _boot) = Mercury::new();
+            for (signal, setting) in [
+                (Signal::SpeechPermission(false), "Speech Recognition"),
+                (Signal::MicrophonePermission(false), "Microphone"),
+            ] {
+                app.voice.authorizing = true;
+                app.voice.error = None;
+                let epoch = app.voice.epoch;
+                let _ = app.voice_update(Action::Signal(epoch.wrapping_sub(1), signal.clone()));
+                assert!(app.voice.authorizing && app.voice.error.is_none());
+                let _ = app.voice_update(Action::Signal(epoch, signal));
+                assert!(!app.voice.authorizing && !app.voice.recording);
+                let error = app.voice.error.as_deref().expect("explain the denied permission");
+                assert!(error.contains("permission was denied") && error.contains(setting), "{error}");
+            }
+        });
+    }
+
+    #[test]
     fn saved_voice_settings_reject_invalid_values_individually() {
         crate::interaction_tests::isolated_ui_test(|| {
             let home = Session::default_dir().unwrap();

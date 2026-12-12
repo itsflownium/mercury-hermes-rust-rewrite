@@ -527,15 +527,17 @@ mod tests {
     /// is thrown away. A local server stands in for GitHub's download address.
     #[test]
     fn a_downloaded_update_is_kept_only_when_it_matches_its_published_checksum() {
-        use std::io::{Read, Write};
+        use std::io::{BufRead, BufReader, Write};
         let body = b"pretend installer bytes".repeat(4096);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let served = body.clone();
         std::thread::spawn(move || for stream in listener.incoming().take(2) {
             let mut stream = stream.unwrap();
-            let mut request = [0; 1024];
-            let _ = stream.read(&mut request);
+            let headers: Vec<_> = BufReader::new(&stream).lines().map_while(Result::ok)
+                .take_while(|line| !line.is_empty()).collect();
+            let agent = concat!("user-agent: Mercury/", env!("CARGO_PKG_VERSION"));
+            assert!(headers.iter().any(|line| line.eq_ignore_ascii_case(agent)), "{headers:?}");
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", served.len());
             let _ = stream.write_all(&served);
         });

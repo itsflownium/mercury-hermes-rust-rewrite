@@ -1317,6 +1317,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_package_the_host_cannot_receive_fails_the_install() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(install_python_dependencies(dir.path(), &["invalid\0package".into()]).is_err());
+    }
+
+    #[test]
     fn the_legacy_bridge_runs_in_the_profile_that_opened_it() {
         let config = vec![("PLUGIN_SETTING".to_owned(), "1".to_owned())];
         let env = bridge_env(Path::new("/p/plugins/x"), Path::new("/p/plugin-data/x"), &config, (Path::new("/p"), "work"));

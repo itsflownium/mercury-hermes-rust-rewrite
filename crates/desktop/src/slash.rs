@@ -347,6 +347,30 @@ pub(super) fn run(app: &mut Mercury, line: &str) -> Option<Task<Message>> {
     run_with_origin(app, line, true)
 }
 
+#[test]
+fn native_commands_show_the_installed_version_and_save_a_mercury_transcript() {
+    let home = tempfile::tempdir().unwrap();
+    let downloads = home.path().join("Downloads");
+    std::fs::create_dir(&downloads).unwrap();
+    if !super::interaction_tests::in_profile_with(&[("HOME", home.path().to_str().unwrap())]) { return; }
+    let (mut app, _) = Mercury::new();
+    app.current = None;
+    for (command, prefix) in [
+        ("/version", format!("Mercury {} · native Rust build", crate::updates::current())),
+        ("/debug", "Debug report copied".into()),
+        ("/pause", "No active gateway turn".into()),
+        ("/save", "Saved the transcript to".into()),
+    ] {
+        let _ = run_with_origin(&mut app, command, false).unwrap();
+        let note = app.banner.take().unwrap();
+        assert!(!note.error && note.text.starts_with(&prefix), "{command}: {}", note.text);
+    }
+    let file = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("Downloads/mercury-chat.json");
+    assert_eq!(std::fs::read(file).unwrap(), serde_json::to_vec_pretty(&app.history).unwrap());
+    let _ = run_with_origin(&mut app, "/bg", false).unwrap();
+    assert!(app.screen == Screen::Cron);
+}
+
 pub(super) fn run_with_origin(app: &mut Mercury, line: &str, from_composer: bool) -> Option<Task<Message>> {
     let line = line.trim();
     if !line.starts_with('/') || line.starts_with("//") { return None; }

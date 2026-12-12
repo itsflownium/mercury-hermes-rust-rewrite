@@ -205,6 +205,12 @@ pub(crate) async fn authorization(data: &Path, server: &str) -> Result<Option<Au
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn mcp_oauth_requests_identify_mercury_and_refuse_redirects() {
+        crate::accounts::tests::check_oauth_client(client().unwrap()).await;
+    }
+
     use axum::{Json, Router, extract::Query, routing::{get, post}};
 
     async fn token(data: &Path, server: &str) -> Result<Option<String>> {

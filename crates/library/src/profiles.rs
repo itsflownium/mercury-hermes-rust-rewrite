@@ -1267,6 +1267,15 @@ mod tests {
         assert_eq!(fs::read(restored.join("project/mercury.db.notes")).unwrap(), b"project db notes");
         assert_eq!(fs::read(restored.join("project/mercury.db-wal.notes")).unwrap(), b"project wal notes");
         assert_eq!(Library::open(&restored).unwrap().session(&chat.id).unwrap().title, "Saved chat");
+
+        // A journal mixed into a snapshot must never be replayed on first open.
+        let mixed = dir.path().join("mixed");
+        fs::create_dir(&mixed).unwrap();
+        fs::write(mixed.join(EXPORTED_DATABASE), b"snapshot").unwrap();
+        fs::write(mixed.join("mercury.db-wal"), b"foreign journal").unwrap();
+        assert!(Command::new("tar").current_dir(dir.path()).arg("-czf").arg(&archive).arg("mixed").status().unwrap().success());
+        assert!(target.import_profile(&archive).unwrap_err().to_string().contains("mixes a database snapshot"));
+        assert!(!target.profiles_dir().join("mixed").exists());
     }
 
     #[test]

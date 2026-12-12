@@ -116,6 +116,19 @@ fn provider_config_takes_the_explicit_environment_keys() {
 }
 
 #[test]
+fn cliproxyapi_environment_selects_the_plugin_and_its_settings() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _kind = EnvVar::set("MERCURY_PROVIDER_KIND", "cliproxyapi");
+    let _base = EnvVar::set("MERCURY_BASE_URL", "http://127.0.0.1:1/v1");
+    let _model = EnvVar::set("MERCURY_MODEL", "fixture-model");
+    let _key = EnvVar::set("MERCURY_API_KEY", "fixture-key");
+    let _options = EnvVar::set("MERCURY_CLIPROXYAPI_SETTINGS", "{}");
+    let config = Config::from_profile_env(None);
+    assert_eq!(config.kind, ProviderKind::CliProxyApi);
+    assert!(config.cliproxyapi.is_some());
+}
+
+#[test]
 fn provider_config_falls_back_to_an_official_key() {
     let _env = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let _kind = EnvVar::remove("MERCURY_PROVIDER_KIND");
