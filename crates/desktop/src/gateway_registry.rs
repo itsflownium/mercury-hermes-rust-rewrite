@@ -647,18 +647,21 @@ mod catalog_tests {
     }
 
     #[test]
-    fn a_stale_rename_preserves_another_windows_last_use() {
+    fn a_stale_rename_preserves_the_saved_gateways_timestamps() {
         let mut disk = Registry::default();
         let id = disk.add(remote("Work", "https://work.example")).unwrap();
         let before = disk.clone();
         let mut edited = before.clone();
         edited.rename(&id, "Office").unwrap();
 
+        // Two windows can migrate the same legacy row at different times.
+        disk.gateways[0].added = 12;
         disk.activate(&id).unwrap();
         let used = disk.get(&id).unwrap().used.unwrap();
         disk.apply_edits(&before, &edited).unwrap();
         let current = disk.active().unwrap();
         assert_eq!(current.label, "Office");
+        assert_eq!(current.added, 12);
         assert_eq!(current.used, Some(used));
     }
 
