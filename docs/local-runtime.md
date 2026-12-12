@@ -51,7 +51,7 @@ Under the same `mcp_server_settings` entry for the profile's MCP server, `tools`
 }
 ```
 
-A filtered tool is left out of the next turn's tool list, and a call to it fails as an unknown tool.
+A filtered tool is left out of the next turn's tool list, and a call to it fails as an unknown tool. Changing the filter during a turn invalidates the old connection for subsequent tool calls.
 
 ## Diagnose a gateway startup failure
 

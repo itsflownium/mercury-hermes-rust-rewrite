@@ -65,9 +65,11 @@ pub(crate) async fn connect(root:&Path)->Result<Option<Mcp>>{
         .remove(url.as_str())
         .unwrap_or_default()
         .tools;
-    server.filter_tools(filter);
+    server.filter_tools(filter.clone());
     Ok(Some(server.bound(root, owner, move |profile, settings| {
-        settings.connect_profile_mcp() && effective(profile).is_ok_and(|(current, _)| current == endpoint)
+        settings.connect_profile_mcp()
+            && settings.mcp_server_settings.get(url.as_str()).map(|s| &s.tools).unwrap_or(&Default::default()) == &filter
+            && effective(profile).is_ok_and(|(current, _)| current == endpoint)
     })))
 }
 pub async fn discover(root:&Path)->Result<Vec<String>>{
@@ -132,6 +134,10 @@ mod tests {
         server.refresh_tools().await.unwrap();
         assert!(!server.contains("mcp__delete_file"));
         assert!(server.contains("mcp__write_file"));
+        let current = || server.current(dir.path(), &crate::settings::ProfileSettings::load(dir.path()).unwrap());
+        assert!(current());
+        filter(serde_json::json!({"include":["read_file"]}));
+        assert!(!current(), "the previous connection must not authorize a newly excluded tool");
         server.close().await;
 
         // include wins over exclude, and an empty include keeps nothing.

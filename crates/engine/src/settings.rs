@@ -188,7 +188,7 @@ pub struct McpToolFilter {
 
 impl McpToolFilter {
     pub fn allows(&self, tool: &str) -> bool {
-        let matches = |patterns: &[String]| patterns.iter().any(|pattern| glob(pattern, tool));
+        let matches = |patterns: &[String]| patterns.iter().any(|pattern| crate::tools::glob_matches(pattern, tool));
         match &self.include {
             Some(include) => matches(include),
             None => !matches(&self.exclude),
@@ -204,29 +204,6 @@ impl McpToolFilter {
         );
         Ok(())
     }
-}
-
-/// `*` matches any run of characters and `?` any one character.
-fn glob(pattern: &str, text: &str) -> bool {
-    let (pattern, text): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
-    let (mut p, mut t, mut star, mut mark) = (0, 0, None, 0);
-    while t < text.len() {
-        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
-            p += 1;
-            t += 1;
-        } else if p < pattern.len() && pattern[p] == '*' {
-            star = Some(p);
-            mark = t;
-            p += 1;
-        } else if let Some(at) = star {
-            p = at + 1;
-            mark += 1;
-            t = mark;
-        } else {
-            return false;
-        }
-    }
-    pattern[p..].iter().all(|ch| *ch == '*')
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1113,8 +1090,13 @@ mod mcp_tool_filter_tests {
             ("*", "anything", true),
             ("a*b*c", "aXbYc", true),
             ("a*b*c", "aXbY", false),
+            ("*ab", "aaab", true),
+            ("*ab", "aaa", false),
+            ("read_?ile", "read_ile", false),
+            ("read_*", "read_", true),
         ] {
-            assert_eq!(glob(pattern, name), matches, "{pattern} {name}");
+            let filter = McpToolFilter { include: Some(vec![pattern.into()]), exclude: vec![] };
+            assert_eq!(filter.allows(name), matches, "{pattern} {name}");
         }
     }
 
