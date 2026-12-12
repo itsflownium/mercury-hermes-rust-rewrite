@@ -168,9 +168,9 @@ impl Shared {
             .map(|(sender, _)| sender)
             .ok_or_else(|| RpcError::invalid("The turn is no longer accepting corrections"))?;
         let correction = if redirect {
-            hermes_engine::TurnCorrection::Redirect(text.to_owned())
+            mercury_engine::TurnCorrection::Redirect(text.to_owned())
         } else {
-            hermes_engine::TurnCorrection::Steer(text.to_owned())
+            mercury_engine::TurnCorrection::Steer(text.to_owned())
         };
         sender.try_send(correction).map_err(|_| {
             RpcError::new(

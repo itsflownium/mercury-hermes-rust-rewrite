@@ -11,6 +11,8 @@ use std::{
 pub(super) use crate::privacy::redact_capture as redact;
 
 const MANAGED_PREFIXES: &[&str] = &[
+    "MERCURY_",
+    "_MERCURY_",
     "HERMES_",
     "_HERMES_",
     "TERMINAL_",
