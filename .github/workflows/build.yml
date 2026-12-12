@@ -543,6 +543,8 @@ jobs:
         run: |
           # Match the line numbers in the PR merge commit checked out above.
           if [[ "$MERCURY_RENAME_PR" == true ]]; then
+            # Mutation checkouts lack .git. Supply the same revision as a normal build.
+            export MERCURY_DESKTOP_SOURCE_REVISION="$GITHUB_SHA"
             git diff -U0 HEAD^1 HEAD -- '*.rs' | python3 scripts/mercury-mutation-diff.py > "$RUNNER_TEMP/pr.diff"
           else
             git diff HEAD^1 HEAD -- '*.rs' > "$RUNNER_TEMP/pr.diff"

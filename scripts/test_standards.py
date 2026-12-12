@@ -27,7 +27,17 @@ class MutationDiff(unittest.TestCase):
         add = b"@@ -13,0 +14 @@\n+run();\n"
         filtered = rules["filtered"]
         self.assertEqual(b"".join(filtered(header + pure)), b"")
-        self.assertEqual(b"".join(filtered(header + pure + mixed + literal + add)), header + mixed + literal + add)
+        self.assertTrue(rules["mechanical"](b"    // Show " + old, b"    // Show Mercury"))
+        self.assertFalse(rules["mechanical"](b'const LABEL: &str = "' + old + b'";', b'const LABEL: &str = "Mercury";'))
+        edited = b'@@ -7,0 +8,1 @@\n+mercury_engine::load(2)\n@@ -10,0 +11,1 @@\n+"Mercury"\n'
+        self.assertEqual(b"".join(filtered(header + pure + mixed + literal + add)), header + edited + add)
+        deletion = b"@@ -3,2 +3 @@\n-check();\n-run();\n+run(2);\n"
+        self.assertEqual(b"".join(filtered(header + deletion)), header + deletion)
+        branch = b"@@ -1 +1,2 @@\n-if ok { run(); }\n+prepare();\n+run();\n"
+        self.assertEqual(b"".join(filtered(header + branch)), header + branch)
+        self.assertFalse(rules["mechanical"](b"<h1>" + old + b"</h1>", b"<h1>Mercury</h1>"))
+        growing = b"@@ -8,2 +8,3 @@\n-" + identifier + b"load()\n-run()\n+mercury_engine::load()\n+run()?;\n+Ok(())\n"
+        self.assertEqual(b"".join(filtered(header + growing)), header + b"@@ -8,0 +9,2 @@\n+run()?;\n+Ok(())\n")
 
 
 class GlibBackport(unittest.TestCase):
