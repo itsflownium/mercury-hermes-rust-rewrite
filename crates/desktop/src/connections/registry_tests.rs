@@ -197,12 +197,132 @@ mod connections_registry_tests {
         let home = state.config.registry.gateways.iter().find(|gateway| gateway.label == "Home").unwrap().id.clone();
         let mut config = state.config.clone();
         config.registry.remove(&home).unwrap();
-        state.removed.insert(home.clone());
         state.install_config(root, config).unwrap();
         assert_eq!(state.config.registry.gateways.len(), 1, "the merge runs after the deletion");
         assert!(state.config.registry.get(&home).is_none());
         let reloaded = State::load(root);
         assert!(reloaded.config.registry.get(&home).is_none(), "and the file no longer holds it");
+    }
+
+    #[test]
+    fn a_stale_rename_cannot_restore_a_removed_row_or_erase_a_newer_edit() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        version_one_file(root);
+        let mut first = State::load(root);
+        let mut stale = State::load(root);
+        let mut oldest = State::load(root);
+        let mut config = first.config.clone();
+        let work = config.registry.active.clone().unwrap();
+        let home = config.registry.gateways.iter().find(|row| row.label == "Home").unwrap().id.clone();
+        config.registry.remove(&home).unwrap();
+        first.install_config(root, config).unwrap();
+        let mut config = stale.config.clone();
+        config.registry.rename(&work, "Desk").unwrap();
+        stale.install_config(root, config).unwrap();
+        assert!(State::load(root).config.registry.get(&home).is_none());
+        let mut config = oldest.config.clone();
+        config.registry.rename(&work, "Stale").unwrap();
+        assert!(oldest.install_config(root, config).is_err());
+        assert!(oldest.adopt(root, &home).is_err());
+        assert_eq!(State::load(root).config.registry.active().unwrap().label, "Desk");
+    }
+
+    #[test]
+    fn removal_retires_the_token_only_after_the_row_is_gone() {
+        use crate::interaction_tests::{element_texts, isolated_ui_test};
+        isolated_ui_test(|| {
+            let (mut app, _) = Hermes::new();
+            let root = app.library.as_ref().unwrap().root().to_owned();
+            version_one_file(&root);
+            app.connections = State::load(&root);
+            let work = app.connections.config.registry.active.clone().unwrap();
+            let home = app.connections.config.registry.gateways.iter().find(|row| row.label == "Home").unwrap().id.clone();
+            let url = "https://work.example";
+            save_token(&root, url, "keep-me").unwrap();
+            let rows = element_texts(view(&app));
+            assert_eq!(rows.iter().filter(|s| s.as_str() == "Use").count(), 1);
+            assert!(rows.iter().any(|s| s.contains("work.example") && s.contains("In use")));
+            let _ = update(&mut app, Action::RenameStart(work.clone()));
+            let rows = element_texts(view(&app));
+            assert!(rows.iter().any(|s| s == "Cancel"));
+            assert!(rows.iter().any(|s| s == "Home"));
+            assert!(!rows.iter().any(|s| s == "Work"));
+            std::fs::write(path(&root), b"{").unwrap();
+            let _ = update(&mut app, Action::RemoveSaved(work.clone()));
+            assert!(app.connections.result.as_ref().unwrap().is_err());
+            assert_eq!(app.connections.selected_mode, Mode::Remote);
+            assert_eq!(app.connections.draft_url, url);
+            assert_eq!(saved_token(&root, url).unwrap(), "keep-me");
+            version_one_file(&root);
+            let _ = update(&mut app, Action::RemoveSaved(home));
+            assert!(app.connections.renaming.is_some());
+            assert_eq!(app.connections.config.url, url);
+            let _ = update(&mut app, Action::RemoveSaved(work.clone()));
+            assert!(app.connections.renaming.is_none());
+            assert_eq!(app.connections.selected_mode, Mode::Local);
+            assert!(State::load(&root).config.registry.get(&work).is_none());
+            assert!(saved_token(&root, url).unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn cloud_keys_distinguish_discovery_from_a_fixed_url_and_local_resets_ssh() {
+        let cloud = Gateway { mode: Mode::Cloud, label: "Solo".into(), ..Default::default() };
+        assert_eq!(crate::gateway_registry::key(&cloud), "cloud:solo");
+        let cloud = Gateway { url: "https://HOST.example/".into(), ..cloud };
+        assert_eq!(crate::gateway_registry::key(&cloud), "url:https://host.example");
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let mut state = State::load(root);
+        state.selected_mode = Mode::Ssh;
+        state.draft_ssh.host = "builder".into();
+        state.draft_tls_ca = "ca.pem".into();
+        state.save_selected(root).unwrap();
+        state.select_mode(root, Mode::Local);
+        assert_eq!(state.config.ssh, Ssh::default());
+        assert_eq!(state.config.tls_ca, "");
+    }
+
+    #[test]
+    fn independent_windows_preserve_new_rows_selection_and_deletions() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        version_one_file(root);
+        let mut first = State::load(root);
+        let mut second = State::load(root);
+        let home = second.config.registry.gateways.iter().find(|row| row.label == "Home").unwrap().id.clone();
+        let work = first.config.registry.active.clone().unwrap();
+        let mut edit = first.config.clone();
+        edit.registry.rename(&work, "Office").unwrap();
+        first.install_config(root, edit).unwrap();
+        let mut edit = second.config.clone();
+        let other = edit.registry.add(Gateway { mode: Mode::Remote, url: "https://lab.example".into(), ..Default::default() }).unwrap();
+        second.install_config(root, edit).unwrap();
+        assert_eq!(second.config.registry.get(&work).unwrap().label, "Office");
+        first.adopt(root, &home).unwrap();
+        let mut edit = second.config.clone();
+        edit.registry.remove(&other).unwrap();
+        second.install_config(root, edit).unwrap();
+        let registry = State::load(root).config.registry;
+        assert_eq!(registry.active.as_deref(), Some(home.as_str()));
+        assert!(registry.get(&work).is_some());
+        assert!(registry.get(&other).is_none());
+        let mut stale = first.config.clone();
+        stale.registry.add(Gateway { mode: Mode::Remote, url: "https://build.example".into(), ..Default::default() }).unwrap();
+        let mut concurrent = second.config.clone();
+        concurrent.registry.add(Gateway { mode: Mode::Remote, url: "https://build.example".into(), ..Default::default() }).unwrap();
+        second.install_config(root, concurrent).unwrap();
+        assert!(first.install_config(root, stale).is_err());
+    }
+
+    #[test]
+    fn an_empty_previous_address_owns_no_token() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        save_token(root, "", "untouched").unwrap();
+        move_credentials(root, &Registry::default(), None, " ", "https://new.example").unwrap();
+        assert_eq!(saved_token(root, "").unwrap(), "untouched");
     }
 
     #[test]
@@ -214,7 +334,6 @@ mod connections_registry_tests {
         let home = first.config.registry.gateways.iter().find(|gateway| gateway.label == "Home").unwrap().id.clone();
         let mut config = first.config.clone();
         config.registry.remove(&home).unwrap();
-        first.removed.insert(home.clone());
         first.install_config(root, config).unwrap();
         // Another window reads the written file and saves that gateway again,
         // which reuses the id its row had before it was removed.
@@ -248,11 +367,15 @@ mod connections_registry_tests {
         // must not turn into two rows for one gateway.
         second.selected_mode = Mode::Remote;
         second.draft_url = "https://lab.example".into();
-        second.save_selected(root).unwrap();
+        save_token(root, "https://lab.example", "other-window").unwrap();
+        second.token = "must-not-replace".into();
+        assert!(second.save_selected(root).is_err());
+        assert_eq!(saved_token(root, "https://lab.example").unwrap(), "other-window");
         let reloaded = State::load(root);
         let lab: Vec<_> = reloaded.config.registry.gateways.iter().filter(|gateway| gateway.url.contains("lab.example")).collect();
         assert_eq!(lab.len(), 1, "one row per gateway after the merge");
-        assert_eq!(reloaded.config.registry.gateways.len(), 2);
+        assert_eq!(reloaded.config.registry.gateways.len(), 3);
+        assert_eq!(reloaded.config.url, "https://work.example");
     }
 
     #[test]

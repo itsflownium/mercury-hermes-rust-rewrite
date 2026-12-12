@@ -340,6 +340,37 @@ impl Registry {
         Ok((current, changed.then_some(previous)))
     }
 
+    /// Replay only this window's edits on the locked registry. An unchanged row
+    /// belongs to disk, including when another window removed it.
+    pub fn apply_edits(&mut self, before: &Self, after: &Self) -> Result<(), String> {
+        let conflict = "This gateway changed in another window. Reopen Gateways and try again.";
+        for old in &before.gateways {
+            let next = after.get(&old.id);
+            if next == Some(old) { continue; }
+            let current = self.get(&old.id).ok_or(conflict)?;
+            // A legacy row gets a timestamp independently in each window.
+            if current != &(Gateway { added: current.added, used: current.used, ..old.clone() }) {
+                return Err(conflict.into());
+            }
+            if let Some(next) = next {
+                self.rename(&old.id, &next.label)?;
+                self.update(&old.id, |entry| *entry = next.clone())?;
+            } else {
+                self.remove(&old.id);
+            }
+        }
+        for row in &after.gateways {
+            if before.get(&row.id).is_none() {
+                if self.get(&row.id).is_some() { return Err(conflict.into()); }
+                self.add(row.clone())?;
+            }
+        }
+        if after.active != before.active {
+            self.activate(after.active.as_deref().ok_or(conflict)?)?;
+        }
+        Ok(())
+    }
+
     /// Version one's `saved` array plus its live selection become the registry.
     /// Entries that no longer validate (or that duplicate an earlier one) are
     /// dropped rather than carried forward broken.

@@ -105,9 +105,6 @@ pub(super) struct State {
     renaming: Option<(String, String)>,
     /// Narrows the saved-gateway list once it is long enough to need it.
     filter: String,
-    /// Rows this window removed. The merge in `install_config` must not copy
-    /// them back from a file another window has not written since.
-    removed: std::collections::HashSet<String>,
     testing: bool, revision: u64, result: Option<Result<String, String>>, aliases: Vec<String>,
     /// The live SSH tunnel; chats run through it while it is up.
     pub tunnel: Option<super::ssh_tunnel::Tunnel>, connecting: bool,
@@ -309,13 +306,13 @@ impl State {
         // Validate the edit and refuse a collision before anything is written: a
         // rejected save must not replace the token of the row it collided with.
         let (_, previous) = config.registry.follow(config.mode, &config.url, &config.ssh, &config.tls_ca)?;
+        self.install_config(root, config)?;
         if !self.token.trim().is_empty() {
-            save_token(root, &config.url, self.token.trim())?;
+            save_token(root, &self.draft_url, self.token.trim())?;
             self.token.clear();
             self.has_token = true;
             self.clear_stock_profiles();
         }
-        self.install_config(root, config)?;
         // Only now that the new selection is committed may the old target's
         // credentials be retired; a failed save leaves them where they were.
         let mut note = String::new();
@@ -329,19 +326,19 @@ impl State {
         Ok(format!("Saved for the next restart.{note}"))
     }
     fn adopt(&mut self, root: &Path, id: &str) -> Result<Gateway, String> {
-        let entry = self.config.registry.activate(id)?;
+        let mut config = self.config.clone();
+        let entry = config.registry.activate(id)?;
+        config.mode = entry.mode;
+        config.url = entry.url.clone();
+        config.ssh = entry.ssh.clone();
+        config.tls_ca = entry.tls_ca.clone();
+        self.install_config(root, config)?;
         self.selected_mode = entry.mode;
         self.draft_url = entry.url.clone();
         self.draft_ssh = entry.ssh.clone();
         self.draft_tls_ca = entry.tls_ca.clone();
         self.token.clear();
         self.has_token = token_path(root, &entry.url).is_file();
-        let mut config = self.config.clone();
-        config.mode = entry.mode;
-        config.url = entry.url.clone();
-        config.ssh = entry.ssh.clone();
-        config.tls_ca = entry.tls_ca.clone();
-        self.install_config(root, config)?;
         Ok(entry)
     }
     fn install_config(&mut self, root: &Path, mut config: Config) -> Result<(), String> {
@@ -349,26 +346,20 @@ impl State {
         // the row that already reaches it (or name it in a new row), so a gateway
         // can never be selected without appearing in the list.
         config.registry.focus(config.mode, &config.url, &config.ssh, &config.tls_ca)?;
-        // Another window may have saved or renamed a gateway since this one
-        // loaded. Read under the file's lock and merge rows this window does not
-        // know, so the last writer does not drop them; this window's rows win for
-        // the ones both hold.
-        let ours = config.registry.clone();
-        let removed = self.removed.clone();
-        let config = credential_files::update_json::<Config>(&path(root), |stored| {
-            for gateway in &stored.registry.gateways {
-                if ours.get(&gateway.id).is_some() || removed.contains(&gateway.id) { continue; }
-                // The registry's own rules decide, so a row another window added
-                // cannot arrive as a duplicate of one this window already holds,
-                // and two labels cannot collide.
-                let _ = config.registry.insert(gateway.clone());
+        let config = credential_files::try_update_json::<Config>(&path(root), |stored| {
+            if stored.registry.gateways.is_empty() || stored.registry == self.config.registry {
+                // First migration or no concurrent edits.
+                *stored = config;
+            } else {
+                stored.registry.apply_edits(&self.config.registry, &config.registry)?;
+                let active = stored.registry.active().ok_or("The selected gateway was removed in another window.")?;
+                stored.mode = active.mode;
+                stored.url = active.url.clone();
+                stored.ssh = active.ssh.clone();
+                stored.tls_ca = active.tls_ca.clone();
             }
-            *stored = config.clone();
+            Ok(())
         })?;
-        // The write is the point of the tombstone: the file no longer holds the
-        // row, so a later save must not treat a re-added row that reused the id
-        // as still deleted.
-        self.removed.clear();
         if (config.mode != Mode::Ssh || config.ssh != self.config.ssh)
             && let Some(tunnel) = self.tunnel.take()
         {
@@ -755,20 +746,15 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
                 Ok(id) => id,
                 Err(error) => { state.result = Some(Err(error)); return Task::none(); }
             };
-            // Saving a connection must not lose the token typed beside it, and the
-            // token belongs to the URL, not to the row, so a later Use finds it.
-            if stores_token(&state.token) {
-                if let Err(error) = save_token(&root, &state.draft_url, state.token.trim()) {
-                    state.result = Some(Err(error));
-                    return Task::none();
-                }
-                state.token.clear();
-                state.has_token = true;
-            }
             let label = config.registry.get(&id).map(|gateway| gateway.label.clone()).unwrap_or_default();
-            state.result = Some(state.install_config(&root, config).map(|_| {
+            state.result = Some(state.install_config(&root, config).and_then(|_| {
+                if stores_token(&state.token) {
+                    save_token(&root, &state.draft_url, state.token.trim())?;
+                    state.token.clear();
+                    state.has_token = true;
+                }
                 state.name.clear();
-                format!("Saved “{label}”.")
+                Ok(format!("Saved “{label}”."))
             }));
         }
         Action::UseSaved(id) => {
@@ -812,10 +798,6 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
             changed = false;
             let mut config = state.config.clone();
             let Some(removed) = config.registry.remove(&id) else { return Task::none(); };
-            // The merge must not read a row this window deleted back from the
-            // file another window has not written since.
-            state.removed.insert(id.clone());
-            if state.renaming.as_ref().is_some_and(|(renaming, _)| *renaming == id) { state.renaming = None; }
             // Removing the gateway in use falls back to this computer rather than
             // leaving the live selection pointing at a row that is gone.
             let was_active = state.config.registry.active.as_deref() == Some(id.as_str());
@@ -825,14 +807,21 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
                 config.ssh = Ssh::default();
                 config.tls_ca = String::new();
             }
-            // A gateway another row still saves keeps its credentials.
-            if owns_token(&removed) && config.registry.sharing_target(&removed.url, None).is_none() {
-                let _ = delete_token(&root, &removed.url);
-            }
-            state.result = Some(state.install_config(&root, config).map(|_| {
-                if was_active { format!("Removed “{}”. Using this computer.", removed.label) } else { format!("Removed “{}”.", removed.label) }
+            state.result = Some(state.install_config(&root, config).and_then(|_| {
+                if state.renaming.as_ref().is_some_and(|(renaming, _)| *renaming == id) { state.renaming = None; }
+                if was_active {
+                    state.selected_mode = Mode::Local;
+                    state.draft_url.clear();
+                    state.draft_ssh = Ssh::default();
+                    state.draft_tls_ca.clear();
+                    state.has_token = false;
+                }
+                if owns_token(&removed) && state.config.registry.sharing_target(&removed.url, None).is_none() {
+                    delete_token(&root, &removed.url)
+                        .map_err(|error| format!("Gateway removed, but its sign-in could not be cleared: {error}"))?;
+                }
+                Ok(if was_active { format!("Removed “{}”. Using this computer.", removed.label) } else { format!("Removed “{}”.", removed.label) })
             }));
-            if was_active { state.selected_mode = Mode::Local; state.draft_url.clear(); state.draft_ssh = Ssh::default(); state.draft_tls_ca.clear(); state.has_token = false; }
         }
         Action::TestSaved(id) => {
             changed = false;
@@ -1260,7 +1249,10 @@ pub(super) fn view(app: &Hermes) -> Element<'_, Message> {
     for entry in ordered_rows(&state.config.registry, &state.filter) {
         let entry = &entry;
         let id = entry.id.clone();
-        let remote_open = app.gateway_pool.iter().any(|(route, connection)| matches!(route, super::remote::Route::Remote { origin, .. } if origin == entry.url.trim().trim_end_matches('/')) && connection.is_open());
+        let target = entry.url.trim().trim_end_matches('/');
+        let remote_open = app.gateway_pool.iter()
+            .filter(|(route, _)| route.auth_origin() == Some(target))
+            .any(|(_, connection)| connection.is_open());
         let connected = row_connected(entry, state.tunnel.is_some(), (state.config.mode, &state.config.ssh), remote_open);
         if state.renaming.as_ref().is_some_and(|(renaming, _)| *renaming == id) {
             let draft = state.renaming.as_ref().map(|(_, draft)| draft.clone()).unwrap_or_default();
@@ -1273,7 +1265,7 @@ pub(super) fn view(app: &Hermes) -> Element<'_, Message> {
             continue;
         }
         let mut detail = format!("{} · {}", match entry.mode { Mode::Local => "Local", Mode::Remote => "Remote", Mode::Cloud => "Cloud", Mode::Ssh => "SSH" }, entry.target());
-        if active_row.as_deref() == Some(id.as_str()) { detail.push_str(" · In use"); }
+        if row_in_use(active_row.as_deref(), &id) { detail.push_str(" · In use"); }
         detail.push_str(if connected { " · Connected" } else { " · Disconnected" });
         let dial = |label: &'static str, action: Action| button(text(label).size(12)).padding([5, 10]).on_press(Message::Connection(action));
         let mut controls = row![].spacing(6);
