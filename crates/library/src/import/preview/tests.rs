@@ -771,3 +771,45 @@ fn a_linked_profile_folder_is_not_followed() {
         preview.items
     );
 }
+
+#[test]
+fn labs_messaging_integrations_stay_behind_and_say_why() {
+    let fixture = profile();
+    write(
+        &fixture.root.join(".env"),
+        &format!(
+            "DINGTALK_CLIENT_ID={SECRET}\nWECOM_CALLBACK_CORP_ID={SECRET}\nYUANBAO_APP_SECRET={SECRET}\nTELEGRAM_BOT_TOKEN={SECRET}\n"
+        ),
+    );
+    write(
+        &fixture.root.join("config.yaml"),
+        "platforms:\n  yuanbao:\n    home_channel: team\n  telegram:\n    enabled: true\n",
+    );
+    let preview = preview_upstream_profile(&fixture.root).unwrap();
+    for (origin, platform) in [
+        ("upstream:secret:DINGTALK_CLIENT_ID", "DingTalk"),
+        ("upstream:secret:WECOM_CALLBACK_CORP_ID", "WeCom"),
+        ("upstream:secret:YUANBAO_APP_SECRET", "Yuanbao"),
+        ("upstream:platform:yuanbao", "Yuanbao"),
+    ] {
+        let labs = item(&preview, origin);
+        assert_eq!(labs.disposition, Disposition::Skip, "{origin}");
+        assert!(
+            labs.reason
+                .starts_with(&format!("{platform} is an upstream Labs integration")),
+            "{}",
+            labs.reason
+        );
+    }
+    assert_eq!(
+        item(&preview, "upstream:secret:TELEGRAM_BOT_TOKEN").disposition,
+        Disposition::SignIn
+    );
+    assert!(
+        preview
+            .items
+            .iter()
+            .all(|item| item.origin != "upstream:platform:telegram")
+    );
+    assert!(!serde_json::to_string(&preview).unwrap().contains(SECRET));
+}
