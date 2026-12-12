@@ -167,6 +167,13 @@ fn large_counts_do_not_overflow_usage_totals_or_hit_rates() {
 #[test]
 fn a_ledger_that_cannot_be_read_is_an_error_not_an_empty_history() {
     let directory = tempfile::tempdir().unwrap();
+    // On Unix opening a directory succeeds. Exercise a failure at open on every platform.
+    let invalid = directory.path().join("invalid\0path");
+    let error = read(&invalid).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::InvalidInput
+    );
     fs::create_dir(directory.path().join(LEDGER)).unwrap();
     assert!(
         read(directory.path())
