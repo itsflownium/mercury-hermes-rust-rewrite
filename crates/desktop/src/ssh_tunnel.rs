@@ -202,9 +202,10 @@ mod tests {
 
     /// A real OpenSSH server for this user only, on a loopback port, with its own keys and home.
     #[cfg(unix)]
-    #[test]
-    fn connects_through_a_real_ssh_server_and_cleans_up_after_itself() {
-        use std::{fs, io::Read, net::TcpListener, os::unix::fs::PermissionsExt};
+    #[tokio::test]
+    async fn connects_through_a_real_ssh_server_and_cleans_up_after_itself() {
+        use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt};
+        use tokio::io::AsyncReadExt;
         let sshd = Path::new("/usr/sbin/sshd");
         if !sshd.is_file() { eprintln!("skipped: no sshd"); return; }
         let dir = tempfile::tempdir().unwrap();
@@ -215,7 +216,7 @@ mod tests {
         fs::copy(at("user.pub"), at("authorized")).unwrap();
         fs::create_dir(at("home")).unwrap();
         // Stands in for `hermes serve`: announces a port this test listens on, and stays up.
-        let remote = TcpListener::bind("127.0.0.1:0").unwrap();
+        let remote = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         fs::write(at("custom agent"), format!("#!/bin/sh\necho \"$@\" > \"$HOME/args\"\necho HERMES_BACKEND_READY port={}\nexec sleep 300\n", remote.local_addr().unwrap().port())).unwrap();
         fs::set_permissions(at("custom agent"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(at("command"), format!("#!/bin/sh\nexport HOME='{}'\nexec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"\n", at("home").display())).unwrap();
@@ -252,20 +253,12 @@ mod tests {
         sent.write_all(b"hello").unwrap();
         let mut got = [0; 5];
         // Connecting probed the forward first, which arrives as an empty connection.
-        remote.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            assert!(Instant::now() < deadline, "forward never reached the announced remote port");
-            match remote.accept() {
-                Ok((mut stream, _)) => {
-                    stream.set_nonblocking(false).unwrap();
-                    stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-                    if stream.read_exact(&mut got).is_ok() { break; }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(20)),
-                Err(e) => panic!("accepting the forwarded connection: {e}"),
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let (mut stream, _) = remote.accept().await.unwrap();
+                if stream.read_exact(&mut got).await.is_ok() { break; }
             }
-        }
+        }).await.expect("SSH did not forward the test payload within 10 seconds");
         assert_eq!(&got, b"hello");
         let folder = at("home").join(".hermes/desktop-ssh").join(ownership_id(dir.path()));
         let files = || fs::read_dir(&folder).unwrap().flatten().collect::<Vec<_>>();
