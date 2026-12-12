@@ -31,34 +31,19 @@ impl Drop for Guard {
     }
 }
 
-/// `value` as one POSIX shell word: an apostrophe in a path is kept, not dropped.
-/// A profile name Hermes itself would accept as `-p <name>`: no separators, no
-/// control characters and nothing that reads as another option.
-pub(super) fn valid_profile(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && !name.starts_with('-')
-        && name.chars().all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
-        && !matches!(name, ".." | ".")
-}
-
-/// The `-p <name>` prefix for a profile, empty for the default one and an error
-/// for a name Hermes would refuse.
-fn profile_flag(profile: &str) -> Result<String, String> {
-    let name = profile.trim();
+/// Match the stock CLI's normalized profile IDs, including its explicit default alias.
+pub(super) fn profile_flag(profile: &str) -> Result<String, String> {
+    let name = profile.trim().to_ascii_lowercase();
     if name.is_empty() { return Ok(String::new()); }
-    if !valid_profile(name) { return Err(format!("“{name}” is not a profile name.")); }
-    Ok(format!("-p {} ", quoted(name)))
-}
-
-/// Check a profile name without building the flag, so the form can refuse it
-/// before anything is saved.
-pub(super) fn check_profile(profile: &str) -> Result<(), String> {
-    match profile.trim() {
-        "" => Ok(()),
-        name if valid_profile(name) => Ok(()),
-        name => Err(format!("“{name}” is not a profile name (letters, digits, - _ .).")),
+    if name != "default" && (!hermes_library::profiles::valid_name(&name)
+        || matches!(name.as_str(), "hermes" | "test" | "tmp" | "root" | "sudo"))
+    {
+        return Err(format!("“{name}” is not a profile name. Use up to 64 letters, digits, - or _, starting with a letter or digit. Avoid reserved names."));
     }
+    Ok(format!("-p {} ", quoted(&name)))
 }
 
+/// `value` as one POSIX shell word: an apostrophe in a path is kept, not dropped.
 pub(super) fn quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -274,17 +259,17 @@ mod tests {
     fn the_launch_names_a_profile_only_when_one_is_chosen() {
         assert!(serve_command("hermes", "", "$D", "n").contains("hermes serve --isolated"));
         assert!(serve_command("hermes", "-p 'work' ", "$D", "n").contains("hermes -p 'work' serve --isolated"));
-        for name in ["work", "work-2", "team.eu", "a_b"] { assert!(valid_profile(name), "{name}"); }
-        assert!(valid_profile(&"a".repeat(64)));
-        assert!(!valid_profile(&"a".repeat(65)));
+        for name in ["work", "work-2", "a_b", "2team", "default"] {
+            assert_eq!(profile_flag(name).unwrap(), format!("-p '{name}' "));
+        }
+        assert!(profile_flag(&"a".repeat(64)).is_ok());
+        assert!(profile_flag(&"a".repeat(65)).is_err());
         assert_eq!(profile_flag("").unwrap(), "");
         assert_eq!(profile_flag("  ").unwrap(), "");
-        assert_eq!(profile_flag(" work ").unwrap(), "-p 'work' ");
-        assert!(profile_flag("-rf").is_err());
-        assert!(check_profile("").is_ok() && check_profile(" ").is_ok());
-        assert!(check_profile("work").is_ok());
-        assert!(check_profile("work/other").is_err());
-        for name in ["", "-rf", "work/other", "a b", "..", "."] { assert!(!valid_profile(name), "{name}"); }
+        assert_eq!(profile_flag(" WoRK ").unwrap(), "-p 'work' ");
+        for name in ["-rf", "_work", "work/other", "a b", "..", ".", "team.eu", "hermes", "Test", "tmp", "root", "sudo"] {
+            assert!(profile_flag(name).is_err(), "{name}");
+        }
         let hostile = format!("-p {} ", quoted("work; echo hi"));
         assert!(serve_command("hermes", &hostile, "$D", "n").contains("-p 'work; echo hi' serve"), "a shell metacharacter stays inside the quoted argument");
     }

@@ -223,7 +223,7 @@ impl State {
             return Err("Enter a remote URL before saving.".into());
         }
         if self.selected_mode == Mode::Ssh {
-            super::ssh_tunnel::check_profile(&self.draft_ssh.profile)?;
+            super::ssh_tunnel::profile_flag(&self.draft_ssh.profile)?;
         }
         if !self.token.trim().is_empty() {
             save_token(root, &self.draft_url, self.token.trim())?;
@@ -606,6 +606,12 @@ pub(super) fn update(app: &mut Hermes, action: Action) -> Task<Message> {
             changed = false;
             let name = state.name.trim().to_owned();
             if name.is_empty() { state.result = Some(Err("Name this connection first.".into())); return Task::none(); }
+            if state.selected_mode == Mode::Ssh
+                && let Err(error) = super::ssh_tunnel::profile_flag(&state.draft_ssh.profile)
+            {
+                state.result = Some(Err(error));
+                return Task::none();
+            }
             let entry = Saved { name: name.clone(), mode: state.selected_mode, url: state.draft_url.clone(), ssh: state.draft_ssh.clone(), tls_ca: state.draft_tls_ca.clone() };
             let mut config = state.config.clone();
             config.saved.retain(|s| s.name != name);
@@ -1115,6 +1121,34 @@ mod tests {
             app.connections.handoff_uri.clear();
             assert!(!shows(&app, code));
             assert!(!shows(&app, NOT_A_SIGN_IN_LINK));
+        });
+    }
+
+    #[test]
+    fn named_ssh_save_refuses_an_invalid_profile_without_replacing_the_saved_row() {
+        crate::interaction_tests::isolated_ui_test(|| {
+            let (mut app, _) = Hermes::new();
+            let root = app.library.as_ref().unwrap().root().to_owned();
+            app.connections.selected_mode = Mode::Ssh;
+            app.connections.name = "Office".into();
+            app.connections.draft_ssh.profile = "work-2".into();
+            let _ = update(&mut app, Action::SaveNamed);
+            assert_eq!(State::load(&root).config.saved[0].ssh.profile, "work-2");
+            app.connections.name = "Office".into();
+            app.connections.draft_ssh.profile = "team.eu".into();
+            let _ = update(&mut app, Action::SaveNamed);
+            assert!(app.connections.result.as_ref().unwrap().as_ref().unwrap_err().contains("not a profile name"));
+            assert_eq!(app.connections.config.saved[0].ssh.profile, "work-2");
+            assert_eq!(State::load(&root).config.saved[0].ssh.profile, "work-2");
+            app.connections.selected_mode = Mode::Remote;
+            app.connections.draft_url = "https://work.example".into();
+            let _ = update(&mut app, Action::SaveNamed);
+            assert_eq!(State::load(&root).config.saved[0].mode, Mode::Remote);
+            app.connections.selected_mode = Mode::Ssh;
+            app.connections.name = "Office".into();
+            app.connections.draft_ssh.profile.clear();
+            let _ = update(&mut app, Action::SaveNamed);
+            assert_eq!(State::load(&root).config.saved[0].ssh.profile, "");
         });
     }
 
