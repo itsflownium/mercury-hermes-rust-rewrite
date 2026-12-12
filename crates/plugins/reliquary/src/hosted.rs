@@ -324,3 +324,57 @@ pub(super) fn from_switchboard(
         decision,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Json, Router, routing::post};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn hosted_completion_returns_the_local_tool_result_to_inference() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let app = Router::new().route("/v1/chat/completions", post(|Json(request): Json<Value>| async move {
+                let messages = request["messages"].as_array().unwrap();
+                let choice = if messages.len() == 2 {
+                    assert_eq!(request["tools"][0]["function"]["name"], "measure");
+                    json!({"finish_reason":"tool_calls","message":{"content":null,"tool_calls":[
+                        {"id":"measure-1","type":"function","function":{"name":"measure","arguments":"{\"text\":\"mercury\"}"}}
+                    ]}})
+                } else {
+                    let tool = messages.last().unwrap();
+                    assert_eq!(tool["tool_call_id"], "measure-1");
+                    json!({"finish_reason":"stop","message":{"content":tool["content"]}})
+                };
+                Json(json!({"choices":[choice]}))
+            }));
+            axum::serve(listener, app).await.unwrap();
+        });
+        let profile = tempfile::tempdir().unwrap();
+        let config = mercury_engine::Config {
+            base_url: format!("http://{address}/v1"),
+            model: "fixture".into(),
+            api_key: String::new(),
+            ..Default::default()
+        };
+        let inference = CompletionInference::open(profile.path(), &config, &InferenceTarget::Chat, None, None)
+            .await.unwrap();
+        let endpoint = Completion { inference, executor: Handle::current() };
+        let result = tokio::task::spawn_blocking(move || {
+            let schema = json!({"type":"object"});
+            let tool = GeneralTool { name: "measure", schema: &schema, max_results: 1, max_input_bytes: 4096 };
+            let mut calls = 0;
+            let result = endpoint.complete_json_with_tool("system", "input", "result", &schema, tool, &mut |args| {
+                calls += 1;
+                assert_eq!(args, json!({"text":"mercury"}));
+                Ok(json!({"size":7}))
+            }).unwrap();
+            assert_eq!(calls, 1);
+            result
+        }).await.unwrap();
+        assert_eq!(result, json!({"size":7}));
+        server.abort();
+    }
+}

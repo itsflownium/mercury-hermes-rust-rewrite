@@ -1485,7 +1485,7 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_after_switching_topologies_deletes_the_original_copied_archive() {
+    fn copied_archive_rewind_and_cleanup_preserve_source_ownership() {
         use reliquary_memory::{ConfiguredRuntime, EmbeddingEndpoint, EmbeddingEndpointError, EmbeddingNormalization,
             GeneralEndpoint, GeneralEndpointError, HostedEmbeddingInputSemantics, HostedInferenceIdentity, SwitchboardEmbeddingMode};
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1543,6 +1543,30 @@ mod tests {
             assert_eq!(report.state,reliquary_memory::ProcessingState::Ready,"{report:?}");
             assert_eq!(instance.native_import_status(owner,&imported.import_id).unwrap().unwrap().state,NativeImportState::Completed);
             assert!(instance.read_hermes_copy_source(owner,&scope,imported.source_sha256,&message,&message).unwrap().is_some());
+            if !persistent && !shared_project {
+                let rewind_chat = library.create_session(Some(&project.id), None).unwrap();
+                let rewind_binding = memory.binding_for_new_session(&rewind_chat).unwrap().unwrap();
+                let (rewind_owner, rewind_instance) = memory.route(&rewind_binding).unwrap();
+                let rewind_scope = CopyScope::new(rewind_binding.profile_id.clone(), rewind_chat.id.clone()).unwrap();
+                let capture = PendingMemoryCapture::new(&rewind_binding, &rewind_chat.id, "rewind-admission", 1, 0, 10, 11, &turn).unwrap();
+                let surviving = capture.verified_rows(&turn).unwrap()[0].message_uid.clone();
+                let receipt = memory.stage(&capture, &turn, None).unwrap();
+                let report = rewind_instance.process_and_drain(rewind_owner, &runtime, ProcessOptions {
+                    import_id: Some(receipt.import_id), destination: None, max_episodes: 1,
+                }).unwrap();
+                assert_eq!(report.state, reliquary_memory::ProcessingState::Ready, "{report:?}");
+                let rewind = || memory.rewind_source(
+                    &rewind_binding, &rewind_chat.id, "rewind-1", receipt.source_sha256,
+                    Some(&surviving), &Config::default(),
+                ).unwrap();
+                let head = rewind();
+                assert_eq!(rewind(), head);
+                assert_ne!(head, receipt.source_sha256);
+                assert_eq!(
+                    rewind_instance.read_hermes_copy_active_message_uids(rewind_owner, &rewind_scope, head, 0, 128).unwrap(),
+                    Some(vec![surviving]),
+                );
+            }
             let path = memory.source_path(&chat.id).unwrap();
             drop(memory);
             let replacement = Phylactery::create(temp.path().join("another.phy")).unwrap();
