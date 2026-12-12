@@ -235,7 +235,7 @@ impl Registry {
     fn fresh_id(&self, gateway: &Gateway) -> String {
         let base = key(gateway);
         if self.get(&base).is_none() { return base; }
-        (2..).map(|number| format!("{base}#{number}")).find(|candidate| self.get(candidate).is_none()).expect("an unused id exists")
+        (2..).take(self.gateways.len()).map(|number| format!("{base}#{number}")).find(|candidate| self.get(candidate).is_none()).expect("an unused id exists")
     }
 
     /// Add a row, or refuse it and say which saved row it collides with. The
@@ -644,6 +644,22 @@ mod catalog_tests {
         cloud.url = "https://cloud.example".into();
         assert_eq!(cloud.target(), "https://cloud.example");
         assert_eq!(Registry::default_label(&cloud), "cloud.example");
+    }
+
+    #[test]
+    fn a_stale_rename_preserves_another_windows_last_use() {
+        let mut disk = Registry::default();
+        let id = disk.add(remote("Work", "https://work.example")).unwrap();
+        let before = disk.clone();
+        let mut edited = before.clone();
+        edited.rename(&id, "Office").unwrap();
+
+        disk.activate(&id).unwrap();
+        let used = disk.get(&id).unwrap().used.unwrap();
+        disk.apply_edits(&before, &edited).unwrap();
+        let current = disk.active().unwrap();
+        assert_eq!(current.label, "Office");
+        assert_eq!(current.used, Some(used));
     }
 
     #[test]
