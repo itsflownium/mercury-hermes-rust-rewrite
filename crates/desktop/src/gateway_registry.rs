@@ -51,7 +51,11 @@ impl Gateway {
             Mode::Local => "This computer".into(),
             Mode::Cloud if self.url.trim().is_empty() => "Hermes Cloud".into(),
             Mode::Cloud | Mode::Remote => self.url.trim().to_owned(),
-            Mode::Ssh => ssh_target(&self.ssh),
+            Mode::Ssh => {
+                let host = ssh_target(&self.ssh);
+                let profile = self.ssh.profile.trim().to_ascii_lowercase();
+                if profile.is_empty() { host } else { format!("{host} / {profile}") }
+            }
         }
     }
 }
@@ -71,14 +75,14 @@ fn now() -> u64 {
 
 /// Duplicate key: at most one Local, Remote and Cloud collide on their URL, and
 /// SSH entries collide on `user@host:port` (the default port made explicit, so
-/// `box`, `box:22` and `Box` are one machine).
+/// `box`, `box:22` and `Box` are one machine) and the requested profile.
 pub(super) fn key(gateway: &Gateway) -> String {
     match gateway.mode {
         Mode::Local => "local".to_owned(),
         Mode::Remote => format!("url:{}", normalized_url(&gateway.url)),
         Mode::Cloud if gateway.url.trim().is_empty() => format!("cloud:{}", gateway.label.trim().to_lowercase()),
         Mode::Cloud => format!("url:{}", normalized_url(&gateway.url)),
-        Mode::Ssh => format!("ssh:{}", ssh_target(&gateway.ssh)),
+        Mode::Ssh => format!("ssh:{}", gateway.target()),
     }
 }
 
@@ -149,6 +153,7 @@ pub(super) fn validate(gateway: &Gateway) -> Result<(), String> {
             if parsed.host_str().is_none_or(str::is_empty) { return Err("The remote URL needs a host.".into()); }
         }
         Mode::Ssh => {
+            super::ssh_tunnel::profile_flag(&gateway.ssh.profile)?;
             let target = ssh_target(&gateway.ssh);
             let (rest, port) = target.rsplit_once(':').ok_or("Enter the SSH host first.")?;
             let host = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
@@ -212,7 +217,7 @@ impl Registry {
     pub fn default_label(gateway: &Gateway) -> String {
         match gateway.mode {
             Mode::Local => "This computer".into(),
-            Mode::Ssh => ssh_target(&gateway.ssh),
+            Mode::Ssh => gateway.target(),
             Mode::Cloud if gateway.url.trim().is_empty() => "Hermes Cloud".into(),
             Mode::Remote | Mode::Cloud => reqwest::Url::parse(gateway.url.trim())
                 .ok()

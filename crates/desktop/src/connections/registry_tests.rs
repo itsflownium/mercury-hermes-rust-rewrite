@@ -246,6 +246,7 @@ mod connections_registry_tests {
             let _ = update(&mut app, Action::RenameStart(work.clone()));
             let rows = element_texts(view(&app));
             assert!(rows.iter().any(|s| s == "Cancel"));
+            assert_eq!(rows.iter().filter(|s| s.as_str() == "Use").count(), 1);
             assert!(rows.iter().any(|s| s == "Home"));
             assert!(!rows.iter().any(|s| s == "Work"));
             std::fs::write(path(&root), b"{").unwrap();
@@ -461,6 +462,21 @@ mod gateway_helper_tests {
     fn ssh(host: &str) -> Ssh { Ssh { host: host.into(), ..Default::default() } }
 
     #[test]
+    fn connection_status_and_disconnect_use_the_same_saved_origin() {
+        use crate::remote::Route;
+        let route = |stock_base| Route::Remote {
+            origin: "https://socket.example".into(), stock_base, profile: None,
+            token: String::new(), binding: "work".into(), tls_ca: None, tls_pin: None,
+        };
+        let stock = route(Some("https://dashboard.example".into()));
+        assert!(saved_route_matches(&stock, " https://dashboard.example/ "));
+        assert!(!saved_route_matches(&stock, "https://socket.example"));
+        assert!(saved_route_matches(&route(None), "https://socket.example"));
+        assert!(!saved_route_matches(&route(None), "https://dashboard.example"));
+        assert!(!saved_route_matches(&Route::Local, ""));
+    }
+
+    #[test]
     fn a_row_reads_connected_only_when_its_own_gateway_is_live() {
         let remote = gateway_from_form("Work", Mode::Remote, "https://work.example", &Ssh::default(), "");
         assert!(row_connected(&remote, false, (Mode::Local, &Ssh::default()), true));
@@ -506,7 +522,7 @@ mod gateway_helper_tests {
 
     #[test]
     fn the_row_saved_from_the_form_carries_every_field_the_person_typed() {
-        let ssh = Ssh { host: "box".into(), user: "deploy".into(), port: "2222".into(), key: "~/.ssh/id".into(), hermes_path: "/opt/hermes".into() };
+        let ssh = Ssh { host: "box".into(), user: "deploy".into(), port: "2222".into(), key: "~/.ssh/id".into(), hermes_path: "/opt/hermes".into(), profile: "work".into() };
         let row = gateway_from_form("  Builder  ", Mode::Ssh, "https://ignored.example", &ssh, "/tmp/ca.pem");
         assert_eq!(row.label, "Builder");
         assert_eq!(row.mode, Mode::Ssh);
