@@ -98,10 +98,12 @@ fn a_cursor_is_refused_by_another_profile_chat_view_or_a_rewritten_turn() {
 fn a_cursor_naming_row_zero_or_another_version_is_refused() {
     let messages = rows("t", 0, 3);
     let forged = |v: u8, row: u64| {
-        URL_SAFE_NO_PAD.encode(
-            json!({"v":v,"profile":"default","session":"chat","view":"display","row":row,"message":"t-row-0"})
-                .to_string(),
-        )
+        Cursor {
+            v,
+            row,
+            ..Cursor::at(CHAT, &messages[0]).unwrap()
+        }
+        .encode()
     };
     assert_eq!(
         window(&messages, CHAT, latest(2, Some(&forged(1, 1)))).map(|page| page.end),

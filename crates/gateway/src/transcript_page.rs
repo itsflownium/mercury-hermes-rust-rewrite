@@ -3,11 +3,9 @@
 //!
 //! Stock Hermes answers a `latest` read with `has_more` and `next_cursor`, and the client sends
 //! the cursor back as `before_cursor` to fetch the rows older than the page it already holds.
-//! Rows here only ever get appended, so a cursor names the oldest row it returned by position
-//! and by message id. A rewritten turn changes the message id at that position, and the cursor
-//! is refused rather than pointing at a different message. The cursor also carries the profile,
-//! the chat and the view it was made for, so it cannot be replayed against another of them; a
-//! branch is its own chat, so a cursor from the chat it came from is refused there.
+//! A cursor identifies the oldest returned row by position and a fingerprint of its ID and
+//! content. Appends keep that row stable. Replacing it, switching profiles or views, or
+//! opening a branch invalidates the cursor.
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
@@ -70,13 +68,27 @@ struct Cursor {
 
 impl Cursor {
     fn at(scope: Scope<'_>, message: &Value) -> Option<Self> {
+        // Imported turns have positional IDs that survive a rewrite. Bind the
+        // cursor to the payload, excluding mutable turn status and compaction.
+        let payload = [
+            "message_id",
+            "role",
+            "content",
+            "attachments",
+            "tool_calls",
+            "tool_call_id",
+            "name",
+        ]
+        .map(|key| &message[key]);
+        let fingerprint =
+            blake3::hash(&serde_json::to_vec(&payload).expect("a transcript row serializes"));
         Some(Self {
             v: 1,
             profile: scope.profile.to_owned(),
             session: scope.session.to_owned(),
             view: scope.view,
             row: message["row_id"].as_u64()?,
-            message: message["message_id"].as_str()?.to_owned(),
+            message: fingerprint.to_hex().to_string(),
         })
     }
 
@@ -141,15 +153,11 @@ fn anchor(messages: &[Value], scope: Scope<'_>, text: &str) -> Result<usize, &'s
     if cursor.view != scope.view {
         return Err("before_cursor was made for a different transcript view");
     }
-    let index = usize::try_from(cursor.row)
+    // Row IDs stay stable when compacted turns are hidden.
+    let index = messages
+        .binary_search_by_key(&Some(cursor.row), |row| row["row_id"].as_u64())
         .ok()
-        .and_then(|row| row.checked_sub(1))
-        .filter(|index| {
-            messages.get(*index).is_some_and(|message| {
-                message["row_id"].as_u64() == Some(cursor.row)
-                    && message["message_id"].as_str() == Some(&cursor.message)
-            })
-        });
+        .filter(|&index| Cursor::at(scope, &messages[index]).as_ref() == Some(&cursor));
     index.ok_or("before_cursor no longer matches this transcript")
 }
 
