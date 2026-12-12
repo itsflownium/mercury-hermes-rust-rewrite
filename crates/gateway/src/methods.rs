@@ -1251,6 +1251,19 @@ mod tests {
 
     #[tokio::test]
     async fn every_advertised_method_answers_in_its_published_shape() {
+        // Free-tier RPCs use the installation directory even with a temporary gateway.
+        // Keep them off the user's profile and any pending native upgrade.
+        const CHILD: &str = "MERCURY_TEST_RPC_HOME";
+        if std::env::var_os(CHILD).is_none() {
+            let home = tempfile::tempdir().unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "methods::tests::every_advertised_method_answers_in_its_published_shape"])
+                .env(CHILD, "1")
+                .env("MERCURY_DATA_DIR", home.path())
+                .status().unwrap();
+            assert!(status.success());
+            return;
+        }
         use mercury_engine::managed_skills::{FileEdit, Operation, SkillAction, Store};
 
         let dir = tempfile::tempdir().unwrap();
