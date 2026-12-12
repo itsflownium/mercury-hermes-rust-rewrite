@@ -487,7 +487,7 @@ pub fn update(app: &mut Mercury, message: Message) -> Task<AppMessage> {
             Task::perform(
                 async move {
                     match tokio::task::spawn_blocking(move || {
-                    match save_item(&root, &namespace, editing.as_ref(), &form, keychain::write) {
+                    match save_item(&root, &namespace, editing.as_ref(), &form, keychain::read, keychain::write) {
                         Ok(index) => Ok(index),
                         Err(error) => Err((error, form)),
                     }
@@ -762,6 +762,7 @@ fn save_item(
     namespace: &str,
     editing: Option<&Item>,
     form: &Form,
+    read: impl FnOnce(&str, &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>,
     write: impl FnOnce(&str, &str, &[u8], bool) -> Result<(), String>,
 ) -> Result<Index, String> {
     form.validate()?;
@@ -788,6 +789,10 @@ fn save_item(
         has_otp: form.kind == Kind::Login && !form.value(Field::Otp).trim().is_empty(),
     };
     let name = account(namespace, &item.id)?;
+    // An entry created outside the index lock would mask an edit to the old service.
+    if form.legacy && read(KEYCHAIN_SERVICE, &name)?.is_some() {
+        return Err("The active credential changed. Reopen it before saving.".into());
+    }
     let secret = Zeroizing::new(
         serde_json::to_vec(&form.secret()).map_err(|_| "Could not encode this credential.")?,
     );
@@ -1621,7 +1626,12 @@ mod upgrade_tests {
             assert_eq!(form.identifier_type, IdentifierType::Username);
             form.set(Field::Password, "updated".into());
             let written = Cell::new(false);
-            let saved = save_item(dir.path(), &namespace, Some(&item), &form, |service, key, bytes, edit| {
+            let saved = save_item(dir.path(), &namespace, Some(&item), &form, |service, key| {
+                check(key);
+                assert_eq!(expected, LEGACY_SERVICE);
+                assert_eq!(service, KEYCHAIN_SERVICE);
+                Ok(None)
+            }, |service, key, bytes, edit| {
                 check(key);
                 assert_eq!(service, expected);
                 assert!(edit);
@@ -1658,7 +1668,13 @@ mod upgrade_tests {
             Ok((service == LEGACY_SERVICE).then(|| Zeroizing::new(LOGIN.to_vec())))
         }).unwrap();
         form.set(Field::Label, "Changed".into());
-        let failed = save_item(dir.path(), &namespace, Some(&item), &form, |service, _, _, edit| {
+        for current in [Ok(Some(Zeroizing::new(LOGIN.to_vec()))), Err("locked".into())] {
+            let failed = save_item(dir.path(), &namespace, Some(&item), &form, |_, _| current,
+                |_, _, _, _| panic!("a masked edit must not change the legacy credential"));
+            assert!(failed.is_err());
+            assert_eq!(load_index(dir.path()).unwrap().items[0].label, item.label);
+        }
+        let failed = save_item(dir.path(), &namespace, Some(&item), &form, |_, _| Ok(None), |service, _, _, edit| {
             assert!(edit);
             assert_eq!(service, LEGACY_SERVICE);
             Err("denied".into())
@@ -1669,7 +1685,7 @@ mod upgrade_tests {
         assert_eq!(index.items[0].updated_at, item.updated_at);
         let new = decode_item(&item, LOGIN).unwrap();
         let written = Cell::new(false);
-        let saved = save_item(dir.path(), &namespace, None, &new, |service, key, _, edit| {
+        let saved = save_item(dir.path(), &namespace, None, &new, |_, _| panic!("new account"), |service, key, _, edit| {
             assert!(!edit);
             assert_eq!(service, KEYCHAIN_SERVICE);
             assert!(key.starts_with(&format!("{namespace}:")));
