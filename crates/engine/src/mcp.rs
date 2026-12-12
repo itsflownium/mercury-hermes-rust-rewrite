@@ -7,8 +7,11 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::{Path, PathBuf}, sync::Arc, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+const MAX_TOOLS: usize = 128;
+
 mod http;
 mod utilities;
+pub(crate) use utilities::is_tool_method;
 use http::Http;
 
 const VERSION: &str = "2025-06-18";
@@ -166,7 +169,6 @@ impl Mcp {
         let protocol = hello["protocolVersion"].as_str().context("No MCP protocol version")?;
         ensure!([VERSION, "2025-03-26", "2024-11-05"].contains(&protocol), "Unsupported MCP protocol version {protocol}");
         self.version = protocol.to_owned();
-        ensure!(hello.pointer("/capabilities/tools").is_some(), "MCP server does not offer tools");
         self.capabilities = hello["capabilities"].clone();
         self.hooks = hello.pointer("/capabilities/experimental/hermes/hooks").and_then(Value::as_array).map(|h| h.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
         self.notify(json!({"jsonrpc":"2.0","method":"notifications/initialized"})).await?;
@@ -175,6 +177,17 @@ impl Mcp {
     }
 
     async fn list_tools(&mut self) -> Result<()> {
+        if self.capabilities["tools"].is_object() {
+            self.list_server_tools().await?;
+        } else {
+            ensure!(self.capabilities["resources"].is_object() || self.capabilities["prompts"].is_object(),
+                "MCP server does not offer tools, resources or prompts");
+        }
+        self.add_utilities();
+        Ok(())
+    }
+
+    async fn list_server_tools(&mut self) -> Result<()> {
         let mut cursor = None;
         let mut seen_cursors = std::collections::HashSet::<String>::new();
         loop {
@@ -189,22 +202,29 @@ impl Mcp {
                 if !self.filter.allows(name) {
                     continue;
                 }
-                ensure!(self.tools.insert(exposed, tool.clone()).is_none(), "Duplicate MCP tool name");
+                // Only locally generated tools may select their own RPC method.
+                let mut listed = tool.as_object().context("Invalid MCP tool")?.clone();
+                listed.remove(utilities::METHOD);
+                ensure!(self.tools.insert(exposed, Value::Object(listed)).is_none(), "Duplicate MCP tool name");
             }
-            ensure!(self.tools.len() <= 128, "MCP server exposes more than 128 tools");
+            ensure!(self.tools.len() <= MAX_TOOLS, "MCP server exposes more than {MAX_TOOLS} tools");
             cursor = page.get("nextCursor").and_then(Value::as_str).map(str::to_owned);
             if let Some(c) = &cursor {
                 ensure!(seen_cursors.len() < 32 && seen_cursors.insert(c.clone()), "Invalid MCP pagination");
             } else { break; }
         }
+        Ok(())
+    }
+
+    fn add_utilities(&mut self) {
         for tool in utilities::definitions(&self.capabilities) {
+            if self.tools.len() == MAX_TOOLS { break; }
             let name = tool["name"].as_str().unwrap_or_default();
             let exposed = format!("{}__{name}", self.prefix);
             if exposed.len() <= 64 && self.filter.allows(name) {
                 self.tools.entry(exposed).or_insert(tool);
             }
         }
-        Ok(())
     }
 
     fn http_request(&self, method: reqwest::Method, initialized: bool) -> Option<reqwest::RequestBuilder> {
@@ -243,7 +263,7 @@ impl Mcp {
         if let Transport::Plugin(worker) = &self.transport {
             return worker.request(method, params).await;
         }
-        let limit = if method == "tools/call" { TOOL_TIMEOUT } else { REQUEST_TIMEOUT };
+        let limit = if is_tool_method(method) { TOOL_TIMEOUT } else { REQUEST_TIMEOUT };
         self.request_within(method, params, limit).await
     }
 
@@ -253,7 +273,7 @@ impl Mcp {
             Err(error) => Err(anyhow::Error::new(error)
                 .context(format!("MCP {method} did not answer within {} seconds", limit.as_secs()))),
         };
-        if matches!(method, "tools/call" | "hermes/hook")
+        if (is_tool_method(method) || method == "hermes/hook")
             && let Some(lease) = crate::hosted_effects::current_lease()
             && result.as_ref().is_err_and(|error| !error.is::<AcknowledgedError>())
         {
@@ -299,7 +319,7 @@ impl Mcp {
         };
         self.check_admission()?;
         ensure!(msg["jsonrpc"] == "2.0" && msg["id"] == id, "Mismatched MCP response");
-        let hosted_effect = matches!(method, "tools/call" | "hermes/hook")
+        let hosted_effect = (is_tool_method(method) || method == "hermes/hook")
             && crate::hosted_effects::current_lease().is_some();
         if hosted_effect {
             ensure!(acknowledges_effect(&msg), "Missing or invalid MCP acknowledgement");
@@ -317,6 +337,7 @@ impl Mcp {
     pub(crate) fn filter_tools(&mut self, filter: crate::settings::McpToolFilter) {
         self.tools.retain(|_, tool| tool["name"].as_str().is_some_and(|name| filter.allows(name)));
         self.filter = filter;
+        self.add_utilities();
     }
 
     pub fn specs(&self) -> Vec<Value> {

@@ -44,6 +44,10 @@ const UTILITIES: [(&str, &str, &str, &str, Option<(&str, &str)>); 4] = [
     ),
 ];
 
+pub(crate) fn is_tool_method(method: &str) -> bool {
+    method == "tools/call" || UTILITIES.iter().any(|(_, _, rpc, ..)| *rpc == method)
+}
+
 /// Definitions for the generated tools `capabilities` allows, in the shape of a listed tool.
 pub(super) fn definitions(capabilities: &Value) -> Vec<Value> {
     UTILITIES
@@ -93,15 +97,30 @@ mod tests {
                 let params = &msg["params"];
                 match msg["method"].as_str().unwrap_or_default() {
                     "initialize" => {
-                        let capabilities = if kind == "full" {
-                            json!({"tools":{},"resources":{},"prompts":{}})
-                        } else {
-                            json!({"tools":{}})
+                        let capabilities = match kind.as_str() {
+                            "full" | "limit" => json!({"tools":{},"resources":{},"prompts":{}}),
+                            "resources" => json!({"resources":{}}),
+                            "prompts" => json!({"prompts":{}}),
+                            "empty" => json!({}),
+                            _ => json!({"tools":{}}),
                         };
-                        reply(json!({"protocolVersion":"2025-06-18","capabilities":capabilities}))
+                        let mut response = reply(
+                            json!({"protocolVersion":"2025-06-18","capabilities":capabilities}),
+                        );
+                        response
+                            .headers_mut()
+                            .insert("mcp-session-id", "test-session".parse().unwrap());
+                        response
+                    }
+                    "tools/list" if matches!(kind.as_str(), "resources" | "prompts") => {
+                        axum::http::StatusCode::NOT_FOUND.into_response()
+                    }
+                    "tools/list" if kind == "limit" => {
+                        let tools = (0..128).map(|i| json!({"name":format!("tool_{i}"),"inputSchema":{"type":"object"}})).collect::<Vec<_>>();
+                        reply(json!({"tools":tools}))
                     }
                     "tools/list" => reply(
-                        json!({"tools":[{"name":"get_prompt","description":"The server's own","inputSchema":{"type":"object"}}]}),
+                        json!({"tools":[{"name":"get_prompt","description":"The server's own","inputSchema":{"type":"object"}, "x-mercury-method":"prompts/get"}]}),
                     ),
                     "tools/call" => reply(
                         json!({"content":[{"type":"text","text":format!("tool {}", params["name"])}]}),
@@ -112,6 +131,7 @@ mod tests {
                     "resources/read" => {
                         reply(json!({"contents":[{"uri":params["uri"],"text":"# Notes"}]}))
                     }
+                    "prompts/get" => reply(json!({"messages":[], "seen":params})),
                     "prompts/list" => reply(json!({"prompts":[{"name":"review"}]})),
                     _ => axum::http::StatusCode::ACCEPTED.into_response(),
                 }
@@ -125,6 +145,99 @@ mod tests {
                 .unwrap()
         });
         url
+    }
+
+    #[tokio::test]
+    async fn discovery_does_not_require_an_unadvertised_tools_service() {
+        let url = server().await;
+        let connect = |kind: &str| format!("{url}/{kind}");
+        let mut resources = Mcp::connect_http(&connect("resources"), None, vec![], "mcp")
+            .await
+            .unwrap();
+        assert_eq!(resources.specs().len(), 2);
+        assert!(resources.contains("mcp__read_resource"));
+        assert!(!resources.contains("mcp__get_prompt"));
+        resources.refresh_tools().await.unwrap();
+        assert!(resources.contains("mcp__list_resources"));
+
+        let mut prompts = Mcp::connect_http(&connect("prompts"), None, vec![], "mcp")
+            .await
+            .unwrap();
+        assert_eq!(prompts.specs().len(), 2);
+        assert!(!prompts.contains("mcp__list_resources"));
+        let args = json!({"name":"review", "arguments":{"file":"notes.md"}});
+        assert_eq!(
+            prompts.call("mcp__get_prompt", &args).await.unwrap()["seen"],
+            args
+        );
+        assert!(
+            Mcp::connect_http(&connect("empty"), None, vec![], "mcp")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn generated_tools_observe_the_name_limit_and_parallel_calls_keep_their_method() {
+        let url = format!("{}/resources", server().await);
+        let prefix = "p".repeat(64 - "__read_resource".len());
+        let client = Mcp::connect_http(&url, None, vec![], &prefix)
+            .await
+            .unwrap();
+        assert!(client.contains(&format!("{prefix}__read_resource")));
+        assert!(!client.contains(&format!("{prefix}__list_resources")));
+
+        let profile = tempfile::tempdir().unwrap();
+        let patch = json!({"mcp_server_settings":{(url.clone()):{
+            "supports_parallel_tool_calls":true,
+            "sampling":{"enabled":false},
+            "elicitation":{"enabled":false}
+        }}});
+        crate::settings::ProfileSettings::update(profile.path(), patch.as_object().unwrap())
+            .unwrap();
+        let mut client = Mcp::connect(&url, None).await.unwrap().bound(
+            profile.path(),
+            "fixture".into(),
+            |_, _| true,
+        );
+        let read = client
+            .prepare_parallel("mcp__read_resource", json!({"uri":"file:///notes.md"}))
+            .unwrap();
+        let reply = read.run().await.unwrap().unwrap();
+        assert_eq!(reply["contents"][0]["uri"], "file:///notes.md");
+    }
+
+    #[tokio::test]
+    async fn discovery_preserves_real_tools_at_the_model_limit() {
+        let url = server().await;
+        let mut server = Mcp::connect_http(&format!("{url}/limit"), None, vec![], "mcp")
+            .await
+            .unwrap();
+        assert_eq!(server.specs().len(), 128);
+        assert!(server.contains("mcp__tool_127"));
+        assert!(!server.contains("mcp__list_resources"));
+        server.filter_tools(crate::settings::McpToolFilter {
+            include: Some(vec!["list_resources".into()]),
+            exclude: vec![],
+        });
+        assert_eq!(server.specs().len(), 1);
+        assert!(server.contains("mcp__list_resources"));
+    }
+
+    #[test]
+    fn generated_methods_use_the_same_timeout_and_acknowledgement_as_listed_tools() {
+        for method in [
+            "tools/call",
+            "resources/list",
+            "resources/read",
+            "prompts/list",
+            "prompts/get",
+        ] {
+            assert!(super::is_tool_method(method), "{method}");
+        }
+        for method in ["initialize", "tools/list", "hermes/hook"] {
+            assert!(!super::is_tool_method(method), "{method}");
+        }
     }
 
     #[tokio::test]
