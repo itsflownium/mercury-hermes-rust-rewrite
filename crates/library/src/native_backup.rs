@@ -810,6 +810,18 @@ mod tests {
     }
 
     #[test]
+    fn export_retains_the_current_import_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Library::open(dir.path().join("source")).unwrap();
+        let session = source.create_session(None, Some("Imported")).unwrap();
+        fs::write(session.directory.join(import::ARCHIVE), b"{}").unwrap();
+        let path = dir.path().join("backup.json");
+        source.export_native_backup(&path).unwrap();
+        let plan = inspect_native_backup(&path).unwrap();
+        assert!(plan.archive.sessions[0].files.iter().any(|file| file.path == import::ARCHIVE && file.bytes == 2));
+    }
+
+    #[test]
     fn legacy_source_restores_under_current_name_and_mixed_aliases_are_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let source = Library::open(dir.path().join("source")).unwrap();

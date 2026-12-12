@@ -1379,6 +1379,17 @@ mod tests {
     }
 
     #[test]
+    fn staged_projection_must_belong_to_the_source_before_rebinding() {
+        let stage = tempfile::tempdir().unwrap();
+        let old = stage.path().join("old");
+        let new = stage.path().join("new");
+        owned_projection(stage.path(), ordinary(&old));
+        assert!(relocate_projection(stage.path(), &new, &old).is_err());
+        relocate_projection(stage.path(), &old, &new).unwrap();
+        assert_eq!(claimed(stage.path()), ordinary(&new).to_string_lossy());
+    }
+
+    #[test]
     fn a_moved_profile_keeps_its_python_memory_projection() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path()).unwrap();

@@ -1,4 +1,6 @@
 """One-time Rust identifier translation for PR #396's mutation diff."""
+import json
+from pathlib import Path
 import re
 import sys
 
@@ -67,5 +69,51 @@ def filtered(diff):
             yield from keep
 
 
-if __name__ == "__main__":
+def shards(mutants):
+    # cargo-mutants discovers inline #[cfg] modules even on the wrong OS.
+    # Assign each changed site to one runner. All other sites stay on Linux.
+    desktop = Path("crates/desktop/src")
+    targets = {}
+    for file in ("vault.rs", "notifications.rs", "voice.rs"):
+        path = desktop / file
+        source = path.read_text(encoding="utf-8")
+        for block in re.finditer(
+            r'(?ms)^#\[cfg\(target_os\s*=\s*"(windows|macos|linux)"\)\]\s*'
+            r'(?:mod (?:keychain|mac) \{|async fn deliver\(|fn notification_payload\().*?^}', source
+        ):
+            first = source.count("\n", 0, block.start()) + 1
+            for line in range(first, first + block[0].count("\n") + 1):
+                targets[path.as_posix(), line] = block[1]
+    native = {"linux": set(), "macos": set(), "windows": set()}
+    for mutant in mutants:
+        path = mutant["file"]
+        line = mutant["span"]["start"]["line"]
+        target = targets.get((path, line))
+        if path.endswith(".windows.rs") or path == "crates/desktop/src/terminal/acceptance.rs":
+            target = "windows"
+        if target:
+            native[target].add(f"{re.escape(path)}:{line}:")
+    if not all(native.values()):
+        raise ValueError("Expected native mutations on all three platforms")
+    groups = {"shared": set.union(*native.values()), **native}
+    runners = {"macos": "macos-15", "windows": "windows-2022"}
+    jobs = []
+    for group, sites in groups.items():
+        pattern = "^(" + "|".join(sorted(sites)) + ")"
+        shared = group == "shared"
+        selected = re.compile(pattern)
+        count = sum(bool(selected.match(m["name"])) != shared for m in mutants)
+        if not count:
+            raise ValueError(f"No mutations matched the {group} selector")
+        n = min(16, (count + 15) // 16)
+        print(f"{group}: {count} mutations in {n} jobs", file=sys.stderr)
+        for i in range(n):
+            jobs.append(dict(os=runners.get(group, "ubuntu-24.04"), group=group, count=count,
+                             filter="--exclude-re" if shared else "--re", pattern=pattern, shard=f"{i}/{n}"))
+    return jobs
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--shards"]:
+    print(json.dumps(shards(json.load(sys.stdin)), separators=(",", ":")))
+elif __name__ == "__main__":
     sys.stdout.buffer.writelines(filtered(sys.stdin.buffer.read()))

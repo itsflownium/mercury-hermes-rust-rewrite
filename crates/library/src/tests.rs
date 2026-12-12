@@ -607,6 +607,15 @@ pub(crate) fn catalog_as_file(root: &Path) -> serde_json::Value {
 }
 
 #[test]
+fn staged_catalog_rejects_corruption_without_replacing_the_source() {
+    let stage = tempfile::tempdir().unwrap();
+    let file = stage.path().join("library.json");
+    fs::write(&file, b"{").unwrap();
+    assert!(Library::validate_staged_catalog(stage.path()).is_err());
+    assert_eq!(fs::read(file).unwrap(), b"{");
+}
+
+#[test]
 fn a_catalog_file_moves_into_the_database_once() {
     let temporary = tempfile::tempdir().unwrap();
     let library = Library::open(temporary.path()).unwrap();

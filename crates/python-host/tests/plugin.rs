@@ -406,6 +406,17 @@ def register(ctx):
     host.expect_exit();
 }
 
+#[test]
+fn run_executes_the_script_and_propagates_its_exit_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("exit code.py");
+    std::fs::write(&script, "import sys\nprint(__name__)\nsys.exit(23)\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mercury-python-host"))
+        .arg("run").arg(&script).output().unwrap();
+    assert_eq!(output.status.code(), Some(23), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "__main__");
+}
+
 fn fixture_command(dir: &tempfile::TempDir, plugin: &Path) -> Command {
     let stock_home = std::path::absolute(dir.path()).unwrap().join("mercury-home");
     std::fs::create_dir_all(&stock_home).unwrap();

@@ -1937,7 +1937,7 @@ impl Mercury {
             Message::OpenPluginLink(link) => { self.webview.clear_offer(); return self.update(Message::Link(link)); }
             Message::BrowseWorkspace if !self.running && !self.browsing => {
                 self.browsing = true;
-                return Task::perform(async { tokio::task::spawn_blocking(choose_folder).await.map_err(|e| e.to_string()).and_then(|r| r) }, Message::FolderChosen);
+                return Task::perform(async { tokio::task::spawn_blocking(|| choose_folder(picker::choose)).await.map_err(|e| e.to_string()).and_then(|r| r) }, Message::FolderChosen);
             }
             Message::BrowseWorkspace => {},
             Message::FolderChosen(result) => {
@@ -2512,8 +2512,10 @@ fn expand_path(value: &str) -> PathBuf {
     }
     PathBuf::from(value)
 }
-fn choose_folder()->Result<Option<PathBuf>,String>{
-    picker::choose("Choose a Mercury workspace",true)
+fn choose_folder(
+    pick: impl FnOnce(&'static str, bool) -> Result<Option<PathBuf>, String>,
+) -> Result<Option<PathBuf>, String> {
+    pick("Choose a Mercury workspace", true)
 }
 
 fn open_url(url: &str) -> Result<(), String> {
@@ -2529,6 +2531,17 @@ fn open_url(url: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_picker_requests_directories_and_forwards_the_result() {
+        for result in [Ok(Some(PathBuf::from("work space"))), Ok(None), Err("unavailable".to_owned())] {
+            let selected = choose_folder(|title, directories| {
+                assert_eq!(title, "Choose a Mercury workspace");
+                assert!(directories);
+                result.clone()
+            });
+            assert_eq!(selected, result);
+        }
+    }
     #[cfg(test)]
     fn isolated(run: impl FnOnce()) {
         if interaction_tests::in_isolated_profile() {

@@ -18,6 +18,7 @@ async fn task_refresh_reloads_managed_credentials_and_surfaces_errors() {
     const FIXTURE: &str = "MERCURY_TASK_REFRESH_FIXTURE";
     if let Some(home) = std::env::var_os(FIXTURE) {
         let account = crate::accounts::provider("openai-codex").unwrap();
+        assert!(!crate::accounts::status(account.id).logged_in);
         let mut task = TaskProvider::open(
             Config { base_url: account.base_url.into(), model: account.default_model.into(), ..Default::default() },
             Default::default(),
@@ -29,6 +30,9 @@ async fn task_refresh_reloads_managed_credentials_and_surfaces_errors() {
             PathBuf::from(home).join("auth.json"),
             json!({"providers":{"openai-codex":{"access_token":"fixture-token"}}}).to_string(),
         ).unwrap();
+        assert_eq!(crate::accounts::status(account.id), crate::accounts::Status {
+            logged_in: true, source: "upstream CLI".into(),
+        });
         let provider = task.refreshed().await.unwrap().expect("the new managed credential is used");
         assert_eq!(provider.config().api_key, "fixture-token");
 

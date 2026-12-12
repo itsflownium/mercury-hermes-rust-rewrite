@@ -134,14 +134,25 @@ pub(super) fn view(app:&Mercury)->Element<'_,Message>{
     super::settings::settings_content(body.into())
 }
 #[cfg(target_os="linux")]
-async fn deliver(body:&str,mute:bool)->Result<(),String>{
-    use std::collections::HashMap;
+type Notification<'a> = (&'static str, u32, &'static str, &'static str, &'a str, Vec<String>,
+    std::collections::HashMap<&'static str, zbus::zvariant::Value<'static>>, i32);
+
+#[cfg(target_os="linux")]
+fn notification_payload(body: &str, mute: bool) -> Notification<'_> {
     use zbus::zvariant::Value;
+    const ID: &str = "io.github.itsflownium.mercury";
+    let hints = std::collections::HashMap::from([
+        ("suppress-sound", Value::from(mute)),
+        ("desktop-entry", Value::from(ID)),
+    ]);
+    ("Mercury", 0, ID, "Mercury", body, Vec::new(), hints, -1)
+}
+
+#[cfg(target_os="linux")]
+async fn deliver(body:&str,mute:bool)->Result<(),String>{
     let connection=zbus::Connection::session().await.map_err(|e|e.to_string())?;
     let proxy=zbus::Proxy::new(&connection,"org.freedesktop.Notifications","/org/freedesktop/Notifications","org.freedesktop.Notifications").await.map_err(|e|e.to_string())?;
-    let mut hints=HashMap::new();hints.insert("suppress-sound",Value::from(mute));
-    hints.insert("desktop-entry",Value::from("io.github.itsflownium.mercury"));
-    let _:u32=proxy.call("Notify",&("Mercury",0u32,"io.github.itsflownium.mercury","Mercury",body,Vec::<String>::new(),hints,-1i32)).await.map_err(|e|e.to_string())?;
+    let _:u32=proxy.call("Notify",&notification_payload(body,mute)).await.map_err(|e|e.to_string())?;
     Ok(())
 }
 #[cfg(target_os="windows")]
@@ -152,6 +163,13 @@ async fn deliver(body:&str,mute:bool)->Result<(),String>{
         use std::{os::windows::ffi::OsStrExt,ffi::OsStr,ptr};
         use windows_sys::Win32::System::Registry::*;
         fn wide(s:&OsStr)->Vec<u16>{s.encode_wide().chain(Some(0)).collect()}
+        // Reject malformed toast content before registering the app for this user.
+        use windows::{Data::Xml::Dom::XmlDocument, UI::Notifications::{ToastNotification, ToastNotificationManager}, core::HSTRING};
+        let escape=|t:&str|t.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('"',"&quot;");
+        let audio=if mute {"<audio silent=\"true\"/>"} else {""};
+        let xml=format!("<toast><visual><binding template=\"ToastGeneric\"><text>Mercury</text><text>{}</text></binding></visual>{audio}</toast>",escape(&body));
+        let document=XmlDocument::new().map_err(|e|e.to_string())?;
+        document.LoadXml(&HSTRING::from(xml.as_str())).map_err(|e|e.to_string())?;
         let mut key=ptr::null_mut();
         let app=wide(OsStr::new(&format!("Software\\Classes\\AppUserModelId\\{APP_ID}")));
         unsafe{
@@ -164,13 +182,7 @@ async fn deliver(body:&str,mute:bool)->Result<(),String>{
         }
         // A WinRT toast through the current `windows` crate (winrt-notification's windows 0.24
         // import library bound enclave APIs to vertdll.dll, which fails to load in a normal process).
-        use windows::{Data::Xml::Dom::XmlDocument, UI::Notifications::{ToastNotification, ToastNotificationManager}, core::HSTRING};
-        let escape=|t:&str|t.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('"',"&quot;");
-        let audio=if mute {"<audio silent=\"true\"/>"} else {""};
-        let xml=format!("<toast><visual><binding template=\"ToastGeneric\"><text>Mercury</text><text>{}</text></binding></visual>{audio}</toast>",escape(&body));
         let show=||->windows::core::Result<()>{
-            let document=XmlDocument::new()?;
-            document.LoadXml(&HSTRING::from(xml.as_str()))?;
             let toast=ToastNotification::CreateToastNotification(&document)?;
             ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?.Show(&toast)
         };
@@ -215,6 +227,49 @@ async fn deliver(body:&str,mute:bool)->Result<(),String>{
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_notification_uses_desktop_identity_and_server_timeout() {
+        use zbus::zvariant::Value;
+        for mute in [false, true] {
+            let (app, replaces, icon, title, body, actions, hints, timeout) = notification_payload("Response ready", mute);
+            assert_eq!((app, replaces, icon, title, body, timeout),
+                ("Mercury", 0, "io.github.itsflownium.mercury", "Mercury", "Response ready", -1));
+            assert!(actions.is_empty());
+            assert_eq!(hints["desktop-entry"], Value::from(icon));
+            assert_eq!(hints["suppress-sound"], Value::from(mute));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn native_notification_reports_a_missing_session_bus() {
+        // Only the child sees this impossible socket. Never contact the user's notification service.
+        const OFFLINE: &str = "unix:path=/dev/null/notifications";
+        if std::env::var("DBUS_SESSION_BUS_ADDRESS").as_deref() == Ok(OFFLINE) {
+            assert!(deliver("Response ready", true).await.is_err());
+            return;
+        }
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env("DBUS_SESSION_BUS_ADDRESS", OFFLINE).output().unwrap();
+        assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{}", String::from_utf8_lossy(&child.stderr));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn native_notification_rejects_invalid_xml_before_registration() {
+        assert!(deliver("Invalid XML character \u{1}", true).await.is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn native_notification_requires_the_app_bundle() {
+        assert_eq!(deliver("Response ready", true).await.unwrap_err(),
+            "Open the packaged Mercury app to send macOS notifications.");
+    }
 
     #[test]
     fn preferences_changed_in_another_window_apply_before_alerts_and_on_sync() {

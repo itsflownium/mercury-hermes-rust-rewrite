@@ -16,6 +16,21 @@ from check_semantic_architecture import ROOT, check_naming
 
 
 class MutationDiff(unittest.TestCase):
+    def test_inline_native_code_is_routed_once_to_its_own_runner(self):
+        import re
+        shards = runpy.run_path(str(ROOT / "scripts/mercury-mutation-diff.py"))["shards"]
+        source = 'fn common() {}\n' + ''.join(
+            f'#[cfg(target_os = "{os}")]\nmod keychain {{\n    fn read() {{}}\n}}\n'
+            for os in ("linux", "macos", "windows"))
+        path = "crates/desktop/src/vault.rs"
+        mutations = [dict(file=path, name=f"{path}:{n}:4: replace", span={"start": {"line": n}})
+                     for n in (1, 4, 8, 12)]
+        with patch.object(Path, "read_text", return_value=source):
+            jobs = shards(mutations)
+        for mutant, group in zip(mutations, ("shared", "linux", "macos", "windows")):
+            self.assertEqual([j["group"] for j in jobs
+                              if bool(re.match(j["pattern"], mutant["name"])) == (j["filter"] == "--re")], [group])
+
     def test_only_pure_rust_identifier_renames_are_omitted(self):
         rules = runpy.run_path(str(ROOT / "scripts/mercury-mutation-diff.py"))
         old = rules["OLD"]

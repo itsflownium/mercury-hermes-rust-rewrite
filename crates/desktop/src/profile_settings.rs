@@ -391,7 +391,7 @@ fn update_other(app:&mut Mercury,action:Action)->Task<Message>{
             let result=state.apply(page,lib.root());let applied=result.is_ok();state.feedback=Some(result.map(|_|"Settings saved".into()));
             if applied && page==View::Sessions{return update(app,Action::Maintain)}
         }
-        Action::Browse=>return Task::perform(async {tokio::task::spawn_blocking(super::choose_folder).await.map_err(|e|e.to_string()).and_then(|r|r)},|r|Message::ProfileSetting(Action::DirectoryChosen(r))),
+        Action::Browse=>return Task::perform(async {tokio::task::spawn_blocking(|| super::choose_folder(super::picker::choose)).await.map_err(|e|e.to_string()).and_then(|r|r)},|r|Message::ProfileSetting(Action::DirectoryChosen(r))),
         Action::DirectoryChosen(Ok(Some(folder)))=>return update(app,Action::Edit("default_directory",folder.display().to_string())),
         Action::DirectoryChosen(Err(e))=>state.feedback=Some(Err(e)),
         Action::DirectoryChosen(Ok(None))=>{}
@@ -727,6 +727,15 @@ pub(super) fn view(app:&Mercury,page:View)->Element<'_,Message>{
         body=body.push(button(text("Import sessions…").size(13)).on_press(Message::Navigate(super::Screen::Import)));
     }
     super::settings::settings_content(container(body).width(Fill).into())
+}
+
+#[test]
+fn selected_workspace_stages_the_default_directory() {
+    crate::interaction_tests::isolated_ui_test(|| {
+        let (mut app, _boot) = Mercury::new();
+        let _ = update(&mut app, Action::DirectoryChosen(Ok(Some("work space".into()))));
+        assert_eq!(app.profile_settings.edits["default_directory"], "work space");
+    });
 }
 
 #[cfg(test)]

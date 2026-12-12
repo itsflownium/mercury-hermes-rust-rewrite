@@ -1225,18 +1225,16 @@ mod keychain {
             ]
         }
     }
-    #[test]
-    fn keychain_query_scopes_credentials_to_the_named_service_and_account() {
-        for service in [super::KEYCHAIN_SERVICE, super::LEGACY_SERVICE] {
-            let pairs = query(service, "vault:item");
-            let field = |key| {
-                let value = pairs.iter().find(|(name, _)| *name == string(key)).unwrap().1.clone();
-                value.downcast_into::<CFString>().unwrap().to_string()
-            };
-            unsafe {
-                assert_eq!(field(kSecAttrService), service);
-                assert_eq!(field(kSecAttrAccount), "vault:item");
-            }
+    #[cfg(test)]
+    pub(super) fn assert_scope(service: &str, account: &str) {
+        let pairs = query(service, account);
+        let field = |key| {
+            let value = pairs.iter().find(|(name, _)| *name == string(key)).unwrap().1.clone();
+            value.downcast_into::<CFString>().unwrap().to_string()
+        };
+        unsafe {
+            assert_eq!(field(kSecAttrService), service);
+            assert_eq!(field(kSecAttrAccount), account);
         }
     }
 
@@ -1340,12 +1338,10 @@ mod keychain {
             .chain(Some(0))
             .collect()
     }
-    #[test]
-    fn credential_target_scopes_the_item_and_includes_the_terminator() {
-        for service in [super::KEYCHAIN_SERVICE, super::LEGACY_SERVICE] {
-            let encoded = target(service, "vault:item");
-            assert_eq!(String::from_utf16(&encoded).unwrap(), format!("{service}/vault:item\0"));
-        }
+    #[cfg(test)]
+    pub(super) fn assert_scope(service: &str, account: &str) {
+        let encoded = target(service, account);
+        assert_eq!(String::from_utf16(&encoded).unwrap(), format!("{service}/{account}\0"));
     }
 
     fn error(code: u32) -> String {
@@ -1475,12 +1471,10 @@ mod keychain {
     fn attributes<'a>(namespace: &'a str, account: &'a str) -> HashMap<&'a str, &'a str> {
         HashMap::from([("application", namespace), ("account", account)])
     }
-    #[test]
-    fn keyring_attributes_scope_both_lookup_and_creation_to_one_account() {
-        for service in [super::KEYCHAIN_SERVICE, super::LEGACY_SERVICE] {
-            let expected = HashMap::from([("application", service), ("account", "vault:item")]);
-            assert_eq!(attributes(service, "vault:item"), expected);
-        }
+    #[cfg(test)]
+    pub(super) fn assert_scope(service: &str, account: &str) {
+        let expected = HashMap::from([("application", service), ("account", account)]);
+        assert_eq!(attributes(service, account), expected);
     }
 
     fn connect<'a>() -> Result<SecretService<'a>, String> {
@@ -1577,6 +1571,30 @@ mod keychain {
 mod upgrade_tests {
     use super::*;
     use std::cell::Cell;
+
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    #[test]
+    fn native_credential_is_scoped_to_one_service_and_account() {
+        for service in [KEYCHAIN_SERVICE, LEGACY_SERVICE] {
+            keychain::assert_scope(service, "vault:item");
+        }
+        // Only hosted CI opts in with a disposable keychain. Check the exact
+        // lookup before a mutated query can reach the credential store.
+        if std::env::var("MERCURY_TEST_NATIVE_KEYCHAIN").as_deref() != Ok("1") {
+            return;
+        }
+        let service = format!("io.github.itsflownium.mercury.test.{}", new_id());
+        let name = account(&new_id(), &new_id()).unwrap();
+        keychain::assert_scope(&service, &name);
+        let read = || keychain::read(&service, &name).unwrap();
+        assert!(read().is_none());
+        for (edit, value) in [(false, "initial"), (true, "updated")] {
+            keychain::write(&service, &name, value.as_bytes(), edit).unwrap();
+            assert_eq!(read().unwrap().as_slice(), value.as_bytes());
+        }
+        keychain::remove(&service, &name).unwrap();
+        assert!(read().is_none());
+    }
 
     fn login() -> Item {
         Item {

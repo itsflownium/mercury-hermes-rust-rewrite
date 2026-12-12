@@ -1126,6 +1126,14 @@ mod wake_tests {
         assert_eq!(custom.wake_phrase, "Hey Jerry");
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_dictation_requires_usage_descriptions_in_the_app_bundle() {
+        assert_eq!(super::mac::dictation_unavailable(), Some(
+            "Dictation requires the packaged Mercury.app with speech and microphone usage descriptions. Launch Mercury.app to use it.",
+        ));
+    }
+
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn native_dictation_does_not_require_the_python_host() {

@@ -122,10 +122,10 @@ fn cliproxyapi_environment_selects_the_plugin_and_its_settings() {
     let _base = EnvVar::set("MERCURY_BASE_URL", "http://127.0.0.1:1/v1");
     let _model = EnvVar::set("MERCURY_MODEL", "fixture-model");
     let _key = EnvVar::set("MERCURY_API_KEY", "fixture-key");
-    let _options = EnvVar::set("MERCURY_CLIPROXYAPI_SETTINGS", "{}");
+    let _options = EnvVar::set("MERCURY_CLIPROXYAPI_SETTINGS", r#"{"management_api_key":"fixture-admin"}"#);
     let config = Config::from_profile_env(None);
     assert_eq!(config.kind, ProviderKind::CliProxyApi);
-    assert!(config.cliproxyapi.is_some());
+    assert_eq!(config.cliproxyapi.unwrap().management_api_key, "fixture-admin");
 }
 
 #[test]

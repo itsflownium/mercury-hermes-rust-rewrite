@@ -1562,6 +1562,8 @@ mod tests {
             }
             let config = Config {base_url:String::new(),model:String::new(),api_key:String::new(), ..Default::default() };
             let contacts = endpoint.0.load(Ordering::Relaxed);
+            let error = memory.rewind_source(&foreign, &chat.id, "rewind", imported.source_sha256, Some(&message), &config).unwrap_err();
+            assert!(error.to_string().contains("another principal"));
             if persistent {
                 // A rejected Core operation must restore the knowledge reader before returning.
                 let mut source: CopiedSource = read_state(File::open(&path).unwrap()).unwrap();

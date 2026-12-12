@@ -83,6 +83,26 @@ impl GeneralEndpoint for Completion {
     }
 }
 
+#[test]
+fn invalid_tool_limits_fail_without_invoking_the_callback() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let config = mercury_engine::Config {
+        base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: "fixture".into(),
+        ..Default::default()
+    };
+    let inference = runtime.block_on(CompletionInference::open(
+        home.path(), &config, &InferenceTarget::Chat, None, None,
+    )).unwrap();
+    let endpoint = Completion { inference, executor: runtime.handle().clone() };
+    let schema = serde_json::json!({"type":"object"});
+    let tool = GeneralTool { name: "lookup", schema: &schema, max_results: 0, max_input_bytes: 1024 };
+    let error = endpoint.complete_json_with_tool("system", "input", "result", &schema, tool,
+        &mut |_| panic!("invalid tool must not run")).unwrap_err();
+    assert!(matches!(error, GeneralEndpointError::Failure(message)
+        if message == "Mercury structured tool completion failed"));
+}
+
 pub(super) struct GeneralDecisionCompletion {
     home: PathBuf,
     route: HostedModelRoute,

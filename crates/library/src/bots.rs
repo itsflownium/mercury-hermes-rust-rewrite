@@ -606,6 +606,14 @@ mod tests {
         assert!(library.bot_chat(&bot.name).is_err());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn owner_marker_propagates_lookup_errors_other_than_not_found() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let error = owner_marker(file.path(), "bot", None).unwrap_err();
+        assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::NotADirectory);
+    }
+
     #[test]
     fn only_matching_legacy_owner_is_adopted() {
         let dir = tempfile::tempdir().unwrap();
