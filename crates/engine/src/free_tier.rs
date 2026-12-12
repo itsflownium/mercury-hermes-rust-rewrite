@@ -470,6 +470,22 @@ fn user_agent() -> String {
 #[cfg(test)]
 mod tests;
 
+#[test]
+fn guest_access_messages_distinguish_a_pause_from_required_sign_in() {
+    let refusal = |status, error: &str| Refused::Status {
+        status, payload: json!({"error": error}), retry_after: None,
+    }.verdict();
+    let paused = refusal(StatusCode::SERVICE_UNAVAILABLE, "temporarily_disabled");
+    assert!(paused.retryable);
+    assert_eq!(paused.error, "Using Mercury without signing in is paused for a moment. Signing in is free.");
+    for reason in ["anonymous_accounts_disabled", "circuit_open"] {
+        assert_eq!(refusal(StatusCode::FORBIDDEN, reason), paused);
+    }
+    let closed = refusal(StatusCode::UNAUTHORIZED, "invalid_shared_secret");
+    assert!(!closed.retryable);
+    assert_eq!(closed.error, "This version can't be used without a Nous account. Signing in is free.");
+}
+
 #[cfg(test)]
 #[tokio::test]
 async fn anonymous_requests_trim_secrets_and_omit_blank_headers() {

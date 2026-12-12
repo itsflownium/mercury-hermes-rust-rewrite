@@ -501,31 +501,7 @@ pub(super) fn in_profile_with(vars: &[(&str, &str)]) -> bool {
     false
 }
 
-#[test]
-fn model_override_keeps_the_saved_endpoint() {
-    if !in_profile_with(&[("MERCURY_MODEL", "override")]) { return; }
-    Preferences::update_at(&Preferences::path().unwrap(), |p| p.endpoint = Some("saved".into())).unwrap();
-    assert_eq!(Preferences::load().model, "override");
-    assert_eq!(Preferences::endpoint().as_deref(), Some("saved"));
-}
-
-#[test]
-fn explicit_url_wins_over_legacy_url_and_saved_account() {
-    let old = mercury_engine::environment::legacy("MERCURY_BASE_URL").unwrap();
-    if !in_profile_with(&[(old, "https://legacy.example"), ("MERCURY_BASE_URL", "https://new.example")]) { return; }
-    Preferences::update_at(&Preferences::path().unwrap(), |p| p.endpoint = Some("saved".into())).unwrap();
-    assert_eq!(Preferences::load().base_url, "https://new.example");
-    assert_eq!(Preferences::endpoint(), None);
-}
-
-#[test]
-fn legacy_provider_alone_disables_the_saved_account() {
-    let old = mercury_engine::environment::legacy("MERCURY_PROVIDER_KIND").unwrap();
-    if !in_profile_with(&[(old, "commandcode")]) { return; }
-    Preferences::update_at(&Preferences::path().unwrap(), |p| p.endpoint = Some("saved".into())).unwrap();
-    assert_eq!(Preferences::load().kind, ProviderKind::CommandCode);
-    assert_eq!(Preferences::endpoint(), None);
-}
+mod profile_environment;
 
 pub(super) fn isolated_ui_test(run: impl FnOnce()) {
     if in_isolated_profile() {
@@ -1985,5 +1961,31 @@ fn the_agents_destination_is_a_page_in_the_portal_and_an_overlay_in_the_classic_
             assert_eq!(count(&app), without + 1, "the agents view is drawn exactly once (portal: {})", artwork.is_some());
             assert_eq!(app.floating_surface(), floating, "portal: {}", artwork.is_some());
         }
+    });
+}
+
+#[test]
+fn the_cache_item_shows_what_the_gateway_reported_about_the_prompt_cache() {
+    isolated_ui_test(|| {
+        let (mut app, _boot) = Mercury::new();
+        app.artwork = None;
+        app.statusbar.preferences.hidden.remove("cache-hit-rate");
+        let event = |usage: Value| remote::Update::Event(json!({"type": "session.usage", "payload": {"usage": usage}}));
+        assert!(texts(&app).iter().any(|text| text == "—"), "nothing reported yet");
+        let _ = app.gateway_update(event(json!({"prompt": 400, "cache_read": 300, "cache_hit_pct": 75})));
+        assert!(texts(&app).iter().any(|text| text == "75%"), "{:?}", texts(&app));
+        // The stock gateway leaves the share out when nothing was read from the cache.
+        let _ = app.gateway_update(event(json!({"prompt": 400, "cache_read": 0})));
+        assert_eq!(app.statusbar.cache, statusbar::Cache::Missed);
+        assert!(!texts(&app).iter().any(|text| text == "75%"));
+        // A report that counts no prompt says nothing about the cache.
+        let _ = app.gateway_update(event(json!({"model": "m"})));
+        assert_eq!(app.statusbar.cache, statusbar::Cache::Missed);
+        let _ = app.gateway_update(event(json!({"prompt": 400, "cache_read": 100, "cache_hit_pct": 25})));
+        let _ = app.gateway_update(event(json!({"prompt": 0, "cache_read": 0})));
+        assert_eq!(app.statusbar.cache, statusbar::Cache::Hit(25), "a zero-prompt report keeps the last share");
+        assert_eq!(statusbar::Cache::Unreported.tooltip(), "Prompt cache hit rate (not reported by this provider)");
+        assert_eq!(statusbar::Cache::Missed.tooltip(), "Nothing was read from the prompt cache");
+        assert_eq!(statusbar::Cache::Hit(75).tooltip(), "Share of the prompt read from the prompt cache");
     });
 }
