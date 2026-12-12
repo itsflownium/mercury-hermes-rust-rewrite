@@ -4,7 +4,7 @@
 
 ## Connect a provider and send a message
 
-1. Download the package for your platform from [the README](../README.md#mercury), or follow [Build from source](../README.md#build-from-source). Open Hermes. On the welcome screen choose **Make it yours** to continue.
+1. Download the package for your platform from [Mercury downloads](../README.md#downloads), or follow [Build from source](../README.md#build-from-source). Open Hermes. On the welcome screen choose **Make it yours** to continue.
 2. Use the settings gear to open **Providers**. Choose **Accounts** to connect a supported account, **API keys** to save a key for a provider, or **Custom Endpoints** to supply an endpoint URL, model, and its key. Save changes before sending a chat.
 3. Choose **New session** in the sidebar, select the connected model from the model picker, and send a simple prompt such as **Say hello in one sentence**. A successful send shows your message followed by a streamed reply.
 4. Open the chat again from the sidebar. A stock gateway can return the unfinished reply alongside its saved transcript. While a turn is running, the chat shows its saved tool rounds and continues the live reply after the latest correction.
@@ -101,7 +101,7 @@ If a file has both staged and unstaged edits, open **Review**, select the file, 
 
 ## Find webhook subscriptions
 
-Open **Connections → Webhooks** to see the profile’s subscriptions or create a new one. Choose **Messaging** on the same page to return to the messaging connections.
+Open **Connections → Webhooks** to see the profile’s subscriptions or create a new one. Choose the route's pinned signature scheme (**Generic V2** by default, or **GitHub**, **GitLab**, or **Linear**) and use **Rotate secret** whenever you replace a sender's signing key. Choose **Messaging** on the same page to return to the messaging connections.
 
 ## Voice
 

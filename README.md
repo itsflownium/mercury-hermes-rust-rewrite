@@ -10,7 +10,9 @@
 - **Talk instead of typing.** Dictate or start a voice conversation. On Windows and Linux, the built-in recognizer runs locally and can listen for a wake phrase you choose.
 - **Pick up a running terminal.** Mercury embeds [Herdr](https://herdr.dev/tui/), so you can close the desktop window and reconnect to the same shell when you reopen it.
 
-## Mercury vs. stock Hermes Desktop
+<a name="mercury-vs-stock-hermes-desktop"></a>
+
+## Benchmarks
 
 | Metric | Stock Hermes | Mercury | Difference |
 | --- | ---: | ---: | --- |
@@ -24,7 +26,7 @@
 
 Compared [Hermes Desktop 1.0.0](https://hermes-assets.nousresearch.com/releases/tag/rc.3-v1.0.0/HermesBundled-1.0.0-win-x64.msixbundle) with [Mercury build 1050](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/tag/v0.2.0-main.1050). The [macOS idle CPU figures](benchmarks/results) are from the Mercury v0.1.0 run.
 
-[Download the benchmark build](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/tag/v0.2.0-main.1050) · [Start your first chat](docs/first-chat.md)
+[Download Mercury](#downloads) · [Start your first chat](docs/first-chat.md)
 
 ![Mercury drafts a meeting-notes skill with /learn, you review and approve it on the Skills page, then it follows it in a fresh chat](assets/docs/mercury-learn-demo.gif)
 
@@ -32,13 +34,15 @@ Compared [Hermes Desktop 1.0.0](https://hermes-assets.nousresearch.com/releases/
 2. **Review exactly what it learned.** The skill waits for review. In a local profile, open `/skills` to read the whole change and approve or reject it.
 3. **Use it in a fresh chat.** Once approved, every new chat can follow it.
 
+## Downloads
+
 | Platform | Download |
 | --- | --- |
-| Windows (x64) | [Installer](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.2.0-main.783/Hermes-windows-AMD64-setup.exe) · [zip](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.2.0-main.783/Hermes-windows-AMD64.zip) |
-| macOS (Apple Silicon) | [Disk image](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.2.0-main.783/Hermes-macOS.dmg) · [zip](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.2.0-main.783/Hermes-macOS.zip) |
-| Linux (x86_64) | [Debian package](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.2.0-main.783/Hermes-linux-amd64.deb) · [tar.gz](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.2.0-main.783/Hermes-linux-x86_64.tar.gz) |
+| Windows (x64) | [Installer](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.3.0/Hermes-windows-AMD64-setup.exe) · [zip](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.3.0/Hermes-windows-AMD64.zip) |
+| macOS (Apple Silicon) | [Disk image](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.3.0/Hermes-macOS.dmg) · [zip](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.3.0/Hermes-macOS.zip) |
+| Linux (x86_64) | [Debian package](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.3.0/Hermes-linux-amd64.deb) · [tar.gz](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/download/v0.3.0/Hermes-linux-x86_64.tar.gz) |
 
-These are the recommended [build 783 prerelease](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/tag/v0.2.0-main.783). Newer builds are on the [releases page](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases), and **Settings › About** can look for a newer release, download it and check its checksum.
+These are the recommended [Mercury v0.3.0](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/tag/v0.3.0) packages. Newer builds are on the [releases page](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases), and **Settings › About** can look for a newer release, download it and check its checksum.
 
 Mercury is a native rewrite of the [Hermes Agent](https://github.com/NousResearch/hermes-agent) desktop app in Rust. The UI is [Iced](https://iced.rs) and the agent engine (turns, streaming, tools, approvals, MCP, subagents) is Rust too, so the app is one native program: no Electron, Tauri, Node or bundled Chromium, and no separate Python backend to install. The only Python is the CPython interpreter embedded to run Python plugins (see [Python plugins](#python-plugins)).
 
@@ -251,6 +255,8 @@ To approve Python dependencies, add a `dependency_approvals` entry for the revie
 
 A source revocation uses `{"kind":"source","repository":"https://github.com/example-org/example-plugin"}`. Add `commit` to restrict it to one revision across that repository's plugin packages. Write policy changes with an atomic file replacement or the engine's `plugins::write_policy` API. The gateway's `plugins.list` reports the policy and artifact status separately from the saved enabled preference.
 
+In the desktop catalog, open a plugin review and choose **Check compatibility**. Mercury inspects the pinned package in temporary storage. The review names unavailable Desktop contributions and offers installation when the package has a supported part.
+
 Reinstall a legacy plugin from a reviewed catalog pin to record its evidence. Back up any local source edits before reinstalling a drifted plugin. If a package moves to a new repository or subdirectory, review the new source and uninstall the old package before installing from the new pin.
 
 ## Build from source
@@ -304,7 +310,7 @@ cargo test --locked --workspace
 
 The packaging scripts are `scripts/package-macos.sh`, `scripts/package-linux.sh` and `scripts/package-windows.ps1`. Pushing a `v*` tag builds all three platforms and publishes them as a GitHub Release. Tags containing a hyphen (such as `v0.2.0-rc.1`) publish prereleases; other `v*` tags publish full releases.
 
-At 9:15 a.m. Pacific, the [daily prerelease workflow](.github/workflows/daily-prerelease.yml) publishes packages from the latest passing `main` build if there is a newer build to ship.
+The [prerelease workflow](.github/workflows/daily-prerelease.yml) is scheduled for 9:15 a.m. and 9:15 p.m. Pacific. It publishes packages from the latest passing `main` build if there is a newer build to ship.
 
 ## Layout
 

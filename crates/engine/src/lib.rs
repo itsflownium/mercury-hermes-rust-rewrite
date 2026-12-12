@@ -1,5 +1,5 @@
 mod attachment;
-pub use attachment::Attachment;
+pub use attachment::{Attachment, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES};
 /// The largest prompt the gateway admits; generated prompts are built to fit it.
 pub const MAX_PROMPT_BYTES: usize = 262_144;
 mod channel_attachments;
@@ -8,6 +8,18 @@ pub mod herdr;
 mod history;
 pub mod history_search;
 mod hosted_effects;
+#[cfg(feature = "warlock")]
+mod native_warlock;
+
+/// Reads the linked Warlock manual or one of its tool and skill topics.
+#[cfg(feature = "warlock")]
+pub fn warlock_help(args: &Value) -> Value {
+    hermes_warlock_tools::help(args).unwrap_or_else(|error| error.value())
+}
+
+/// Lists the native Warlock definitions for profile capability discovery.
+#[cfg(feature = "warlock")]
+pub use hermes_warlock_tools::tool_specs as warlock_tool_specs;
 pub use hosted_effects::HostedEffectUnconfirmed;
 pub mod db;
 mod file_lock;
@@ -48,6 +60,7 @@ pub mod cron;
 pub mod checkpoint;
 mod provider;
 mod prompt_snapshot;
+mod project_instructions;
 pub mod inference;
 mod context;
 mod turn_controls;
@@ -258,6 +271,8 @@ enum SessionInput {
 }
 
 pub struct Session { processes: Option<processes::Registry>, child: bool, profile_root:PathBuf, scheduled:bool, input:SessionInput, settings:settings::ProfileSettings, directory: PathBuf, store: Arc<Store>, history: History, tools: tools::Context, memory: Option<memory::MemoryStore>,
+    #[cfg(feature = "warlock")]
+    warlock: Option<Arc<native_warlock::Binding>>,
     notes_config: memory::MemoryConfig, native_enrolled: bool, native_query: Option<Arc<dyn native_memory::MemoryQuery>>,
     native_ego: Option<Arc<dyn native_ego::EgoAccess>>,
     memory_retention: Option<Arc<dyn Fn() -> Result<String> + Send + Sync>>,
@@ -392,7 +407,7 @@ impl Session {
         let memory = Self::open_notes(profile_root,config.clone())?;
         let mut tools=tools::Context::new(&workspace)?.with_checkpoints(profile_root,settings.checkpoints_enabled && input != SessionInput::TextOnly,settings.checkpoint_max_snapshots)?;
         tools.configure(&settings);
-        Ok(Self { processes:None, child: false, profile_root:profile_root.into(), scheduled, input, settings, directory: dir.into(), store: Arc::new(store), history, tools, memory, notes_config:config, native_enrolled, native_query: None, native_ego: None, memory_retention: None, plugin_runtime:None, python_memory:None, reasoning_summaries:Vec::new(), effective_route:None, delegation, delegation_grant:None })
+        Ok(Self { #[cfg(feature = "warlock")] warlock: None, processes:None, child: false, profile_root:profile_root.into(), scheduled, input, settings, directory: dir.into(), store: Arc::new(store), history, tools, memory, notes_config:config, native_enrolled, native_query: None, native_ego: None, memory_retention: None, plugin_runtime:None, python_memory:None, reasoning_summaries:Vec::new(), effective_route:None, delegation, delegation_grant:None })
     }
     /// Create an independently configured profile view over this session's
     /// exclusive writer and transcript. The caller serializes all turns.
@@ -404,7 +419,7 @@ impl Session {
         let mut tools = tools::Context::new(self.tools.workspace_root())?
             .with_checkpoints(profile_root, settings.checkpoints_enabled, settings.checkpoint_max_snapshots)?;
         tools.configure(&settings);
-        let mut session = Self { processes: None, child: false, profile_root: profile_root.into(), scheduled: false, input: SessionInput::Native,
+        let mut session = Self { #[cfg(feature = "warlock")] warlock: None, processes: None, child: false, profile_root: profile_root.into(), scheduled: false, input: SessionInput::Native,
             settings, directory: self.directory.clone(), store: self.store.clone(), history: self.history.clone(), tools, memory, notes_config, native_enrolled:false, native_query:None, native_ego:None, memory_retention:None, plugin_runtime:None, python_memory:None, reasoning_summaries:Vec::new(), effective_route:None,
             delegation: self.delegation.clone(), delegation_grant: None };
         // Terminals belong to the gateway's authorized profile while tools and
@@ -553,11 +568,36 @@ impl Session {
         let result = hosted_effects::drive(controls.hosted_lease_expires_at_ms, &cancel, async {
             hosted_effects::check()?;
             let original = config.clone();
+            let routing = self.settings.provider_routing.clone().unwrap_or_default();
+            let mut options = options;
+            options.openrouter_provider = routing.openrouter_provider_json(&original.model);
+            let skipped = self.history.summary.as_ref().map_or(0, |s| s.through).min(self.history.turns.len());
+            let history_has_images = self.history.turns[skipped..].iter().any(|turn| {
+                turn.attachments.iter().any(|a| a.media_type.starts_with("image/"))
+                    || turn.entries.iter().any(|entry| matches!(
+                        entry,
+                        Entry::Tool { content: Some(content), .. } if content.has_image()
+                    ))
+            });
+            let tools = !controls.restricted && match self.input {
+                SessionInput::Native => true,
+                SessionInput::Channel => controls.channel_tools
+                    || (controls.clarify && self.settings.tool_enabled("clarify")),
+                SessionInput::TextOnly => false,
+            };
+            let required = fallback::RequiredCapabilities {
+                tools,
+                images: history_has_images,
+                reasoning: options.requires_reasoning(),
+                structured_output: false,
+            };
             let routes = match (controls.model_route_pinned, self.delegation_grant.as_ref().map(subagents::ChildGrant::may_fallback)) {
                 (false, None | Some(true)) => fallback::routes(&self.profile_root, &self.settings, self.child),
                 _ => Vec::new(),
             };
-            let mut fallbacks = fallback::Chain::new(original.clone(), options.clone(), routes);
+            let mut fallbacks = fallback::Chain::new(original.clone(), options.clone(), routes)
+                .with_policy(routing)
+                .with_required(required);
             let mut tried = std::collections::HashSet::new();
             let provider = match Provider::resolve_config(config).await {
                 Ok(config) => {
@@ -582,7 +622,7 @@ impl Session {
                     hosted_effects::check()?;
                     original.validate()?;
                     let Some(next) = fallbacks.next(&self.profile_root, &mut tried).await else {
-                        return Err(error);
+                        return Err(fallbacks.exhaustion_error(error));
                     };
                     let _ = events.try_send(Event::Warning(format!(
                         "Could not sign in to the primary provider. Using fallback model {} for this turn.", next.config().model
@@ -756,11 +796,13 @@ impl Session {
                 eprintln!("plugin server unavailable: {error}");
             }
         }
-        let managed_skill_available = input == SessionInput::Native
-            && !self.child
-            && !self.scheduled
-            && !controls.unattended
-            && self.settings.skill_tools;
+        let interactive_native = input == SessionInput::Native && !self.child && !self.scheduled && !controls.unattended;
+        #[cfg(feature = "warlock")]
+        let warlock = native_warlock::Turn::open(
+            &mut self.warlock, &self.tools, &self.profile_root, &self.settings,
+            interactive_native && controls.hosted_lease_expires_at_ms.is_none(),
+        ).await;
+        let managed_skill_available = interactive_native && self.settings.skill_tools;
         let memory_spec = allow_tools.then(|| self.memory.as_ref().and_then(|memory| memory.tool_spec())).flatten();
         let mut live = PromptSnapshot {
             system: String::new(), host_system: None, plugin_prompt: String::new(),
@@ -782,6 +824,10 @@ impl Session {
             }
             if self.processes.is_some() && self.settings.terminal_tools {
                 prompt_snapshot::add_tools(&mut live, "processes", processes::specs());
+            }
+            #[cfg(feature = "warlock")]
+            if let Some(turn) = &warlock {
+                prompt_snapshot::add_tools(&mut live, "native-warlock", turn.tool_specs());
             }
             for server in &mcp {
                 if let Some(owner) = server.owner() && server.current(&self.profile_root, &self.settings) {
@@ -853,13 +899,20 @@ impl Session {
                 } else {
                     std::fs::read_to_string(self.profile_root.join("SOUL.md")).unwrap_or_default()
                 };
-                let mut host = self.system_instructions(input, soul.trim());
+                // Read when the prompt is pinned, so the conversation keeps them until a refresh.
+                // A restricted turn is text-only, so it never sees them either.
+                let project = (input != SessionInput::TextOnly)
+                    .then(|| project_instructions::load(self.tools.workspace_root()))
+                    .flatten()
+                    .map(|section| format!("\n\n{section}"))
+                    .unwrap_or_default();
+                let mut host = self.system_instructions(input, soul.trim()) + &project;
                 redact_system(&mut host, self.settings.redact_secrets, provider.config());
                 if let Some(ego) = &ego
                     && let Some(identity) = native_ego::approved_identity(ego, &self.profile_root, provider.config()).await
                 {
                     candidate.host_system = Some(host);
-                    candidate.system = self.system_instructions(input, &format!("[Approved profile Identity]\n{identity}"));
+                    candidate.system = self.system_instructions(input, &format!("[Approved profile Identity]\n{identity}")) + &project;
                     redact_system(&mut candidate.system, self.settings.redact_secrets, provider.config());
                 } else {
                     candidate.system = host;
@@ -891,6 +944,10 @@ impl Session {
                 self.publish(events, controls.defer_history())?;
             }
         }
+        // Warlock's profile switch applies between turns. Preserve the rest of the
+        // pinned catalog and bind Warlock's live definitions for this turn.
+        #[cfg(feature = "warlock")]
+        let snapshot = native_warlock::refresh_catalog(snapshot, &live, &provider.failed_credentials());
         let with_plugin_prompt = |base: &str| {
             let mut system = base.to_owned();
             if !snapshot.plugin_prompt.is_empty() {
@@ -1091,12 +1148,14 @@ impl Session {
                         ).await?;
                     }
                     Err(error) if !streamed && provider::can_fallback(&error) => {
+                        fallbacks.set_tools(!advertised.is_empty());
+                        fallbacks.set_images(messages_have_images(&messages));
                         tried.insert(provider.route_identity());
                         let protected = provider.failed_credentials();
                         let mut exhausted = error;
                         loop {
                             let Some(next) = fallbacks.next(&self.profile_root, &mut tried).await else {
-                                return Err(exhausted);
+                                return Err(fallbacks.exhaustion_error(exhausted));
                             };
                             let next = next.protect_fallback(protected.clone());
                             let route = next.continuation_route();
@@ -1232,6 +1291,8 @@ impl Session {
                             Some("native-memory") => current.memory_provider.resolve(self.native_enrolled) == settings::MemoryProvider::Reliquary
                                 && current.memory_context_enabled == self.settings.memory_context_enabled
                                 && native_memory::MemoryTool::from_name(&call.name).is_some_and(|tool| native_tools.contains(&tool)),
+                            #[cfg(feature = "warlock")]
+                            Some("native-warlock") => warlock.as_ref().is_some_and(|turn| turn.allowed(&current)),
                             Some("stock" | "delegate" | "processes") => true,
                             _ => external.is_some_and(|server| server.current(&self.profile_root, &current)),
                         }
@@ -1275,6 +1336,15 @@ impl Session {
                     (false, json!({"error":"This skill is unavailable for the channel"}).to_string())
                 } else if let Some(message) = plugin_hooks::pre_tool_call(&mut mcp, &call).await {
                     (false, json!({"error": message}).to_string())
+                } else if owner.is_some_and(|owner| owner == "native-warlock") {
+                    #[cfg(feature = "warlock")]
+                    {
+                        let (approved, result) = warlock.as_ref().expect("advertised Warlock")
+                            .call(&call, events, &self.tools, &self.profile_root, &self.settings, cancel).await?;
+                        (approved, result.to_string())
+                    }
+                    #[cfg(not(feature = "warlock"))]
+                    (false, unavailable_tool().to_string())
                 } else if call.name == "create_memory" && retention.is_some() {
                     let valid = serde_json::from_str::<Value>(&call.arguments).ok()
                         .is_some_and(|value| value.as_object().is_some_and(|args| args.is_empty()));
@@ -1348,6 +1418,8 @@ impl Session {
                     let conversation = db::place(&self.directory).1;
                     let session_id = conversation.strip_prefix("sessions/").map(str::to_owned);
                     let contract = ToolContract {
+                        #[cfg(feature = "warlock")]
+                        warlock: warlock.as_ref(),
                         spec: spec.context("Missing advertised tool definition")?,
                         external_owner,
                         notes_config: &self.notes_config,
@@ -1407,10 +1479,11 @@ impl Session {
             result
         };
         let page = skill_page::bound_tool(&call.name, result, &self.settings);
-        let result = match skill_read {
+        let mut result = match skill_read {
             Some(read) => record_delivered_skill_page(&self.profile_root, read, page)?,
             None => page,
         };
+        if approved && let Some(hints) = self.tools.project_hints(&call.arguments) { result.push_str(&hints); }
         self.history.turns[index].entries.push(Entry::Tool { id: call.id, name: call.name, approved, result, content });
         self.publish(events, defer_history)
     }
@@ -1435,6 +1508,8 @@ impl Session {
 }
 
 struct ToolContract<'a> {
+    #[cfg(feature = "warlock")]
+    warlock: Option<&'a native_warlock::Turn>,
     spec: &'a Value,
     external_owner: Option<String>,
     notes_config: &'a memory::MemoryConfig,
@@ -1591,9 +1666,19 @@ async fn handle_tool(call: &ToolCall, index: usize, events: &Sender<Event>, cont
             hosted_effects::check()?;
             let mut context = context.with_write_approval(mutates);
             context.configure(&current);
+            #[cfg(feature = "warlock")]
+            if call.name == "skill_view" && contract.warlock.is_some_and(|turn| turn.allowed(&current))
+                && let Some(skill) = native_warlock::skill_view(&args)
+            {
+                return Ok((true, skill.unwrap_or_else(|error| json!({"error":error.to_string()}))));
+            }
             let local = tools::invoke(&call.name, &args, &context);
             if matches!(call.name.as_str(),"skills_list"|"skill_view"){
                 merge_skills(profile, &call.name, &args, local).map(|mut value| {
+                    #[cfg(feature = "warlock")]
+                    if call.name == "skills_list" && contract.warlock.is_some_and(|turn| turn.allowed(&current)) {
+                        native_warlock::add_skills(profile, &args, &mut value);
+                    }
                     // Capture native provenance before plugin hooks see or transform the public page.
                     if call.name == "skill_view" {
                         *contract.skill_read = skill_use(&mut value);
@@ -1863,6 +1948,30 @@ mod skill_usage_tests {
         let observed = skills.iter().find(|skill| skill["source"] == "external").unwrap();
         assert_eq!(observed["usage"].as_array().unwrap().len(), 2);
     }
+    #[test]
+    fn messages_have_images_detects_prior_user_and_tool_images() {
+        let text_only = vec![json!({"role":"user","content":"hello"})];
+        assert!(!messages_have_images(&text_only));
+        let user_img = vec![
+            json!({"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}),
+            json!({"role":"user","content":"follow-up text"}),
+        ];
+        assert!(messages_have_images(&user_img));
+        let tool_img = vec![
+            json!({"role":"tool","tool_call_id":"c1","content":"see media","tool_media":{"parts":[{"type":"media","mime":"image/png","data":"AA=="}]}}),
+        ];
+        assert!(messages_have_images(&tool_img));
+    }
+}
+
+fn messages_have_images(messages: &[Value]) -> bool {
+    messages.iter().any(|msg| {
+        msg["content"].as_array().is_some_and(|parts| {
+            parts.iter().any(|part| matches!(part["type"].as_str(), Some("image_url" | "input_image" | "image")))
+        }) || msg["tool_media"]["parts"].as_array().is_some_and(|parts| {
+            parts.iter().any(|part| part["mime"].as_str().is_some_and(|m| m.starts_with("image/")))
+        })
+    })
 }
 
 async fn request_approval(call: ToolCall, events: &Sender<Event>, timeout:u64) -> Result<bool> {
