@@ -240,6 +240,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_get_prompt_takes_prompt_arguments() {
+        let definitions = super::definitions(&json!({"resources":{},"prompts":{}}));
+        let schema = |name: &str| {
+            definitions.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"].clone()
+        };
+        assert_eq!(schema("get_prompt")["properties"]["arguments"]["type"], "object");
+        assert_eq!(schema("get_prompt")["required"], json!(["name"]));
+        assert!(schema("read_resource")["properties"].get("arguments").is_none());
+        assert_eq!(schema("read_resource")["required"], json!(["uri"]));
+    }
+
     #[tokio::test]
     async fn advertised_resources_and_prompts_become_tools_and_the_servers_own_tool_wins() {
         let url = server().await;

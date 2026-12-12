@@ -582,6 +582,44 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"finished":true}}'"#;
     }
 
     #[tokio::test]
+    async fn a_lifecycle_hook_is_a_hosted_effect_like_a_tool_call() {
+        let route = post(|headers: HeaderMap, Json(msg): Json<Value>| async move {
+            if msg["method"] != "hermes/hook" {
+                return endpoint(headers, Json(msg)).await;
+            }
+            if msg["params"]["kwargs"]["reject"] == true {
+                return Json(json!({"jsonrpc":"2.0","id":msg["id"],
+                    "error":{"code":-32602,"message":"rejected"}})).into_response();
+            }
+            ([("content-type", "text/event-stream")], "").into_response()
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, Router::new().route("/mcp", route)).await.unwrap();
+        });
+        let mut client = Mcp::connect_http(&url, Some("fixture-token".into()),
+            vec![("x-session-key".into(), "fixture".into())], "mcp").await.unwrap();
+        let cancel = crate::CancellationToken::new();
+        let deadline = Some(chrono::Utc::now().timestamp_millis() + 30_000);
+
+        // The server refused the hook, so nothing happened that a retry could repeat.
+        let refused = crate::hosted_effects::drive(deadline, &cancel, async {
+            assert!(client.hook("pre_tool_call", json!({"reject":true})).await.is_err());
+            assert!(crate::hosted_effects::check().is_ok());
+        }).await;
+        assert_eq!(refused.unwrap(), Some(()));
+
+        // The hook was sent but its answer never came, so it may have run.
+        let unanswered = crate::hosted_effects::drive(deadline, &cancel, async {
+            assert!(client.hook("pre_tool_call", json!({})).await.is_err());
+            assert!(crate::hosted_effects::enter().err().unwrap().is::<crate::HostedEffectUnconfirmed>());
+        }).await;
+        assert_eq!(unanswered.unwrap_err(), crate::HostedEffectUnconfirmed);
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn stream_requests_are_answered_and_session_cleanup_uses_custom_headers() {
         use std::sync::{Arc, Mutex};
         let seen = Arc::new(Mutex::new(Vec::new()));
