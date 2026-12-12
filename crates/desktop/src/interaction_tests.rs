@@ -1968,6 +1968,9 @@ fn the_cache_item_shows_what_the_gateway_reported_about_the_prompt_cache() {
         // A report that counts no prompt says nothing about the cache.
         let _ = app.gateway_update(event(json!({"model": "m"})));
         assert_eq!(app.statusbar.cache, statusbar::Cache::Missed);
+        let _ = app.gateway_update(event(json!({"prompt": 400, "cache_read": 100, "cache_hit_pct": 25})));
+        let _ = app.gateway_update(event(json!({"prompt": 0, "cache_read": 0})));
+        assert_eq!(app.statusbar.cache, statusbar::Cache::Hit(25), "a zero-prompt report keeps the last share");
         assert_eq!(statusbar::Cache::Unreported.tooltip(), "Prompt cache hit rate (not reported by this provider)");
         assert_eq!(statusbar::Cache::Missed.tooltip(), "Nothing was read from the prompt cache");
         assert_eq!(statusbar::Cache::Hit(75).tooltip(), "Share of the prompt read from the prompt cache");
