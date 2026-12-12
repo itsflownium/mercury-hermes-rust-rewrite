@@ -1894,6 +1894,13 @@ impl Provider {
 
     pub(crate) fn config(&self) -> &Config { &self.config }
 
+    pub(crate) fn protocol_kind(&self) -> Protocol { self.protocol }
+
+    #[allow(dead_code)]
+    pub(crate) fn classify(&self) -> crate::fallback::RouteClassification {
+        crate::fallback::classify_route(self)
+    }
+
     fn keeps_response_reasoning(&self) -> bool {
         self.protocol == Protocol::Responses
             && (self.config.kind == ProviderKind::CliProxyApi || self.config.kind.is_commandcode())
@@ -2070,7 +2077,7 @@ impl Provider {
         (protocol != self.protocol).then_some(protocol)
     }
 
-    fn apply_generation_options(&self, body: &mut Value) -> Result<()> {
+    pub(crate) fn apply_generation_options(&self, body: &mut Value) -> Result<()> {
         if self.config.kind.is_opencode_go() {
             return self.apply_opencode_go_options(body);
         }
@@ -2079,10 +2086,17 @@ impl Provider {
             return self.apply_commandcode_options(body);
         }
         if self.config.kind != ProviderKind::CliProxyApi {
-            return match self.protocol {
+            let applied = match self.protocol {
                 Protocol::Responses => self.options.apply_responses(body),
                 _ => self.options.apply(body, self.protocol == Protocol::Anthropic),
             };
+            applied?;
+            if self.endpoint.host_str() == Some("openrouter.ai")
+                && let Some(routing) = &self.options.openrouter_provider
+            {
+                body["provider"] = routing.clone();
+            }
+            return Ok(());
         }
         let mut options = self.options.clone();
         let selected = options.reasoning_effort.take();
@@ -2527,12 +2541,14 @@ impl Provider {
             .get("content-type")
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
+        let media = content_type.split(';').next().unwrap_or_default().trim();
+        // The request asked for an event stream. Some backends (ChatGPT's Codex endpoint) send one
+        // with no Content-Type at all, or a generic binary type; only a named other type is refused.
         ensure!(
-            content_type
-                .split(';')
-                .next()
-                .is_some_and(|value| value.trim().eq_ignore_ascii_case("text/event-stream")),
-            "Provider did not return a server-sent event stream; check its endpoint and streaming support"
+            media.is_empty()
+                || media.eq_ignore_ascii_case("text/event-stream")
+                || media.eq_ignore_ascii_case("application/octet-stream"),
+            "Provider did not return a server-sent event stream (it answered with {media}); check its endpoint and streaming support"
         );
         let retry_after = retry_after(&response);
         let mut streamed_bytes = 0;

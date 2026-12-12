@@ -47,6 +47,8 @@ row, so a reply writes its own rows rather than the whole chat, and a chat's tra
 state are saved in one transaction. The database uses WAL, full syncing, and overwrites what is
 deleted. It is readable only by the user's account.
 
+Webhook subscriptions live per profile in `webhooks.json` (`Library::webhooks`, `create_webhook`, `rotate_webhook_secret`, `set_webhook_enabled`, `delete_webhook`). Each route pins a `SignatureScheme` (`generic` timestamped V2 / Standard Webhooks by default, or `github`, `gitlab`, `linear`), optional declarative `filters`, and optional entity `coalesce` settings. Obsolete body-only generic V1 signatures are rejected.
+
 Every named profile records a random id in `mercury-profile-identity.json`, minted the first time anything opens a profile that predates the record. Loading `SOUL.md` for editing and saving it or a plugin's settings run under the profile mutation lock, the same lock creation, rename, deletion and import take. A save refuses a home that no longer exists or records another id and asks the user to reopen the profile. Creation and import record a fresh id. Opening a retired home is refused.
 
 Named profile exports and imports omit the stock dashboard migration record and its backup directory at the profile root. Those files describe the source machine and can contain its launch environment. Files with the same names inside a project remain portable.
@@ -90,6 +92,12 @@ Version-one catalogs written before these fields existed upgrade additively.
 An original one-conversation Rust `conversation.json` at the library root is
 copied into the catalog once. Its source file is retained unchanged.
 
+
+## Branch a conversation
+
+`Library::branch_session(id, keep_turns, title)` starts a new native conversation from the first `keep_turns` turns of another one, in the same project. The parent is only read: its transcript, attachment files and lineage stay as they were. The branch gets its own copy of the stored attachments, so editing, rewinding or deleting either conversation leaves the other unchanged. A branch through a turn that is still running is refused, and so is a bot chat.
+
+The branch records where it came from. `branch_origin(id)` returns the parent and the number of turns copied, and `branches(id)` lists a conversation's branches, oldest first. Both survive a restart. A branch pins its own system instructions when its first new turn starts, so it reads the project instructions of its own workspace.
 
 ## Roster transcripts
 
@@ -135,10 +143,89 @@ unsupported sources fail without creating or modifying them. Reimporting an
 already copied conversation returns the existing native copy; later upstream
 changes do not overwrite native conversation progress.
 
+## Preview a whole Hermes profile
+
+`preview_hermes_profile(folder)` is the preflight for importing a stock Hermes
+Agent profile. It reads the folder and returns an `ImportPreview`: one item per
+conversation, compression continuation, project, attachment, persona, memory
+file, skill, routine, settings file and credential, each with a disposition and
+its intended destination in the Mercury profile.
+
+- **Preserve**: copied as it is. Projects whose folders all exist, `SOUL.md`,
+  `memories/`, `skills/` and `attachments/`.
+- **Transform**: converted. Conversations become native conversations, and a
+  compression continuation is joined into its conversation. A project with
+  missing folders keeps the existing ones. `config.yaml` keeps supported
+  settings. Routines from `cron/jobs.json` arrive paused.
+- **Skip**: left behind with a reason. Subagent and hidden sessions, archived
+  projects, projects with no folder on this computer, `cache/` and `logs/`.
+- **Sign in**: each `.env` variable name and `auth.json`. The operator adds the
+  secret or signs in again in Mercury.
+
+The preview opens no Mercury profile and writes nothing. `state.db` and
+`projects.db` go through the same private snapshot as conversation import. The
+preview retries a profile that changes while it is read, then refuses with a
+request to finish the active turn or close Hermes. Each item's `origin`
+(`hermes:<kind>:<row id or profile-relative path>`) is the same on every
+preview of the same source. The preview holds no credential values. It shows no
+private path except project folders, which the operator confirms.
+
+
+## Import a reviewed profile
+
+`Library::import_hermes_profile(root, &preview)` applies a preview the operator
+reviewed. It previews the profile again first and refuses to run if anything
+changed, so the operator approves exactly what gets imported.
+
+Each kept Hermes project folder becomes a Mercury project. A folder the library
+already has keeps its project and its name. Each kept conversation, with its
+compression continuations joined in, is imported into the project whose folder
+holds its working directory. If the recorded workspace is unavailable, pass a
+map from the old folder to an existing local folder to
+`Library::import_hermes_profile_with_workspaces`. A conversation with no available
+or remapped project folder is imported without a project. Close an existing chat before remapping its workspace.
+
+Referenced supported files inside the source profile's `attachments/` folder
+are hashed during review and copied into the native transcript. Missing files
+are reported with recovery guidance. Reviewed files that cannot be linked to an
+imported turn remain in `pending`.
+
+The persona (`SOUL.md`) and note files (`memories/`) are copied into the
+Mercury profile and listed in `copied`. A file Mercury already holds with
+different text is left alone and comes back in `pending`, with a reason asking
+the operator to merge the two. An empty Mercury file is filled in.
+
+Each skill folder becomes a managed-skill review, listed in `reviews`. Nothing
+in it is used until that review is accepted. A skill Mercury already has with
+the same files counts as copied. A skill with a different version, or one that
+breaks the managed-skill rules (frontmatter, supporting folders, size), comes
+back in `pending` with the reason.
+
+Each routine in `cron/jobs.json` becomes a Mercury routine, created paused and
+listed in `routines` with its Mercury id, so a moved profile never runs the
+same job on both installations. Its schedule, time zone, prompt, model,
+provider, repeat count and catch-up settings carry over. A delivery target
+from Hermes is not a Mercury channel route, so the routine delivers locally
+until the operator chooses a channel, and the reason names the old target. A
+working folder missing on this computer is dropped and named the same way. A
+job that runs a script or watches for changes, or that has no prompt or no
+schedule Mercury reads, comes back in `pending` with the reason.
+
+Supported `config.yaml` settings become profile settings: time zone, maximum
+turns, approval mode and timeout, checkpoints, secret redaction, memory
+switches and limits, personality, the file read limit and tool output limits.
+A setting the Mercury profile already changed from its default keeps
+Mercury's value, and a value Mercury refuses is named with the reason. Either
+puts `config.yaml` in `pending`; otherwise it is listed in `copied`. The
+reason lists what was applied. The model, provider and fallback providers are
+not copied, because their sign-ins do not move: a `model` item in `pending`
+names them so the operator can choose them in Mercury.
+
+Running it again reuses those projects, conversations, reviews and routines,
+and leaves settings that already match, so new Mercury turns and edits are
+kept and nothing is duplicated. Credentials remain in `pending`.
 ## Intentional follow-up scope
 
-- Media attachments are preserved as upstream row references, not copied or
-  rendered as native image/audio messages.
 - Imported sessions are snapshots; there is no bidirectional SQLite sync or
   automatic import of a profile.
 - Legacy unmarked compression forks and advanced upstream display/checkpoint
