@@ -115,6 +115,56 @@ fn the_ledger_keeps_each_request_and_drops_only_a_line_cut_off_mid_write() {
 }
 
 #[test]
+fn a_new_request_replaces_only_the_incomplete_tail_even_inside_a_utf8_character() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = dir.path().join(LEDGER);
+    let (first, next) = (record(0, 100, 0), record(1, 10, 90));
+    fs::write(&ledger, b"{\"model\":\"\xc3").unwrap();
+    assert!(read(dir.path()).unwrap().is_empty());
+    append(dir.path(), &first).unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&ledger)
+        .unwrap()
+        .write_all(b"{\"turn\":1")
+        .unwrap();
+    append(dir.path(), &next).unwrap();
+    assert_eq!(read(dir.path()).unwrap(), [first, next]);
+}
+
+#[test]
+fn large_counts_do_not_overflow_usage_totals_or_hit_rates() {
+    let mut usage = Usage::chat(
+        &json!({"prompt_tokens":u64::MAX, "completion_tokens":u64::MAX,
+        "prompt_tokens_details":{"cached_tokens":u64::MAX, "cache_write_tokens":u64::MAX}}),
+    )
+    .unwrap();
+    assert_eq!(usage.input, 0);
+    assert_eq!(usage.prompt(), u64::MAX);
+    assert_eq!(usage.cache_hit_percent(), Some(50));
+    usage.add(&Usage {
+        input: u64::MAX,
+        output: 1,
+        cache_read: 1,
+        cache_write: 1,
+    });
+    usage.add(&Usage {
+        input: 1,
+        ..Default::default()
+    });
+    assert_eq!(
+        usage,
+        Usage {
+            input: u64::MAX,
+            output: u64::MAX,
+            cache_read: u64::MAX,
+            cache_write: u64::MAX
+        }
+    );
+    assert_eq!(usage.cache_hit_percent(), Some(33));
+}
+
+#[test]
 fn a_ledger_that_cannot_be_read_is_an_error_not_an_empty_history() {
     let directory = tempfile::tempdir().unwrap();
     fs::create_dir(directory.path().join(LEDGER)).unwrap();

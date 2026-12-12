@@ -3,7 +3,11 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs, io::Write, path::Path};
+use std::{
+    fs,
+    io::{Read, Seek, SeekFrom, Write},
+    path::Path,
+};
 
 const LEDGER: &str = "usage.jsonl";
 
@@ -23,20 +27,26 @@ fn count(value: &Value, pointer: &str) -> Option<u64> {
 impl Usage {
     /// Every prompt token: uncached, read from the cache, and written to it.
     pub fn prompt(&self) -> u64 {
-        self.input + self.cache_read + self.cache_write
+        self.input
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
     }
 
     /// The share of the prompt read from the cache. None when nothing was read, as Hermes omits
     /// the figure rather than showing an alarming 0%.
     pub fn cache_hit_percent(&self) -> Option<u64> {
-        (self.cache_read > 0).then(|| self.cache_read * 100 / self.prompt())
+        (self.cache_read > 0).then(|| {
+            let read = u128::from(self.cache_read);
+            let prompt = u128::from(self.input) + read + u128::from(self.cache_write);
+            (read * 100 / prompt) as u64
+        })
     }
 
     pub fn add(&mut self, other: &Usage) {
-        self.input += other.input;
-        self.output += other.output;
-        self.cache_read += other.cache_read;
-        self.cache_write += other.cache_write;
+        self.input = self.input.saturating_add(other.input);
+        self.output = self.output.saturating_add(other.output);
+        self.cache_read = self.cache_read.saturating_add(other.cache_read);
+        self.cache_write = self.cache_write.saturating_add(other.cache_write);
     }
 
     /// Chat Completions: `prompt_tokens` includes the cached tokens.
@@ -45,7 +55,9 @@ impl Usage {
         let cache_read = count(usage, "/prompt_tokens_details/cached_tokens").unwrap_or(0);
         let cache_write = count(usage, "/prompt_tokens_details/cache_write_tokens").unwrap_or(0);
         Some(Self {
-            input: prompt.saturating_sub(cache_read + cache_write),
+            input: prompt
+                .saturating_sub(cache_read)
+                .saturating_sub(cache_write),
             output: count(usage, "/completion_tokens").unwrap_or(0),
             cache_read,
             cache_write,
@@ -114,7 +126,11 @@ pub(crate) fn record(
         route,
         usage,
     };
-    append(directory, &record)?;
+    if append(directory, &record).is_err() {
+        let _ = events.try_send(crate::Event::Warning(
+            "Could not record token usage for this request.".into(),
+        ));
+    }
     let _ = events.try_send(crate::Event::Usage(record));
     Ok(())
 }
@@ -122,25 +138,51 @@ pub(crate) fn record(
 pub(crate) fn append(directory: &Path, record: &Record) -> Result<()> {
     let mut line = serde_json::to_vec(record)?;
     line.push(b'\n');
-    fs::OpenOptions::new()
+    let mut file = fs::OpenOptions::new()
         .create(true)
-        .append(true)
-        .open(directory.join(LEDGER))
-        .and_then(|mut file| file.write_all(&line))
-        .context("Could not record token usage")
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(directory.join(LEDGER))?;
+    fs2::FileExt::lock_exclusive(&file)?;
+    // Normal appends inspect just the final byte. Repair a torn write before adding
+    // a new line, or the new record would become part of the damaged one.
+    if file.metadata()?.len() != 0 {
+        file.seek(SeekFrom::End(-1))?;
+        let mut last = [0];
+        file.read_exact(&mut last)?;
+        if last != [b'\n'] {
+            file.rewind()?;
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            file.set_len(complete_lines(&bytes).len() as u64)?;
+            file.seek(SeekFrom::End(0))?;
+        }
+    }
+    file.write_all(&line)?;
+    Ok(())
 }
 
-/// The requests recorded for the conversation in `directory`, oldest first. A last line cut off
-/// by a crash mid-write is left out.
+fn complete_lines(bytes: &[u8]) -> &[u8] {
+    bytes
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .map_or(&[], |end| &bytes[..=end])
+}
+
+/// Read only complete records. A crash may split even a UTF-8 character on the last line.
 pub fn read(directory: &Path) -> Result<Vec<Record>> {
-    let text = match fs::read_to_string(directory.join(LEDGER)) {
+    let mut file = match fs::File::open(directory.join(LEDGER)) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-        text => text.context("Could not read token usage")?,
+        file => file.context("Could not read token usage")?,
     };
-    let complete = text.rfind('\n').map_or("", |end| &text[..end]);
-    complete
-        .lines()
-        .map(|line| serde_json::from_str(line).context("Token usage record is damaged"))
+    fs2::FileExt::lock_shared(&file).context("Could not read token usage")?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .context("Could not read token usage")?;
+    complete_lines(&bytes)
+        .split_inclusive(|b| *b == b'\n')
+        .map(|line| serde_json::from_slice(line).context("Token usage record is damaged"))
         .collect()
 }
 

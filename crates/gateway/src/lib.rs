@@ -688,7 +688,7 @@ fn new_id() -> String {
 /// and `cache_hit_pct` is left out when nothing was read from the cache, as Hermes does.
 fn usage_fields(model: &str, usage: &hermes_engine::usage::Usage) -> Value {
     let mut fields = json!({"model":model,"input":usage.input,"output":usage.output,"cache_read":usage.cache_read,
-        "cache_write":usage.cache_write,"prompt":usage.prompt(),"completion":usage.output,"total":usage.prompt() + usage.output});
+        "cache_write":usage.cache_write,"prompt":usage.prompt(),"completion":usage.output,"total":usage.prompt().saturating_add(usage.output)});
     if let Some(percent) = usage.cache_hit_percent() {
         fields["cache_hit_pct"] = json!(percent);
     }

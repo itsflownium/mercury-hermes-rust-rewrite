@@ -135,5 +135,17 @@ async fn each_reported_request_is_kept_with_its_turn_and_route_and_sent_to_the_c
             .all(|record| !record.route.is_empty() && record.at_ms > 0)
     );
     assert_eq!(usage::total(&saved).cache_hit_percent(), Some(50));
+    std::fs::remove_file(chat.path().join("usage.jsonl")).unwrap();
+    std::fs::create_dir(chat.path().join("usage.jsonl")).unwrap();
+    session
+        .turn(config, "Once more".into(), events, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        session.history().turns.last().unwrap().status,
+        Status::Complete
+    );
+    assert!(std::iter::from_fn(|| received.try_recv().ok()).any(|event|
+        matches!(event, Event::Warning(message) if message.contains("Could not record token usage"))));
     server.abort();
 }
