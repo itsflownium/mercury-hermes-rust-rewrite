@@ -11,6 +11,28 @@ use hermes_engine::{
 };
 use std::sync::Arc;
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct MoveReceipt {
+    pub resulting_head: [u8; 32],
+    #[serde(default)]
+    pub source_work: bool,
+    #[serde(default)]
+    pub destination_work: bool,
+    #[serde(default)]
+    pub work_phy: Option<[u8; 16]>,
+}
+
+impl MoveReceipt {
+    pub fn unchanged(head: [u8; 32]) -> Self {
+        Self {
+            resulting_head: head,
+            source_work: false,
+            destination_work: false,
+            work_phy: None,
+        }
+    }
+}
+
 pub trait MemoryPlugin: Send + Sync {
     fn open(
         &self,
@@ -122,7 +144,7 @@ pub trait MemoryStore: Send + Sync {
     fn check_move_source(&self, _from:&CaptureBinding, _to:&CaptureBinding, _session_id:&str) -> Result<()> {
         anyhow::bail!("This memory provider cannot move a captured conversation")
     }
-    /// Rebind a settled copied source under the closed conversation writer.
+    /// Rebind a staged copied source under the closed conversation writer.
     /// The returned head is the predecessor for the next committed capture.
     fn move_source(
         &self,
@@ -131,8 +153,17 @@ pub trait MemoryStore: Send + Sync {
         _session_id: &str,
         _head: [u8; 32],
         _move_id: &str,
-    ) -> Result<[u8; 32]> {
+    ) -> Result<MoveReceipt> {
         anyhow::bail!("This memory provider cannot move a captured conversation")
+    }
+    fn resume_move(
+        &self,
+        _binding: &CaptureBinding,
+        _phy: Option<[u8; 16]>,
+        _move_id: &str,
+        _route: &ProviderRoute,
+    ) -> Result<bool> {
+        anyhow::bail!("This memory provider cannot resume transferred work")
     }
     fn rewind_source(
         &self,

@@ -1,11 +1,22 @@
 //! Recoverable handoff between the locked transcript, memory owner and project catalog.
 use super::*;
 use governed_memory::ProtectedRoute;
+use hermes_library::memory_plugin::MoveReceipt;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct MovedSource {
     pub id: String,
     pub generation: u64,
+    #[serde(default)]
+    pub admitted_through: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<CaptureBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_protected: Option<ProtectedRoute>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<auth::mercury::VerifiedLogin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<MoveReceipt>,
     pub head: [u8; 32],
     pub binding: Option<CaptureBinding>,
     pub protected: Option<ProtectedRoute>,
@@ -89,13 +100,19 @@ impl Shared {
             [(None, &[][..]), (None, &[][..])]
         };
         self.roster_publication(peer.member, &scopes, || Ok(()))?;
-        if authority.unsettled_source() {
-            self.memory.wake.notify_one();
-            return Err(RpcError::new(
-                4001,
-                "memory_capture_pending",
-                "Waiting for committed captures and rewinds before moving the conversation",
-            ));
+        if pending.is_none() && authority.unsettled_source() {
+            if saved.governed_memory.is_none() && !peer.local_native {
+                return Err(teams::denied());
+            }
+            self.stage_before_move(
+                &prior,
+                &history,
+                &mut authority,
+                &writer,
+                selected,
+                saved.governed_memory.is_some(),
+            )
+            .map_err(RpcError::internal)?;
         }
         let prior_binding = saved.memory_binding.clone();
         let prior_protected = saved.governed_memory.clone();
@@ -193,7 +210,7 @@ impl Shared {
                             || row.generation != capture.generation
                             || capture.session_id != summary.id
                             || row.turn_index != Some(capture.turn_index)
-                            || (row.generation > authority.move_generation()
+                            || (!authority.moved_capture(row.generation)
                                 && prior_protected.is_none()
                                 && prior_binding.as_ref() != Some(&capture.binding))
                         {
@@ -235,7 +252,7 @@ impl Shared {
                             return Err(teams::denied());
                         }
                         if from.owner == to.owner {
-                            head
+                            MoveReceipt::unchanged(head)
                         } else {
                             let response = self
                                 .operate_protected(
@@ -253,7 +270,7 @@ impl Shared {
                             if response["move_id"] != intent.id {
                                 return Err(teams::denied());
                             }
-                            serde_json::from_value(response["resulting_head"].clone())
+                            serde_json::from_value::<MoveReceipt>(response)
                                 .map_err(RpcError::internal)?
                         }
                     }
@@ -271,10 +288,34 @@ impl Shared {
                     }
                     _ => return Err(teams::denied()),
                 };
+                // A second cross-owner move carries on the outstanding destination
+                // work. Independent re-extractions at older sources still run there.
+                if next.resulting_head != head {
+                    for row in &mut authority.source_moves {
+                        if let Some(work) = &mut row.work {
+                            work.destination_work = false;
+                            if !work.source_work {
+                                row.work = None;
+                            }
+                        }
+                    }
+                }
                 authority.source_moves.push(MovedSource {
                     id: intent.id,
-                    generation: authority.generation,
-                    head: next,
+                    generation: authority
+                        .receipts
+                        .iter()
+                        .filter_map(|r| r.capture.as_ref())
+                        .filter(|r| r.receipt.is_none())
+                        .map(|r| r.generation.saturating_sub(1))
+                        .min()
+                        .unwrap_or(authority.generation),
+                    admitted_through: authority.generation,
+                    head: next.resulting_head,
+                    from: prior_binding.clone(),
+                    from_protected: prior_protected.clone(),
+                    actor: peer.verified_identity.clone(),
+                    work: (next.source_work || next.destination_work).then_some(next),
                     binding: saved.memory_binding.clone(),
                     protected: saved.governed_memory.clone(),
                 });
@@ -304,6 +345,7 @@ impl Shared {
             if path.try_exists().map_err(RpcError::internal)? {
                 fs::remove_file(&path).map_err(RpcError::internal)?;
             }
+            self.memory.wake.notify_one();
             Ok((result, refreshed))
         })
     }

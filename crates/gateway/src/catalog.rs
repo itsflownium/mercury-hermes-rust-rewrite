@@ -176,6 +176,16 @@ impl Shared {
                 // scope is resolved against the destination before the catalog records the move.
                 let mut moved = summary.clone();
                 moved.project_id = destination.clone();
+                // session.close can race the final reference held by a completed turn.
+                // Release its cached writer only after all peers and jobs have detached.
+                {
+                    let mut sessions = self.sessions.lock().await;
+                    if sessions.get(&id).is_some_and(|session| {
+                        Arc::strong_count(session) == 1 && Self::detached_idle(session)
+                    }) {
+                        sessions.remove(&id);
+                    }
+                }
                 let selected = self.selected_memory_for(&moved).await;
                 let owner = self.clone();
                 let peer = peer.clone();

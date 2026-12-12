@@ -177,6 +177,7 @@ struct Provider {
 
 #[derive(Default)]
 struct ObservationReview {
+    hold_capture: AtomicBool,
     verifications: AtomicUsize,
     original_decision_calls: AtomicUsize,
     updated_decision_verified: Notify,
@@ -281,6 +282,12 @@ async fn model(
             assert_memory_route(&headers, &request, route);
         }
         memory_requests.fetch_add(1, Ordering::Relaxed);
+        if schema["name"] == "insomnia_authority_disposition_ledger"
+            && review.hold_capture.load(Ordering::Acquire)
+        {
+            review.started.notify_one();
+            review.finish.notified().await;
+        }
         if schema["name"] == "decision_answers" {
             if route == "decision" {
                 review.original_decision_calls.fetch_add(1, Ordering::Relaxed);
@@ -1197,6 +1204,123 @@ async fn conversation_move_round_trip_reopens_and_continues_capture() {
     let deleted=gateway.private_request("catalog.session.delete", json!({"session_id":id})).await;
     assert_eq!(deleted["memory_synced"],true,"{deleted}");
     assert_eq!(source()["tombstoned"],true);
+    drop(client);
+    gateway.shutdown().await;
+}
+
+#[cfg(feature = "reliquary")]
+#[tokio::test]
+async fn conversation_move_round_trip_during_explicit_capture() {
+    let provider = Provider::start().await;
+    let sandbox = TempDir::new().unwrap();
+    let library = enrolled_library(&sandbox, &provider);
+    let workspace = sandbox.path().join("Future");
+    std::fs::create_dir(&workspace).unwrap();
+    let project = library.add_project(&workspace).unwrap();
+    let binary = std::path::Path::new(env!("CARGO_BIN_EXE_hermes-gateway"));
+    let gateway = PortableGateway::start(binary, library.root(), &provider.config()).await;
+    assert_eq!(gateway.reconcile_memory().await["enrolled"], true);
+    let mut client = gateway.client().await;
+    let chat = client
+        .ok("session.create", json!({"title":"In flight"}))
+        .await;
+    let id = chat["session_id"].as_str().unwrap();
+    let dir = library.session(id).unwrap().directory;
+    let gate = &provider.observation_review;
+    gate.hold_capture.store(true, Ordering::Release);
+    let admission = client
+        .ok(
+            "prompt.submit",
+            json!({"session_id":id,"submission_id":"save","text":RETENTION_REQUEST}),
+        )
+        .await;
+    let done = client.event_with_timeout("message.complete", 30).await;
+    let result: Value = serde_json::from_str(done["payload"]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(result["status"], "pending_source");
+    timeout(Duration::from_secs(40), gate.started.notified())
+        .await
+        .expect("waiting for staged source");
+    // The next committed turn cannot stage while the first import owns the REL.
+    client.ok("prompt.submit", json!({"session_id":id,"submission_id":"deferred","text":PROJECT_FACT})).await;
+    client.event_with_timeout("message.complete", 30).await;
+    client.ok("session.close", json!({"session_id":id})).await;
+    let deferred = saved_json(&dir)["authority"]["receipts"][1]["capture"].clone();
+    assert!(deferred.is_object() && deferred["receipt"].is_null());
+    let capture = saved_json(&dir)["authority"]["receipts"][0]["capture"].clone();
+    assert_ne!(capture["settled"], true);
+    assert!(capture["receipt"].is_object());
+    let moved = gateway
+        .private_request(
+            "catalog.session.move",
+            json!({"session_id":id,"project_id":project.id}),
+        )
+        .await;
+    assert_eq!(moved["session"]["project_id"], project.id);
+    let saved = saved_json(&dir);
+    assert_eq!(
+        saved["authority"]["receipts"][0]["capture"]["receipt"],
+        capture["receipt"]
+    );
+    assert_eq!(
+        saved["authority"]["source_moves"][0]["work"]["destination_work"],
+        true
+    );
+    // Reuse the original request even when the import has not finished on either side.
+    gateway
+        .private_request(
+            "catalog.session.move",
+            json!({"session_id":id,"project_id":Value::Null}),
+        )
+        .await;
+    let returned = saved_json(&dir);
+    assert_eq!(
+        returned["authority"]["source_moves"][1]["work"]["destination_work"],
+        true
+    );
+    assert_eq!(
+        returned["authority"]["receipts"][0]["capture"]["memory_retention"],
+        capture["memory_retention"]
+    );
+    gateway
+        .private_request(
+            "catalog.session.move",
+            json!({"session_id":id,"project_id":project.id}),
+        )
+        .await;
+    let original = &capture["memory_retention"]["owner"];
+    let status =
+        json!({"session_id":id,"admission_id":admission["admission_id"],"include_result":true});
+    gate.hold_capture.store(false, Ordering::Release);
+    gate.finish.notify_waiters();
+    drop(client);
+    gateway.shutdown().await;
+    let gateway = PortableGateway::start(binary, library.root(), &provider.config()).await;
+    let mut client = gateway.client().await;
+    memory_capture_receipt(&dir, 0).await;
+    memory_capture_receipt(&dir, 1).await;
+    let staged = saved_json(&dir)["authority"]["receipts"][1]["capture"].clone();
+    assert_eq!(staged["evidence_sha256"], deferred["evidence_sha256"]);
+    client.ok("session.resume", json!({"session_id":id})).await;
+    let receipt = client.ok("prompt.receipt", status.clone()).await;
+    let retained = &receipt["memory_retention"];
+    assert_eq!(retained["status"], "saved", "{receipt}");
+    assert_ne!(&retained["memory"]["owner"], original);
+    client.ok("session.close", json!({"session_id":id})).await;
+    gateway
+        .private_request(
+            "catalog.session.move",
+            json!({"session_id":id,"project_id":Value::Null}),
+        )
+        .await;
+    client.ok("session.resume", json!({"session_id":id})).await;
+    let receipt = client.ok("prompt.receipt", status).await;
+    assert_eq!(receipt["memory_retention"]["status"], "saved", "{receipt}");
+    assert_eq!(&receipt["memory_retention"]["memory"]["owner"], original);
+    let after = saved_json(&dir);
+    assert_eq!(
+        after["authority"]["receipts"][0]["capture"]["memory_retention"],
+        capture["memory_retention"]
+    );
     drop(client);
     gateway.shutdown().await;
 }

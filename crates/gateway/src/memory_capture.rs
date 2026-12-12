@@ -680,6 +680,12 @@ impl Shared {
                     continue;
                 };
 
+                // Serialize receipt installation with catalog moves, including
+                // the short-lived writer for a closed session.
+                let _order = self.catalog_edits.lock().await;
+                if memory_move::pending(&summary.directory).unwrap_or(true) {
+                    continue;
+                }
                 // Re-read the owner after staging. If it is live, the receipt
                 // merges into the latest authority under the same mutex as admission.
                 let sessions = self.sessions.lock().await;
@@ -767,10 +773,21 @@ impl Shared {
                 .ok_or_else(teams::denied)?;
             let marker = receipt.capture.as_ref().filter(|mark| mark.receipt.is_some() && Some(mark.turn_index) == receipt.turn_index)
                 .ok_or_else(teams::denied)?;
-            if receipt.generation > authority.move_generation() {
-                let relay = marker.binding.rel_id.parse::<reliquary_governance::RelOwnerId>().map_err(|_| teams::denied())?;
-                if relay != current.owner { return Err(teams::denied()); }
-            } else if authority.source_moves.last().and_then(|m|m.protected.as_ref()) != Some(&current) {
+            if !authority.moved_capture(receipt.generation) {
+                let relay = marker
+                    .binding
+                    .rel_id
+                    .parse::<reliquary_governance::RelOwnerId>()
+                    .map_err(|_| teams::denied())?;
+                if relay != current.owner {
+                    return Err(teams::denied());
+                }
+            } else if authority
+                .source_moves
+                .last()
+                .and_then(|m| m.protected.as_ref())
+                != Some(&current)
+            {
                 return Err(teams::denied());
             }
             let head = authority.current_source_head().ok_or_else(teams::denied)?;
@@ -824,15 +841,106 @@ impl Shared {
             };
             return Ok(Some(SourceUpdate::Rewind { event_id:rewind.event_id.clone(), resulting_head }));
         }
+        if let Some(m) = authority
+            .source_moves
+            .iter()
+            .find(|m| m.work.is_some() && m.protected.is_some())
+        {
+            let source = m.work.as_ref().unwrap().source_work;
+            let target = if source {
+                m.from_protected.as_ref()
+            } else {
+                m.protected.as_ref()
+            }
+            .context("Missing protected move owner")?;
+            let login = m
+                .actor
+                .as_ref()
+                .and_then(|login| self.auth.current_verified_login(login))
+                .context("Move is waiting for the verified account")?;
+            let result = self.operate_protected(
+                target,
+                &login,
+                hermes_reliquary_plugin::GovernedRelOperation::ResumeMove {
+                    conversation: summary.id.clone(),
+                    move_id: m.id.clone(),
+                    source_identity: target.source_identity(),
+                },
+            )?;
+            ensure!(result["move_id"] == m.id, "Protected move owner changed");
+            return Ok((result["ready"] == true).then(|| SourceUpdate::Moved(m.id.clone(), source)));
+        }
         for admission in &authority.receipts {
-            let Some(marker) = &admission.capture else { continue };
+            let Some(marker) = &admission.capture else {
+                continue;
+            };
+            if let Some(m) = authority.source_moves.last()
+                && admission.generation <= m.generation
+                && marker.receipt.is_some()
+                && !marker.settled
+                && marker
+                    .receipt
+                    .as_ref()
+                    .is_some_and(|r| r.source_sha256 != m.head)
+            {
+                return Ok(Some(SourceUpdate::Capture(
+                    marker.clone(),
+                    CaptureUpdate::Settled,
+                )));
+            }
             if marker.receipt.is_some()
-                && (marker.settled || admission.governed_memory.as_ref() != Some(route))
+                && (marker.settled
+                    || (admission.governed_memory.as_ref() != Some(route)
+                        && !authority.source_moves.last().is_some_and(|m| {
+                            admission.generation > m.generation
+                                && admission.generation <= m.admitted_through
+                        })))
             {
                 continue;
             }
             let previous = protected_capture_predecessor(authority, admission.generation);
-            let result = self.advance_protected_capture(summary, route, history, admission, marker, previous);
+            let mut redirected;
+            let admission = if authority.source_moves.last().is_some_and(|m| {
+                admission.generation > m.generation
+                    && admission.generation <= m.admitted_through
+                    && m.protected.as_ref() == Some(route)
+            }) {
+                redirected = admission.clone();
+                redirected.governed_memory = Some(route.clone());
+                &redirected
+            } else {
+                admission
+            };
+            let mut redirect_marker;
+            let input = if authority.source_moves.last().is_some_and(|m| {
+                admission.generation > m.generation && admission.generation <= m.admitted_through
+            }) {
+                redirect_marker = marker.clone();
+                let mut binding = marker.binding.clone();
+                binding.project_id = summary.project_id.clone();
+                binding.rel_id = route.owner.to_string();
+                redirect_marker.receipt = None;
+                redirect_marker = redirect_marker.staging_after_move(
+                    history
+                        .turns
+                        .get(marker.turn_index)
+                        .context("Missing admitted turn")?,
+                    &binding,
+                    marker.memory_retention,
+                )?;
+                redirect_marker.receipt = marker.receipt.clone();
+                &redirect_marker
+            } else {
+                marker
+            };
+            let result = self
+                .advance_protected_capture(summary, route, history, admission, input, previous)
+                .map(|update| match update {
+                    Some(SourceUpdate::Capture(_, change)) => {
+                        Some(SourceUpdate::Capture(marker.clone(), change))
+                    }
+                    other => other,
+                });
             // Older gateways could mark an open import settled. Reconcile the
             // saved predecessor if the service refuses to extend that head.
             if marker.receipt.is_none()
@@ -996,6 +1104,62 @@ fn protected_capture_predecessor(authority: &Authority, generation: u64) -> Opti
         .or_else(|| authority.source_moves.last().map(|m|m.head))
 }
 
+impl Shared {
+    /// Establish the current head locally. Multiple unstarted turns remain in
+    /// the transcript behind the one open import and follow its new binding.
+    pub(super) fn stage_before_move(
+        &self,
+        summary: &SessionSummary,
+        history: &History,
+        authority: &mut Authority,
+        writer: &ConversationWriter,
+        selected: &profile_memory::Selected,
+        protected: bool,
+    ) -> Result<()> {
+        loop {
+            let rewinding = authority.source_rewinds.iter().any(|r| !r.acknowledged);
+            if !rewinding {
+                let next = authority
+                    .receipts
+                    .iter()
+                    .filter_map(|r| r.capture.as_ref())
+                    .find(|m| !m.settled || m.receipt.is_none());
+                if next.is_none_or(|m| m.receipt.is_some())
+                    || authority.source_moves.iter().any(|m| m.work.is_some())
+                {
+                    return Ok(());
+                }
+            }
+            let update = if protected {
+                #[cfg(feature = "reliquary")]
+                {
+                    self.stage_protected_next(summary, history, authority)?
+                }
+                #[cfg(not(feature = "reliquary"))]
+                {
+                    anyhow::bail!("Protected owner unavailable")
+                }
+            } else {
+                let memory = selected
+                    .native
+                    .as_deref()
+                    .context("Memory owner unavailable")?;
+                stage_next(
+                    memory,
+                    summary,
+                    history,
+                    authority,
+                    &self.provider(),
+                    self.library.root(),
+                )?
+            }
+            .context("Committed capture or rewind could not be staged")?;
+            install_source_update(authority, update)?;
+            authority.persist(writer, None)?;
+        }
+    }
+}
+
 fn stage_next(
     memory: &dyn MemoryStore,
     summary: &SessionSummary,
@@ -1053,7 +1217,38 @@ fn stage_next(
             resulting_head,
         }));
     }
-    let mut previous = authority.move_head_after_rewinds().or_else(||latest_rewind.and_then(|row| row.resulting_head));
+    if let Some(m) = authority
+        .source_moves
+        .iter()
+        .find(|m| m.work.is_some() && m.protected.is_none())
+    {
+        let work = m.work.as_ref().unwrap();
+        let source = work.source_work;
+        let target = if source {
+            m.from.as_ref()
+        } else {
+            m.binding.as_ref()
+        }
+        .context("Missing move work owner")?;
+        let route = authority
+            .receipts
+            .iter()
+            .rev()
+            .find(|r| r.generation <= m.generation && r.capture.is_some())
+            .context("Missing original capture")?
+            .bound_route(home, config.clone())?;
+        return Ok(memory
+            .resume_move(
+                target,
+                if source { None } else { work.work_phy },
+                &m.id,
+                &route,
+            )?
+            .then(|| SourceUpdate::Moved(m.id.clone(), source)));
+    }
+    let mut previous = authority
+        .move_head_after_rewinds()
+        .or_else(|| latest_rewind.and_then(|row| row.resulting_head));
     let surviving_capture_generation =
         latest_rewind.map_or(0, |row| row.surviving_capture_generation);
     for admission in &authority.receipts {
@@ -1061,9 +1256,35 @@ fn stage_next(
             continue;
         };
         if let Some(moved) = authority.source_moves.last()
-            && admission.generation <= moved.generation {
-            ensure!(moved.binding.as_ref() == Some(&binding) && marker.session_id == summary.id
-                && marker.settled && marker.receipt.is_some(), "Moved capture does not match its accepted transfer");
+            && admission.generation <= moved.generation
+        {
+            ensure!(
+                moved.binding.as_ref() == Some(&binding)
+                    && marker.session_id == summary.id
+                    && marker.receipt.is_some(),
+                "Moved capture does not match its accepted transfer"
+            );
+            if !marker.settled {
+                if marker
+                    .receipt
+                    .as_ref()
+                    .is_some_and(|r| r.source_sha256 == moved.head)
+                {
+                    let route = admission.bound_route(home, config.clone())?;
+                    if !memory.ensure_processing_on_route(
+                        &binding,
+                        &summary.id,
+                        marker.receipt.as_ref().unwrap(),
+                        &route,
+                    )? {
+                        return Ok(None);
+                    }
+                }
+                return Ok(Some(SourceUpdate::Capture(
+                    marker.clone(),
+                    CaptureUpdate::Settled,
+                )));
+            }
             continue;
         }
         // A surviving copy that was not processed yet still has to be.
@@ -1073,8 +1294,11 @@ fn stage_next(
         {
             continue;
         }
+        let redirected = authority.source_moves.last().is_some_and(|m| {
+            m.binding.as_ref() == Some(&binding) && admission.generation <= m.admitted_through
+        });
         ensure!(
-            marker.binding == binding
+            (marker.binding == binding || redirected)
                 && marker.session_id == summary.id
                 && marker.admission_id == admission.id
                 && marker.generation == admission.generation
@@ -1107,7 +1331,29 @@ fn stage_next(
                     CaptureUpdate::Staging,
                 )));
             }
-            let receipt = memory.stage(marker, turn, previous)?;
+            let staging;
+            let input = if redirected && marker.binding != binding {
+                let retention = marker
+                    .memory_retention
+                    .map(|r| -> Result<_> {
+                        let key = hermes_engine::memory_capture::retention_turn_key(
+                            &marker.session_id,
+                            &marker.admission_id,
+                            marker.generation,
+                        );
+                        let mut next = memory
+                            .prepare_memory_retention(&binding, key)?
+                            .context("Retention owner unavailable")?;
+                        next.request_id = r.request_id;
+                        Ok(next)
+                    })
+                    .transpose()?;
+                staging = marker.staging_after_move(turn, &binding, retention)?;
+                &staging
+            } else {
+                marker
+            };
+            let receipt = memory.stage(input, turn, previous)?;
             return Ok(Some(SourceUpdate::Capture(
                 marker.clone(),
                 CaptureUpdate::Staged(receipt),
@@ -1146,6 +1392,7 @@ fn release_legacy_archive_fence(
 }
 
 enum SourceUpdate {
+    Moved(String, bool),
     Capture(PendingMemoryCapture, CaptureUpdate),
     Rewind {
         event_id: String,
@@ -1155,6 +1402,24 @@ enum SourceUpdate {
 
 fn install_source_update(authority: &mut Authority, update: SourceUpdate) -> Result<()> {
     match update {
+        SourceUpdate::Moved(id, source) => {
+            let row = authority
+                .source_moves
+                .iter_mut()
+                .find(|m| m.id == id)
+                .context("Move was removed")?;
+            if let Some(work) = row.work.as_mut() {
+                if source {
+                    work.source_work = false;
+                } else {
+                    work.destination_work = false;
+                }
+                if !work.source_work && !work.destination_work {
+                    row.work = None;
+                }
+            }
+            Ok(())
+        }
         SourceUpdate::Capture(marker, update) => install_capture_update(authority, &marker, update),
         SourceUpdate::Rewind {
             event_id,
@@ -1385,6 +1650,12 @@ mod tests {
 }
 
 impl Authority {
+    pub(super) fn moved_capture(&self, generation: u64) -> bool {
+        self.source_moves
+            .last()
+            .is_some_and(|m| generation <= m.generation.max(m.admitted_through))
+    }
+
     pub(super) fn move_generation(&self) -> u64 {
         self.source_moves.last().map_or(0, |m| m.generation)
     }

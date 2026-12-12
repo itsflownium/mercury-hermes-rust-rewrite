@@ -64,9 +64,9 @@ Enable **Reliquary Ego** under **Persistent memory** on a Reliquary profile to u
 
 ### Moving a chat between projects
 
-Close the chat before choosing its destination. Mercury checks both scopes. Unbound chats change workspace directly. With native Reliquary, a settled chat also moves its surviving captured turns, Echoes and ordinary Memories to the destination REL. Moving back keeps intervening rewinds. Observations and Relationships stay with the REL that formed them. Changes between projects using the same REL keep the current capture chain.
+Close the chat before choosing its destination. Mercury checks both scopes. Unbound chats change workspace directly. With native Reliquary, moving a chat transfers its surviving captured turns, Echoes, ordinary Memories and unfinished capture work to the destination REL. Explicit saves keep their request IDs. A Memory backed by more than one chat stays hidden while each REL processes its own remaining evidence. Moving back keeps intervening rewinds. Observations and Relationships stay with the REL that formed them. Changes between projects using the same REL keep the current capture chain.
 
-Use a Core build with REL 2.2 support on every reader. The first move between RELs upgrades any participating 2.1 files, keeps an offline original beside each one and leaves the PHY at 2.1. Allow disk space for each upgrade copy. If capture or rewind is pending, wait for it to settle and retry. If interrupted after a move starts, retry the same destination to finish the recorded handoff before resuming the chat.
+Use a Core build with REL 2.2 support on every reader. The first move between RELs upgrades any participating 2.1 files, keeps an offline original beside each one and leaves the PHY at 2.1. Allow disk space for each upgrade copy. Mercury reconciles pending rewinds and stages committed turns before transfer. Processing can resume after restart or once inference is available. If interrupted after a move starts, retry the same destination to finish the recorded handoff before resuming the chat.
 
 ### Reliquary memory context retrieval
 

@@ -13,7 +13,7 @@ use hermes_engine::{
 };
 use hermes_library::{
     Project, SessionSource, SessionSummary,
-    memory_plugin::{MemorySources, MemoryStore, MemoryTurn, UserArchiveHit},
+    memory_plugin::{MemorySources, MemoryStore, MemoryTurn, MoveReceipt, UserArchiveHit},
 };
 use reliquary_memory::{
     ActivePhyRecall, CapabilityRouter, EgoWorkerHandle, Gateway, HermesCopiedEcho,
@@ -1304,7 +1304,7 @@ impl MemoryStore for EmbeddedMemory {
         session_id: &str,
         head: [u8; 32],
         move_id: &str,
-    ) -> Result<[u8; 32]> {
+    ) -> Result<MoveReceipt> {
         let _guard = self.source_index.lock().expect("memory source index lock");
         let (source, _) = self.route(from)?;
         let (destination, _) = self.route(to)?;
@@ -1317,12 +1317,25 @@ impl MemoryStore for EmbeddedMemory {
         );
         let receipt_id = format!("move:{move_id}");
         if saved.binding == *to && saved.import_id == receipt_id {
-            return Ok(saved.source_sha256);
+            let scope = HermesCopyScope::new(self.profile_id.clone(), session_id.to_owned())?;
+            let proof =
+                self.move_authority
+                    .move_hermes_copy(source, destination, &scope, head, move_id)?;
+            ensure!(
+                proof.resulting_head == saved.source_sha256,
+                "Saved move receipt changed"
+            );
+            return Ok(MoveReceipt {
+                resulting_head: proof.resulting_head,
+                source_work: proof.source_work,
+                destination_work: proof.destination_work,
+                work_phy: proof.work_phy,
+            });
         }
         ensure!(saved.binding == *from || (source == destination && saved.binding == *to),
             "Memory source has changed owners");
         let next = if source == destination {
-            head
+            MoveReceipt::unchanged(head)
         } else {
             let scope = HermesCopyScope::new(self.profile_id.clone(), session_id.to_owned())?;
             self.bind_move_embeddings(from, to)?;
@@ -1330,11 +1343,57 @@ impl MemoryStore for EmbeddedMemory {
             saved.import_id = receipt_id;
             saved.latest_import = None;
             saved.source_sha256 = receipt.resulting_head;
-            receipt.resulting_head
+            MoveReceipt {
+                resulting_head: receipt.resulting_head,
+                source_work: receipt.source_work,
+                destination_work: receipt.destination_work,
+                work_phy: receipt.work_phy,
+            }
         };
         saved.binding = to.clone();
         save_state(&path, &saved, true)?;
         Ok(next)
+    }
+
+    fn resume_move(
+        &self,
+        binding: &CaptureBinding,
+        phy: Option<[u8; 16]>,
+        move_id: &str,
+        route: &ProviderRoute,
+    ) -> Result<bool> {
+        let (owner, instance) = self.route(binding)?;
+        let destination = phy.map(OwnerId::from_bytes);
+        ensure!(
+            destination.is_none() || destination == self.retention_phy,
+            "Transferred private owner is unavailable"
+        );
+        let key = format!("move:{move_id}");
+        let mut jobs = self.jobs.lock().expect("memory jobs lock");
+        if jobs.get(&owner).is_some_and(|(_, job)| !job.is_finished()) {
+            return Ok(false);
+        }
+        if let Some((name, job)) = jobs.remove(&owner) {
+            let report = job.join();
+            if name == key
+                && report.is_ok_and(|r| r.state == reliquary_memory::ProcessingState::Ready)
+            {
+                return Ok(true);
+            }
+        }
+        if let Some(runtime) = self.runtime_on_route(owner, instance, route)? {
+            let job = instance.start_processing(
+                owner,
+                &runtime,
+                ProcessOptions {
+                    import_id: None,
+                    destination,
+                    ..ProcessOptions::default()
+                },
+            )?;
+            jobs.insert(owner, (key, job));
+        }
+        Ok(false)
     }
 
     fn rewind_source(

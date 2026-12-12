@@ -1857,8 +1857,21 @@ impl Shared {
                     let status = if let Some(capture) = receipt.capture.as_ref().filter(|capture| capture.memory_retention == Some(retention)) {
                         let summary = lock(&session.summary).clone();
                         let selected = self.selected_memory_for(&summary).await;
-                        selected.memory_retention_status(&capture.binding, &sid, retention.request_id)
-                            .unwrap_or(Some(json!({"status":"unavailable","reason":"source_unavailable"})))
+                        let active = lock(&session.view)
+                            .authority
+                            .source_moves
+                            .last()
+                            .and_then(|m| m.binding.clone())
+                            .filter(|_| capture.receipt.is_some());
+                        selected
+                            .memory_retention_status(
+                                active.as_ref().unwrap_or(&capture.binding),
+                                &sid,
+                                retention.request_id,
+                            )
+                            .unwrap_or(Some(
+                                json!({"status":"unavailable","reason":"source_unavailable"}),
+                            ))
                             .unwrap_or_else(|| json!({"status":"pending_source"}))
                     } else if receipt.status == "terminal" {
                         json!({"status":"unavailable","reason":"source_unavailable"})
