@@ -88,7 +88,7 @@ The implementation base `58da297aba` had 521 matching text files, four matching 
 | Check | Local result |
 | --- | --- |
 | Tracked paths and text | Zero matching paths. Of 205 matching text files, 59 are Markdown, two define enforcement and 144 have approved exceptions. The registry covers 836 occurrences in 410 entries, including all 25 environment aliases, the upstream SSH profile restriction, the stock session export filename, MCP hook names and the Reliquary replay lookup. |
-| Lexicon and Arcana | Snapshot `sha256:520cec52ec8e7928e018274eba9477cc34342192d8c07082b58f5808d776ac0d` has three remaining matching nodes, all imports of external Reliquary types. The adapter exposes neutral aliases. No incoming dependency or import edge targets those nodes. |
+| Lexicon and Arcana | Snapshot `sha256:d774236ac66956ec2d9242a5aee617327a10a86cae64c001aeda68d30d414c66` has three remaining matching nodes, all imports of external Reliquary types. The adapter exposes neutral aliases. No incoming dependency or import edge targets those nodes. |
 | Pitlord | All 13 architecture rules passed across 571 owned files in 12 areas. All 45 area dependency pairs were preserved. |
 | Mutation testing | PR #396 routes changed native calls to their target operating systems. Local discovery verified all 812 selected mutations were assigned once. The 751 shared cases run on Linux. The native jobs cover 23 Linux, 20 macOS and 18 Windows cases. |
 | Cargo | All 17 packages use Mercury names. All 34 production and build edges, 53 edges including development dependencies, and 1,187 locked package versions were preserved. |

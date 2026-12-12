@@ -28,6 +28,43 @@ impl MemorySources for NativeChat {
     }
 }
 
+#[test]
+fn provenance_rejects_incomplete_retrieval_selections() -> Result<()> {
+    use reliquary_memory::{RetrievalCut, RetrievalMemoryReference};
+
+    let temp = tempfile::tempdir()?;
+    let library = Library::open(temp.path().join("profile"))?;
+    let memory = crate::storage::open(&library, "default", true)?.unwrap();
+    let chat = library.create_session(None, None)?;
+    let binding = memory.binding_for_new_session(&chat)?.unwrap();
+    let (owner, instance) = memory.route(&binding)?;
+    let sources = NativeChat { id: chat.id, binding };
+    let check = |preview: &RetrievalPreview| {
+        check_provenance(preview, owner, &[], instance, &memory, &sources, &sources.binding.profile_id)
+    };
+    let mut preview = RetrievalPreview {
+        cut: RetrievalCut {
+            owner_id: owner.to_string(), owner_kind: "rel", rel_turn: 0,
+            memory_version: 0, graph_version: 0, observation_version: None,
+            community_generation: None, community_graph_version: None, profile_id: None,
+        },
+        phy_cut: None, ranked: vec![], query: "fixture".into(),
+        temporal_filter: None, temporal_evidence: None,
+        memories: vec![], observations: vec![], truncated: false,
+    };
+    check(&preview)?;
+    preview.truncated = true;
+    assert!(check(&preview).is_err());
+    preview.truncated = false;
+    preview.ranked.push(RetrievalRankedHit::Memory {
+        reference: RetrievalMemoryReference {
+            owner_id: owner.to_string(), memory_id: "01".repeat(32), revision: 1, body_id: "02".repeat(32),
+        },
+    });
+    assert!(check(&preview).is_err(), "a ranked hit needs a matching memory");
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires disposable Core mixed-recall fixture files"]
 async fn native_query_returns_one_owner_qualified_ranking_and_fences_a_phy_switch() {
