@@ -63,3 +63,11 @@ fn a_pinned_tier_applies_everywhere_and_the_marks_say_it() {
     assert_eq!(Tier::OneHour.mark(), json!({"type":"ephemeral","ttl":"1h"}));
     assert_eq!(serde_json::to_value(Tier::OneHour).unwrap(), json!("1h"));
 }
+
+#[test]
+fn a_four_minute_gap_is_no_pause_and_a_six_minute_gap_is() {
+    let now = 60 * 60 * 1000;
+    let after = |gap_ms: i64| Tier::choose("auto", false, &[record(now - gap_ms, None)], now);
+    assert_eq!(after(4 * 60 * 1000), Tier::FiveMinutes);
+    assert_eq!(after(6 * 60 * 1000), Tier::OneHour);
+}
