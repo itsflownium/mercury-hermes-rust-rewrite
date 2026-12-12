@@ -327,6 +327,10 @@ impl Shared {
             return Err(teams::denied());
         }
         self.roster_publication(peer.member, &scopes, || {
+            // A failed prompt reset must leave the catalog at the source so a retry can finish.
+            let refreshed = writer
+                .clear_prompt_snapshots()
+                .map_err(RpcError::internal)?;
             let result = self
                 .library
                 .move_session(&summary.id, moved.project_id.as_deref())
@@ -339,9 +343,6 @@ impl Shared {
                 }
                 return Err(RpcError::internal(error));
             }
-            let refreshed = writer
-                .clear_prompt_snapshots()
-                .map_err(RpcError::internal)?;
             if path.try_exists().map_err(RpcError::internal)? {
                 fs::remove_file(&path).map_err(RpcError::internal)?;
             }

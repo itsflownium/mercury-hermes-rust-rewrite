@@ -1030,8 +1030,10 @@ fn member_profile_read(method: &str) -> bool {
             | "command.resolve"
             | "command.complete"
             | "tools.list"
+            | "tools.show"
             | "toolsets.list"
             | "memory.providers"
+            | "config.get"
             | "config.show"
     )
 }
@@ -1043,6 +1045,7 @@ fn member_session_effect(method: &str, params: &Value) -> bool {
         | "session.history"
         | "session.info"
         | "session.status"
+        | "session.export"
         | "session.events.since"
         | "session.context_breakdown"
         | "session.usage"
@@ -1084,7 +1087,7 @@ mod tests {
             .chain(crate::methods::METHODS)
             .copied()
             .collect();
-        assert_eq!(methods.len(), 148);
+        assert_eq!(methods.len(), 153);
         assert_eq!(actions::classify("session.context.refresh", &json!({})).unwrap().target, Target::UnscopedProfile);
         for method in methods {
             let params = match method {
@@ -1097,7 +1100,7 @@ mod tests {
         for method in [
             "delegation.list", "delegation.cancel",
             "onboarding.state", "inbox.list", "inbox.read",
-            "skill.protect", "skill.review.approve", "skill.review.get", "skill.review.list",
+            "skill.protect", "skill.rollback", "skill.review.approve", "skill.review.get", "skill.review.list",
             "skill.review.reject",
         ] {
             assert_eq!(
