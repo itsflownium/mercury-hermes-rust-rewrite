@@ -23,3 +23,15 @@ pub(super) fn save(directory:&Path,enabled:bool)->Result<(),String>{
     temp.persist(directory.join("chat-backdrop")).map_err(|e|e.to_string())?;
     Ok(())
 }
+
+#[test]
+fn saved_backdrop_beats_both_environment_aliases() {
+    let old = mercury_engine::environment::legacy("MERCURY_BACKDROP").unwrap();
+    if !super::interaction_tests::in_profile_with(&[(old, "0"), ("MERCURY_BACKDROP", "1")]) { return; }
+    let root = tempfile::tempdir().unwrap();
+    assert!(enabled(root.path()));
+    save(root.path(), false).unwrap();
+    assert!(!enabled(root.path()));
+    save(root.path(), true).unwrap();
+    assert!(enabled(root.path()));
+}

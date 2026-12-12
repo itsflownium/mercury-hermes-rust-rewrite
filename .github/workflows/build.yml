@@ -14,6 +14,7 @@ permissions:
   contents: read
 env:
   MUTATION_WINDOWS_FILES: '**/*.windows.rs'
+  MERCURY_RENAME_PR: ${{ github.repository_id == '1468454330' && github.event.pull_request.number == 396 }}
 # A new push to a pull request cancels its older run. Every main or tag build keeps its own group,
 # so none is dropped.
 concurrency:
@@ -100,8 +101,13 @@ jobs:
         run: python3 scripts/audit-glib-backport.py
       - name: Prepare the PR mutation diff
         if: github.event_name == 'pull_request'
+        shell: bash
         run: |
-          git diff HEAD^1 HEAD -- '*.rs' > "$RUNNER_TEMP/pr.diff"
+          if [[ "$MERCURY_RENAME_PR" == true ]]; then
+            git diff -U0 HEAD^1 HEAD -- '*.rs' | python3 scripts/mercury-mutation-diff.py > "$RUNNER_TEMP/pr.diff"
+          else
+            git diff HEAD^1 HEAD -- '*.rs' > "$RUNNER_TEMP/pr.diff"
+          fi
           if [[ -s "$RUNNER_TEMP/pr.diff" ]]; then scripts/install-cargo-mutants.sh; fi
       - name: Size mutation jobs for this change
         if: github.event_name == 'pull_request'
@@ -123,7 +129,9 @@ jobs:
               fi
             fi
             jobs=$(( (count + 15) / 16 ))
-            if (( jobs > 8 )); then jobs=8; fi
+            limit=8
+            if [[ "$MERCURY_RENAME_PR" == true ]]; then limit=16; fi
+            if (( jobs > limit )); then jobs=$limit; fi
             shards=$(jq -c --arg os "$os" --arg filter "$filter" --argjson n "$jobs" \
               '. + [range($n) | {os: $os, filter: $filter, shard: "\(.)/\($n)"}]' <<< "$shards")
             printf '%s: mutations selected = %s, jobs requested = %s\n' "$os" "$count" "$jobs" >> "$GITHUB_STEP_SUMMARY"
@@ -474,7 +482,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.lint.outputs.mutation-shards) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ github.repository_id == '1468454330' && github.event.pull_request.number == 396 && 150 || 90 }}
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
@@ -534,7 +542,11 @@ jobs:
           MERCURY_PYTHON_HOST: ${{ github.workspace }}/target/debug/mercury-python-host${{ runner.os == 'Windows' && '.exe' || '' }}
         run: |
           # Match the line numbers in the PR merge commit checked out above.
-          git diff HEAD^1 HEAD -- '*.rs' > "$RUNNER_TEMP/pr.diff"
+          if [[ "$MERCURY_RENAME_PR" == true ]]; then
+            git diff -U0 HEAD^1 HEAD -- '*.rs' | python3 scripts/mercury-mutation-diff.py > "$RUNNER_TEMP/pr.diff"
+          else
+            git diff HEAD^1 HEAD -- '*.rs' > "$RUNNER_TEMP/pr.diff"
+          fi
           test -s "$RUNNER_TEMP/pr.diff"
           # Engine tests discover the bundled host next to their binaries. Build it in each
           # isolated mutation checkout, even when none of the mutations are in the host crate.

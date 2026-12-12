@@ -15,6 +15,21 @@ from check_crate_boundaries import check, read_metadata
 from check_semantic_architecture import ROOT, check_naming
 
 
+class MutationDiff(unittest.TestCase):
+    def test_only_pure_rust_identifier_renames_are_omitted(self):
+        rules = runpy.run_path(str(ROOT / "scripts/mercury-mutation-diff.py"))
+        old = rules["OLD"]
+        identifier = old.lower() + b"_engine::"
+        header = b"diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n"
+        pure = b"@@ -1 +1 @@\n-use " + identifier + b"Config;\n+use mercury_engine::Config;\n"
+        mixed = b"@@ -8 +8 @@\n-" + identifier + b"load(1)\n+mercury_engine::load(2)\n"
+        literal = b'@@ -11 +11 @@\n-"' + old + b'"\n+"Mercury"\n'
+        add = b"@@ -13,0 +14 @@\n+run();\n"
+        filtered = rules["filtered"]
+        self.assertEqual(b"".join(filtered(header + pure)), b"")
+        self.assertEqual(b"".join(filtered(header + pure + mixed + literal + add)), header + mixed + literal + add)
+
+
 class GlibBackport(unittest.TestCase):
     def test_only_the_pinned_source_gets_the_exception(self):
         audit = runpy.run_path(str(ROOT / "scripts/audit-glib-backport.py"))

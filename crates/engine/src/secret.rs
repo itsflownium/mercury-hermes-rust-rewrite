@@ -41,7 +41,11 @@ fn own_directory(dir: &Path) -> bool {
 /// The storage key, created on first use. Asked for once per process.
 fn key() -> Option<&'static Key> {
     static KEY: OnceLock<Option<Key>> = OnceLock::new();
-    cached_key(&KEY, load_or_create)
+    cached_key(&KEY, || {
+        load_or_create(&crate::history::Store::application_dir()?, &entry(SERVICE, ACCOUNT)?, || {
+            entry(LEGACY_SERVICE, ACCOUNT)
+        })
+    })
 }
 
 fn legacy_key() -> Option<&'static Key> {
@@ -86,19 +90,17 @@ fn entry(service: &str, account: &str) -> Result<keyring::Entry> {
     Ok(keyring::Entry::new(service, account)?)
 }
 
-fn load_or_create() -> Result<Key> {
-    let base = crate::history::Store::application_dir()?;
+fn load_or_create(base: &Path, current: &keyring::Entry, legacy: impl FnOnce() -> Result<keyring::Entry>) -> Result<Key> {
     // An explicit legacy profile must not initialize a second native root.
     let parent = base.parent().context("Missing application data parent")?;
     std::fs::create_dir_all(parent)?;
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(parent.join(".mercury-storage-key.lock"))?;
     lock.lock_exclusive()?;
-    let current = entry(SERVICE, ACCOUNT)?;
     match current.get_secret() {
         Ok(saved) => saved.try_into().map_err(|_| anyhow!("The saved storage key is not valid")),
         Err(keyring::Error::NoEntry) => {
             // Never replace an unreadable key. Old encrypted values still use it.
-            let key: Key = match entry(LEGACY_SERVICE, ACCOUNT)?.get_secret() {
+            let key: Key = match legacy()?.get_secret() {
                 Ok(saved) => saved.try_into().map_err(|_| anyhow!("The legacy storage key is not valid"))?,
                 Err(keyring::Error::NoEntry) => {
                     let mut key = Key::default();
@@ -209,9 +211,30 @@ mod tests {
     }
 
     #[test]
+    fn adopts_only_a_valid_legacy_key_when_the_current_entry_is_missing() -> Result<()> {
+        let mock = || keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()));
+        let dir = tempfile::tempdir()?;
+        let base = dir.path().join("new");
+        let current = mock();
+        let invalid = mock();
+        invalid.set_secret(&[1; 12])?;
+        assert!(load_or_create(&base, &current, || Ok(invalid)).is_err());
+        assert!(matches!(current.get_secret(), Err(keyring::Error::NoEntry)));
+        let previous = mock();
+        previous.set_secret(&[9; 32])?;
+        assert_eq!(load_or_create(&base, &current, || Ok(previous))?, [9; 32]);
+        assert_eq!(current.get_secret()?, [9; 32]);
+        assert_eq!(load_or_create(&base, &current, || panic!("unexpected fallback"))?, [9; 32]);
+        assert!(!base.exists());
+        Ok(())
+    }
+
+    #[test]
     fn restored_legacy_secrets_can_use_a_distinct_original_key() {
         let original = [1; 32];
         let current = [2; 32];
+        let restored = seal_as(&[7; 32], "older account", LEGACY_MARK).unwrap();
+        assert_eq!(unseal_saved(&current, &restored, legacy_key).unwrap(), "older account");
         let saved = seal_as(&original, "legacy", LEGACY_MARK).unwrap();
         assert_eq!(unseal_saved(&current, &saved, || Some(&original)).unwrap(), "legacy");
         assert!(unseal_saved(&current, &saved, || None).is_err());

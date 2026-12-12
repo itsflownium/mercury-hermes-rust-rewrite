@@ -89,6 +89,14 @@ fn test_root() -> PathBuf {
     path
 }
 
+fn isolated_command() -> std::process::Command {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    for key in ["MERCURY_BASE_URL", "MERCURY_PROVIDER_KIND", "MERCURY_API_KEY", "MERCURY_MODEL"] {
+        child.env_remove(key).env_remove(mercury_engine::environment::legacy(key).unwrap());
+    }
+    child
+}
+
 #[test]
 fn saved_credentials_precede_chat_bootstrap_and_remote_tabs_keep_their_targets() {
     const CHILD: &str = "MERCURY_DESKTOP_ISOLATED_BOOTSTRAP_TEST";
@@ -96,11 +104,10 @@ fn saved_credentials_precede_chat_bootstrap_and_remote_tabs_keep_their_targets()
         let isolated = tempfile::tempdir().unwrap();
         let profile = isolated.path().join("profile");
         std::fs::create_dir(&profile).unwrap();
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
+        let result = isolated_command()
             .args(["--exact", "interaction_tests::saved_credentials_precede_chat_bootstrap_and_remote_tabs_keep_their_targets", "--test-threads=1", "--nocapture"])
             .env(CHILD, "1").env("MERCURY_DATA_DIR", &profile)
             .env("HERMES_HOME", isolated.path().join("stock-home"))
-            .env_remove("MERCURY_BASE_URL").env_remove("MERCURY_API_KEY").env_remove("MERCURY_MODEL")
             .env_remove("OPENROUTER_API_KEY").env_remove("OPENAI_API_KEY").env_remove("ANTHROPIC_API_KEY")
             .output().unwrap();
         assert!(result.status.success(), "isolated bootstrap failed:\n{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
@@ -462,6 +469,10 @@ async fn nous_qwen_send_approve_stream_and_reopen() {
 /// profile is process-wide. Returns `true` in the child, where the test body runs, and `false` in the
 /// parent once the child passed. The test is found by its thread name, so call it on the test thread.
 pub(crate) fn in_isolated_profile() -> bool {
+    in_profile_with(&[])
+}
+
+pub(super) fn in_profile_with(vars: &[(&str, &str)]) -> bool {
     const CHILD: &str = "MERCURY_ISOLATED_UI_TEST";
     let current = std::thread::current();
     let name = current.name().unwrap();
@@ -471,13 +482,13 @@ pub(crate) fn in_isolated_profile() -> bool {
     let scratch = tempfile::tempdir().unwrap();
     let profile = scratch.path().join("native");
     std::fs::create_dir(&profile).unwrap();
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
+    let result = isolated_command()
         .args(["--exact", name, "--include-ignored", "--nocapture"])
         .env(CHILD, name)
         .env("MERCURY_DATA_DIR", &profile)
         .env("HERMES_HOME", scratch.path().join("stock"))
         .env("TZ", "America/New_York")
-        .env_remove("MERCURY_BASE_URL").env_remove("MERCURY_API_KEY").env_remove("MERCURY_MODEL")
+        .envs(vars.iter().copied())
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&result.stdout);
@@ -488,6 +499,32 @@ pub(crate) fn in_isolated_profile() -> bool {
         String::from_utf8_lossy(&result.stderr),
     );
     false
+}
+
+#[test]
+fn model_override_keeps_the_saved_endpoint() {
+    if !in_profile_with(&[("MERCURY_MODEL", "override")]) { return; }
+    Preferences::update_at(&Preferences::path().unwrap(), |p| p.endpoint = Some("saved".into())).unwrap();
+    assert_eq!(Preferences::load().model, "override");
+    assert_eq!(Preferences::endpoint().as_deref(), Some("saved"));
+}
+
+#[test]
+fn explicit_url_wins_over_legacy_url_and_saved_account() {
+    let old = mercury_engine::environment::legacy("MERCURY_BASE_URL").unwrap();
+    if !in_profile_with(&[(old, "https://legacy.example"), ("MERCURY_BASE_URL", "https://new.example")]) { return; }
+    Preferences::update_at(&Preferences::path().unwrap(), |p| p.endpoint = Some("saved".into())).unwrap();
+    assert_eq!(Preferences::load().base_url, "https://new.example");
+    assert_eq!(Preferences::endpoint(), None);
+}
+
+#[test]
+fn legacy_provider_alone_disables_the_saved_account() {
+    let old = mercury_engine::environment::legacy("MERCURY_PROVIDER_KIND").unwrap();
+    if !in_profile_with(&[(old, "commandcode")]) { return; }
+    Preferences::update_at(&Preferences::path().unwrap(), |p| p.endpoint = Some("saved".into())).unwrap();
+    assert_eq!(Preferences::load().kind, ProviderKind::CommandCode);
+    assert_eq!(Preferences::endpoint(), None);
 }
 
 pub(super) fn isolated_ui_test(run: impl FnOnce()) {

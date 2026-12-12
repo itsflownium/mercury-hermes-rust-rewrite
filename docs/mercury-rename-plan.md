@@ -87,8 +87,8 @@ The implementation base `58da297aba` had 521 matching text files, four matching 
 
 | Check | Local result |
 | --- | --- |
-| Tracked paths and text | Zero matching paths. Of 200 matching text files, 57 are Markdown, two define enforcement and 141 have approved exceptions. The registry covers 802 occurrences in 403 entries, including three explicit token alias assertions. |
-| Lexicon and Arcana | Snapshot `sha256:0fe36c2e205c8da7d6682885dfb316342baadb583a24561024486f7384900568` has three remaining matching nodes, all imports of external Reliquary types. The adapter exposes neutral aliases. No incoming dependency or import edge targets those nodes. |
+| Tracked paths and text | Zero matching paths. Of 201 matching text files, 57 are Markdown, two define enforcement and 142 have approved exceptions. The registry covers 803 occurrences in 404 entries, including three explicit token alias assertions. |
+| Lexicon and Arcana | Snapshot `sha256:ad6cb30f882430764a478826ff6647efe68511a25819b1f92e3a54709d2f9b21` has three remaining matching nodes, all imports of external Reliquary types. The adapter exposes neutral aliases. No incoming dependency or import edge targets those nodes. |
 | Pitlord | All 13 architecture rules passed across 555 owned files in 12 areas. All 45 area dependency pairs were preserved. The local graph commands used a 300-second timeout during the Windows build. |
 | Cargo | All 17 packages use Mercury names. All 34 production and build edges, 53 edges including development dependencies, and 1,187 locked package versions were preserved. |
 | Windows tests | The locked workspace with CLIProxyAPI gateway and Warlock enabled passed 2,168 tests with 30 ignored. A concurrent rebuild locked the gateway-core test binary. Its 271 tests passed on a separate run and are included in the total. All ten tests selected for the merge of `b847d35074` passed. |

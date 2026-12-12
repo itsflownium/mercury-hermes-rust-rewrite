@@ -378,10 +378,13 @@ impl Preferences {
     fn path() -> Result<PathBuf, String> {
         Session::default_dir().map(|p| p.join("desktop-preferences.json")).map_err(|e| e.to_string())
     }
+    fn endpoint_overridden() -> bool {
+        mercury_engine::environment::var_os("MERCURY_BASE_URL").is_some()
+            || mercury_engine::environment::var_os("MERCURY_PROVIDER_KIND").is_some()
+    }
     fn load() -> Config {
         let mut config = Config::from_env();
-        let explicit_endpoint = mercury_engine::environment::var_os("MERCURY_BASE_URL").is_some()
-            || mercury_engine::environment::var_os("MERCURY_PROVIDER_KIND").is_some();
+        let explicit_endpoint = Self::endpoint_overridden();
         let explicit = explicit_endpoint || mercury_engine::environment::var_os("MERCURY_API_KEY").is_some()
             || std::env::var_os("OPENROUTER_API_KEY").is_some()
             || config.cliproxyapi.as_deref().is_some_and(|settings| settings.imported.is_some());
@@ -410,7 +413,7 @@ impl Preferences {
     }
     /// The saved endpoint the last session used, when its URL is still the one being loaded.
     fn endpoint() -> Option<String> {
-        if mercury_engine::environment::var_os("MERCURY_BASE_URL").is_some() || mercury_engine::environment::var_os("MERCURY_PROVIDER_KIND").is_some() { return None; }
+        if Self::endpoint_overridden() { return None; }
         let saved: Self = serde_json::from_slice(&std::fs::read(Self::path().ok()?).ok()?).ok()?;
         saved.endpoint
     }

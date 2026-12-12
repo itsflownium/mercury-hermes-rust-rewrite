@@ -19,6 +19,18 @@ const STOCK_BODY: [&str; 5] = [
     "Type a task, question, or snippet. I remember the session, cite my sources, and stop to ask when I'm unsure.",
 ];
 
+fn wordmark_layout(width: f32) -> (f32, f32) {
+    let size = ((width - 100.0) / 6.0).clamp(24.0, 88.0);
+    (size, size * 0.22)
+}
+
+#[test]
+fn wordmark_tracks_width_and_stays_legible() {
+    assert_eq!(wordmark_layout(100.0).0, 24.0);
+    assert_eq!(wordmark_layout(400.0), (50.0, 11.0));
+    assert_eq!(wordmark_layout(1_000.0).0, 88.0);
+}
+
 pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     // Core's splash belongs to a new draft. Selecting an existing, empty chat
     // does not paint another welcome screen over that session.
@@ -44,13 +56,13 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
             }) % STOCK_BODY.len()
         })
     };
-    let size = ((app.intro_width - 100.0) / 6.0).clamp(24.0, 88.0);
+    let (size, gap) = wordmark_layout(app.intro_width);
     let wordmark = row![
         image(ui::static_image(include_bytes!("../../../assets/icon.png").as_slice()))
             .width(size).height(size),
         text("Mercury").size(size).font(ui::medium()).color(wordmark_color),
     ]
-    .spacing(size * 0.22)
+    .spacing(gap)
     .align_y(Alignment::Center);
     let body = container(
         text(STOCK_BODY[index])

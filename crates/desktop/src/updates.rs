@@ -94,7 +94,11 @@ fn version(text: &str) -> Option<(u64, u64, u64, u64)> {
 }
 
 /// The file to offer on this system.
-fn asset_name(os: &str, arch: &str) -> Option<&'static str> {
+fn asset_name() -> Option<&'static str> {
+    platform_asset(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn platform_asset(os: &str, arch: &str) -> Option<&'static str> {
     Some(match (os, arch) {
         ("macos", "aarch64") => "Mercury-macOS.dmg",
         ("windows", "x86_64") => "Mercury-windows-AMD64-setup.exe",
@@ -156,8 +160,7 @@ async fn check() -> Result<Option<Update>, String> {
         return Err(format!("GitHub answered {} when asked for updates.", response.status()));
     }
     let releases: Vec<Release> = response.json().await.map_err(|_| "The release information could not be read.".to_owned())?;
-    let wanted = asset_name(std::env::consts::OS, std::env::consts::ARCH).unwrap_or_default();
-    Ok(newest(releases).and_then(|release| newer(release, &current(), wanted)))
+    Ok(newest(releases).and_then(|release| newer(release, &current(), asset_name().unwrap_or_default())))
 }
 
 /// The newest published release, by version and then build.
@@ -413,11 +416,32 @@ mod tests {
 
     #[test]
     fn select_the_exact_installer_for_each_supported_platform() {
-        assert_eq!(asset_name("macos", "aarch64"), Some("Mercury-macOS.dmg"));
-        assert_eq!(asset_name("windows", "x86_64"), Some("Mercury-windows-AMD64-setup.exe"));
-        assert_eq!(asset_name("linux", "x86_64"), Some("Mercury-linux-x86_64.tar.gz"));
-        assert_eq!(asset_name("macos", "x86_64"), None);
-        assert_eq!(asset_name("freebsd", "x86_64"), None);
+        assert_eq!(platform_asset("macos", "aarch64"), Some("Mercury-macOS.dmg"));
+        assert_eq!(platform_asset("windows", "x86_64"), Some("Mercury-windows-AMD64-setup.exe"));
+        assert_eq!(platform_asset("linux", "x86_64"), Some("Mercury-linux-x86_64.tar.gz"));
+        assert_eq!(platform_asset("macos", "x86_64"), None);
+        assert_eq!(platform_asset("freebsd", "x86_64"), None);
+    }
+
+    #[test]
+    fn a_release_only_offers_the_installer_for_this_machine() {
+        let digest = "b".repeat(64);
+        let mut build = release("v0.2.0", &format!("sha256:{digest}"), &format!("{RELEASES}/download/v0.2.0/Mercury-macOS.dmg"));
+        for name in ["Mercury-windows-AMD64-setup.exe", "Mercury-linux-x86_64.tar.gz"] {
+            build.assets.push(Asset {
+                name: name.into(), digest: Some(format!("sha256:{digest}")),
+                browser_download_url: format!("{RELEASES}/download/v0.2.0/{name}"),
+            });
+        }
+        let wanted = asset_name().unwrap_or_default();
+        let found = newer(build, "0.1.0", wanted).unwrap();
+        if let Some(expected) = platform_asset(std::env::consts::OS, std::env::consts::ARCH) {
+            assert_eq!(found.name, expected);
+            assert_eq!(found.url, format!("{RELEASES}/download/v0.2.0/{wanted}"));
+            assert_eq!(found.sha256, digest);
+        } else {
+            assert!(found.url.is_empty());
+        }
     }
 
     fn release(tag: &str, digest: &str, url: &str) -> Release {

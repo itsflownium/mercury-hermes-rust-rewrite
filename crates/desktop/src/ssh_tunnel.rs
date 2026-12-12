@@ -97,6 +97,16 @@ pub(super) fn ready_port(log: &str) -> Option<u16> {
     regex.captures_iter(log).last().and_then(|c| c[1].parse().ok()).filter(|p| *p > 0)
 }
 
+fn startup_port(log: &str, expired: bool) -> Result<Option<u16>, String> {
+    if let Some(port) = ready_port(log) { return Ok(Some(port)); }
+    if log.contains("MERCURY_SERVE_EXITED") {
+        let last = log.lines().rev().find(|l| !l.trim().is_empty() && !l.contains("MERCURY_SERVE_EXITED")).unwrap_or("no output");
+        return Err(format!("The remote agent exited before announcing its port: {last}"));
+    }
+    if expired { return Err("Timed out waiting for the remote agent to announce its port (120s).".into()); }
+    Ok(None)
+}
+
 /// Start the remote serve and the local forward. Blocking: run off the UI thread.
 pub(super) fn connect(root: &Path, ssh: Ssh) -> Result<Tunnel, String> {
     let oid = ownership_id(root);
@@ -122,12 +132,7 @@ pub(super) fn connect(root: &Path, ssh: Ssh) -> Result<Tunnel, String> {
     let deadline = Instant::now() + Duration::from_secs(120);
     let remote_port = loop {
         let log = run(&ssh, &format!("cat \"{dir}/{nonce}.log\" 2>/dev/null; kill -0 {remote_pid} 2>/dev/null || echo MERCURY_SERVE_EXITED"), None)?;
-        if let Some(port) = ready_port(&log) { break port; }
-        if log.contains("MERCURY_SERVE_EXITED") {
-            let last = log.lines().rev().find(|l| !l.trim().is_empty() && !l.contains("MERCURY_SERVE_EXITED")).unwrap_or("no output");
-            return Err(format!("The remote agent exited before announcing its port: {last}"));
-        }
-        if Instant::now() > deadline { return Err("Timed out waiting for the remote agent to announce its port (120s).".into()); }
+        if let Some(port) = startup_port(&log, Instant::now() > deadline)? { break port; }
         std::thread::sleep(Duration::from_millis(700));
     };
     // 4. A free local port and the forward.
@@ -243,7 +248,11 @@ mod tests {
 
     #[test]
     fn reads_the_ready_port_and_rejects_bad_hosts() {
-        assert_eq!(ready_port("starting\nHERMES_BACKEND_READY port=48211\n"), Some(48211));
+        assert_eq!(startup_port("starting\nHERMES_BACKEND_READY port=48211\n", true).unwrap(), Some(48211));
+        assert_eq!(startup_port("starting", false).unwrap(), None);
+        assert!(startup_port("starting", true).unwrap_err().contains("Timed out"));
+        let failed = startup_port("starting\nport unavailable\n \nMERCURY_SERVE_EXITED", false).unwrap_err();
+        assert!(failed.ends_with("port unavailable"));
         assert_eq!(ready_port("x HERMES_DASHBOARD_READY port=9119"), Some(9119));
         assert_eq!(ready_port("XHERMES_BACKEND_READY port=1"), None, "the marker must stand alone");
         assert_eq!(ready_port("HERMES_BACKEND_READY port=0"), None);
