@@ -252,7 +252,20 @@ mod tests {
         sent.write_all(b"hello").unwrap();
         let mut got = [0; 5];
         // Connecting probed the forward first, which arrives as an empty connection.
-        while remote.accept().unwrap().0.read_exact(&mut got).is_err() {}
+        remote.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(Instant::now() < deadline, "forward never reached the announced remote port");
+            match remote.accept() {
+                Ok((mut stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                    if stream.read_exact(&mut got).is_ok() { break; }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => panic!("accepting the forwarded connection: {e}"),
+            }
+        }
         assert_eq!(&got, b"hello");
         let folder = at("home").join(".hermes/desktop-ssh").join(ownership_id(dir.path()));
         let files = || fs::read_dir(&folder).unwrap().flatten().collect::<Vec<_>>();
