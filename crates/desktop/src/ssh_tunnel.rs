@@ -257,8 +257,8 @@ mod tests {
 
     #[test]
     fn the_launch_names_a_profile_only_when_one_is_chosen() {
-        assert!(serve_command("hermes", "", "$D", "n").contains("hermes serve --isolated"));
-        assert!(serve_command("hermes", "-p 'work' ", "$D", "n").contains("hermes -p 'work' serve --isolated"));
+        assert!(serve_command("hermes", "", "$D", &hex(16)).contains("hermes serve --isolated"));
+        assert!(serve_command("hermes", "-p 'work' ", "$D", &hex(16)).contains("hermes -p 'work' serve --isolated"));
         for name in ["work", "work-2", "a_b", "2team", "default"] {
             assert_eq!(profile_flag(name).unwrap(), format!("-p '{name}' "));
         }
@@ -271,7 +271,7 @@ mod tests {
             assert!(profile_flag(name).is_err(), "{name}");
         }
         let hostile = format!("-p {} ", quoted("work; echo hi"));
-        assert!(serve_command("hermes", &hostile, "$D", "n").contains("-p 'work; echo hi' serve"), "a shell metacharacter stays inside the quoted argument");
+        assert!(serve_command("hermes", &hostile, "$D", &hex(16)).contains("-p 'work; echo hi' serve"), "a shell metacharacter stays inside the quoted argument");
     }
 
     #[test]
