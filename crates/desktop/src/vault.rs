@@ -185,6 +185,7 @@ impl Index {
 pub(crate) struct Form {
     kind: Kind,
     identifier_type: IdentifierType,
+    legacy: bool,
     fields: BTreeMap<Field, String>,
 }
 impl Drop for Form {
@@ -448,7 +449,7 @@ pub fn update(app: &mut Mercury, message: Message) -> Task<AppMessage> {
             state.editing = Some(item.clone());
             let request = state.begin(Pending::Open);
             Task::perform(
-                blocking(move || open_item(&root, &namespace, &item, keychain::read, keychain::write, keychain::remove)),
+                blocking(move || open_item(&root, &namespace, &item, keychain::read)),
                 move |result| Message::Opened(request, result),
             )
         }
@@ -486,7 +487,7 @@ pub fn update(app: &mut Mercury, message: Message) -> Task<AppMessage> {
             Task::perform(
                 async move {
                     match tokio::task::spawn_blocking(move || {
-                    match save_item(&root, &namespace, editing.as_ref(), &form) {
+                    match save_item(&root, &namespace, editing.as_ref(), &form, keychain::write) {
                         Ok(index) => Ok(index),
                         Err(error) => Err((error, form)),
                     }
@@ -696,23 +697,17 @@ fn read_credential(
 fn open_item(
     root: &Path, namespace: &str, item: &Item,
     read: impl Fn(&str, &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>,
-    write: impl FnOnce(&str, &[u8], bool) -> Result<(), String>,
-    remove: impl FnOnce(&str, &str) -> Result<(), String>,
 ) -> Result<Form, String> {
     let _lock = lock_index(root)?;
     unchanged(&current_index(root, namespace)?, item)?;
     let name = account(namespace, &item.id)?;
-    let (bytes, migrate) = read_credential(&name, &read)?;
-    let form = decode_item(item, &bytes)?;
-    if migrate {
-        // Never retire a legacy entry the current editor cannot represent.
+    // Opening must work with read-only access. Editing in place preserves the
+    // original keyring, its access controls and the old app's rollback path.
+    let (bytes, legacy) = read_credential(&name, read)?;
+    let mut form = decode_item(item, &bytes)?;
+    if legacy {
         form.validate()?;
-        write(&name, &bytes, false)?;
-        let saved = read(KEYCHAIN_SERVICE, &name)?;
-        if saved.as_deref() != Some(&*bytes) {
-            return Err("Could not verify the migrated vault credential. Previous entry retained.".into());
-        }
-        remove(LEGACY_SERVICE, &name)?;
+        form.legacy = true;
     }
     Ok(form)
 }
@@ -767,6 +762,7 @@ fn save_item(
     namespace: &str,
     editing: Option<&Item>,
     form: &Form,
+    write: impl FnOnce(&str, &str, &[u8], bool) -> Result<(), String>,
 ) -> Result<Index, String> {
     form.validate()?;
     let _lock = lock_index(root)?;
@@ -806,7 +802,8 @@ fn save_item(
     // Persist only metadata before touching Keychain so a crash never strands an
     // undiscoverable secret. The lock hides the provisional index from this app.
     write_index(root, &after)?;
-    if let Err(error) = keychain::write(&name, &secret, editing.is_some()) {
+    let service = if form.legacy { LEGACY_SERVICE } else { KEYCHAIN_SERVICE };
+    if let Err(error) = write(service, &name, &secret, editing.is_some()) {
         if write_index(root, &before).is_err() {
             return Err(format!(
                 "{error} The local index could not be restored; refresh before retrying."
@@ -824,7 +821,7 @@ fn remove_item(
     let mut index = current_index(root, namespace)?;
     let position = unchanged(&index, expected)?;
     let name = account(namespace, &expected.id)?;
-    // Remove any remaining upgrade copy first, so deletion cannot expose it.
+    // Delete the fallback first so it cannot resurface after a partial removal.
     remove(LEGACY_SERVICE, &name)?;
     remove(KEYCHAIN_SERVICE, &name)?;
     index.items.remove(position);
@@ -1172,7 +1169,7 @@ fn input<'a>(
 
 #[cfg(target_os = "macos")]
 mod keychain {
-    use super::{KEYCHAIN_SERVICE, MAX_SECRET_BYTES};
+    use super::MAX_SECRET_BYTES;
     use core_foundation::{
         base::{CFType, CFTypeRef, TCFType},
         boolean::CFBoolean,
@@ -1225,7 +1222,7 @@ mod keychain {
     }
     #[test]
     fn keychain_query_scopes_credentials_to_the_named_service_and_account() {
-        for service in [KEYCHAIN_SERVICE, super::LEGACY_SERVICE] {
+        for service in [super::KEYCHAIN_SERVICE, super::LEGACY_SERVICE] {
             let pairs = query(service, "vault:item");
             let field = |key| {
                 let value = pairs.iter().find(|(name, _)| *name == string(key)).unwrap().1.clone();
@@ -1274,8 +1271,8 @@ mod keychain {
         }
         Ok(Some(Zeroizing::new(data.bytes().to_vec())))
     }
-    pub fn write(account: &str, secret: &[u8], edit: bool) -> Result<(), String> {
-        let mut pairs = query(KEYCHAIN_SERVICE, account);
+    pub fn write(namespace: &str, account: &str, secret: &[u8], edit: bool) -> Result<(), String> {
+        let mut pairs = query(namespace, account);
         let value = CFData::from_buffer(secret);
         let data = unsafe { (string(kSecValueData), value.as_CFType()) };
         let code = if edit {
@@ -1306,7 +1303,7 @@ mod keychain {
     pub fn read(_: &str, _: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         Err("No native credential store is supported on this operating system.".into())
     }
-    pub fn write(_: &str, _: &[u8], _: bool) -> Result<(), String> {
+    pub fn write(_: &str, _: &str, _: &[u8], _: bool) -> Result<(), String> {
         Err("No native credential store is supported on this operating system.".into())
     }
     pub fn remove(_: &str, _: &str) -> Result<(), String> {
@@ -1316,7 +1313,7 @@ mod keychain {
 
 #[cfg(target_os = "windows")]
 mod keychain {
-    use super::{KEYCHAIN_SERVICE, MAX_SECRET_BYTES};
+    use super::MAX_SECRET_BYTES;
     use std::{ptr, slice};
     use windows_sys::Win32::{
         Foundation::{
@@ -1340,7 +1337,7 @@ mod keychain {
     }
     #[test]
     fn credential_target_scopes_the_item_and_includes_the_terminator() {
-        for service in [KEYCHAIN_SERVICE, super::LEGACY_SERVICE] {
+        for service in [super::KEYCHAIN_SERVICE, super::LEGACY_SERVICE] {
             let encoded = target(service, "vault:item");
             assert_eq!(String::from_utf16(&encoded).unwrap(), format!("{service}/vault:item\0"));
         }
@@ -1410,13 +1407,13 @@ mod keychain {
             .to_vec(),
         )))
     }
-    pub fn write(account: &str, secret: &[u8], edit: bool) -> Result<(), String> {
+    pub fn write(namespace: &str, account: &str, secret: &[u8], edit: bool) -> Result<(), String> {
         if secret.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
             return Err(
                 "This credential exceeds Windows Credential Manager's 2,560-byte limit.".into(),
             );
         }
-        let mut target = target(KEYCHAIN_SERVICE, account);
+        let mut target = target(namespace, account);
         let exists = lookup(&target)?.is_some();
         if edit && !exists {
             return Err("The named credential is missing from Windows Credential Manager. Remove its listing and add it again.".into());
@@ -1462,7 +1459,7 @@ mod keychain {
 
 #[cfg(target_os = "linux")]
 mod keychain {
-    use super::{KEYCHAIN_SERVICE, MAX_SECRET_BYTES};
+    use super::MAX_SECRET_BYTES;
     use secret_service::{
         EncryptionType,
         blocking::{Item, SecretService},
@@ -1475,7 +1472,7 @@ mod keychain {
     }
     #[test]
     fn keyring_attributes_scope_both_lookup_and_creation_to_one_account() {
-        for service in [KEYCHAIN_SERVICE, super::LEGACY_SERVICE] {
+        for service in [super::KEYCHAIN_SERVICE, super::LEGACY_SERVICE] {
             let expected = HashMap::from([("application", service), ("account", "vault:item")]);
             assert_eq!(attributes(service, "vault:item"), expected);
         }
@@ -1524,9 +1521,9 @@ mod keychain {
         }
         Ok(Some(secret))
     }
-    pub fn write(account: &str, secret: &[u8], edit: bool) -> Result<(), String> {
+    pub fn write(namespace: &str, account: &str, secret: &[u8], edit: bool) -> Result<(), String> {
         let service = connect()?;
-        let existing = named(&service, KEYCHAIN_SERVICE, account)?;
+        let existing = named(&service, namespace, account)?;
         if edit {
             let item = existing.ok_or("The named credential is missing from Linux Secret Service. Remove its listing and add it again.")?;
             unlock(&item)?;
@@ -1552,7 +1549,7 @@ mod keychain {
         collection
             .create_item(
                 "Mercury native vault credential",
-                attributes(KEYCHAIN_SERVICE, account),
+                attributes(namespace, account),
                 secret,
                 false,
                 "application/json",
@@ -1596,36 +1593,46 @@ mod upgrade_tests {
     const LOGIN: &[u8] = br#"{"version":1,"kind":"login","fields":{"identifier":"test","password":"fixture","identifier_type":"username"}}"#;
 
     #[test]
-    fn legacy_login_is_copied_and_verified_before_retirement_under_the_index_lock() {
+    fn opening_an_existing_credential_does_not_need_write_access() {
         let (dir, namespace, item) = indexed_login();
-        let name = format!("{namespace}:{}", item.id);
-        let operations = Cell::new(0);
-        let check = |step, key: &str| {
-            assert_eq!(key, name);
-            assert_eq!(operations.replace(step), step - 1);
-            let lock = OpenOptions::new().read(true).write(true).open(dir.path().join(LOCK_FILE)).unwrap();
-            let busy = FileExt::try_lock_exclusive(&lock).unwrap_err();
-            assert_eq!(busy.raw_os_error(), fs2::lock_contended_error().raw_os_error());
-        };
-        let form = open_item(dir.path(), &namespace, &item,
-            |service, key| match operations.get() {
-                0 => { check(1, key); assert_eq!(service, KEYCHAIN_SERVICE); Ok(None) }
-                1 => { check(2, key); assert_eq!(service, LEGACY_SERVICE); Ok(Some(Zeroizing::new(LOGIN.to_vec()))) }
-                _ => { check(4, key); assert_eq!(service, KEYCHAIN_SERVICE); Ok(Some(Zeroizing::new(LOGIN.to_vec()))) }
-            },
-            |key, bytes, edit| {
-                check(3, key);
-                assert!(!edit);
-                assert_eq!(bytes, LOGIN);
+        let result = open_item(dir.path(), &namespace, &item, |service, _| {
+            Ok((service == LEGACY_SERVICE).then(|| Zeroizing::new(LOGIN.to_vec())))
+        });
+        assert!(result.is_ok(), "{:?}", result.err());
+    }
+
+    #[test]
+    fn editing_uses_the_original_service_under_the_index_lock() {
+        for expected in [LEGACY_SERVICE, KEYCHAIN_SERVICE] {
+            let (dir, namespace, item) = indexed_login();
+            let name = format!("{namespace}:{}", item.id);
+            let check = |key: &str| {
+                assert_eq!(key, name);
+                let lock = OpenOptions::new().read(true).write(true).open(dir.path().join(LOCK_FILE)).unwrap();
+                let busy = FileExt::try_lock_exclusive(&lock).unwrap_err();
+                assert_eq!(busy.raw_os_error(), fs2::lock_contended_error().raw_os_error());
+            };
+            let mut form = open_item(dir.path(), &namespace, &item, |service, key| {
+                check(key);
+                Ok((service == expected).then(|| Zeroizing::new(LOGIN.to_vec())))
+            }).unwrap();
+            assert_eq!(form.value(Field::Password), "fixture");
+            assert_eq!(form.value(Field::Label), item.label);
+            assert_eq!(form.identifier_type, IdentifierType::Username);
+            form.set(Field::Password, "updated".into());
+            let written = Cell::new(false);
+            let saved = save_item(dir.path(), &namespace, Some(&item), &form, |service, key, bytes, edit| {
+                check(key);
+                assert_eq!(service, expected);
+                assert!(edit);
+                assert_eq!(decode_item(&item, bytes)?.value(Field::Password), "updated");
+                written.set(true);
                 Ok(())
-            },
-            |service, key| { check(5, key); assert_eq!(service, LEGACY_SERVICE); Ok(()) },
-        ).unwrap();
-        assert_eq!(operations.get(), 5);
-        assert_eq!(form.value(Field::Password), "fixture");
-        assert_eq!(form.value(Field::Label), item.label);
-        assert_eq!(form.identifier_type, IdentifierType::Username);
-        assert_eq!(load_index(dir.path()).unwrap().items.len(), 1);
+            }).unwrap();
+            assert!(written.get());
+            assert_eq!(saved.items.len(), 1);
+            assert_eq!(saved.items[0].id, item.id);
+        }
     }
 
     #[test]
@@ -1635,7 +1642,7 @@ mod upgrade_tests {
             let result = open_item(dir.path(), &namespace, &item, |service, _| {
                 assert_eq!(service, KEYCHAIN_SERVICE);
                 if denied { Err("locked".into()) } else { Ok(Some(Zeroizing::new(LOGIN.to_vec()))) }
-            }, |_, _, _| panic!("unexpected write"), |_, _| panic!("unexpected delete"));
+            });
             if denied {
                 assert_eq!(result.err().unwrap(), "locked");
             } else {
@@ -1645,32 +1652,33 @@ mod upgrade_tests {
     }
 
     #[test]
-    fn migration_keeps_the_original_on_write_or_verification_failure() {
+    fn a_denied_edit_restores_the_index_and_new_items_use_the_current_service() {
         let (dir, namespace, item) = indexed_login();
-        for failure in ["write", "denied", "missing", "mismatch"] {
-            let wrote = Cell::new(false);
-            let result = open_item(dir.path(), &namespace, &item, |service, _| {
-                if service == LEGACY_SERVICE { return Ok(Some(Zeroizing::new(LOGIN.to_vec()))); }
-                assert_eq!(service, KEYCHAIN_SERVICE);
-                if !wrote.get() { return Ok(None); }
-                match failure {
-                    "denied" => Err("read denied".into()),
-                    "missing" => Ok(None),
-                    "mismatch" => Ok(Some(Zeroizing::new(b"different".to_vec()))),
-                    _ => panic!("read after failed write"),
-                }
-            }, |_, _, _| {
-                assert!(!wrote.replace(true));
-                if failure == "write" { Err("write denied".into()) } else { Ok(()) }
-            }, |_, _| panic!("retired an unverified credential"));
-            assert!(wrote.get());
-            let error = result.err().unwrap();
-            match failure {
-                "write" => assert_eq!(error, "write denied"),
-                "denied" => assert_eq!(error, "read denied"),
-                _ => assert!(error.contains("Previous entry retained")),
-            }
-        }
+        let mut form = open_item(dir.path(), &namespace, &item, |service, _| {
+            Ok((service == LEGACY_SERVICE).then(|| Zeroizing::new(LOGIN.to_vec())))
+        }).unwrap();
+        form.set(Field::Label, "Changed".into());
+        let failed = save_item(dir.path(), &namespace, Some(&item), &form, |service, _, _, edit| {
+            assert!(edit);
+            assert_eq!(service, LEGACY_SERVICE);
+            Err("denied".into())
+        });
+        assert_eq!(failed.err().unwrap(), "denied");
+        let index = load_index(dir.path()).unwrap();
+        assert_eq!(index.items[0].label, item.label);
+        assert_eq!(index.items[0].updated_at, item.updated_at);
+        let new = decode_item(&item, LOGIN).unwrap();
+        let written = Cell::new(false);
+        let saved = save_item(dir.path(), &namespace, None, &new, |service, key, _, edit| {
+            assert!(!edit);
+            assert_eq!(service, KEYCHAIN_SERVICE);
+            assert!(key.starts_with(&format!("{namespace}:")));
+            assert_ne!(key, format!("{namespace}:{}", item.id));
+            written.set(true);
+            Ok(())
+        }).unwrap();
+        assert!(written.get());
+        assert_eq!(saved.items.len(), 2);
     }
 
     #[test]
@@ -1680,8 +1688,7 @@ mod upgrade_tests {
         let missing = Item { id: "b".repeat(32), ..item.clone() };
         let foreign = new_id();
         for (owner, expected) in [(&namespace, &stale), (&namespace, &missing), (&foreign, &item)] {
-            assert!(open_item(dir.path(), owner, expected, |_, _| panic!("read"), |_, _, _| panic!("write"),
-                |_, _| panic!("delete")).is_err());
+            assert!(open_item(dir.path(), owner, expected, |_, _| panic!("read")).is_err());
             assert!(remove_item(dir.path(), owner, expected, |_, _| panic!("delete")).is_err());
         }
     }
@@ -1742,7 +1749,7 @@ mod upgrade_tests {
                 }
                 assert_eq!(service, LEGACY_SERVICE);
                 Ok(legacy.map(|text| Zeroizing::new(text.as_bytes().to_vec())))
-            }, |_, _, _| panic!("invalid credential copied"), |_, _| panic!("invalid credential retired"));
+            });
             assert!(result.is_err());
         }
     }
