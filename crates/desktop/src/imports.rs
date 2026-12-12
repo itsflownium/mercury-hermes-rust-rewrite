@@ -88,7 +88,7 @@ impl ImportPanel {
                 return (
                     Task::perform(
                         async {
-                            tokio::task::spawn_blocking(choose_database)
+                            tokio::task::spawn_blocking(|| crate::picker::choose("Choose a state.db history file", false))
                                 .await
                                 .map_err(|error| error.to_string())
                                 .and_then(|result| result)
@@ -466,10 +466,6 @@ fn matches_search(session: &UpstreamSession, query: &str) -> bool {
         ]
         .iter()
         .any(|field| field.to_lowercase().contains(&query))
-}
-
-fn choose_database() -> Result<Option<PathBuf>, String> {
-    crate::picker::choose("Choose a state.db history file", false)
 }
 
 #[cfg(test)]

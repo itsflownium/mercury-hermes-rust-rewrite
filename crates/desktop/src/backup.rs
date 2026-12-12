@@ -75,7 +75,11 @@ impl State {
             Action::BrowseExport if !self.busy => {
                 return Task::perform(
                     async {
-                        tokio::task::spawn_blocking(choose_destination)
+                        tokio::task::spawn_blocking(|| {
+                            let date = cfg!(target_os = "macos").then(|| chrono::Utc::now().date_naive());
+                            let (title, name) = backup_destination(date);
+                            crate::picker::save(title, &name)
+                        })
                             .await
                             .map_err(|_| "Could not open the backup save panel".to_owned())
                             .and_then(|result| result)
@@ -86,7 +90,7 @@ impl State {
             Action::BrowseSource if !self.busy => {
                 return Task::perform(
                     async {
-                        tokio::task::spawn_blocking(choose_source)
+                        tokio::task::spawn_blocking(|| crate::picker::choose("Select a native Mercury backup to inspect", false))
                             .await
                             .map_err(|_| "Could not open the backup file picker".to_owned())
                             .and_then(|result| result)
@@ -332,43 +336,16 @@ fn semibold() -> Font {
     }
 }
 
-fn choose_source() -> Result<Option<PathBuf>, String> {
-    crate::picker::choose("Select a native Mercury backup to inspect", false)
-}
-#[cfg(not(target_os = "macos"))]
-fn choose_destination() -> Result<Option<PathBuf>, String> {
-    crate::picker::save("Back up Mercury", "Mercury.mercury-native.json")
-}
-#[cfg(target_os = "macos")]
-fn choose_destination() -> Result<Option<PathBuf>, String> {
-    use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
-    use objc2_foundation::{MainThreadMarker, NSString};
-    use std::{
-        ffi::{CStr, OsStr},
-        os::unix::ffi::OsStrExt,
-    };
-    fn show(main: MainThreadMarker) -> Result<Option<PathBuf>, String> {
-        unsafe {
-            let panel = NSSavePanel::savePanel(main);
-            panel.setMessage(Some(&NSString::from_str(
-                "Save a native Mercury profile backup to a new file",
-            )));
-            panel.setNameFieldStringValue(&NSString::from_str(&format!(
-                "mercury-{}.mercury-native.json",
-                chrono::Utc::now().format("%Y-%m-%d")
-            )));
-            if panel.runModal() != NSModalResponseOK {
-                return Ok(None);
-            }
-            let url = panel.URL().ok_or("The save panel returned no location")?;
-            let path = CStr::from_ptr(url.fileSystemRepresentation().as_ptr());
-            Ok(Some(PathBuf::from(OsStr::from_bytes(path.to_bytes()))))
-        }
+fn backup_destination(date: Option<chrono::NaiveDate>) -> (&'static str, String) {
+    match date {
+        Some(date) => ("Save a native Mercury profile backup to a new file", format!("mercury-{date}.mercury-native.json")),
+        None => ("Back up Mercury", "Mercury.mercury-native.json".into()),
     }
-    if let Some(main) = MainThreadMarker::new() {
-        return show(main);
-    }
-    dispatch::Queue::main().exec_sync(move || {
-        show(MainThreadMarker::new().ok_or("Could not open the save panel on the main thread")?)
-    })
+}
+
+#[test]
+fn backup_dialog_preserves_the_native_extension_and_mac_date() {
+    let date = chrono::NaiveDate::from_ymd_opt(2026, 1, 4).unwrap();
+    assert_eq!(backup_destination(Some(date)).1, "mercury-2026-01-04.mercury-native.json");
+    assert_eq!(backup_destination(None).1, "Mercury.mercury-native.json");
 }
