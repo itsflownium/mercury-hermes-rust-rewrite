@@ -12,6 +12,8 @@ mod backup_archive;
 mod backup_identity;
 #[cfg(test)]
 mod delete_tests;
+#[cfg(test)]
+mod projection_tests;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile { pub name: String, pub path: PathBuf, pub is_default: bool, pub is_bot: bool, pub delete_incomplete: bool, pub model: String, pub skill_count: usize, pub sessions: usize }
@@ -830,6 +832,7 @@ fn only_folders_and_files(path: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::projection_tests::{claimed, owned_projection};
     pub(super) fn listed(library: &Library) -> Vec<String> {
         library.profiles().unwrap().into_iter().map(|profile| profile.name).collect()
     }
@@ -1215,16 +1218,6 @@ mod tests {
         assert_eq!(journal, "wal");
     }
 
-    /// The projection this app writes, naming one folder, as the memory host reads it.
-    fn owned_projection(home: &Path, owner: impl AsRef<Path>) {
-        let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
-        db.execute_batch(&format!("PRAGMA application_id={PROJECTION_APPLICATION_ID}; PRAGMA user_version={PROJECTION_VERSION}; CREATE TABLE projection_owner (home TEXT NOT NULL);")).unwrap();
-        db.execute("INSERT INTO projection_owner VALUES (?1)", [owner.as_ref().to_string_lossy()]).unwrap();
-    }
-    fn claimed(home: &Path) -> String {
-        rusqlite::Connection::open(home.join("state.db")).unwrap().query_row("SELECT home FROM projection_owner", [], |row| row.get(0)).unwrap()
-    }
-
     #[test]
     fn an_export_preserves_database_like_filenames_and_excludes_live_database_files() {
         let dir = tempfile::tempdir().unwrap();
@@ -1376,17 +1369,6 @@ mod tests {
                 assert_eq!(Library::open(&restored_alias).unwrap().session(&alias_chat.id).unwrap().title, "Aliased chat");
             }
         }
-    }
-
-    #[test]
-    fn staged_projection_must_belong_to_the_source_before_rebinding() {
-        let stage = tempfile::tempdir().unwrap();
-        let old = stage.path().join("old");
-        let new = stage.path().join("new");
-        owned_projection(stage.path(), ordinary(&old));
-        assert!(relocate_projection(stage.path(), &new, &old).is_err());
-        relocate_projection(stage.path(), &old, &new).unwrap();
-        assert_eq!(claimed(stage.path()), ordinary(&new).to_string_lossy());
     }
 
     #[test]
