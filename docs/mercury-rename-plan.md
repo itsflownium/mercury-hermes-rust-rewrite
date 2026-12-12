@@ -87,7 +87,7 @@ The implementation base `58da297aba` had 521 matching text files, four matching 
 
 | Check | Local result |
 | --- | --- |
-| Tracked paths and text | Zero matching paths. Of 201 matching text files, 57 are Markdown, two define enforcement and 142 have approved exceptions. The registry covers 803 occurrences in 404 entries, including three explicit token alias assertions. |
+| Tracked paths and text | Zero matching paths. Of 202 matching text files, 58 are Markdown, two define enforcement and 142 have approved exceptions. The registry covers 803 occurrences in 404 entries, including three explicit token alias assertions. |
 | Lexicon and Arcana | Snapshot `sha256:ad6cb30f882430764a478826ff6647efe68511a25819b1f92e3a54709d2f9b21` has three remaining matching nodes, all imports of external Reliquary types. The adapter exposes neutral aliases. No incoming dependency or import edge targets those nodes. |
 | Pitlord | All 13 architecture rules passed across 555 owned files in 12 areas. All 45 area dependency pairs were preserved. The local graph commands used a 300-second timeout during the Windows build. |
 | Cargo | All 17 packages use Mercury names. All 34 production and build edges, 53 edges including development dependencies, and 1,187 locked package versions were preserved. |
