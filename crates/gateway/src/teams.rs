@@ -172,6 +172,12 @@ impl Shared {
         profile: ProfileId,
         summary: &SessionSummary,
     ) -> Result<ScopeId, RpcError> {
+        self.session_scope_for_policy(profile,summary,false)
+    }
+
+    pub(super) fn session_scope_for_policy(
+        &self, profile: ProfileId, summary: &SessionSummary, moving:bool,
+    ) -> Result<ScopeId, RpcError> {
         if summary.member_readable == Some(false)
             || (summary.member_readable.is_none()
                 && summary.archived
@@ -193,7 +199,8 @@ impl Shared {
             };
             return Ok(resource_scope(profile, kind, &registration));
         }
-        let settings = Settings::read(&summary.directory).map_err(|_| denied())?;
+        let settings = if moving { Settings::read_for_move(&summary.directory) }
+            else { Settings::read(&summary.directory) }.map_err(|_| denied())?;
         if settings.channel_route.is_some()
             || settings.is_telegram_session()
             || settings.source == "scheduled"

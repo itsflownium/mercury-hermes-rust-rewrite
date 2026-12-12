@@ -118,6 +118,22 @@ pub trait MemoryStore: Send + Sync {
     fn terminal_source(&self, session_id: &str, config: &Config) -> Result<bool>;
     /// Chats whose copy is fenced and whose removal Core has not acknowledged.
     fn unfinished_removals(&self) -> Result<Vec<String>>;
+    /// Reject unsupported providers and unavailable bindings before fencing a chat.
+    fn check_move_source(&self, _from:&CaptureBinding, _to:&CaptureBinding, _session_id:&str) -> Result<()> {
+        anyhow::bail!("This memory provider cannot move a captured conversation")
+    }
+    /// Rebind a settled copied source under the closed conversation writer.
+    /// The returned head is the predecessor for the next committed capture.
+    fn move_source(
+        &self,
+        _from: &CaptureBinding,
+        _to: &CaptureBinding,
+        _session_id: &str,
+        _head: [u8; 32],
+        _move_id: &str,
+    ) -> Result<[u8; 32]> {
+        anyhow::bail!("This memory provider cannot move a captured conversation")
+    }
     fn rewind_source(
         &self,
         binding: &CaptureBinding,

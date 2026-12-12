@@ -148,6 +148,7 @@ pub(super) struct EmbeddedMemory {
     jobs: Mutex<BTreeMap<OwnerId, (String, OwnerProcessingJob)>>,
     embeddings: Mutex<()>,
     source_index: Mutex<()>,
+    move_authority: Instance,
     // The stock host takes the same lease. Drop after dropping the instances.
     _lease: File,
 }
@@ -273,6 +274,15 @@ impl EmbeddedMemory {
             });
             tokens.insert(id, (token, manager));
         }
+        // The move-only credential stays private to the committed source adapter.
+        let move_token = Uuid::new_v4().simple().to_string();
+        credentials.push(HostCredentialBinding::new(
+            &topology.principal_id,
+            &move_token,
+            tokens.iter().filter(|(_, (_, manager))| manager.is_some())
+                .map(|(owner, _)| OwnerGrant::OperateRel(*owner))
+                .chain([OwnerGrant::ViewPhylactery(phy)]),
+        ));
         let notice_token = Uuid::new_v4().simple().to_string();
         let notice_grants = tokens
             .keys()
@@ -379,6 +389,7 @@ impl EmbeddedMemory {
             jobs: Mutex::new(BTreeMap::new()),
             embeddings: Mutex::new(()),
             source_index: Mutex::new(()),
+            move_authority: adapter.authenticate(&move_token)?,
             _lease: lease,
         })
     }
@@ -545,6 +556,20 @@ impl EmbeddedMemory {
         Ok(Some(hosted.runtime))
     }
 
+    // A move can be the first operation to populate a project index.
+    // Carry the verified provider identity before Core admits any vector rows.
+    fn bind_move_embeddings(&self, from: &CaptureBinding, to: &CaptureBinding) -> Result<()> {
+        let (source, reader) = self.route(from)?;
+        let (destination, target) = self.route(to)?;
+        if source == destination || !reader.has_active_vectors(source)? {
+            return Ok(());
+        }
+        let path = self.directory.join("embedding-identities-v1").join(format!("{source}.json"));
+        let recorded: super::hosted::EmbeddingIdentity =
+            read_state(regular_file(&path)?.context("Missing source embedding identity")?)?;
+        self.check_embedding_identity(destination, target, &recorded)
+    }
+
     fn check_embedding_identity(
         &self,
         owner: OwnerId,
@@ -674,8 +699,10 @@ impl EmbeddedMemory {
         };
         let removed = self.with_copied_source_owner(owner, |instance| {
             self.stop_before_removal(owner, instance, source, config)?;
-            if let Some(status) = instance.native_import_status(owner, &source.import_id)? {
-                if status.source_key != hex(&source.source_sha256) || status.receipt_digest.is_none() {
+            let moved = source.import_id.starts_with("move:");
+            let status = if moved { None } else { instance.native_import_status(owner, &source.import_id)? };
+            if moved || status.is_some() {
+                if status.is_some_and(|s| s.source_key != hex(&source.source_sha256) || s.receipt_digest.is_none()) {
                     return Ok(false);
                 }
                 let scope = HermesCopyScope::new(self.profile_id.clone(), source.session_id.clone())?;
@@ -737,6 +764,7 @@ impl EmbeddedMemory {
         config: &Config,
     ) -> Result<()> {
         let import_id = source.latest_import.as_deref().unwrap_or(&source.import_id);
+        if import_id.starts_with("move:") { return Ok(()); }
         let Some(status) = instance.native_import_status(owner, import_id)? else {
             return Ok(());
         };
@@ -1255,6 +1283,58 @@ impl MemoryStore for EmbeddedMemory {
             }
         }
         Ok(unfinished)
+    }
+
+    fn check_move_source(&self, from:&CaptureBinding, to:&CaptureBinding, session_id:&str) -> Result<()> {
+        self.route(from)?;
+        self.route(to)?;
+        let _guard = self.source_index.lock().expect("memory source index lock");
+        let path = self.source_path(session_id)?;
+        let state: CopiedSource = read_state(regular_file(&path)?.context("Missing copied source")?)?;
+        ensure!(state.binding == *from && state.session_id == session_id && !state.terminal
+            && !state.tombstoned && regular_file(&path.with_extension("terminal"))?.is_none(),
+            "Memory source has changed owners or was withdrawn");
+        self.bind_move_embeddings(from, to)
+    }
+
+    fn move_source(
+        &self,
+        from: &CaptureBinding,
+        to: &CaptureBinding,
+        session_id: &str,
+        head: [u8; 32],
+        move_id: &str,
+    ) -> Result<[u8; 32]> {
+        let _guard = self.source_index.lock().expect("memory source index lock");
+        let (source, _) = self.route(from)?;
+        let (destination, _) = self.route(to)?;
+        let path = self.source_path(session_id)?;
+        let mut saved: CopiedSource = read_state(regular_file(&path)?.context("Missing copied source")?)?;
+        ensure!(
+            saved.session_id == session_id && !saved.terminal && !saved.tombstoned
+                && regular_file(&path.with_extension("terminal"))?.is_none(),
+            "Memory source has been withdrawn"
+        );
+        let receipt_id = format!("move:{move_id}");
+        if saved.binding == *to && saved.import_id == receipt_id {
+            return Ok(saved.source_sha256);
+        }
+        ensure!(saved.binding == *from || (source == destination && saved.binding == *to),
+            "Memory source has changed owners");
+        let next = if source == destination {
+            head
+        } else {
+            let scope = HermesCopyScope::new(self.profile_id.clone(), session_id.to_owned())?;
+            self.bind_move_embeddings(from, to)?;
+            let receipt = self.move_authority.move_hermes_copy(source, destination, &scope, head, move_id)?;
+            saved.import_id = receipt_id;
+            saved.latest_import = None;
+            saved.source_sha256 = receipt.resulting_head;
+            receipt.resulting_head
+        };
+        saved.binding = to.clone();
+        save_state(&path, &saved, true)?;
+        Ok(next)
     }
 
     fn rewind_source(

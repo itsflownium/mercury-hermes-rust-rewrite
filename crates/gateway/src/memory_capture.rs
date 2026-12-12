@@ -318,10 +318,8 @@ impl Shared {
                 .checked_add(1)
                 .ok_or_else(|| RpcError::internal("revision overflow"))?;
             let mut authority = view.authority.clone();
-            let previous_generation = authority
-                .source_rewinds
-                .last()
-                .map_or(0, |row| row.generation);
+            let previous_generation = authority.source_rewinds.last().map_or(0, |row| row.generation)
+                .max(authority.move_generation());
             let mut change = CommittedRewind {
                 request_id: request.to_owned(),
                 event_id: format!("rewind-{}", new_id()),
@@ -334,7 +332,7 @@ impl Shared {
                 authority_epoch: Some(self.authority_epoch),
                 generation,
                 revision,
-                preceding_head: None,
+                preceding_head: authority.move_head_after_rewinds(),
                 last_surviving_message_uid: None,
                 surviving_capture_generation: 0,
                 removed_message_uids: Vec::new(),
@@ -496,10 +494,7 @@ impl Shared {
             {
                 return Err(RpcError::new(4001, "memory_capture_pending", "Wait for the committed memory source update before deletion"));
             }
-            let rewind = authority.source_rewinds.iter().rev().find(|change| change.acknowledged);
-            authority.receipts.iter().rev().filter(|receipt| rewind.is_none_or(|cut| receipt.generation > cut.surviving_capture_generation))
-                .find_map(|receipt| receipt.capture.as_ref()?.receipt.as_ref().map(|receipt| receipt.source_sha256))
-                .or_else(|| rewind.and_then(|change| change.resulting_head))
+            authority.current_source_head()
         } else { None };
         Ok(Some(ProtectedDeletion { actor, preceding_head }))
     }
@@ -772,14 +767,13 @@ impl Shared {
                 .ok_or_else(teams::denied)?;
             let marker = receipt.capture.as_ref().filter(|mark| mark.receipt.is_some() && Some(mark.turn_index) == receipt.turn_index)
                 .ok_or_else(teams::denied)?;
-            let relay = marker.binding.rel_id.parse::<reliquary_governance::RelOwnerId>().map_err(|_| teams::denied())?;
-            if relay != current.owner {
+            if receipt.generation > authority.move_generation() {
+                let relay = marker.binding.rel_id.parse::<reliquary_governance::RelOwnerId>().map_err(|_| teams::denied())?;
+                if relay != current.owner { return Err(teams::denied()); }
+            } else if authority.source_moves.last().and_then(|m|m.protected.as_ref()) != Some(&current) {
                 return Err(teams::denied());
             }
-            let change = authority.source_rewinds.iter().rev().find(|rewind| rewind.acknowledged);
-            let head = authority.receipts.iter().rev().filter(|receipt| change.is_none_or(|rewind| receipt.generation > rewind.surviving_capture_generation))
-                .find_map(|receipt| receipt.capture.as_ref()?.receipt.as_ref().map(|receipt| receipt.source_sha256))
-                .or_else(|| change.and_then(|rewind| rewind.resulting_head)).ok_or_else(teams::denied)?;
+            let head = authority.current_source_head().ok_or_else(teams::denied)?;
             let turn = record.history.turns.get(marker.turn_index).ok_or_else(teams::denied)?;
             let rows = marker.verified_rows(turn).map_err(RpcError::internal)?;
             let start = rows.first().ok_or_else(teams::denied)?.message_uid.clone();
@@ -993,12 +987,13 @@ impl Shared {
 #[cfg(feature = "reliquary")]
 fn protected_capture_predecessor(authority: &Authority, generation: u64) -> Option<[u8; 32]> {
     let rewind = authority.source_rewinds.iter().rev()
-        .find(|cut| cut.acknowledged && cut.generation < generation);
+        .find(|cut| cut.acknowledged && cut.generation < generation && cut.generation > authority.move_generation());
     authority.receipts.iter().rev()
-        .filter(|row| row.generation < generation
+        .filter(|row| row.generation < generation && row.generation > authority.move_generation()
             && rewind.is_none_or(|cut| row.generation > cut.surviving_capture_generation))
         .find_map(|row| Some(row.capture.as_ref()?.receipt.as_ref()?.source_sha256))
         .or_else(|| rewind.and_then(|cut| cut.resulting_head))
+        .or_else(|| authority.source_moves.last().map(|m|m.head))
 }
 
 fn stage_next(
@@ -1058,13 +1053,19 @@ fn stage_next(
             resulting_head,
         }));
     }
-    let mut previous = latest_rewind.and_then(|row| row.resulting_head);
+    let mut previous = authority.move_head_after_rewinds().or_else(||latest_rewind.and_then(|row| row.resulting_head));
     let surviving_capture_generation =
         latest_rewind.map_or(0, |row| row.surviving_capture_generation);
     for admission in &authority.receipts {
         let Some(marker) = &admission.capture else {
             continue;
         };
+        if let Some(moved) = authority.source_moves.last()
+            && admission.generation <= moved.generation {
+            ensure!(moved.binding.as_ref() == Some(&binding) && marker.session_id == summary.id
+                && marker.settled && marker.receipt.is_some(), "Moved capture does not match its accepted transfer");
+            continue;
+        }
         // A surviving copy that was not processed yet still has to be.
         if latest_rewind.is_some()
             && admission.generation <= surviving_capture_generation
@@ -1380,5 +1381,29 @@ mod tests {
         assert_eq!(prompts, ["kept-turn", "after-rewind"]);
         gateway.shutdown().await.unwrap();
         server.abort();
+    }
+}
+
+impl Authority {
+    pub(super) fn move_generation(&self) -> u64 {
+        self.source_moves.last().map_or(0, |m| m.generation)
+    }
+
+    fn move_head_after_rewinds(&self) -> Option<[u8; 32]> {
+        self.source_moves.last().filter(|m| self.source_rewinds.last().is_none_or(|r|r.generation <= m.generation)).map(|m|m.head)
+    }
+
+    pub(super) fn current_source_head(&self) -> Option<[u8; 32]> {
+        let rewind=self.source_rewinds.iter().rev().find(|r| r.acknowledged && r.generation>self.move_generation());
+        let after=self.move_generation().max(rewind.map_or(0, |r|r.generation));
+        self.receipts.iter().rev().filter(|r|r.generation>after)
+            .find_map(|r|Some(r.capture.as_ref()?.receipt.as_ref()?.source_sha256))
+            .or_else(||rewind.and_then(|r|r.resulting_head))
+            .or_else(||self.source_moves.last().map(|m|m.head))
+    }
+
+    pub(super) fn unsettled_source(&self) -> bool {
+        self.source_rewinds.iter().any(|r|!r.acknowledged) ||
+            self.receipts.iter().any(|r|r.capture.as_ref().is_some_and(|c| !c.settled || c.receipt.is_none()))
     }
 }

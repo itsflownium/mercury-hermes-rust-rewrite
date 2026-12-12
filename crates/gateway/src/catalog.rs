@@ -10,7 +10,7 @@ impl Shared {
     ) -> RpcResult {
         let scoped_member = peer.member.is_some()
             && matches!(method, "catalog.session.set" | "catalog.session.move" | "catalog.session.delete");
-        let protected_owner = method == "catalog.session.delete"
+        let protected_owner = matches!(method, "catalog.session.delete" | "catalog.session.move")
             && peer.verified_identity.as_ref().is_some_and(|login| self.auth.is_oauth_owner(login.identity()));
         if !(peer.local_native || scoped_member || protected_owner) {
             return Err(RpcError::new(
@@ -50,6 +50,11 @@ impl Shared {
         }
         let id = required_string(params, "session_id")?.to_owned();
         let selected = id.clone();
+        if matches!(method,"catalog.session.delete" | "catalog.session.set") &&
+            let Ok(summary) = self.library.session(&id) &&
+            memory_move::pending(&summary.directory).map_err(RpcError::internal)? {
+            return Err(RpcError::new(4001,"move_pending","Finish the current move before changing this conversation"));
+        }
         if method == "catalog.session.move_pin" {
             // A drag in the pinned list: the order lives in the catalog, not on the session.
             let before = optional_string(params, "before_session_id")?.map(str::to_owned);
@@ -151,7 +156,10 @@ impl Shared {
                     None => return Err(RpcError::invalid("project_id is required")),
                 };
                 let summary = self.library.session(&id).map_err(RpcError::internal)?;
-                if summary.project_id == destination {
+                if summary.project_id == destination && !memory_move::pending(&summary.directory).map_err(RpcError::internal)? {
+                    if let Some(actor)=peer.member.as_ref(){
+                        self.authorize_member_session(actor,&summary,&["view_session"])?;
+                    }
                     // Already where it was asked to go: no settings, context or memory change.
                     return Ok(json!({"session":summary,"moved":false,"context_refreshed":false}));
                 }
@@ -168,31 +176,11 @@ impl Shared {
                 // scope is resolved against the destination before the catalog records the move.
                 let mut moved = summary.clone();
                 moved.project_id = destination.clone();
-                let binding = self.selected_memory_for(&moved).await.binding(&moved).map_err(RpcError::internal)?;
+                let selected = self.selected_memory_for(&moved).await;
                 let owner = self.clone();
-                let member = peer.member;
-                let from = summary.project_id.clone();
-                let (summary, refreshed) = tokio::task::spawn_blocking(move || -> std::result::Result<(SessionSummary, bool), RpcError> {
-                    owner.member_create_publication(member, destination.as_deref(), || {
-                        // The engine holds this lock for as long as the chat is open, and its
-                        // workspace, tools and pinned prompt are bound at that moment: a chat can
-                        // only move while it is closed.
-                        let (writer, _) = ConversationWriter::open(&summary.directory).map_err(|_| {
-                            RpcError::new(4001, "session_busy", "Close this conversation before moving it to another project")
-                        })?;
-                        let mut saved = Settings::read(&summary.directory).map_err(RpcError::internal)?;
-                        moved_settings(&mut saved, workspace, binding, &summary.directory)?;
-                        let moved = owner.library.move_session(&id, destination.as_deref()).map_err(RpcError::internal)?;
-                        if let Err(error) = saved.save(&summary.directory) {
-                            // The destination settings never landed, so the chat goes back where it was.
-                            let _ = owner.library.move_session(&id, from.as_deref());
-                            return Err(RpcError::internal(error));
-                        }
-                        // The pinned prompt still names the old workspace's instruction files; the
-                        // next turn reads the destination's.
-                        let refreshed = writer.clear_prompt_snapshots().unwrap_or(false);
-                        Ok((moved, refreshed))
-                    })
+                let peer = peer.clone();
+                let (summary, refreshed) = tokio::task::spawn_blocking(move || {
+                    owner.move_closed_chat(&peer, &summary, &moved, workspace, &selected)
                 }).await.map_err(RpcError::internal)??;
                 Ok(json!({"session":summary,"moved":true,"context_refreshed":refreshed}))
             }
@@ -207,7 +195,7 @@ impl Shared {
 /// A scheduled chat keeps the working directory its job named. Without a project the chat runs in
 /// its own folder, which it creates on the next open, so `cwd` is cleared rather than pointed at a
 /// folder that may not exist yet.
-fn moved_settings(
+pub(super) fn moved_settings(
     saved: &mut Settings,
     workspace: Option<PathBuf>,
     binding: Option<CaptureBinding>,
@@ -224,7 +212,7 @@ fn moved_settings(
         }
         saved.cwd = workspace;
     }
-    saved.metadata_revision += 1;
+    saved.metadata_revision = saved.metadata_revision.checked_add(1).ok_or_else(||RpcError::internal("Session revision exhausted"))?;
     Ok(())
 }
 

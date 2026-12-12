@@ -1067,18 +1067,14 @@ impl PortableGateway {
 }
 
 #[cfg(feature = "reliquary")]
-#[tokio::test]
-async fn explicit_memory_native_chat_receipt_reopens() {
+fn enrolled_library(sandbox: &TempDir, provider: &Provider) -> hermes_library::Library {
     use hermes_engine::{credentials::EndpointStore, settings::ProfileSettings};
     use hermes_library::Library;
     use hermes_reliquary_plugin::{
         EmbeddingNormalization, HostedEmbeddingSettings, HostedModelRoute, ModelSlot,
         save_switchboard_config,
     };
-    use std::path::Path;
 
-    let provider = Provider::start().await;
-    let sandbox = TempDir::new().unwrap();
     let library = Library::open(sandbox.path()).unwrap();
     let profile = library.create_profile("retention").unwrap();
     let library = Library::open(&profile.path).unwrap();
@@ -1108,6 +1104,111 @@ async fn explicit_memory_native_chat_receipt_reopens() {
         }))),
     ]).unwrap();
 
+    library
+}
+
+#[cfg(feature = "reliquary")]
+#[tokio::test]
+async fn conversation_move_round_trip_reopens_and_continues_capture() {
+    let provider = Provider::start().await;
+    let sandbox = TempDir::new().unwrap();
+    let library = enrolled_library(&sandbox, &provider);
+    let workspace = sandbox.path().join("Destination");
+    std::fs::create_dir(&workspace).unwrap();
+    let project = library.add_project(&workspace).unwrap();
+    let binary = std::path::Path::new(env!("CARGO_BIN_EXE_hermes-gateway"));
+    let gateway = PortableGateway::start(binary, library.root(), &provider.config()).await;
+    assert_eq!(gateway.reconcile_memory().await["enrolled"], true);
+    gateway.shutdown().await;
+    let store=sandbox.path().join("plugin-data").join("reliquary_store").join("retention");
+    let files=[store.join("general.rel"),store.join("projects").join("Destination.rel")];
+    // A blank, enrolled 2.1 REL has the same stream as 2.2 before the first move.
+    for path in &files {
+        let mut bytes=std::fs::read(path).unwrap();
+        assert_eq!(bytes[10],2);
+        bytes[10]=1;
+        std::fs::write(path,bytes).unwrap();
+    }
+    let gateway=PortableGateway::start(binary,library.root(),&provider.config()).await;
+    let mut client = gateway.client().await;
+    let chat = client.ok("session.create", json!({"title":"Moving chat"})).await;
+    let id = chat["session_id"].as_str().unwrap();
+    let dir = library.session(id).unwrap().directory;
+    client.ok("prompt.submit", json!({"session_id":id,"submission_id":"first","text":PROJECT_FACT})).await;
+    client.event_with_timeout("message.complete", 30).await;
+    let first = memory_capture_receipt(&dir, 0).await;
+    client.ok("session.close",json!({"session_id":id})).await;
+    let moved = gateway.private_request("catalog.session.move",json!({"session_id":id,"project_id":project.id})).await;
+    assert_eq!(moved["session"]["project_id"],project.id);
+    let source = || {
+        std::fs::read_dir(store.join("native-capture-sources-v1")).unwrap().filter_map(|entry|{
+            let bytes = std::fs::read(entry.ok()?.path()).ok()?;
+            let value:Value = serde_json::from_slice(&bytes).ok()?;
+            (value["session_id"]==id).then_some(value)
+        }).next().expect("missing copied-source index")
+    };
+    let before = saved_json(&dir);
+    let origin = &before["authority"]["receipts"][0]["capture"]["binding"]["rel_id"];
+    let destination = &before["authority"]["source_moves"][0]["binding"]["rel_id"];
+    assert!(destination.is_string() && origin.is_string() && destination != origin, "{before}");
+    assert_eq!(&source()["binding"]["rel_id"],destination);
+    drop(client);
+    gateway.shutdown().await;
+
+    for path in &files {
+        assert_eq!(std::fs::read(path).unwrap()[10],2);
+        assert_eq!(std::fs::read(path.with_extension("rel.upgrade-2.2").join("original.rel")).unwrap()[10],1);
+    }
+    // Simulate loss of the last acknowledgement after binding and catalog publication.
+    let settings:Value=serde_json::from_slice(&std::fs::read(dir.join("gateway.json")).unwrap()).unwrap();
+    let accepted=&before["authority"]["source_moves"][0];
+    let intent=json!({"id":accepted["id"],"session":id,"revision":settings["metadata_revision"].as_u64().unwrap()-1,
+        "from":null,"to":project.id,"head":first.source_sha256,"binding":accepted["binding"],"protected":null});
+    std::fs::write(dir.join("memory-move.json"),serde_json::to_vec(&intent).unwrap()).unwrap();
+    let gateway = PortableGateway::start(binary, library.root(), &provider.config()).await;
+    let mut client = gateway.client().await;
+    gateway.private_request("catalog.session.move",json!({"session_id":id,"project_id":project.id})).await;
+    assert_eq!(saved_json(&dir)["authority"]["source_moves"],before["authority"]["source_moves"]);
+    assert!(!dir.join("memory-move.json").exists());
+    let resumed = client.ok("session.resume",json!({"session_id":id})).await;
+    assert_eq!(resumed["info"]["project_id"],project.id);
+    let archive=gateway.private_request("plugins.memory.archive_search",json!({"session_id":id,"query":"Amethyst Lantern"})).await;
+    assert!(archive["hits"].as_array().unwrap().iter().any(|h|h["rel"]=="Destination" && h["text"].as_str().unwrap().contains("Amethyst Lantern")), "{archive}");
+    client.ok("prompt.submit", json!({"session_id":id,"submission_id":"second","text":CONTEXT_PROBE})).await;
+    client.event_with_timeout("message.complete",30).await;
+    memory_capture_receipt(&dir,1).await;
+    assert_eq!(&saved_json(&dir)["authority"]["receipts"][1]["capture"]["binding"]["rel_id"],destination);
+    client.ok("session.close", json!({"session_id":id})).await;
+    gateway.rewind(id,1).await;
+    timeout(Duration::from_secs(20),async {
+        while saved_json(&dir)["authority"]["source_rewinds"][0]["acknowledged"]!=true{
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }).await.expect("rewind did not settle at the destination");
+    client.ok("session.resume",json!({"session_id":id})).await;
+    client.ok("session.close",json!({"session_id":id})).await;
+    let back = gateway.private_request("catalog.session.move",json!({"session_id":id,"project_id":Value::Null})).await;
+    assert_eq!(back["session"]["project_id"],Value::Null);
+    assert_eq!(&saved_json(&dir)["authority"]["source_moves"][1]["binding"]["rel_id"],origin);
+    assert_eq!(memory_capture_receipt(&dir,0).await.source_sha256,first.source_sha256);
+    assert!(!dir.join("memory-move.json").exists());
+    assert_eq!(&source()["binding"]["rel_id"],origin);
+    gateway.private_request("catalog.session.set",json!({"session_id":id,"archived":true})).await;
+    let deleted=gateway.private_request("catalog.session.delete", json!({"session_id":id})).await;
+    assert_eq!(deleted["memory_synced"],true,"{deleted}");
+    assert_eq!(source()["tombstoned"],true);
+    drop(client);
+    gateway.shutdown().await;
+}
+
+#[cfg(feature = "reliquary")]
+#[tokio::test]
+async fn explicit_memory_native_chat_receipt_reopens() {
+    use std::path::Path;
+    let provider = Provider::start().await;
+    let sandbox = TempDir::new().unwrap();
+    let library = enrolled_library(&sandbox, &provider);
+    let home = library.root();
     let binary = Path::new(env!("CARGO_BIN_EXE_hermes-gateway"));
     let gateway = PortableGateway::start(binary, home, &provider.config()).await;
     assert_eq!(gateway.reconcile_memory().await["enrolled"], true);

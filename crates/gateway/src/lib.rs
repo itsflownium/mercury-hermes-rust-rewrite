@@ -9,6 +9,7 @@ pub mod owner;
 pub mod replay;
 pub mod stock_plugins;
 mod memory_capture;
+mod memory_move;
 mod profile_memory;
 mod governed_memory;
 mod python_history;
@@ -910,6 +911,10 @@ impl Settings {
     }
 
     fn read(dir: &Path) -> Result<Self> {
+        ensure!(!memory_move::pending(dir)?, "Conversation move pending. Retry moving it to the same project.");
+        Self::read_for_move(dir)
+    }
+    fn read_for_move(dir: &Path) -> Result<Self> {
         match File::open(dir.join("gateway.json")) {
             Ok(file) => serde_json::from_reader(file).context("Invalid gateway session settings"),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
