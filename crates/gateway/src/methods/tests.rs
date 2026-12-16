@@ -10,6 +10,7 @@ mod model;
 mod plugins_catalog;
 mod plugins_manage;
 mod profile;
+mod prune;
 mod request_answer;
 mod resume_queue;
 mod session_undo;

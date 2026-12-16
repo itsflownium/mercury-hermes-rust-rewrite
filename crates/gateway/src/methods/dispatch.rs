@@ -198,13 +198,67 @@ impl Shared {
     }
 
     /// Delete one stored session through the catalog path `session.delete`
-    /// uses (archive first: the library deletes archived chats only).
+    /// uses (archive first: the library deletes archived chats only). A failed
+    /// delete puts the archive flag back, so a prune that stops partway does
+    /// not leave a chat archived by a deletion that never committed.
     async fn prune_delete(self: &Arc<Self>, id: &str, peer: &Peer) -> std::result::Result<(), RpcError> {
-        if self.library.session(id).is_ok_and(|summary| !summary.archived) {
+        let archived_before = self.library.session(id).is_ok_and(|summary| summary.archived);
+        if !archived_before {
             self.catalog_edit("catalog.session.set", &json!({"session_id":id,"archived":true}), peer).await?;
         }
-        self.catalog_edit("catalog.session.delete", &json!({"session_id":id}), peer).await?;
-        Ok(())
+        match self.catalog_edit("catalog.session.delete", &json!({"session_id":id}), peer).await {
+            Ok(_) => Ok(()),
+            Err(mut error) => {
+                // The chat is still stored: restore the archive state the prune changed.
+                if !archived_before && self.library.session(id).is_ok() {
+                    match self.catalog_edit("catalog.session.set", &json!({"session_id":id,"archived":false}), peer).await {
+                        Ok(_) => error.data["archive_restored"] = json!(true),
+                        Err(restore) => {
+                            error.data["archive_restored"] = json!(false);
+                            error.data["archive_restore_error"] = json!(restore.message);
+                        }
+                    }
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Run one prune's deletions in order, rechecking each chat right before
+    /// acting: the deletions before it can take long enough for it to be
+    /// resumed, pinned or removed. Stops at the first failure; the error's data
+    /// carries the committed deletions, and the remaining chats are untouched.
+    async fn prune_apply(self: &Arc<Self>, mode: &PruneMode, candidates: &[String], ids_mode: bool, peer: &Peer)
+        -> std::result::Result<(Vec<String>, usize, Vec<String>), RpcError> {
+        let (mut deleted, mut skipped, mut skipped_ids) = (Vec::new(), 0, Vec::new());
+        for id in candidates {
+            let still = {
+                let summary = self.library.session(id);
+                let busy = {
+                    let sessions = self.sessions.lock().await;
+                    sessions.get(id).is_some_and(|session| Arc::strong_count(session) > 1 || !Self::detached_idle(session))
+                };
+                let active = self.library.active_session().ok().flatten().map(|summary| summary.id);
+                !busy && summary.is_ok_and(|summary| mode.matches(&summary, active.as_deref()))
+            };
+            if !still {
+                if ids_mode { skipped_ids.push(id.clone()); } else { skipped += 1; }
+                continue;
+            }
+            match self.prune_delete(id, peer).await {
+                Ok(()) => deleted.push(id.clone()),
+                Err(mut error) => {
+                    // A delete journals before unlinking, so a chat that is gone
+                    // committed even when its cleanup failed: report it as deleted.
+                    if self.library.session(id).is_err() { deleted.push(id.clone()); }
+                    error.data["committed"] = json!(deleted.len());
+                    error.data["committed_ids"] = json!(deleted);
+                    error.data["stopped_at"] = json!(id);
+                    return Err(error);
+                }
+            }
+        }
+        Ok((deleted, skipped, skipped_ids))
     }
 
     /// `session.prune`: delete stored sessions in exactly one upstream mode
@@ -213,33 +267,12 @@ impl Shared {
     /// client) is Mercury's analogue of upstream's native-owner +
     /// `session:operator` check. `dry_run` is a Mercury extension upstream
     /// does not carry: it reports the counts without deleting.
+    ///
+    /// A deletion that fails stops the run, but the reply still accounts for
+    /// what committed: the error's data carries `committed`/`committed_ids` and
+    /// the `stopped_at` chat, and a failed chat keeps its archive state.
     pub(crate) async fn prune_sessions(self: &Arc<Self>, params: &Value, peer: &Peer) -> RpcResult {
-        fn days(value: Option<&Value>, field: &str) -> std::result::Result<f64, RpcError> {
-            value.and_then(Value::as_f64).filter(|days| days.is_finite() && *days >= 0.0 && *days <= 365_000.0)
-                .ok_or_else(|| RpcError::invalid(format!("{field} must be a nonnegative number of days")))
-        }
-        fn stamp(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-            chrono::DateTime::parse_from_rfc3339(value).ok().map(|time| time.with_timezone(&chrono::Utc))
-        }
-        if params.as_object().is_none_or(|object| object.keys().any(|key| !matches!(key.as_str(), "filters" | "never_active_days" | "ids" | "empty" | "dry_run"))) {
-            return Err(RpcError::invalid("session.prune accepts only filters, never_active_days, ids, empty, or dry_run"));
-        }
-        let dry_run = match params.get("dry_run").filter(|value| !value.is_null()) {
-            None => false,
-            Some(value) => value.as_bool().ok_or_else(|| RpcError::invalid("dry_run must be a boolean"))?,
-        };
-        let present = |key: &str| params.get(key).filter(|value| !value.is_null());
-        let (filters, never_active, ids, empty) = (present("filters"), present("never_active_days"), present("ids"), present("empty"));
-        if empty.is_some_and(|value| value.as_bool().is_none()) {
-            return Err(RpcError::invalid("empty must be a boolean"));
-        }
-        let modes = filters.is_some() as u32 + never_active.is_some() as u32 + ids.is_some() as u32
-            + empty.is_some_and(|value| value.as_bool() == Some(true)) as u32;
-        let ids_mode = ids.is_some();
-        let never_active_mode = never_active.is_some();
-        if modes != 1 {
-            return Err(RpcError::invalid("session.prune requires exactly one of filters, never_active_days, ids, or empty"));
-        }
+        let request = prune_request(params)?;
         // Snapshot routes without touching unrelated sessions. Catalog deletion
         // rechecks the selected writer and evicts it only if still detached and idle.
         use std::collections::HashSet;
@@ -260,66 +293,44 @@ impl Shared {
             let active = library.active_session()?.map(|summary| summary.id);
             Ok((summaries, active))
         }).await?;
-        let live = |id: &str| busy.contains(id) || active_id.as_deref() == Some(id);
+        let matches = |summary: &mercury_library::SessionSummary| request.mode.matches(summary, active_id.as_deref());
         // (candidates to delete, busy candidates skipped, named ids skipped)
-        let (candidates, skipped, skipped_ids): (Vec<String>, usize, Vec<String>) = if let Some(ids) = ids {
-            let named = ids.as_array().ok_or_else(|| RpcError::invalid("ids must be an array"))?;
-            if named.len() > 500 || named.iter().any(|id| !id.as_str().is_some_and(|id| !id.is_empty())) {
-                return Err(RpcError::invalid("ids must hold at most 500 nonempty session ids"));
-            }
+        let (candidates, skipped, skipped_ids): (Vec<String>, usize, Vec<String>) = if let Some(named) = request.named {
             let mut candidates = Vec::new();
             let mut skipped_ids = Vec::new();
             for id in named.iter().filter_map(Value::as_str) {
                 if candidates.contains(&id.to_owned()) || skipped_ids.contains(&id.to_owned()) { continue; }
-                if summaries.iter().any(|summary| summary.id == id) && !live(id) {
+                if summaries.iter().any(|summary| summary.id == id)
+                    && !(busy.contains(id) || active_id.as_deref() == Some(id)) {
                     candidates.push(id.to_owned());
                 } else {
                     skipped_ids.push(id.to_owned());
                 }
             }
             (candidates, 0, skipped_ids)
-        } else if let Some(filters) = filters {
-            let filters = filters.as_object().ok_or_else(|| RpcError::invalid("filters must be an object"))?;
-            if filters.keys().any(|key| key != "older_than_days") {
-                return Err(RpcError::invalid("session.prune filters accepts only older_than_days in the Rust gateway"));
-            }
-            let cutoff = chrono::Utc::now() - chrono::Duration::seconds((days(filters.get("older_than_days"), "filters.older_than_days")? * 86_400.0) as i64);
-            let matches = |summary: &mercury_library::SessionSummary| {
-                summary.archived && !summary.pinned && active_id.as_deref() != Some(summary.id.as_str())
-                    && stamp(summary.recency()).is_some_and(|time| time < cutoff)
-            };
-            let skipped = summaries.iter().filter(|summary| matches(summary) && busy.contains(&summary.id)).count();
-            (summaries.iter().filter(|summary| matches(summary) && !busy.contains(&summary.id)).map(|summary| summary.id.clone()).collect(), skipped, Vec::new())
-        } else if let Some(never_active) = never_active {
-            let cutoff = chrono::Utc::now() - chrono::Duration::seconds((days(Some(never_active), "never_active_days")? * 86_400.0) as i64);
-            let matches = |summary: &mercury_library::SessionSummary| {
-                summary.last_active.is_none() && !summary.pinned && active_id.as_deref() != Some(summary.id.as_str())
-                    && stamp(&summary.created_at).is_some_and(|time| time < cutoff)
-            };
-            let skipped = summaries.iter().filter(|summary| matches(summary) && busy.contains(&summary.id)).count();
-            (summaries.iter().filter(|summary| matches(summary) && !busy.contains(&summary.id)).map(|summary| summary.id.clone()).collect(), skipped, Vec::new())
         } else {
-            let matches = |summary: &mercury_library::SessionSummary| {
-                summary.is_empty_draft() && !summary.pinned && active_id.as_deref() != Some(summary.id.as_str())
-            };
             let skipped = summaries.iter().filter(|summary| matches(summary) && busy.contains(&summary.id)).count();
             (summaries.iter().filter(|summary| matches(summary) && !busy.contains(&summary.id)).map(|summary| summary.id.clone()).collect(), skipped, Vec::new())
         };
-        if !dry_run {
-            for id in &candidates {
-                self.prune_delete(id, peer).await?;
-            }
-        }
-        let deleted = candidates.len();
-        let mode_result = if ids_mode {
+        let (deleted_ids, late_skipped, late_skipped_ids) = if request.dry_run {
+            (Vec::new(), 0, Vec::new())
+        } else {
+            self.prune_apply(&request.mode, &candidates, request.ids, peer).await?
+        };
+        let skipped = skipped + late_skipped;
+        let mut skipped_ids = skipped_ids;
+        skipped_ids.extend(late_skipped_ids);
+        let counted = if request.dry_run { &candidates } else { &deleted_ids };
+        let deleted = counted.len();
+        let mode_result = if request.ids {
             json!({"deleted":deleted,"skipped_ids":skipped_ids})
-        } else if never_active_mode {
-            let evicted = candidates.iter().filter(|id| idle.contains(*id)).count();
+        } else if request.never_active {
+            let evicted = counted.iter().filter(|id| idle.contains(*id)).count();
             json!({"deleted":deleted,"routing_deleted":evicted,"skipped":skipped})
         } else {
             json!({"deleted":deleted,"skipped":skipped})
         };
-        Ok(if dry_run {
+        Ok(if request.dry_run {
             let mut result = mode_result;
             result["dry_run"] = json!(true);
             result
@@ -1625,5 +1636,167 @@ impl Shared {
         let through = history.active_summary().map_or(0, |summary| summary.through);
         Ok(json!({"status":if changed {"compressed"} else {"noop"},"compressed":changed,"removed":0,"before_messages":before,"after_messages":before - through,
             "summary":{"noop":!changed,"headline":if changed {format!("Summarized {through} earlier messages")} else {"Nothing to summarize".into()}}}))
+    }
+}
+
+/// One `session.prune` request, parsed and validated.
+struct PruneRequest<'a> {
+    mode: PruneMode,
+    /// The `ids` array when that mode was chosen.
+    named: Option<&'a [Value]>,
+    ids: bool,
+    never_active: bool,
+    dry_run: bool,
+}
+
+fn prune_request(params: &Value) -> std::result::Result<PruneRequest<'_>, RpcError> {
+    if params.as_object().is_none_or(|object| object.keys().any(|key| !matches!(key.as_str(), "filters" | "never_active_days" | "ids" | "empty" | "dry_run"))) {
+        return Err(RpcError::invalid("session.prune accepts only filters, never_active_days, ids, empty, or dry_run"));
+    }
+    let dry_run = match params.get("dry_run").filter(|value| !value.is_null()) {
+        None => false,
+        Some(value) => value.as_bool().ok_or_else(|| RpcError::invalid("dry_run must be a boolean"))?,
+    };
+    let present = |key: &str| params.get(key).filter(|value| !value.is_null());
+    let (filters, never_active, ids, empty) = (present("filters"), present("never_active_days"), present("ids"), present("empty"));
+    if empty.is_some_and(|value| value.as_bool().is_none()) {
+        return Err(RpcError::invalid("empty must be a boolean"));
+    }
+    let modes = filters.is_some() as u32 + never_active.is_some() as u32 + ids.is_some() as u32
+        + empty.is_some_and(|value| value.as_bool() == Some(true)) as u32;
+    if modes != 1 {
+        return Err(RpcError::invalid("session.prune requires exactly one of filters, never_active_days, ids, or empty"));
+    }
+    let (ids_mode, never_active_mode) = (ids.is_some(), never_active.is_some());
+    Ok(PruneRequest {
+        mode: prune_mode(filters, never_active, ids_mode)?,
+        named: prune_named(ids)?,
+        ids: ids_mode,
+        never_active: never_active_mode,
+        dry_run,
+    })
+}
+
+fn prune_mode(filters: Option<&Value>, never_active: Option<&Value>, ids_mode: bool) -> std::result::Result<PruneMode, RpcError> {
+    if let Some(filters) = filters {
+        let filters = filters.as_object().ok_or_else(|| RpcError::invalid("filters must be an object"))?;
+        if filters.keys().any(|key| key != "older_than_days") {
+            return Err(RpcError::invalid("session.prune filters accepts only older_than_days in the Rust gateway"));
+        }
+        return Ok(PruneMode::Filters { cutoff: prune_cutoff(filters.get("older_than_days"), "filters.older_than_days")? });
+    }
+    if let Some(never_active) = never_active {
+        return Ok(PruneMode::NeverActive { cutoff: prune_cutoff(Some(never_active), "never_active_days")? });
+    }
+    Ok(if ids_mode { PruneMode::Ids } else { PruneMode::Empty })
+}
+
+fn prune_cutoff(value: Option<&Value>, field: &str) -> std::result::Result<chrono::DateTime<chrono::Utc>, RpcError> {
+    let days = value.and_then(Value::as_f64)
+        .filter(|days| days.is_finite() && *days >= 0.0 && *days <= 365_000.0)
+        .ok_or_else(|| RpcError::invalid(format!("{field} must be a nonnegative number of days")))?;
+    Ok(chrono::Utc::now() - chrono::Duration::seconds((days * 86_400.0) as i64))
+}
+
+fn prune_named(ids: Option<&Value>) -> std::result::Result<Option<&[Value]>, RpcError> {
+    let Some(ids) = ids else { return Ok(None) };
+    let named = ids.as_array().ok_or_else(|| RpcError::invalid("ids must be an array"))?;
+    if named.len() > 500 || named.iter().any(|id| !id.as_str().is_some_and(|id| !id.is_empty())) {
+        return Err(RpcError::invalid("ids must hold at most 500 nonempty session ids"));
+    }
+    Ok(Some(named))
+}
+
+/// One `session.prune` mode's selection rule, shared by the first snapshot and
+/// the recheck before each deletion.
+enum PruneMode {
+    Ids,
+    Filters { cutoff: chrono::DateTime<chrono::Utc> },
+    NeverActive { cutoff: chrono::DateTime<chrono::Utc> },
+    Empty,
+}
+
+impl PruneMode {
+    /// Whether a stored summary is still a target. `active` is the catalog's
+    /// foreground chat: every mode leaves it alone, and the three sweep modes
+    /// also keep pinned chats (the ids mode never did).
+    fn matches(&self, summary: &mercury_library::SessionSummary, active: Option<&str>) -> bool {
+        if active == Some(summary.id.as_str()) { return false; }
+        match self {
+            Self::Ids => true,
+            Self::Filters { cutoff } => summary.archived && !summary.pinned
+                && stamp(summary.recency()).is_some_and(|time| time < *cutoff),
+            Self::NeverActive { cutoff } => summary.last_active.is_none() && !summary.pinned
+                && stamp(&summary.created_at).is_some_and(|time| time < *cutoff),
+            Self::Empty => summary.is_empty_draft() && !summary.pinned,
+        }
+    }
+}
+
+fn stamp(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(value).ok().map(|time| time.with_timezone(&chrono::Utc))
+}
+
+#[cfg(test)]
+mod prune_mode_tests {
+    use super::*;
+
+    fn summary(id: &str, created: &str, last_active: Option<&str>) -> mercury_library::SessionSummary {
+        mercury_library::SessionSummary {
+            id: id.into(),
+            title: id.into(),
+            project_id: None,
+            directory: std::path::PathBuf::from("/srv/sessions").join(id),
+            created_at: created.into(),
+            updated_at: created.into(),
+            last_active: last_active.map(Into::into),
+            bot: None,
+            member_readable: None,
+            roster_audience: None,
+            source: mercury_library::SessionSource::Native,
+            archived: false,
+            hidden: false,
+            pinned: false,
+            parent_id: None,
+        }
+    }
+
+    #[test]
+    fn modes_share_the_active_rule_and_keep_their_own_pin_and_age_rules() {
+        let cutoff = stamp("2026-01-01T00:00:00Z").unwrap();
+        for (name, mode) in [
+            ("ids", PruneMode::Ids),
+            ("filters", PruneMode::Filters { cutoff }),
+            ("never_active", PruneMode::NeverActive { cutoff }),
+            ("empty", PruneMode::Empty),
+        ] {
+            let mut chat = summary("chat", "2025-12-01T00:00:00Z", None);
+            assert!(!mode.matches(&chat, Some("chat")), "{name}: the active chat is never a target");
+            chat.archived = true;
+            assert!(mode.matches(&chat, Some("other")), "{name}: an archived idle chat is a target");
+            chat.pinned = true;
+            assert_eq!(mode.matches(&chat, None), matches!(mode, PruneMode::Ids), "{name}: only ids ignores a pin");
+        }
+
+        let mut chat = summary("chat", "2025-12-01T00:00:00Z", None);
+        assert!(!PruneMode::Filters { cutoff }.matches(&chat, None), "an unarchived chat is not a filter target");
+        chat.archived = true;
+        assert!(PruneMode::Filters { cutoff }.matches(&chat, None));
+        let mut fresh = summary("fresh", "2026-02-01T00:00:00Z", None);
+        fresh.archived = true;
+        assert!(!PruneMode::Filters { cutoff }.matches(&fresh, None), "a chat newer than the cutoff is kept");
+        let mut edge = summary("edge", "2026-01-01T00:00:00Z", None);
+        edge.archived = true;
+        assert!(!PruneMode::Filters { cutoff }.matches(&edge, None), "the cutoff itself is kept (< not <=)");
+
+        let mut active = summary("active", "2025-12-01T00:00:00Z", Some("2025-12-02T00:00:00Z"));
+        assert!(!PruneMode::NeverActive { cutoff }.matches(&active, None), "a chat with activity is not a never-active target");
+        active.last_active = None;
+        assert!(PruneMode::NeverActive { cutoff }.matches(&active, None));
+
+        let mut draft = summary("draft", "2025-12-01T00:00:00Z", None);
+        assert!(PruneMode::Empty.matches(&draft, None));
+        draft.last_active = Some("2025-12-02T00:00:00Z".into());
+        assert!(!PruneMode::Empty.matches(&draft, None), "a chat with messages is not an empty draft");
     }
 }
