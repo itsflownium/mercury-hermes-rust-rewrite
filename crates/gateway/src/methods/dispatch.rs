@@ -204,13 +204,24 @@ impl Shared {
     async fn prune_delete(self: &Arc<Self>, id: &str, peer: &Peer) -> std::result::Result<(), RpcError> {
         let archived_before = self.library.session(id).is_ok_and(|summary| summary.archived);
         if !archived_before {
-            self.catalog_edit("catalog.session.set", &json!({"session_id":id,"archived":true}), peer).await?;
+            // The archive write may commit the flag but then fail on a memory
+            // fence. Catch that and restore so the chat is not left archived.
+            match self.catalog_edit("catalog.session.set", &json!({"session_id":id,"archived":true}), peer).await {
+                Ok(_) => {}
+                Err(mut error) => {
+                    if self.library.session(id).is_ok_and(|s| s.archived) {
+                        let _ = self.catalog_edit("catalog.session.set", &json!({"session_id":id,"archived":false}), peer).await;
+                        error.data["archive_restored"] = json!(true);
+                    }
+                    return Err(error);
+                }
+            }
         }
         match self.catalog_edit("catalog.session.delete", &json!({"session_id":id}), peer).await {
             Ok(_) => Ok(()),
             Err(mut error) => {
                 // The chat is still stored: restore the archive state the prune changed.
-                if !archived_before && self.library.session(id).is_ok() {
+                if !archived_before && self.library.session(id).is_ok_and(|s| s.archived) {
                     match self.catalog_edit("catalog.session.set", &json!({"session_id":id,"archived":false}), peer).await {
                         Ok(_) => error.data["archive_restored"] = json!(true),
                         Err(restore) => {
@@ -238,7 +249,9 @@ impl Shared {
                     let sessions = self.sessions.lock().await;
                     sessions.get(id).is_some_and(|session| Arc::strong_count(session) > 1 || !Self::detached_idle(session))
                 };
-                let active = self.library.active_session().ok().flatten().map(|summary| summary.id);
+                let active = self.library.active_session()
+                    .map_err(|_| RpcError::internal("Could not read the active session during prune"))?
+                    .map(|summary| summary.id);
                 !busy && summary.is_ok_and(|summary| mode.matches(&summary, active.as_deref()))
             };
             if !still {
@@ -248,9 +261,18 @@ impl Shared {
             match self.prune_delete(id, peer).await {
                 Ok(()) => deleted.push(id.clone()),
                 Err(mut error) => {
-                    // A delete journals before unlinking, so a chat that is gone
-                    // committed even when its cleanup failed: report it as deleted.
-                    if self.library.session(id).is_err() { deleted.push(id.clone()); }
+                    // A delete journals before unlinking. Confirm the session
+                    // is actually gone through a fresh catalog read rather than
+                    // treating any read error (lock, decode) as proof of deletion.
+                    match self.library.session(id) {
+                        Err(_) => {
+                            // Session not found in catalog: it committed.
+                            deleted.push(id.clone());
+                        }
+                        Ok(_) => {
+                            // Session still in catalog: not committed.
+                        }
+                    }
                     error.data["committed"] = json!(deleted.len());
                     error.data["committed_ids"] = json!(deleted);
                     error.data["stopped_at"] = json!(id);

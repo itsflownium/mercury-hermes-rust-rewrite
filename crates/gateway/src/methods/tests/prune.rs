@@ -31,8 +31,10 @@ async fn a_failed_delete_reports_committed_ids_and_restores_archive_state() {
     assert_eq!(failed.data["committed"], 1, "{failed:?}");
     assert_eq!(failed.data["committed_ids"], json!([&ids[0]]), "{failed:?}");
     assert_eq!(failed.data["stopped_at"], json!(&ids[1]), "{failed:?}");
-    assert!(failed.data["archive_restored"].as_bool().unwrap_or(false) || !shared.library.session(&ids[1]).unwrap().archived,
-        "the failed chat keeps its archive state, got archive_restored={:?}", failed.data["archive_restored"]);
+    // Verify the stored archive state directly: the failed chat is not archived
+    // (either the restore succeeded or the archive step never committed the flag).
+    assert!(!shared.library.session(&ids[1]).unwrap().archived,
+        "the failed chat keeps its archive state");
     assert!(shared.library.session(&ids[0]).is_err(), "the committed deletion is gone");
     assert!(!shared.library.session(&ids[2]).unwrap().archived, "the third chat is untouched");
     db.execute_batch("DROP TRIGGER reject_second_delete;").unwrap();
@@ -104,3 +106,4 @@ async fn a_chat_that_is_the_active_session_is_skipped_by_filters_mode() {
     assert!(shared.library.session(&foreground).is_ok(), "the active chat survives");
     gateway.shutdown().await.unwrap();
 }
+
