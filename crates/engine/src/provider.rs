@@ -34,6 +34,7 @@ const MAX_RETRY_WAIT: Duration = Duration::from_millis(300);
 mod audio;
 mod checkpoints;
 pub(crate) use checkpoints::RefitRequired;
+mod missing_model;
 mod inference;
 mod dialing;
 pub(crate) use responses_reasoning::clear_replay;
@@ -1134,6 +1135,7 @@ enum FailureKind {
     Quota,
     Transient,
     Rejection,
+    ModelNotFound,
     Overflow,
     Permanent,
 }
@@ -1173,7 +1175,7 @@ pub(crate) fn can_fallback(error: &anyhow::Error) -> bool {
     // a provider failure for display, but switching inference models cannot fix discovery.
     error.downcast_ref::<crate::models::CatalogFailure>().is_none()
         && error.downcast_ref::<ProviderFailure>().is_some_and(|failure| !failure.committed &&
-            matches!(failure.kind, FailureKind::Authentication | FailureKind::RateLimit | FailureKind::Quota | FailureKind::Transient))
+            matches!(failure.kind, FailureKind::Authentication | FailureKind::RateLimit | FailureKind::Quota | FailureKind::Transient | FailureKind::ModelNotFound))
 }
 
 pub(crate) fn retry_until(error: &anyhow::Error) -> Option<Instant> {
@@ -1242,6 +1244,15 @@ fn classify_failure(status: Option<reqwest::StatusCode>, value: &Value, message:
                 "invalid access token", "access token expired"].iter().any(|text| normalized.contains(text))) {
         return Authentication;
     }
+    if has_code(&["unsupported_parameter", "unknown_parameter"]) {
+        return Rejection;
+    }
+    // Authentication takes precedence when a rejected key and missing model
+    // share an error. Otherwise a missing model can move to another route.
+    if matches!(status, None | Some(400 | 404))
+        && (has_code(&["model_not_found"]) || missing_model::names_missing_model(&normalized)) {
+        return ModelNotFound;
+    }
     // A body larger than the provider accepts is an overflow, so compaction can trigger.
     if status == Some(413)
         || has_code(&["request_too_large", "payload_too_large", "content_too_large"]) {
@@ -1253,7 +1264,7 @@ fn classify_failure(status: Option<reqwest::StatusCode>, value: &Value, message:
         return Overflow;
     }
     if has_code(&[
-        "invalid_request_error", "unsupported_parameter", "unknown_parameter", "permission_error", "not_found_error",
+        "invalid_request_error", "permission_error", "not_found_error",
         // Command Code routing/refusal codes: the endpoint or model cannot serve this request.
         "unsupported_model", "model_region_unavailable", "content_policy_refused", "upstream_refused",
         "cmd_zdr_no_providers",
@@ -2112,7 +2123,7 @@ impl Provider {
             return false;
         };
         failure.status == Some(reqwest::StatusCode::BAD_REQUEST)
-            && failure.kind == FailureKind::Rejection
+            && matches!(failure.kind, FailureKind::Rejection | FailureKind::ModelNotFound)
     }
 
     /// Re-read the public catalog for the selected model and derive its native protocol. A `400
