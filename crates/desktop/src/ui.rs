@@ -1173,10 +1173,9 @@ impl Mercury {
                         _ => {}
                     }
                 }
-                if capturing_shortcut || bindings.action_for_key(&press.key, press.physical_key, press.modifiers, true).is_some() { None }
-                else if press.key == keyboard::Key::Named(keyboard::key::Named::Enter) && press.modifiers.command() && press.modifiers.shift() { Some(text_editor::Binding::Custom(Message::QueueResume)) }
-                else if press.key == keyboard::Key::Named(keyboard::key::Named::Enter) && press.modifiers.command() { Some(text_editor::Binding::Custom(Message::QueueCurrent)) }
-                else if press.key == keyboard::Key::Named(keyboard::key::Named::Enter) && !press.modifiers.shift() { Some(text_editor::Binding::Custom(Message::Send)) }
+                let bound = bindings.action_for_key(&press.key, press.physical_key, press.modifiers, true).is_some();
+                if composer_yields_key(capturing_shortcut, bound) { None }
+                else if let Some(message) = composer_enter(&press.key, press.modifiers) { Some(text_editor::Binding::Custom(message)) }
                 else if matches!(press.status, text_editor::Status::Focused { .. }) && press.key == keyboard::Key::Named(Named::Insert) && press.modifiers == keyboard::Modifiers::SHIFT { Some(text_editor::Binding::Paste) }
                 else if matches!(press.status, text_editor::Status::Focused { .. }) && press.key == keyboard::Key::Named(Named::Insert) && press.modifiers == keyboard::Modifiers::CTRL { Some(text_editor::Binding::Copy) }
                 else { text_editor::Binding::from_key_press(press) }
@@ -1197,7 +1196,7 @@ impl Mercury {
             controls = controls.push(icon_button(
                 "layers",
                 crate::tr_format!("Queue message · {}", "消息加入队列 · {}", "將訊息加入佇列 · {}", shortcuts::format_combo("mod+enter")),
-                Message::QueueCurrent,
+                Message::Submit(chat_view::Delivery::Queue),
                 p,
             ));
         }
@@ -1658,6 +1657,56 @@ impl<'a> markdown::Viewer<'a, Message> for Reply {
 #[cfg(test)]
 #[path = "tool_summary_view_tests.rs"]
 mod tool_summary_view_tests;
+
+/// A key the host already owns — one pressed while a shortcut is being captured, or one that has
+/// a binding — never reaches the composer's own Enter, Insert or native binding decision.
+fn composer_yields_key(capturing_shortcut: bool, bound: bool) -> bool {
+    capturing_shortcut || bound
+}
+
+/// What Enter does in the composer: Alt+Enter replaces the running reply with the draft,
+/// Command/Ctrl+Enter queues (Shift resumes the queue), and plain Enter sends. Shift on its
+/// own stays a newline for the editor, and every other key keeps its own binding.
+fn composer_enter(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Message> {
+    if !matches!(key, keyboard::Key::Named(keyboard::key::Named::Enter)) {
+        return None;
+    }
+    if modifiers.alt() {
+        Some(Message::Submit(chat_view::Delivery::Interrupt))
+    } else if modifiers.command() && modifiers.shift() {
+        Some(Message::QueueResume)
+    } else if modifiers.command() {
+        Some(Message::Submit(chat_view::Delivery::Queue))
+    } else if modifiers.shift() {
+        None
+    } else {
+        Some(Message::Send)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_captured_or_bound_key_never_reaches_the_composer() {
+    assert!(composer_yields_key(true, false), "a shortcut being captured owns every key");
+    assert!(composer_yields_key(false, true), "a bound shortcut is the host's");
+    assert!(composer_yields_key(true, true));
+    assert!(!composer_yields_key(false, false), "an unbound key is the composer's own");
+}
+
+#[cfg(test)]
+#[test]
+fn the_composers_enter_bindings_stay_apart() {
+    use keyboard::{Key, Modifiers, key::Named};
+    let enter = Key::Named(Named::Enter);
+    let debug = |key: &Key, modifiers: Modifiers| format!("{:?}", composer_enter(key, modifiers));
+    assert_eq!(debug(&enter, Modifiers::ALT), "Some(Submit(Interrupt))", "alt+enter replaces the reply");
+    // `COMMAND` is Command on macOS and Ctrl on Windows and Linux, which is what the handler reads.
+    assert_eq!(debug(&enter, Modifiers::COMMAND), "Some(Submit(Queue))");
+    assert_eq!(debug(&enter, Modifiers::COMMAND | Modifiers::SHIFT), "Some(QueueResume)");
+    assert_eq!(debug(&enter, Modifiers::SHIFT), "None", "shift+enter is a newline");
+    assert_eq!(debug(&enter, Modifiers::empty()), "Some(Send)");
+    assert_eq!(debug(&Key::Character("a".into()), Modifiers::ALT), "None", "other keys keep their binding");
+}
 
 #[cfg(test)]
 #[path = "transcript_tests.rs"]

@@ -67,6 +67,10 @@ pub(super) struct Receipt {
     pub(super) client_turn: Option<ClientTurn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     owner_epoch: Option<u64>,
+    /// An interrupting send's own admission: it takes the next execution slot ahead of
+    /// older queued work and runs alone, because the turn it replaced stopped for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) priority: bool,
     pub(super) status: String,
     pub(super) outcome: Option<String>,
     pub(super) result: Option<Value>,
@@ -367,6 +371,7 @@ impl Authority {
                 loop_occurrence: None,
                 id: new_id(),
                 input_id: Some(format!("legacy-queue-v1-{}", entry.id)),
+                priority: false,
                 sequence: self.receipts.len() as u64 + 1,
                 text: entry.text,
                 original_text_digest: None,
@@ -568,7 +573,7 @@ impl Authority {
         admits: &dyn Fn(&Receipt) -> bool) -> Option<Claim> {
         self.route.check_hosted_execution(hosted_rooms).ok()?;
         let allows_scheduled_work = self.allows_background();
-        let head_index = self.receipts.iter().position(|item| item.status != "terminal")?;
+        let head_index = self.next_execution()?;
         let head = &self.receipts[head_index];
         if head.status != "queued" || !self.route.matches_receipt(head)
             || (head.loop_occurrence.is_some() && (!allows_scheduled_work || !allow_loop()))
@@ -579,12 +584,28 @@ impl Authority {
         if !admits(head) {
             return None;
         }
-        let plan = if drain {
+        // An interrupting admission is a whole execution of its own: the turn it replaced
+        // stopped for it, and the waiting batch drains unchanged afterwards.
+        let plan = if drain && !head.priority {
             self.drain_plan(head_index, admits)
         } else {
             vec![head_index]
         };
         Some(self.start_execution(&plan, turns, authority_epoch))
+    }
+
+    /// The admission the next execution starts. An interrupting send takes the slot ahead
+    /// of older queued work; every other case leaves the first unfinished admission where
+    /// it is, so a parked or unknown head still blocks the queue instead of being skipped.
+    fn next_execution(&self) -> Option<usize> {
+        let first = self.receipts.iter().position(|item| item.status != "terminal")?;
+        if self.receipts[first].status != "queued" {
+            return Some(first);
+        }
+        self.receipts
+            .iter()
+            .position(|item| item.priority && item.status == "queued")
+            .or(Some(first))
     }
 }
 
@@ -855,6 +876,9 @@ impl Shared {
             ));
         }
         let queue = params["queued"].as_bool().unwrap_or(false);
+        // An interrupting send names the running admission it replaces: it is admitted beside
+        // that turn and is never one more member of the waiting batch.
+        let interrupt = super::turn_control::Interrupting::parse(params, queue)?;
         let canonical = peer.is_none_or(|peer| peer.canonical);
         if queue && !canonical {
             return Err(RpcError::unsupported(
@@ -891,7 +915,9 @@ impl Shared {
         let input = member.zip(input.as_deref()).map_or(input.clone(), |(actor, id)| {
             Some(format!("teams:{}:{id}", actor.member()))
         });
-        let receipt = self.admit(session, text, attachments, input, queue, origin, fence).await?;
+        let receipt = self
+            .admit(session, text, attachments, input, queue, &interrupt, origin, fence)
+            .await?;
         if canonical { Ok(receipt) } else { Ok(json!({"status":"streaming","admission_id":receipt["admission_id"]})) }
     }
 
@@ -920,13 +946,13 @@ impl Shared {
             admission: PeerAdmission { identity: grant.identity.clone(), request_id: request_id.into() },
             grant: grant.clone(),
         };
-        self.admit(session, text.into(), Vec::new(), None, true, origin, None).await
+        self.admit(session, text.into(), Vec::new(), None, true, &Default::default(), origin, None).await
     }
 
     pub(super) async fn submit_loop(
         self: &Arc<Self>, session: Arc<LiveSession>, occurrence: LoopOccurrence,
     ) -> RpcResult {
-        self.admit(session, String::new(), Vec::new(), None, true, AdmissionOrigin::Loop(occurrence), None).await
+        self.admit(session, String::new(), Vec::new(), None, true, &Default::default(), AdmissionOrigin::Loop(occurrence), None).await
     }
 
     pub(super) async fn submit_channel(
@@ -936,7 +962,7 @@ impl Shared {
         if (text.trim().is_empty() && attachments.is_empty()) || text.len() > MAX_PROMPT_BYTES {
             return Err(RpcError::invalid("Invalid channel input"));
         }
-        self.admit(session, text, attachments, Some(id), true, AdmissionOrigin::Channel, None).await
+        self.admit(session, text, attachments, Some(id), true, &Default::default(), AdmissionOrigin::Channel, None).await
     }
 
     pub(super) fn start_channel_turn(
@@ -982,7 +1008,7 @@ impl Shared {
         if text.trim().is_empty() || text.len() > MAX_PROMPT_BYTES {
             return Err(RpcError::invalid("Invalid Telegram submission"));
         }
-        self.admit(session, text, Vec::new(), Some(submission_id), true, AdmissionOrigin::Telegram, None).await
+        self.admit(session, text, Vec::new(), Some(submission_id), true, &Default::default(), AdmissionOrigin::Telegram, None).await
     }
 
     pub(super) fn start_telegram_turn(self: &Arc<Self>, session: Arc<LiveSession>) -> Result<()> {
@@ -1046,7 +1072,7 @@ impl Shared {
         authority.generation += 1;
         authority.receipts.push_back(Receipt {
             loop_occurrence: None,
-            id: new_id(), input_id: Some(source), text: turn.prompt.clone(), original_text_digest: None, attachments: turn.attachments.clone(),
+            id: new_id(), input_id: Some(source), text: turn.prompt.clone(), priority: false, original_text_digest: None, attachments: turn.attachments.clone(),
             rewound_attachments_digest: None,
             model: turn.model.clone(), options: GenerationOptions::default(), admitted_endpoint: None, sequence: authority.receipts.len() as u64 + 1,
             generation: authority.generation, owner_epoch: Some(self.authority_epoch), status: "terminal".into(), outcome: Some("published".into()),
@@ -1067,7 +1093,7 @@ impl Shared {
         Ok(true)
     }
 
-    async fn admit(self: &Arc<Self>, session: Arc<LiveSession>, text:String, attachments:Vec<Attachment>, input:Option<String>, queue: bool, origin: AdmissionOrigin<'_>, fence: Option<SubmissionFence>) -> RpcResult {
+    async fn admit(self: &Arc<Self>, session: Arc<LiveSession>, text:String, attachments:Vec<Attachment>, input:Option<String>, queue: bool, interrupt: &super::turn_control::Interrupting, origin: AdmissionOrigin<'_>, fence: Option<SubmissionFence>) -> RpcResult {
         let channel = matches!(origin, AdmissionOrigin::Channel);
         let telegram = matches!(origin, AdmissionOrigin::Telegram);
         let (session_is_channel, session_is_telegram) = {
@@ -1143,6 +1169,7 @@ impl Shared {
                 _ => None,
             },
             text,
+            priority: interrupt.priority(),
             original_text_digest: None,
             attachments,
             rewound_attachments_digest: None,
@@ -1286,7 +1313,9 @@ impl Shared {
                 .iter()
                 .filter(|r| r.status != "terminal")
                 .count();
-            if pending > 0 && !queue {
+            // An interrupting send is admitted beside the work it replaces; everything else
+            // that is not a deliberate queue entry has to wait for the session.
+            if interrupt.waits_behind_pending(pending, queue) {
                 return Err(RpcError::fenced(
                     "session_busy",
                     "Session has pending work",
@@ -1384,6 +1413,7 @@ impl Shared {
         if !started {
             self.emit(&session, "session.info", self.info(&session));
         }
+        interrupt.committed(&session);
         Ok(self.admission_value(&candidate, &sid))
     }
 

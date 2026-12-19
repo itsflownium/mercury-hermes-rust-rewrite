@@ -77,6 +77,8 @@ pub(super) struct View {
     /// The turn the open chat is on. A terminal frame older than this one is stale.
     pub generation: u64,
     pub pending_queue: Vec<Queued>,
+    /// The admission the gateway reports as started: the turn an interrupt would replace.
+    pub(super) active_admission: Option<String>,
     pending: Option<PendingSubmission>,
     pub submitting: bool,
     pub settings_explicit: bool,
@@ -150,6 +152,13 @@ impl View {
 /// Who sent a submission: it decides what acceptance is allowed to touch. A composer send
 /// consumes the draft, a Quick Entry capture stays retryable when refused, and a transcript
 /// resend owns neither the draft nor a capture.
+/// What a composer send does with a running reply: wait behind it, or replace the one it names.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Delivery {
+    Queue,
+    Interrupt,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Origin {
     Composer,
@@ -161,6 +170,38 @@ struct PendingSubmission {
     id: String,
     params: Value,
     origin: Origin,
+}
+
+impl PendingSubmission {
+    /// A retry is the same submission while the words and files are the same. The interrupt
+    /// target is not part of the input: after a lost acknowledgement that turn may be gone.
+    fn same_submission(&self, params: &Value, origin: Origin) -> bool {
+        self.origin == origin && retry_shape(&self.params) == retry_shape(params)
+    }
+
+    /// The send names the turn it replaces, so its acknowledgement may be lost while that
+    /// turn keeps running: the retry has to keep this submission identity.
+    fn interrupts(&self) -> bool {
+        self.params.get("interrupt_admission_id").is_some()
+    }
+}
+
+/// The turn an interrupting retry names: the pending submission's own target when the words and
+/// files are the same, because the turn that replaced it must never be stopped by a replay.
+fn kept_target(pending: Option<&PendingSubmission>, params: &Value, origin: Origin, target: &str) -> String {
+    pending
+        .filter(|pending| pending.same_submission(params, origin))
+        .and_then(|pending| pending.params["interrupt_admission_id"].as_str())
+        .map_or_else(|| target.to_owned(), str::to_owned)
+}
+
+/// The payload a retry names, without the interrupt target it happened to carry.
+fn retry_shape(params: &Value) -> Value {
+    let mut shape = params.clone();
+    if let Some(object) = shape.as_object_mut() {
+        object.remove("interrupt_admission_id");
+    }
+    shape
 }
 
 impl Mercury {
@@ -834,7 +875,20 @@ impl Mercury {
     pub(super) fn submit_gateway_prompt(&mut self, prompt: String, from_composer: bool) -> Task<Message> {
         let origin = if from_composer { Origin::Composer } else { Origin::QuickEntry };
         let files = if from_composer { self.draft_files.files.clone() } else { Vec::new() };
-        self.submit_gateway_message(prompt, files, origin)
+        self.submit_gateway_message(prompt, files, origin, None)
+    }
+
+    /// The composer's explicit interrupt: the reply keeps streaming until the gateway has
+    /// stored this send, which then runs ahead of the waiting queue as a turn of its own.
+    pub(super) fn submit_gateway_interrupt(&mut self, prompt: String) -> Task<Message> {
+        // The admission carries only finished files, so a loading one would be left behind.
+        if self.draft_files.pending > 0 {
+            self.note(tr("Wait for the attachment to finish before queueing."));
+            return Task::none();
+        }
+        let target = self.chat.active_admission.clone().filter(|_| self.running);
+        let files = self.draft_files.files.clone();
+        self.submit_gateway_message(prompt, files, Origin::Composer, target)
     }
 
     /// Replay a turn from the transcript with its own prompt and attachments. It never reads the
@@ -852,7 +906,7 @@ impl Mercury {
             self.error(refusal);
             return Task::none();
         }
-        self.submit_gateway_message(prompt, files, Origin::Transcript)
+        self.submit_gateway_message(prompt, files, Origin::Transcript, None)
     }
 
     /// The first attached original this profile can no longer read, named for the user. A resend
@@ -871,7 +925,7 @@ impl Mercury {
 
     /// Submit `prompt` with exactly `files` on behalf of `origin`. A composer send reads the
     /// draft; a transcript resend hands over the old turn's own references.
-    pub(super) fn submit_gateway_message(&mut self, prompt: String, files: Vec<mercury_engine::Attachment>, origin: Origin) -> Task<Message> {
+    pub(super) fn submit_gateway_message(&mut self, prompt: String, files: Vec<mercury_engine::Attachment>, origin: Origin, interrupt: Option<String>) -> Task<Message> {
         if self.chat.submitting {
             return Task::none();
         }
@@ -884,6 +938,8 @@ impl Mercury {
         else {
             return Task::none();
         };
+        // A stock gateway has no interruption admission, so its send stays an ordinary one.
+        let interrupt = interrupt.filter(|_| !conn.is_stock());
         let mut params = json!({"session_id":sid,"text":prompt});
         if !files.is_empty() {
             params["attachments"] = json!(files);
@@ -913,11 +969,17 @@ impl Mercury {
             params["client_options"] = json!(options);
             params["client_provider"] = json!(provider.base_url);
         }
+        // A retry keeps the turn its interrupted submission named: replaying that receipt must
+        // never stop the turn which replaced it.
+        let interrupt = interrupt.map(|target| kept_target(self.chat.pending.as_ref(), &params, origin, &target));
+        if let Some(target) = &interrupt {
+            params["interrupt_admission_id"] = json!(target);
+        }
         let id = self
             .chat
             .pending
             .as_ref()
-            .filter(|pending| pending.params == params && pending.origin == origin)
+            .filter(|pending| pending.same_submission(&params, origin))
             .map(|pending| pending.id.clone())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         self.chat.pending = Some(PendingSubmission { id: id.clone(), params: params.clone(), origin });
@@ -930,7 +992,7 @@ impl Mercury {
             params.as_object_mut().unwrap().remove("client_provider");
         }
         params["submission_id"] = json!(id);
-        if self.running {
+        if self.running && interrupt.is_none() {
             params["queued"] = json!(true);
         }
         let directory = current.directory.clone();
@@ -1299,6 +1361,11 @@ impl Mercury {
                 self.running = snapshot["running"].as_bool().unwrap_or(false);
                 self.chat.pause.snapshot(self.chat.generation, self.running);
                 let pending = snapshot["pending"].as_array().into_iter().flatten();
+                self.chat.active_admission = pending
+                    .clone()
+                    .find(|row| row["status"] == "started")
+                    .and_then(|row| row["admission_id"].as_str())
+                    .map(str::to_owned);
                 self.chat.pending_queue = pending
                     .clone()
                     .filter_map(|p| {
@@ -1466,7 +1533,10 @@ impl Mercury {
                     self.history = History::default(); self.rebuild_markdown(); self.chat.thinking.clear();
                     self.approvals.clear(); self.subagents.clear(); self.sessions.clear();
                     self.chat.pending_queue.clear(); self.chat.pending_plugin=None; self.chat.quick_prompt=None;
-                    if !self.chat.pause.active() { self.chat.pending=None; self.chat.submitting=false; }
+                    if !self.chat.pause.active() {
+                        self.chat.pending = self.chat.pending.take().filter(PendingSubmission::interrupts);
+                        self.chat.submitting = false;
+                    }
                     self.composer = text_editor::Content::new(); self.draft_files = attachments::DraftFiles::default();
                     self.advance_draft_epoch();
                     self.tabs = tabs::State::default();
@@ -1568,6 +1638,9 @@ mod transcript_resend_tests;
 
 #[cfg(test)]
 mod remote_settings_tests;
+
+#[cfg(test)]
+mod interrupt_send_tests;
 
 #[cfg(test)]
 #[test]

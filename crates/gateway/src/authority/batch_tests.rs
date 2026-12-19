@@ -27,6 +27,7 @@ mod tests {
             peer_admission: None,
             client_turn: None,
             owner_epoch: None,
+            priority: false,
             status: "queued".into(),
             outcome: None,
             result: None,
