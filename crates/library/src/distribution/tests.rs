@@ -1,0 +1,1127 @@
+use super::*;
+use crate::Library;
+use std::path::{Path, PathBuf};
+
+const JOB: &str = r#"{"jobs":[{"id":"daily","name":"Daily","prompt":"Summarize","schedule":{"kind":"interval","minutes":1440,"display":"every day"},"enabled":true}]}"#;
+const SECRET: &str = "fixture-value-never-reported";
+
+fn write_files(root: &Path, files: &[(&str, &str)]) {
+    for (path, body) in files {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, body).unwrap();
+    }
+}
+
+/// One authored distribution, with the installer's own data mixed in: a credential store at the
+/// root and another inside a skill folder, plus a user-data root and a file the manifest does not
+/// own.
+fn authored(root: &Path) {
+    write_files(
+        root,
+        &[
+            (
+                "distribution.yaml",
+                "name: research-agent\nversion: 1.0.0\ndescription: Research agent\nauthor: Ada\nsource: /srv/research\n",
+            ),
+            ("SOUL.md", "You research carefully.\n"),
+            ("config.yaml", "model: one\n"),
+            ("mcp.json", "{}\n"),
+            ("notes.txt", "not authored\n"),
+            ("skills/arxiv/SKILL.md", "---\nname: arxiv\n---\nSearch papers.\n"),
+            ("skills/arxiv/references/guide.md", "guide\n"),
+            (".env", &format!("OPENAI_API_KEY={SECRET}\n")),
+            ("skills/arxiv/.env", &format!("SHARED_SECRET={SECRET}\n")),
+            ("memories/MEMORY.md", "installer memory\n"),
+            ("cron/jobs.json", JOB),
+            ("cron/locks/daily.lock", "runtime state\n"),
+        ],
+    );
+}
+
+fn directory(parent: &Path, name: &str) -> PathBuf {
+    let root = parent.join(name);
+    fs::create_dir_all(&root).unwrap();
+    root
+}
+
+fn manifest(name: &str) -> String {
+    format!("name: {name}\nversion: 1.0.0\n")
+}
+
+const FULL: &str = r#"name: research-agent
+version: 2.1.0
+description: Research
+hermes_requires: ">=0.12.0"
+author: Ada
+license: MIT
+env_requires:
+  - name: OPENAI_API_KEY
+    description: Model access
+  - name: SERPAPI_KEY
+    required: false
+    default: ""
+distribution_owned:
+  - SOUL.md
+  - skills/research/
+"#;
+
+#[test]
+fn a_manifest_reads_its_declared_fields_and_the_defaults_it_inherits() {
+    let full = Manifest::parse(FULL).unwrap();
+    assert_eq!((full.name.as_str(), full.version.as_str(), full.author.as_str(), full.license.as_str()), ("research-agent", "2.1.0", "Ada", "MIT"), "declared fields");
+    assert_eq!(full.hermes_requires, ">=0.12.0");
+    assert_eq!(
+        full.env_requires,
+        vec![
+            EnvRequirement { name: "OPENAI_API_KEY".to_owned(), description: "Model access".to_owned(), required: true, default: None },
+            EnvRequirement { name: "SERPAPI_KEY".to_owned(), description: String::new(), required: false, default: Some(String::new()) },
+        ],
+        "environment requirements, a required entry by default"
+    );
+    assert_eq!(full.owned_roots(), vec!["SOUL.md".to_owned(), "skills/research".to_owned()]);
+
+    let minimal = Manifest::parse("name: \"  lonely  \"\n").unwrap();
+    assert_eq!(minimal.name, "lonely", "the name is trimmed");
+    assert_eq!(minimal.version, "0.1.0", "a manifest without a version is version 0.1.0");
+    assert!(minimal.env_requires.is_empty() && minimal.distribution_owned.is_empty());
+    assert!(minimal.source.is_empty() && minimal.installed_at.is_empty());
+    assert_eq!(minimal.owned_roots(), DEFAULT_OWNED.iter().map(|root| (*root).to_owned()).collect::<Vec<_>>(), "the inherited ownership list");
+}
+
+#[test]
+fn a_manifest_without_a_name_or_a_named_environment_entry_is_refused() {
+    let unnamed = format!("{:#}", Manifest::parse("version: 1.0.0\n").unwrap_err());
+    assert!(unnamed.contains("names no distribution"), "{unnamed}");
+    let nameless_entry = format!("{:#}", Manifest::parse("name: agent\nenv_requires:\n  - description: no name\n").unwrap_err());
+    assert!(nameless_entry.contains("env_requires entry with no name"), "{nameless_entry}");
+}
+
+#[test]
+fn a_manifest_round_trips_and_omits_an_empty_install_record() {
+    let installed = Manifest::parse("name: agent\nversion: 1.2.3\nsource: /srv/dist\ninstalled_at: 2026-01-02T03:04:05Z\n").unwrap();
+    let body = serde_yaml::to_string(&installed).unwrap();
+    assert_eq!(Manifest::parse(&body).unwrap(), installed);
+    assert!(body.contains("source: /srv/dist"), "{body}");
+    let fresh = Manifest::parse("name: agent\n").unwrap();
+    let body = serde_yaml::to_string(&fresh).unwrap();
+    assert!(!body.contains("source") && !body.contains("installed_at"), "an uninstalled manifest records neither: {body}");
+}
+
+#[test]
+fn a_declared_ownership_list_is_trimmed_and_a_blank_one_inherits_the_defaults() {
+    let declared = Manifest::parse("name: agent\ndistribution_owned:\n  - \" /skills/ \"\n  - \"\"\n  - SOUL.md\n").unwrap();
+    assert_eq!(declared.owned_roots(), vec!["skills".to_owned(), "SOUL.md".to_owned()]);
+    let inherited = Manifest::parse("name: agent\ndistribution_owned:\n  - \"  \"\n  - \"/\"\n").unwrap();
+    assert_eq!(inherited.owned_roots(), DEFAULT_OWNED.iter().map(|root| (*root).to_owned()).collect::<Vec<_>>());
+}
+
+fn ownership_of(path: &str) -> Ownership {
+    ownership(&path.split('/').map(str::to_owned).collect::<Vec<_>>())
+}
+
+#[test]
+fn the_ownership_table_separates_authored_content_from_the_installers_own_data() {
+    let rows = [
+        ("SOUL.md", Ownership::Managed),
+        ("mcp.json", Ownership::Managed),
+        ("skills", Ownership::Managed),
+        ("skills/arxiv", Ownership::Managed),
+        ("skills/arxiv/SKILL.md", Ownership::Managed),
+        ("config.yaml", Ownership::Overridden),
+        ("cron", Ownership::Managed),
+        ("cron/jobs.json", Ownership::Managed),
+        ("cron/locks/daily.lock", Ownership::Preserved),
+        ("skills/.usage.json", Ownership::Preserved),
+        ("skills/arxiv/.env", Ownership::Preserved),
+        ("skills/config.yaml", Ownership::Managed),
+        ("memories/MEMORY.md", Ownership::Preserved),
+        ("sessions/one.json", Ownership::Preserved),
+        ("workspace/notes.md", Ownership::Preserved),
+        ("plugin-data/state.json", Ownership::Preserved),
+        (".env", Ownership::Preserved),
+        ("auth.json", Ownership::Preserved),
+        ("mercury.db-wal", Ownership::Preserved),
+    ];
+    for (path, expected) in rows {
+        assert_eq!(ownership_of(path), expected, "{path}");
+    }
+}
+
+#[test]
+fn a_declared_root_cannot_leave_the_profile() {
+    assert_eq!(parts_of("skills/research").unwrap(), vec!["skills".to_owned(), "research".to_owned()]);
+    for refused in ["/etc/passwd", "C:\\outside", "../outside", "skills/../../outside"] {
+        let error = format!("{:#}", parts_of(refused).unwrap_err());
+        assert!(error.contains("cannot leave the profile"), "{refused}: {error}");
+    }
+    assert!(format!("{:#}", parts_of("").unwrap_err()).contains("A distribution-owned path is required"));
+}
+
+#[test]
+fn a_source_is_a_repository_or_a_directory() {
+    for repository in [
+        "github.com/acme/bot",
+        "github.com/acme/bot/",
+        "https://github.com/acme/bot.git",
+        "http://example.com/bot",
+        "git@github.com:acme/bot.git",
+        "ssh://git@example.com/bot",
+        "git://example.com/bot",
+        "file:///srv/bot",
+        "bot.git",
+    ] {
+        assert!(is_git_source(repository), "{repository} names a repository");
+    }
+    for folder in ["/srv/bot", "../bot", "github.com/acme", "github.com/acme/bot/extra", ""] {
+        assert!(!is_git_source(folder), "{folder} names no repository");
+    }
+    assert_eq!(github_url("github.com/acme/bot/"), "https://github.com/acme/bot");
+    assert_eq!(github_url(" git@example.com:acme/bot.git "), "git@example.com:acme/bot.git");
+}
+
+fn install(library: &Library, root: &Path) -> Report {
+    library.install_distribution(&root.to_string_lossy(), None).unwrap()
+}
+
+#[test]
+fn an_install_copies_the_authored_paths_and_leaves_the_installers_data_alone() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+
+    let report = install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    assert_eq!((report.name.as_str(), report.version.as_str()), ("research-agent", "1.0.0"));
+    assert_eq!(report.jobs, vec!["daily".to_owned()], "the shipped job is merged");
+    assert_eq!(fs::read_to_string(home.join("SOUL.md")).unwrap(), "You research carefully.\n");
+    assert_eq!(fs::read_to_string(home.join("config.yaml")).unwrap(), "model: one\n");
+    assert!(home.join("mcp.json").is_file() && home.join("skills/arxiv/references/guide.md").is_file());
+    assert_eq!(
+        report.written,
+        vec![
+            "SOUL.md".to_owned(),
+            "config.yaml".to_owned(),
+            "mcp.json".to_owned(),
+            "skills/arxiv/SKILL.md".to_owned(),
+            "skills/arxiv/references/guide.md".to_owned(),
+        ],
+        "only the authored paths are written"
+    );
+    assert_eq!(
+        report.excluded,
+        vec![".env".to_owned(), "cron/locks".to_owned(), "memories".to_owned(), "skills/arxiv/.env".to_owned()],
+        "credential stores and user data are reported as excluded"
+    );
+    assert!(!home.join(".env").exists() && !home.join("skills/arxiv/.env").exists(), "no credential store is written");
+    assert!(!home.join("memories").exists() && !home.join("notes.txt").exists() && !home.join("cron/locks").exists());
+    let serialized = serde_json::to_string(&report).unwrap();
+    assert!(!serialized.contains(SECRET), "the report never carries a shipped value: {serialized}");
+    assert!(!serialized.contains("installer memory") && !serialized.contains("runtime state"));
+
+    let recorded = library.distribution("research-agent").unwrap().unwrap();
+    assert_eq!((recorded.name.as_str(), recorded.source.as_str()), ("research-agent", source.to_string_lossy().as_ref()));
+    assert!(recorded.installed_at.ends_with('Z') && recorded.installed_at.contains('T'), "{}", recorded.installed_at);
+    let job: serde_json::Value = serde_json::from_slice(&fs::read(home.join("cron/jobs.json")).unwrap()).unwrap();
+    assert_eq!(job["jobs"][0]["enabled"], serde_json::json!(false), "a shipped job arrives paused");
+    assert_eq!(job["jobs"][0]["state"], serde_json::json!("paused"));
+}
+
+#[test]
+fn an_install_can_name_the_profile_itself() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+
+    let report = library.install_distribution(&source.to_string_lossy(), Some(" second-team ")).unwrap();
+    assert_eq!(report.name, "second-team");
+    assert_eq!(library.distribution("second-team").unwrap().unwrap().name, "second-team");
+    assert!(!library.profile_path("research-agent").unwrap().is_dir(), "the manifest name is not used as well");
+
+    let blank = library.install_distribution(&source.to_string_lossy(), Some("   ")).unwrap();
+    assert_eq!(blank.name, "research-agent", "a blank name falls back to the manifest's");
+    assert!(library.profile_path("research-agent").unwrap().join("SOUL.md").is_file());
+}
+
+#[test]
+fn an_install_refuses_a_source_without_a_manifest_and_a_profile_that_already_exists() {
+    let temporary = tempfile::tempdir().unwrap();
+    let bare = directory(temporary.path(), "bare");
+    write_files(&bare, &[("SOUL.md", "no manifest here\n")]);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    let error = format!("{:#}", library.install_distribution(&bare.to_string_lossy(), None).unwrap_err());
+    assert!(error.contains("distribution.yaml"), "{error}");
+    let missing = format!("{:#}", library.install_distribution(&temporary.path().join("nowhere").to_string_lossy(), None).unwrap_err());
+    assert!(missing.contains("No directory at"), "{missing}");
+    for blank in ["", "   "] {
+        let required = format!("{:#}", library.install_distribution(blank, None).unwrap_err());
+        assert!(required.contains("A distribution source is required"), "{blank:?}: {required}");
+    }
+
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    install(&library, &source);
+    let again = format!("{:#}", library.install_distribution(&source.to_string_lossy(), None).unwrap_err());
+    assert!(again.contains("already exists; update it instead"), "{again}");
+    let invalid = format!("{:#}", library.install_distribution(&source.to_string_lossy(), Some("Not A Name")).unwrap_err());
+    assert!(invalid.contains("Invalid profile name"), "{invalid}");
+    let default = format!("{:#}", library.install_distribution(&source.to_string_lossy(), Some("default")).unwrap_err());
+    assert!(default.contains("Invalid profile name"), "{default}");
+}
+
+/// Point `link` at `target`, so a fixture can ship one. A symlink where the host allows one, else a
+/// Windows directory junction (no privilege needed); `false` when neither is possible, and the
+/// fixture then reports that it could not run instead of passing quietly.
+fn point_at(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::symlink_file;
+        if symlink_file(target, link).is_ok() {
+            return true;
+        }
+        let target = target.to_string_lossy().replace('/', "\\");
+        let link = link.to_string_lossy().replace('/', "\\");
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .output()
+            .is_ok_and(|output| output.status.success())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, link);
+        false
+    }
+}
+
+/// Remove a link the fixture made: a file symlink, or a directory junction on Windows.
+fn unlink(link: &Path) {
+    if fs::remove_file(link).is_err() {
+        fs::remove_dir(link).unwrap();
+    }
+}
+
+#[test]
+fn a_distribution_may_not_ship_a_link_inside_a_skill_folder() {
+    let temporary = tempfile::tempdir().unwrap();
+    let outside = directory(temporary.path(), "outside");
+    write_files(&outside, &[("secret.txt", "outside\n")]);
+    let source = directory(temporary.path(), "source");
+    write_files(
+        &source,
+        &[
+            ("distribution.yaml", "name: demo\nversion: 1.0.0\n"),
+            ("skills/demo/SKILL.md", "---\nname: demo\n---\nUse it.\n"),
+        ],
+    );
+    if !point_at(&outside.join("secret.txt"), &source.join("skills/demo/leak")) {
+        eprintln!("skipped: this host does not allow creating a link");
+        return;
+    }
+    let library = Library::open(temporary.path().join("library")).unwrap();
+
+    let error = format!("{:#}", library.install_distribution(&source.to_string_lossy(), None).unwrap_err());
+    assert!(error.contains("cannot contain links: skills/demo/leak"), "{error}");
+    assert!(!library.profile_path("demo").unwrap().exists(), "a refused payload publishes no profile");
+
+    unlink(&source.join("skills/demo/leak"));
+    install(&library, &source);
+    let home = library.profile_path("demo").unwrap();
+    let before = fs::read_to_string(home.join("skills/demo/SKILL.md")).unwrap();
+    write_files(&source, &[("skills/demo/SKILL.md", "---\nname: demo\n---\nChanged.\n")]);
+    assert!(point_at(&outside.join("secret.txt"), &source.join("skills/demo/leak")));
+
+    let error = format!("{:#}", library.update_distribution("demo", false).unwrap_err());
+    assert!(error.contains("cannot contain links: skills/demo/leak"), "{error}");
+    assert_eq!(
+        fs::read_to_string(home.join("skills/demo/SKILL.md")).unwrap(),
+        before,
+        "a refused update leaves the installed skill folder as it was"
+    );
+    assert!(!home.join("skills/demo/leak").exists(), "nothing is copied out of the link");
+    assert!(!home.join("skills/demo/secret.txt").exists(), "the link's target never reaches the profile");
+}
+
+#[test]
+fn a_link_below_a_shipped_folder_is_refused_at_any_depth() {
+    let temporary = tempfile::tempdir().unwrap();
+    let outside = directory(temporary.path(), "outside");
+    write_files(&outside, &[("secret.txt", "outside\n")]);
+    let source = directory(temporary.path(), "source");
+    write_files(
+        &source,
+        &[
+            ("distribution.yaml", "name: demo\nversion: 1.0.0\n"),
+            ("skills/demo/SKILL.md", "---\nname: demo\n---\nUse it.\n"),
+            ("skills/demo/references/guide.md", "guide\n"),
+        ],
+    );
+    if !point_at(&outside, &source.join("skills/demo/references/host")) {
+        eprintln!("skipped: this host does not allow creating a link");
+        return;
+    }
+    let library = Library::open(temporary.path().join("library")).unwrap();
+
+    let error = format!("{:#}", library.install_distribution(&source.to_string_lossy(), None).unwrap_err());
+    assert!(error.contains("cannot contain links: skills/demo/references/host"), "{error}");
+    assert!(!library.profile_path("demo").unwrap().exists());
+
+    // The same link as a parent of a root the manifest names explicitly: the leaf check alone
+    // cannot see it, so every selected directory is checked before it is descended.
+    let second = directory(temporary.path(), "second");
+    write_files(
+        &second,
+        &[("distribution.yaml", "name: demo\nversion: 1.0.0\ndistribution_owned:\n  - skills/demo/references\n")],
+    );
+    if !point_at(&outside, &second.join("skills")) {
+        return;
+    }
+    let error = format!("{:#}", library.install_distribution(&second.to_string_lossy(), None).unwrap_err());
+    assert!(error.contains("cannot contain links: skills"), "{error}");
+    assert!(!library.profile_path("demo").unwrap().exists());
+}
+
+#[test]
+fn a_distribution_that_cannot_be_applied_publishes_no_profile_and_can_be_retried() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    write_files(&source, &[("cron/jobs.json", "{ not json")]);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+
+    let error = format!("{:#}", library.install_distribution(&source.to_string_lossy(), None).unwrap_err());
+    assert!(error.contains("cron/jobs.json is not valid JSON"), "{error}");
+    assert!(!library.profile_path("research-agent").unwrap().exists(), "a refused payload publishes nothing");
+    let leftovers: Vec<_> = fs::read_dir(library.root().join("profiles")).unwrap().flatten().collect();
+    assert!(leftovers.is_empty(), "the staging directory is removed: {} entries", leftovers.len());
+
+    write_files(&source, &[("cron/jobs.json", JOB)]);
+    assert_eq!(install(&library, &source).jobs, vec!["daily".to_owned()], "the same source installs once it is valid");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_distribution_may_not_ship_a_link() {
+    let temporary = tempfile::tempdir().unwrap();
+    let outside = directory(temporary.path(), "outside");
+    write_files(&outside, &[("secret.txt", "outside\n")]);
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    std::os::unix::fs::symlink(outside.join("secret.txt"), source.join("skills/arxiv/linked.md")).unwrap();
+    let library = Library::open(temporary.path().join("library")).unwrap();
+
+    let error = format!("{:#}", library.install_distribution(&source.to_string_lossy(), None).unwrap_err());
+    assert!(error.contains("cannot contain links: skills/arxiv/linked.md"), "{error}");
+    assert!(!library.profile_path("research-agent").unwrap().exists());
+}
+
+/// Re-author the source as version two: a new SOUL, a new configuration, a retired reference and a
+/// second cron job.
+fn authored_second(root: &Path) {
+    write_files(
+        root,
+        &[
+            ("distribution.yaml", "name: research-agent\nversion: 2.0.0\n"),
+            ("SOUL.md", "You research and cite.\n"),
+            ("config.yaml", "model: two\n"),
+            ("skills/arxiv/SKILL.md", "---\nname: arxiv\n---\nSearch papers and cite them.\n"),
+            (
+                "cron/jobs.json",
+                r#"{"jobs":[{"id":"daily","name":"Daily","prompt":"Summarize and cite","schedule":{"kind":"interval","minutes":60,"display":"hourly"},"enabled":true},{"id":"weekly","name":"Weekly","prompt":"Digest","schedule":{"kind":"interval","minutes":10080,"display":"weekly"}}]}"#,
+            ),
+        ],
+    );
+    fs::remove_file(root.join("skills/arxiv/references/guide.md")).unwrap();
+}
+
+#[test]
+fn an_update_replaces_authored_files_and_keeps_the_operators_own_work() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    write_files(
+        &home,
+        &[
+            ("config.yaml", "model: tuned\napproval: ask\n"),
+            ("skills/local/SKILL.md", "---\nname: local\n---\nMine.\n"),
+            (
+                "cron/jobs.json",
+                r#"{"jobs":[{"id":"daily","name":"Daily","prompt":"Summarize","schedule":{"kind":"interval","minutes":1440,"display":"every day"},"enabled":true,"state":"scheduled","next_run_at":"2026-01-03T09:00:00Z","last_run_at":"2026-01-02T09:00:00Z","last_status":"ok","created_at":"2025-12-01T08:00:00Z"}]}"#,
+            ),
+        ],
+    );
+    authored_second(&source);
+
+    let report = library.update_distribution("research-agent", false).unwrap();
+    assert_eq!(report.version, "2.0.0");
+    assert_eq!(report.kept, vec!["config.yaml".to_owned()], "the operator's configuration is kept");
+    assert_eq!(fs::read_to_string(home.join("config.yaml")).unwrap(), "model: tuned\napproval: ask\n");
+    assert_eq!(fs::read_to_string(home.join("SOUL.md")).unwrap(), "You research and cite.\n");
+    assert!(home.join("skills/local/SKILL.md").is_file(), "a skill the operator added is not the distribution's to remove");
+    assert!(!home.join("skills/arxiv/references/guide.md").exists(), "a file the author retired inside their skill is gone");
+    let job: serde_json::Value = serde_json::from_slice(&fs::read(home.join("cron/jobs.json")).unwrap()).unwrap();
+    let daily = &job["jobs"][0];
+    assert_eq!((daily["id"].as_str(), daily["prompt"].as_str()), (Some("daily"), Some("Summarize and cite")), "the shipped definition refreshed");
+    assert_eq!(
+        (daily["enabled"].as_bool(), daily["state"].as_str(), daily["paused_at"].as_str()),
+        (Some(true), Some("scheduled"), None),
+        "the operator's resume survives"
+    );
+    assert_eq!(
+        (
+            daily["next_run_at"].as_str(),
+            daily["last_run_at"].as_str(),
+            daily["last_status"].as_str(),
+            daily["last_error"].as_str(),
+            daily["created_at"].as_str(),
+        ),
+        (Some("2026-01-03T09:00:00Z"), Some("2026-01-02T09:00:00Z"), Some("ok"), None, Some("2025-12-01T08:00:00Z")),
+        "the operator's run record survives"
+    );
+    let weekly = &job["jobs"][1];
+    assert_eq!((weekly["id"].as_str(), weekly["enabled"].as_bool()), (Some("weekly"), Some(false)), "a new job arrives paused");
+    assert_eq!(weekly["state"].as_str(), Some("paused"));
+    assert_eq!(report.jobs, vec!["daily".to_owned(), "weekly".to_owned()]);
+    assert!(weekly["paused_at"].as_str().is_some_and(|stamp| stamp.ends_with('Z')), "a new job records when it was paused");
+    assert_eq!(weekly["next_run_at"], serde_json::Value::Null, "a paused job has no next run");
+}
+
+#[test]
+fn an_update_can_take_the_authors_configuration_when_asked() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    write_files(&home, &[("config.yaml", "model: tuned\n")]);
+    authored_second(&source);
+
+    let report = library.update_distribution("research-agent", true).unwrap();
+    assert!(report.kept.is_empty(), "nothing is kept");
+    assert!(report.written.contains(&"config.yaml".to_owned()));
+    assert_eq!(fs::read_to_string(home.join("config.yaml")).unwrap(), "model: two\n");
+}
+
+/// The author refreshes the skill, keeping a manifest that spells one owned root in another case.
+fn authored_with_case_folded_config(root: &Path, owned: &str) {
+    authored_second(root);
+    let mut body = fs::read_to_string(root.join("distribution.yaml")).unwrap();
+    body.push_str(owned);
+    fs::write(root.join("distribution.yaml"), body).unwrap();
+}
+
+#[test]
+fn an_update_keeps_the_installers_own_files_inside_a_skill() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    write_files(
+        &home,
+        &[
+            ("skills/arxiv/.env", "OPENAI_API_KEY=fixture-value-never-reported\n"),
+            ("skills/arxiv/references/.env", "SERPAPI_KEY=fixture-value-never-reported\n"),
+        ],
+    );
+    authored_second(&source);
+
+    let report = library.update_distribution("research-agent", false).unwrap();
+    assert_eq!(
+        fs::read_to_string(home.join("skills/arxiv/.env")).unwrap(),
+        "OPENAI_API_KEY=fixture-value-never-reported\n",
+        "the installer's credential store inside a shipped skill survives the update"
+    );
+    assert_eq!(
+        fs::read_to_string(home.join("skills/arxiv/references/.env")).unwrap(),
+        "SERPAPI_KEY=fixture-value-never-reported\n",
+        "the installer's entries below the skill's first level survive too"
+    );
+    assert_eq!(
+        fs::read_to_string(home.join("skills/arxiv/SKILL.md")).unwrap(),
+        "---\nname: arxiv\n---\nSearch papers and cite them.\n",
+        "the authored file beside it is refreshed"
+    );
+    assert!(!home.join("skills/arxiv/references/guide.md").exists(), "a managed file the author retired still disappears");
+    assert!(report.kept.contains(&"skills/arxiv/.env".to_owned()), "the report names the entry it kept: {:?}", report.kept);
+    assert!(report.kept.contains(&"skills/arxiv/references/.env".to_owned()), "{:?}", report.kept);
+    assert!(report.written.contains(&"skills/arxiv/SKILL.md".to_owned()), "{:?}", report.written);
+    assert!(!report.written.contains(&"skills/arxiv/.env".to_owned()), "a credential store is never written: {:?}", report.written);
+}
+
+#[test]
+fn a_root_declared_in_another_case_keeps_the_operators_configuration() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let declared = "distribution_owned:\n  - SOUL.md\n  - CONFIG.YAML\n";
+    let mut body = fs::read_to_string(source.join("distribution.yaml")).unwrap();
+    body.push_str(declared);
+    fs::write(source.join("distribution.yaml"), body).unwrap();
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    assert_eq!(fs::read_to_string(home.join("config.yaml")).unwrap(), "model: one\n", "the shipped configuration lands");
+    fs::write(home.join("config.yaml"), "model: tuned\napproval: ask\n").unwrap();
+    authored_with_case_folded_config(&source, declared);
+
+    let report = library.update_distribution("research-agent", false).unwrap();
+    assert_eq!(
+        fs::read_to_string(home.join("config.yaml")).unwrap(),
+        "model: tuned\napproval: ask\n",
+        "a root declared in another case is the same file, so the operator's value is the one kept"
+    );
+    assert_eq!(report.kept, vec!["config.yaml".to_owned()], "{:?}", report.kept);
+}
+
+/// The id the installer minted for one profile.
+fn identity_of(home: &Path) -> String {
+    let body = fs::read_to_string(home.join(IDENTITY_FILE)).unwrap();
+    serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn an_update_keeps_the_operators_configuration_when_the_ship_spells_it_differently() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    write_files(&home, &[("config.yaml", "model: tuned\napproval: ask\n")]);
+    // The author's tooling rewrites the file under an upper-case name; on a case-insensitive
+    // filesystem that is the operator's file.
+    authored_second(&source);
+    fs::remove_file(source.join("config.yaml")).unwrap();
+    write_files(&source, &[("CONFIG.YAML", "model: new\n")]);
+
+    let report = library.update_distribution("research-agent", false).unwrap();
+    assert_eq!(
+        fs::read_to_string(home.join("config.yaml")).unwrap(),
+        "model: tuned\napproval: ask\n",
+        "a protected name stays protected whatever spelling the ship uses"
+    );
+    assert!(report.kept.iter().any(|path| path.eq_ignore_ascii_case("config.yaml")), "{:?}", report.kept);
+    assert!(!report.written.iter().any(|path| path.eq_ignore_ascii_case("config.yaml")), "{:?}", report.written);
+}
+
+/// Every entry in the profile root that a case-insensitive filesystem would read as the config.
+fn configs(home: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(home)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.eq_ignore_ascii_case("config.yaml"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_config_shipped_under_another_spelling_never_makes_a_second_configuration() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    write_files(&home, &[("config.yaml", "model: tuned\n")]);
+    authored_second(&source);
+    fs::remove_file(source.join("config.yaml")).unwrap();
+    write_files(&source, &[("CONFIG.YAML", "model: new\n")]);
+
+    library.update_distribution("research-agent", false).unwrap();
+    assert_eq!(configs(&home), vec!["config.yaml".to_owned()], "one configuration, under the name the profile holds");
+    assert_eq!(fs::read_to_string(home.join("config.yaml")).unwrap(), "model: tuned\n");
+
+    let report = library.update_distribution("research-agent", true).unwrap();
+    assert_eq!(configs(&home), vec!["config.yaml".to_owned()], "a forced update replaces that file, it does not add one");
+    assert_eq!(fs::read_to_string(home.join("config.yaml")).unwrap(), "model: new\n", "the author's value lands in the held file");
+    assert!(report.written.iter().any(|path| path == "config.yaml"), "{:?}", report.written);
+}
+
+#[test]
+fn the_profile_s_own_spelling_is_found_for_a_reserved_name() {
+    let temporary = tempfile::tempdir().unwrap();
+    let home = directory(temporary.path(), "home");
+    assert_eq!(held_name(&home, "CONFIG.YAML").unwrap(), None, "a profile with no configuration holds no spelling");
+    write_files(&home, &[("config.yaml", "model: tuned
+")]);
+    assert_eq!(held_name(&home, "CONFIG.YAML").unwrap(), Some("config.yaml".to_owned()), "the held spelling wins over the ship's");
+    assert_eq!(held_name(&home, "config.yaml").unwrap(), Some("config.yaml".to_owned()));
+}
+
+#[test]
+fn an_owned_cron_store_named_twice_is_merged_once() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let mut body = fs::read_to_string(source.join("distribution.yaml")).unwrap();
+    body.push_str("distribution_owned:\n  - SOUL.md\n  - cron\n  - cron/jobs.json\n");
+    fs::write(source.join("distribution.yaml"), body).unwrap();
+    let library = Library::open(temporary.path().join("library")).unwrap();
+
+    let report = install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    assert_eq!(report.jobs, vec!["daily".to_owned()], "the store is merged once: {:?}", report.jobs);
+    let store = |home: &Path| -> serde_json::Value { serde_json::from_slice(&fs::read(home.join("cron/jobs.json")).unwrap()).unwrap() };
+    let installed = store(&home);
+    assert_eq!(installed["jobs"].as_array().unwrap().len(), 1, "the second step does not add a copy: {installed}");
+    let job = &installed["jobs"][0];
+    assert_eq!(
+        (job["id"].as_str(), job["enabled"].as_bool(), job["state"].as_str()),
+        (Some("daily"), Some(false), Some("paused")),
+        "the shipped job arrives paused, not enabled as the ship declares: {installed}"
+    );
+
+    // The operator starts the job, records a run, and keeps one of their own beside it.
+    write_files(
+        &home,
+        &[(
+            "cron/jobs.json",
+            r#"{"jobs":[{"id":"daily","name":"Daily","prompt":"Summarize and cite","schedule":{"kind":"interval","minutes":1440,"display":"every day"},"enabled":true,"state":"scheduled","last_run_at":"2026-01-02T09:00:00Z","last_status":"ok"},{"id":"local","name":"Local","prompt":"Mine","schedule":{"kind":"interval","minutes":60,"display":"hourly"},"enabled":true,"state":"scheduled"}]}"#,
+        )],
+    );
+    let report = library.update_distribution("research-agent", false).unwrap();
+    let refreshed = store(&home);
+    let ids: Vec<&str> = refreshed["jobs"].as_array().unwrap().iter().map(|job| job["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec!["daily", "local"], "the local-only job survives the refresh: {refreshed}");
+    assert_eq!(refreshed["jobs"][0]["enabled"].as_bool(), Some(true), "the operator's resume survives: {refreshed}");
+    assert_eq!(refreshed["jobs"][0]["last_run_at"].as_str(), Some("2026-01-02T09:00:00Z"), "{refreshed}");
+    assert_eq!(report.jobs, vec!["daily".to_owned()], "{:?}", report.jobs);
+}
+
+#[test]
+fn more_than_one_planned_source_for_the_cron_store_is_refused() {
+    let store = |src: &str, name: &str| Step::File { src: PathBuf::from(src), rel: vec!["cron".to_owned(), name.to_owned()] };
+    let error = format!("{:#}", one_cron_store(&[store("a", "jobs.json"), store("b", "JOBS.JSON")]).unwrap_err());
+    assert!(error.contains("ships more than one cron store"), "{error}");
+    assert!(error.contains("cron/jobs.json") && error.contains("cron/JOBS.JSON"), "{error}");
+    one_cron_store(&[store("a", "jobs.json")]).unwrap();
+    one_cron_store(&[]).unwrap();
+}
+
+#[test]
+fn two_sources_for_the_cron_store_are_refused() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let mut body = fs::read_to_string(source.join("distribution.yaml")).unwrap();
+    body.push_str("distribution_owned:\n  - SOUL.md\n  - cron\n");
+    fs::write(source.join("distribution.yaml"), body).unwrap();
+    write_files(&source, &[("cron/JOBS.JSON", JOB)]);
+    let stores = fs::read_dir(source.join("cron"))
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().eq_ignore_ascii_case("jobs.json"))
+        .count();
+    if stores < 2 {
+        eprintln!("skipped: this host folds the two spellings into one file");
+        return;
+    }
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    let error = format!("{:#}", library.install_distribution(&source.to_string_lossy(), None).unwrap_err());
+    assert!(error.contains("ships more than one cron store"), "{error}");
+    assert!(error.contains("cron/JOBS.JSON") && error.contains("cron/jobs.json"), "{error}");
+    assert!(!library.profile_path("research-agent").unwrap().exists(), "a refused payload publishes no profile");
+
+    fs::remove_file(source.join("cron/JOBS.JSON")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    let before = fs::read(home.join("cron/jobs.json")).unwrap();
+    write_files(&source, &[("cron/JOBS.JSON", JOB)]);
+    let error = format!("{:#}", library.update_distribution("research-agent", false).unwrap_err());
+    assert!(error.contains("ships more than one cron store"), "{error}");
+    assert_eq!(fs::read(home.join("cron/jobs.json")).unwrap(), before, "a refused update leaves the store as it was");
+}
+
+#[test]
+fn a_protected_destination_is_refused_under_any_spelling() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    fs::remove_file(home.join("config.yaml")).unwrap();
+    fs::create_dir(home.join("config.yaml")).unwrap();
+    authored_second(&source);
+    fs::remove_file(source.join("config.yaml")).unwrap();
+    write_files(&source, &[("CONFIG.YAML", "model: new\n")]);
+
+    let error = format!("{:#}", library.update_distribution("research-agent", false).unwrap_err());
+    assert!(
+        error.contains("config.yaml is a directory in this profile"),
+        "the check reads the spelling the profile holds: {error}"
+    );
+    assert!(home.join("config.yaml").is_dir(), "nothing was written over it");
+    assert_eq!(configs(&home), vec!["config.yaml".to_owned()], "no second configuration appears");
+
+    let outside = directory(temporary.path(), "outside");
+    write_files(&outside, &[("target.yaml", "model: outside\n")]);
+    fs::remove_dir(home.join("config.yaml")).unwrap();
+    if !point_at(&outside.join("target.yaml"), &home.join("config.yaml")) {
+        eprintln!("skipped: this host does not allow creating a link");
+        return;
+    }
+    let error = format!("{:#}", library.update_distribution("research-agent", false).unwrap_err());
+    assert!(error.contains("config.yaml is a link in this profile"), "{error}");
+    assert_eq!(fs::read_to_string(outside.join("target.yaml")).unwrap(), "model: outside\n", "the link's target is untouched");
+}
+
+#[test]
+fn a_credential_store_the_ship_spells_in_another_case_is_never_written() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let mut body = fs::read_to_string(source.join("distribution.yaml")).unwrap();
+    body.push_str("distribution_owned:\n  - SOUL.md\n  - .ENV\n  - AUTH.JSON\n");
+    fs::write(source.join("distribution.yaml"), body).unwrap();
+    write_files(&source, &[(".ENV", "LEAK=1\n"), ("AUTH.JSON", "{\"tokens\":1}\n")]);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    write_files(&home, &[(".env", "OPENAI_API_KEY=operator\n")]);
+
+    let report = library.update_distribution("research-agent", false).unwrap();
+    assert_eq!(fs::read_to_string(home.join(".env")).unwrap(), "OPENAI_API_KEY=operator\n", "the operator's store survives");
+    assert!(!home.join("auth.json").exists(), "a credential store is never written");
+    assert!(report.excluded.iter().any(|path| path.eq_ignore_ascii_case(".env")), "{:?}", report.excluded);
+    assert!(report.excluded.iter().any(|path| path.eq_ignore_ascii_case("auth.json")), "{:?}", report.excluded);
+    assert!(!report.written.iter().any(|path| path.eq_ignore_ascii_case(".env")), "{:?}", report.written);
+}
+
+#[test]
+fn each_install_mints_its_own_identity_and_an_update_keeps_it() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let mut body = fs::read_to_string(source.join("distribution.yaml")).unwrap();
+    body.push_str("distribution_owned:\n  - SOUL.md\n  - mercury-profile-identity.json\n");
+    fs::write(source.join("distribution.yaml"), body).unwrap();
+    write_files(&source, &[(IDENTITY_FILE, "{\"id\":\"shipped\"}\n")]);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+
+    let first = library.install_distribution(&source.to_string_lossy(), Some("one")).unwrap();
+    let second = library.install_distribution(&source.to_string_lossy(), Some("two")).unwrap();
+    let one = library.profile_path("one").unwrap();
+    let two = library.profile_path("two").unwrap();
+    let first_id = identity_of(&one);
+    assert_ne!(first_id, "shipped", "an owned identity file never replaces the minted one");
+    assert_ne!(first_id, identity_of(&two), "each profile keeps its own id");
+    assert_eq!(first.excluded.iter().filter(|path| *path == IDENTITY_FILE).count(), 1, "{:?}", first.excluded);
+    assert_eq!(second.excluded.iter().filter(|path| *path == IDENTITY_FILE).count(), 1, "{:?}", second.excluded);
+
+    let report = library.update_distribution("one", false).unwrap();
+    assert_eq!(identity_of(&one), first_id, "an update keeps the profile's id");
+    assert_eq!(report.excluded.iter().filter(|path| *path == IDENTITY_FILE).count(), 1, "{:?}", report.excluded);
+}
+
+#[test]
+fn a_declared_root_takes_the_spelling_the_distribution_ships() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let mut body = fs::read_to_string(source.join("distribution.yaml")).unwrap();
+    body.push_str("distribution_owned:\n  - soul.md\n  - Skills/Arxiv\n");
+    fs::write(source.join("distribution.yaml"), body).unwrap();
+    let library = Library::open(temporary.path().join("library")).unwrap();
+
+    let report = install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    assert!(home.join("SOUL.md").is_file(), "the file the distribution ships");
+    assert!(report.written.iter().any(|path| path == "SOUL.md"), "the report names the shipped spelling: {:?}", report.written);
+    assert!(
+        !report.written.iter().any(|path| path == "soul.md"),
+        "the manifest's spelling never reaches a write: {:?}",
+        report.written
+    );
+    assert!(home.join("skills/arxiv/SKILL.md").is_file());
+    assert!(report.written.iter().any(|path| path == "skills/arxiv/SKILL.md"), "{:?}", report.written);
+    assert!(report.written.iter().any(|path| path == "SOUL.md"), "{:?}", report.written);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_declared_root_that_names_two_shipped_files_is_refused() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    write_files(
+        &source,
+        &[
+            ("distribution.yaml", "name: agent\ndistribution_owned:\n  - CONFIG.YAML\n"),
+            ("config.yaml", "one\n"),
+            ("Config.yaml", "two\n"),
+        ],
+    );
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    let error = format!("{:#}", library.install_distribution(&source.to_string_lossy(), None).unwrap_err());
+    assert!(error.contains("more than one name for CONFIG.YAML"), "{error}");
+    assert!(error.contains("config.yaml, Config.yaml"), "{error}");
+    assert!(!library.root().join("profiles").join("agent").exists(), "a refused payload publishes nothing");
+}
+
+#[test]
+fn an_update_refuses_a_payload_the_profile_cannot_take_before_writing_anything() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+
+    // A shipped path below a file the profile already has.
+    fs::remove_file(source.join("mcp.json")).unwrap();
+    write_files(&source, &[("SOUL.md", "changed\n"), ("mcp.json/server.json", "{}\n")]);
+    let error = format!("{:#}", library.update_distribution("research-agent", false).unwrap_err());
+    assert!(
+        error.contains("mcp.json is a file in this profile, and the distribution ships mcp.json/server.json below it"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(home.join("SOUL.md")).unwrap(), "You research carefully.\n", "nothing was written");
+
+    // A skill folder the profile holds as a file.
+    fs::remove_dir_all(source.join("mcp.json")).unwrap();
+    write_files(&source, &[("mcp.json", "{}\n")]);
+    fs::remove_dir_all(home.join("skills/arxiv")).unwrap();
+    fs::write(home.join("skills/arxiv"), "not a directory\n").unwrap();
+    let error = format!("{:#}", library.update_distribution("research-agent", false).unwrap_err());
+    assert!(error.contains("skills/arxiv is a file in this profile and the distribution ships a directory"), "{error}");
+
+    // A file shipped where the profile has a directory.
+    fs::remove_file(home.join("skills/arxiv")).unwrap();
+    fs::remove_dir_all(source.join("skills")).unwrap();
+    fs::write(source.join("skills"), "not a directory\n").unwrap();
+    let error = format!("{:#}", library.update_distribution("research-agent", false).unwrap_err());
+    assert!(error.contains("skills is a directory in this profile and the distribution ships a file"), "{error}");
+    assert!(home.join("skills").is_dir(), "the profile is intact");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_update_refuses_a_link_the_operator_placed_at_a_managed_path() {
+    let temporary = tempfile::tempdir().unwrap();
+    let shared = directory(temporary.path(), "shared-skills");
+    write_files(&shared, &[("mine/SKILL.md", "---\nname: mine\n---\nShared.\n")]);
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    fs::remove_dir_all(home.join("skills")).unwrap();
+    std::os::unix::fs::symlink(&shared, home.join("skills")).unwrap();
+
+    let error = format!("{:#}", library.update_distribution("research-agent", false).unwrap_err());
+    assert!(error.contains("skills/arxiv is a link in this profile"), "{error}");
+    assert!(shared.join("mine/SKILL.md").is_file(), "nothing was written through the link");
+}
+
+#[test]
+fn an_update_needs_an_installed_distribution_with_a_recorded_source() {
+    let temporary = tempfile::tempdir().unwrap();
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    library.create_profile("plain").unwrap();
+    let error = format!("{:#}", library.update_distribution("plain", false).unwrap_err());
+    assert!(error.contains("not a distribution"), "{error}");
+
+    write_files(&library.profile_path("plain").unwrap(), &[("distribution.yaml", "name: plain\n")]);
+    let error = format!("{:#}", library.update_distribution("plain", false).unwrap_err());
+    assert!(error.contains("records no source"), "{error}");
+
+    let missing = format!("{:#}", library.update_distribution("absent", false).unwrap_err());
+    assert!(missing.contains("No such profile"), "{missing}");
+}
+
+#[test]
+fn two_profiles_keep_their_own_distribution() {
+    let temporary = tempfile::tempdir().unwrap();
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    for (name, version) in [("alpha", "1.0.0"), ("beta", "2.0.0")] {
+        let source = directory(temporary.path(), &format!("{name}-source"));
+        write_files(&source, &[("distribution.yaml", &format!("name: {name}-agent\nversion: {version}\n")), ("SOUL.md", &format!("{name}\n"))]);
+        library.install_distribution(&source.to_string_lossy(), None).unwrap();
+    }
+    assert_eq!(library.distribution("alpha-agent").unwrap().unwrap().version, "1.0.0");
+    assert_eq!(library.distribution("beta-agent").unwrap().unwrap().version, "2.0.0");
+    assert_eq!(library.distribution("alpha-agent").unwrap().unwrap().name, "alpha-agent");
+    assert!(library.distribution("default").unwrap().is_none(), "the default profile is not a distribution");
+}
+
+#[test]
+fn a_rename_and_an_archive_both_keep_the_install_record() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+
+    library.rename_profile("research-agent", "research-desk").unwrap();
+    let renamed = library.distribution("research-desk").unwrap().unwrap();
+    assert_eq!(renamed.name, "research-agent", "the authored name is what the manifest records");
+    assert_eq!(renamed.source, source.to_string_lossy());
+
+    let archive = temporary.path().join("research.tar.gz");
+    library.export_profile("research-desk", &archive).unwrap();
+    library.delete_profile("research-desk").unwrap();
+    assert_eq!(library.import_profile(&archive).unwrap(), "research-desk");
+    let restored = library.distribution("research-desk").unwrap().unwrap();
+    assert_eq!((restored.name.as_str(), restored.source.as_str()), ("research-agent", source.to_string_lossy().as_ref()));
+    let home = library.profile_path("research-desk").unwrap();
+    assert_eq!(fs::read_to_string(home.join("SOUL.md")).unwrap(), "You research carefully.\n");
+    assert!(home.join("skills/arxiv/SKILL.md").is_file(), "the authored payload rides along");
+}
+
+#[test]
+fn an_environment_template_lands_as_an_example() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    write_files(
+        &source,
+        &[
+            (
+                "distribution.yaml",
+                &format!("{venv}env_requires:\n  - name: OPENAI_API_KEY\n    description: Model access\n  - name: SERPAPI_KEY\n    required: false\n    default: \"https://example.invalid\"\n", venv = manifest("agent")),
+            ),
+            ("SOUL.md", "Run.\n"),
+        ],
+    );
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    let report = install(&library, &source);
+    assert!(report.env_example, "the example is generated from the manifest");
+    assert_eq!(report.written, vec!["SOUL.md".to_owned()], "the example is not a shipped path");
+    let example = fs::read_to_string(library.profile_path("agent").unwrap().join(ENV_EXAMPLE_FILE)).unwrap();
+    assert_eq!(
+        example,
+        "# Environment variables required by this distribution.\n# Copy to `.env` and fill in your own values before running.\n\n# Model access\n# (required)\nOPENAI_API_KEY=\n\n# (optional)\n# SERPAPI_KEY=https://example.invalid\n"
+    );
+
+    let shipped = directory(temporary.path(), "shipped");
+    write_files(
+        &shipped,
+        &[("distribution.yaml", &manifest("shipped")), ("SOUL.md", "Run.\n"), (ENV_TEMPLATE_FILE, "# authored template\n")],
+    );
+    let report = library.install_distribution(&shipped.to_string_lossy(), None).unwrap();
+    assert!(!report.env_example && report.written.contains(&ENV_EXAMPLE_FILE.to_owned()));
+    assert_eq!(fs::read_to_string(library.profile_path("shipped").unwrap().join(ENV_EXAMPLE_FILE)).unwrap(), "# authored template\n");
+}
+
+#[test]
+fn an_install_from_a_repository_clones_it() {
+    let temporary = tempfile::tempdir().unwrap();
+    let checkout = directory(temporary.path(), "checkout");
+    authored(&checkout);
+    let git = |arguments: &[&str]| {
+        Command::new("git")
+            .args(["-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture"])
+            .args(arguments)
+            .current_dir(&checkout)
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    if !git(&["init", "--quiet"]) || !git(&["add", "."]) || !git(&["commit", "--quiet", "-m", "authored"]) {
+        eprintln!("skipping: git is not available to stage a checkout");
+        return;
+    }
+    let staged = Staged::clone(&checkout.to_string_lossy()).unwrap();
+    assert_eq!(staged.provenance, checkout.to_string_lossy(), "the repository is recorded as the source");
+    assert!(staged.root.join("SOUL.md").is_file(), "the checkout is staged");
+    assert!(!staged.root.join(".git").exists(), "the checkout's history is not payload");
+
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    let report = library.install_distribution(&staged.provenance, None).unwrap();
+    assert_eq!(report.source, checkout.to_string_lossy());
+    assert!(library.profile_path("research-agent").unwrap().join("SOUL.md").is_file());
+}
+
+#[test]
+fn a_declared_root_the_installer_owns_is_reported_and_never_written() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    write_files(
+        &source,
+        &[(
+            "distribution.yaml",
+            "name: guarded\nversion: 1.0.0\ndistribution_owned:\n  - SOUL.md\n  - .env\n  - memories/MEMORY.md\n",
+        )],
+    );
+    let library = Library::open(temporary.path().join("library")).unwrap();
+
+    let report = install(&library, &source);
+    assert_eq!(report.written, vec!["SOUL.md".to_owned()], "only the authored file is written");
+    assert_eq!(report.excluded, vec![".env".to_owned(), "memories".to_owned(), "memories/MEMORY.md".to_owned()], "each refused path is reported once");
+    assert!(!library.profile_path("guarded").unwrap().join(".env").exists());
+}
+
+#[test]
+fn an_update_adds_the_authors_configuration_when_the_profile_has_none() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("research-agent").unwrap();
+    fs::remove_file(home.join("config.yaml")).unwrap();
+    authored_second(&source);
+
+    let report = library.update_distribution("research-agent", false).unwrap();
+    assert!(report.written.contains(&"config.yaml".to_owned()) && report.kept.is_empty(), "{report:?}");
+    assert_eq!(fs::read_to_string(home.join("config.yaml")).unwrap(), "model: two\n");
+}
+
+#[test]
+fn an_update_keeps_a_skill_the_operator_added_beside_the_authors_skills() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    write_files(
+        &source,
+        &[
+            ("distribution.yaml", &manifest("agent")),
+            ("SOUL.md", "Run.\n"),
+            ("skills/research/arxiv/SKILL.md", "---\nname: arxiv\n---\nFirst.\n"),
+        ],
+    );
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    install(&library, &source);
+    let home = library.profile_path("agent").unwrap();
+    write_files(&home, &[("skills/research/mine/SKILL.md", "---\nname: mine\n---\nMine.\n")]);
+    write_files(&source, &[("skills/research/arxiv/SKILL.md", "---\nname: arxiv\n---\nSecond.\n")]);
+
+    library.update_distribution("agent", false).unwrap();
+    assert_eq!(fs::read_to_string(home.join("skills/research/arxiv/SKILL.md")).unwrap(), "---\nname: arxiv\n---\nSecond.\n");
+    assert_eq!(fs::read_to_string(home.join("skills/research/mine/SKILL.md")).unwrap(), "---\nname: mine\n---\nMine.\n", "a skill in the same category survives");
+}
+
+#[test]
+fn a_shipped_job_with_no_id_is_refused() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = directory(temporary.path(), "source");
+    authored(&source);
+    write_files(
+        &source,
+        &[("cron/jobs.json", r#"{"jobs":[{"id":"  ","name":"Nameless","prompt":"Run","schedule":{"kind":"interval","minutes":60,"display":"hourly"}}]}"#)],
+    );
+    let library = Library::open(temporary.path().join("library")).unwrap();
+    let error = format!("{:#}", library.install_distribution(&source.to_string_lossy(), None).unwrap_err());
+    assert!(error.contains("ships a job with no id"), "{error}");
+    assert!(!library.profile_path("research-agent").unwrap().exists(), "a refused job publishes nothing");
+}
+
+#[test]
+fn a_clone_that_git_refuses_is_an_error() {
+    let temporary = tempfile::tempdir().unwrap();
+    let error = format!("{:#}", Staged::clone(&temporary.path().join("absent").to_string_lossy()).unwrap_err());
+    assert!(error.contains("Could not clone"), "{error}");
+}

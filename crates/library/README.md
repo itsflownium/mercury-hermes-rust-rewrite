@@ -357,6 +357,36 @@ and [transport qualification requirements](../gateway/ADAPTER_CONTRACT.md#packag
 - The gateway supports `projects.delete`. Move chats that depend on the
   project's workspace or memory before deleting it. See the [gateway API](../gateway/README.md#supported-operations).
 
+## Install a profile distribution
+
+A distribution is a directory or repository whose root holds `distribution.yaml`. `Library::install_distribution` publishes a new profile from it, and `Library::update_distribution` refreshes that profile from the source the manifest records.
+
+```rust
+# use mercury_library::Library;
+let library = Library::open("/srv/profiles")?;
+let report = library.install_distribution("github.com/acme/research-bot", Some("research"))?;
+println!("wrote {:?}, kept {:?}", report.written, report.kept);
+# Ok::<(), anyhow::Error>(())
+```
+
+| Profile-relative path | Ownership | On install | On update |
+| --- | --- | --- | --- |
+| `SOUL.md`, `mcp.json` and every other authored file | Managed | Written | Replaced |
+| `config.yaml` | Overridden | Written | Kept once the profile has one; `force_config` takes the author's copy |
+| `cron/jobs.json` | Managed | Merged by job id; a newly shipped job arrives paused | Same, and each job keeps the installer's enabled or paused state and run record |
+| `skills/<category>/<name>/` | Managed | Written as a whole skill folder | Replaced as a whole folder: a file the author retired disappears, and the installer's own entries inside it are kept |
+| `memories/`, `sessions/`, `logs/`, `workspace/`, `home/`, `backups/`, `uploads/`, `cache/`, `local/`, `plugin-data/`, `state-snapshots/` | Preserved | Never read | Never touched |
+| `.env`, `auth.json`, `accounts-oauth.json`, `.mercury-storage-key*`, `state.db*`, `mercury.db*` at any depth | Preserved | Never read | Never touched |
+| `mercury-profile-identity.json` | Preserved | Never written: the installer mints the profile's id | Never replaced, even when the manifest claims the file |
+
+A protected name is compared without regard to case, because a case-insensitive filesystem cannot tell `CONFIG.YAML` from `config.yaml`: the same shipped name is protected under any spelling, credential stores included, and a reserved file is written under the spelling the profile already holds rather than beside it. `distribution_owned` in the manifest narrows the authored roots. An empty or absent list inherits `SOUL.md`, `config.yaml`, `mcp.json`, `skills`, `cron`, `distribution.yaml` and `.env.template`; every other entry under `cron/` is scheduler state and stays local. A declared root takes the spelling the distribution ships, so a manifest written on a case-insensitive filesystem that says `CONFIG.YAML` for a shipped `config.yaml` is the operator's `config.yaml` everywhere, and two shipped names for one declared root are refused.
+
+A destination is written once: a manifest that names a folder and a file inside it (`cron` beside `cron/jobs.json`) plans the file once, so the merged store is never copied over. The payload is planned and validated before the first write, so a link in the distribution or at a managed path in the profile, a shipped path where the profile holds a file (or the reverse), or a cron store that cannot be merged refuses the whole install and publishes no profile. An install finishes in a staging folder beside the profiles and is published with one move, so a refused payload can be retried from the same source.
+
+The report carries profile-relative paths and job ids only. It never reads `.env`, and the manifest's environment requirements reach the profile as `.env.EXAMPLE`, which an existing `.env` always shadows.
+
+The manifest keeps the authored `name`, `version`, `description`, `author`, `license` and `hermes_requires` fields plus the `source` it was installed from and `installed_at`. It travels with the profile folder, so a rename and an export/import keep it. `hermes_requires` is reported and not enforced: Mercury's release line is not the upstream Hermes one, so a comparison would refuse every distribution authored for upstream.
+
 ## Run the tests
 
 Run `cargo test --locked -p mercury-library` from the repository root. The
