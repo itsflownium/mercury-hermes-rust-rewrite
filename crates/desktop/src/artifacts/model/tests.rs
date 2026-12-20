@@ -85,6 +85,44 @@ fn original_markdown_media_windows_and_unknown_extension_cases() {
 }
 
 #[test]
+fn media_backup_names_keep_their_underscore_suffix_and_spaces() {
+    let found = collect(
+        &session("one", Path::new("/synthetic")),
+        [
+            assistant("MEDIA:/tmp/My Documents/report.pdf_backup"),
+            assistant("_MEDIA:/tmp/report.pdf_"),
+            assistant("MEDIA:/tmp/notes.pdf_foo_bar and MEDIA:/tmp/plain.pdf__ done"),
+        ],
+    );
+    let found = values(&found);
+    assert!(found.contains(&"/tmp/My Documents/report.pdf_backup"), "{found:?}");
+    assert!(found.contains(&"/tmp/report.pdf"), "{found:?}");
+    assert!(found.contains(&"/tmp/notes.pdf_foo_bar"), "{found:?}");
+    assert!(found.contains(&"/tmp/plain.pdf"), "{found:?}");
+}
+
+#[test]
+fn media_underscore_suffixes_survive_emphasis_and_sentence_punctuation() {
+    let found = collect(
+        &session("one", Path::new("/synthetic")),
+        [
+            assistant("_MEDIA:/tmp/report.pdf_."),
+            assistant("__MEDIA:/tmp/report.pdf__!"),
+            assistant("_MEDIA:/tmp/notes.pdf_backup_."),
+            assistant(
+                "_MEDIA:/tmp/notes.pdf_backup.final_. and MEDIA:/tmp/a.pdf__MEDIA:/tmp/b.pdf",
+            ),
+        ],
+    );
+    let found = values(&found);
+    assert!(found.contains(&"/tmp/report.pdf"), "{found:?}");
+    assert!(found.contains(&"/tmp/notes.pdf_backup"), "{found:?}");
+    assert!(found.contains(&"/tmp/notes.pdf_backup.final"), "{found:?}");
+    assert!(found.contains(&"/tmp/a.pdf"), "{found:?}");
+    assert!(found.contains(&"/tmp/b.pdf"), "{found:?}");
+}
+
+#[test]
 fn observed_tool_noise_is_excluded_but_generated_descendant_keys_are_retained() {
     let found = collect(
         &session("one", Path::new("/synthetic")),
