@@ -280,7 +280,29 @@ fn media_values(text: &str, push: &mut impl FnMut(String, bool)) {
         }
         if captured.is_none() {
             for matched in patterns().media_anchor.find_iter(body) {
-                let tail = &body[matched.end()..];
+                let mut end = matched.end();
+                let mut value = matched.as_str().to_owned();
+                let mut tail = &body[end..];
+                // An underscore continues the filename after a known extension
+                // (`report.pdf_backup`); trailing underscores may instead close
+                // emphasis (`_MEDIA:/x/report.pdf_`).
+                if let Some(rest) = tail.strip_prefix('_') {
+                    let stop = rest
+                        .char_indices()
+                        .find(|(i, c)| {
+                            c.is_whitespace()
+                                || "`\"'*,;:)]}".contains(*c)
+                                || rest[*i..].starts_with("MEDIA:")
+                        })
+                        .map_or(rest.len(), |(i, _)| i);
+                    let extra = rest[..stop].trim_end_matches('_');
+                    if !extra.is_empty() {
+                        value.push('_');
+                        value.push_str(extra);
+                        end += 1 + extra.len();
+                        tail = &body[end..];
+                    }
+                }
                 if tail.is_empty()
                     || tail.starts_with("MEDIA:")
                     || tail
@@ -288,7 +310,7 @@ fn media_values(text: &str, push: &mut impl FnMut(String, bool)) {
                         .next()
                         .is_some_and(|c| c.is_whitespace() || "`\"'*_,;:)]}".contains(c))
                 {
-                    captured = Some((matched.as_str().to_owned(), matched.end()));
+                    captured = Some((value, end));
                     break;
                 }
             }
