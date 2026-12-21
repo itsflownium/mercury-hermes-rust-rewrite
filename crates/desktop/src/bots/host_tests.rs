@@ -1,3 +1,4 @@
+use super::group_catalog::HOST_PAGE;
 use super::*;
 const PROTOCOL: &str = "hermes-gateway-v1";
 
