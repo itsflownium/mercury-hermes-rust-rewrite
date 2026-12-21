@@ -9,7 +9,7 @@
         "crates/gateway/src/http_runs",
         "crates/gateway/src/socket_events.rs", "crates/gateway/src/socket_events",
         "crates/gateway/src/tls.rs",
-        "crates/gateway/src/upload.rs", "crates/gateway/src/webhooks.rs"
+        "crates/gateway/src/upload.rs", "crates/gateway/src/webhooks.rs", "crates/gateway/src/webhooks"
       ]
     },
     {
@@ -99,13 +99,14 @@
         "crates/engine/src/memory", "crates/engine/src/history.rs", "crates/engine/src/history",
         "crates/engine/src/history_search.rs", "crates/engine/src/history_search",
         "crates/engine/src/accounts.rs", "crates/engine/src/accounts",
-        "crates/engine/src/credentials.rs", "crates/engine/src/settings.rs"
+        "crates/engine/src/credentials.rs", "crates/engine/src/settings.rs", "crates/engine/src/settings"
       ]
     },
     {
       "id": "desktop-presentation",
       "paths": [
-        "crates/desktop/src/ui.rs", "crates/desktop/src/screens.rs",
+        "crates/desktop/src/ui.rs", "crates/desktop/src/ui", "crates/desktop/src/screens.rs",
+        "crates/desktop/src/screens", "crates/desktop/src/keyboard_focus.rs",
         "crates/desktop/src/hud.rs", "crates/desktop/src/hud",
         "crates/desktop/src/chat_view.rs",
         "crates/desktop/src/chat_view", "crates/desktop/src/appearance.rs", "crates/desktop/src/packaged_art.rs",
@@ -119,7 +120,7 @@
       "paths": [
         "crates/desktop/src/session_catalog.rs", "crates/desktop/src/session_catalog",
         "crates/desktop/src/session_order.rs", "crates/desktop/src/chat_scroll.rs", "crates/desktop/src/transcript_state.rs",
-        "crates/desktop/src/reply_pause.rs", "crates/desktop/src/usage_frames.rs"
+        "crates/desktop/src/reply_pause.rs", "crates/desktop/src/usage_frames.rs", "crates/desktop/src/usage_frames"
       ]
     },
     {

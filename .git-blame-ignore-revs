@@ -4,3 +4,11 @@
 07e35c6688da6a85e8b0985f7f079c68206dcfab
 # Format the native hosts and launcher with rustfmt
 4f009c48c0e050afdcf09ef3fb8a6a98704dcd2d
+# Format the CLIProxyAPI plugin with rustfmt
+12853ae25d398eb5739d52e7ac7d8c67ca6dbfa9
+# Format the engine with rustfmt
+edd32a99c52d63787498165739fb7738ac766a80
+# Format the gateway and gateway core with rustfmt
+2903d6c0ed48c2ba5705d013d67bdd588429b428
+# Format the desktop with rustfmt
+c6db0fb7e72c595410a77c5b5a4a69946e5ec33e

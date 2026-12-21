@@ -48,7 +48,7 @@ Take a handler that scores 38 with a ceiling of 38. Adding a branch that raises 
 
 A move or rename changes the key, so simplify an over-limit function before moving it. Remove stale entries for deleted functions. Pitlord retains entries it cannot observe. Same-name functions in one file share the highest score. Closures are advisory because their identifiers change when lines move.
 
-When a function grows, separate parsing, authorization, execution and rendering where they have distinct responsibilities. Test the decisions at each boundary. The [size check](scripts/check-rust-size.sh) fails when a Rust file first exceeds 2,000 lines, including on creation. Further growth of an already oversized file produces a warning. To preview formatting for a single module without following its child modules, run `rustfmt --edition 2024 --emit stdout < path/to/file.rs`. The [format check](scripts/check-new-rust-format.sh) in the lint job reads only added Rust files under `crates/`. Clippy reports performance warnings. CI fails on correctness and suspicious behavior lints, on blocking lock guards held across an `await`, and on `dbg!` calls.
+When a function grows, separate parsing, authorization, execution and rendering where they have distinct responsibilities. Test the decisions at each boundary. The [size check](scripts/check-rust-size.sh) fails when a Rust file first exceeds 2,000 lines, including on creation. Further growth of an already oversized file produces a warning. To preview formatting for a single module without following its child modules, run `rustfmt --edition 2024 --emit stdout < path/to/file.rs`. The lint job checks the [format of new Rust files](scripts/check-new-rust-format.sh) and runs rustfmt across all workspace crates. Clippy reports performance warnings. CI fails on correctness and suspicious behavior lints, on blocking lock guards held across an `await`, and on `dbg!` calls.
 
 ### Keep dependencies pointing toward their owners
 
@@ -88,8 +88,9 @@ Set `MERCURY_BASE_REF=upstream/main` to compare against another fetched branch. 
 | Command | Purpose |
 | --- | --- |
 | `scripts/dev.sh build -p mercury-desktop` | Build incrementally with optimized dependencies in the local profile. |
-| `scripts/dev.sh fmt` | Check all modules in migrated crates. CI also checks new Rust files throughout the workspace. Use `git blame --ignore-revs-file .git-blame-ignore-revs` to skip formatting commits. |
+| `scripts/dev.sh fmt` | Check every workspace crate with the pinned rustfmt. CI runs the same check. Use `git blame --ignore-revs-file .git-blame-ignore-revs` to skip formatting commits. |
 | `scripts/dev.sh test -p mercury-engine --lib property_` | Pass a package and a test filter through to Cargo. |
+| `scripts/dev.sh test -p mercury-desktop --lib -- keyboard_focus:: screens::visual_tests::` | Check Tab and Shift+Tab traversal and the model picker in light and dark themes, with Chinese labels and at double pixel density. The tests use disposable profiles and the software renderer. |
 | `scripts/dev.sh bench` | Compare SQLite revision reads on Unix and time composer edits and 128-delta bursts on the latest page of a 100-turn chat and with all 100 turns mounted. The UI harness uses a disposable profile and reports ten warmed frames. Compare the same profile, renderer and machine. |
 | `scripts/dev.sh mutants` | Run cargo-mutants on Rust changes since the merge base, including tracked local edits. Stage new files first. |
 

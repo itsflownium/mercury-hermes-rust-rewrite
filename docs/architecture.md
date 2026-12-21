@@ -91,7 +91,9 @@ The optional Warlock feature links the repository operations through engine supp
 
 The desktop loads optional JPEGs on first use from the installed package. The package scripts stage them under `Contents/Resources/mercury-art` on macOS, `share/mercury/mercury-art` on Linux and `mercury-art` beside the Windows executable. Debug builds and tests can use the source assets. A standalone release executable uses the theme background if the images are missing. Headless commands do not load these files.
 
-On Unix, clones of one library share at most one idle SQLite reader for catalog revision checks. Each check validates the regular file, device, inode, resolved path and current schema. The reader holds no transaction between checks. A changed database goes through the ordinary open path. Windows releases the file after each lookup to permit profile moves. Writes retain the existing locks, secure deletion and full synchronization.
+The desktop reuses shaped text runs within a window frame. It clears the renderer's word cache when constructing the next window view. Markdown paragraphs share their styled spans until a bold span needs the bundled semibold face. Unindexed streaming batches append text without measuring the existing reply. The first indexed delta in a batch measures the current reply in UTF-16 code units, including any preceding unindexed text.
+
+On Unix, clones of a library share a pool of up to two idle read-only SQLite connections. Catalog snapshots and revision checks can run concurrently. Each snapshot reads the catalog and its records in a single transaction. Each check validates the regular file, device, inode, resolved path, ownership, permissions and current schema. The reader holds no transaction between checks. A changed database goes through the ordinary open path. Windows releases the file after each lookup to permit profile moves. Before staging chat folders, a catalog write verifies that the file and the new connection allow writes. Writes retain the existing locks, secure deletion and full synchronization.
 
 ## Related docs
 
