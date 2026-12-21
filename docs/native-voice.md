@@ -14,7 +14,9 @@ While the Rust recorder is listening for dictation or a conversation, the compos
 
 ## When speech becomes available
 
-Mercury checks installed voices in the background after the main window first requests a redraw. If you select **Read aloud** during that check, Mercury holds the request for that chat. Stopping playback or switching chats cancels the pending request. Your saved voice remains selected when it is available. The check does not open the microphone.
+Mercury checks installed voices in the background at the first main-window redraw. Opening **Settings → Voice** or requesting speech earlier starts the same check immediately. If you select **Read aloud** during that check, Mercury holds the request for that chat. Stopping playback or switching chats cancels the pending request. Your saved voice remains selected when it is available. The check does not open the microphone.
+
+If the speech service fails or takes more than 15 seconds, Mercury keeps your saved voice and cancels queued speech. Open **Settings → Voice** to try again, or choose **Retry** if the page is already open. Request playback again after the check succeeds. Only a completed scan can report a saved voice as missing.
 
 ## Get started
 

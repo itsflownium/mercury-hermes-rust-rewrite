@@ -1,7 +1,7 @@
 //! Installed operating-system speech services. No shell interprets message text:
 //! the fixed native-service invocation receives UTF-8 content through stdin.
 use crate::i18n::tr;
-use super::Voice;
+use super::{Voice, discovery};
 use std::{
     cell::RefCell,
     io::Write,
@@ -48,9 +48,13 @@ fn powershell(path: PathBuf, script: &str) -> Command {
     command
 }
 
-pub(super) async fn voices() -> Vec<Voice> {
+pub(super) async fn voices() -> discovery::Scan {
     let Some(path) = program() else {
-        return Vec::new();
+        // A missing Windows host cannot establish which voices are installed.
+        #[cfg(target_os = "windows")]
+        return Err(discovery::Failure::Unavailable);
+        #[cfg(not(target_os = "windows"))]
+        return Ok(Vec::new());
     };
     #[cfg(target_os = "windows")]
     {
@@ -62,10 +66,10 @@ pub(super) async fn voices() -> Vec<Voice> {
             .output()
             .await
         else {
-            return Vec::new();
+            return Err(discovery::Failure::Unavailable);
         };
         if !output.status.success() {
-            return Vec::new();
+            return Err(discovery::Failure::Unavailable);
         }
         #[derive(serde::Deserialize)]
         struct Installed {
@@ -74,10 +78,10 @@ pub(super) async fn voices() -> Vec<Voice> {
             locale: String,
         }
         let Ok(installed) = serde_json::from_slice::<Vec<Installed>>(&output.stdout) else {
-            return Vec::new();
+            return Err(discovery::Failure::Unavailable);
         };
         if installed.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut voices = vec![Voice {
             id: String::new(),
@@ -89,7 +93,7 @@ pub(super) async fn voices() -> Vec<Voice> {
             name: v.name,
             locale: v.locale,
         }));
-        voices
+        Ok(voices)
     }
     #[cfg(target_os = "linux")]
     {
@@ -101,10 +105,10 @@ pub(super) async fn voices() -> Vec<Voice> {
             .output()
             .await
         else {
-            return Vec::new();
+            return Err(discovery::Failure::Unavailable);
         };
         if !output.status.success() {
-            return Vec::new();
+            return Err(discovery::Failure::Unavailable);
         }
         let mut voices = vec![Voice {
             id: String::new(),
@@ -122,12 +126,12 @@ pub(super) async fn voices() -> Vec<Voice> {
             }
         }
         voices.dedup_by(|a, b| a.id == b.id);
-        voices
+        Ok(voices)
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = path;
-        Vec::new()
+        Ok(Vec::new())
     }
 }
 
@@ -320,7 +324,7 @@ mod tests {
     #[tokio::test]
     async fn espeak_lists_the_system_default_and_installed_voice_locales() {
         activate(Some(Language::Simplified));
-        let installed = voices().await;
+        let installed = voices().await.unwrap();
         if program().is_some() {
             assert_eq!(installed[0].to_string(), "系统语音");
             assert!(installed[0].id.is_empty() && installed[0].locale.is_empty());

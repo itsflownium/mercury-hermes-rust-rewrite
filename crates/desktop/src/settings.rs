@@ -78,6 +78,7 @@ fn refresh_page(app: &mut Mercury, view: View) -> iced::Task<Message> {
         accounts, billing, checkpoint_ui, machine_versions, models, profile_settings, teams, vault,
     };
     match view {
+        View::Voice => app.open_voice_settings(),
         View::Vault => vault::update(app, vault::Message::Refresh),
         View::Accounts => accounts::sign_in::refresh(app, None),
         View::Safety => checkpoint_ui::update(app, checkpoint_ui::Action::Refresh),

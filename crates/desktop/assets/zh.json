@@ -2486,6 +2486,7 @@
   ["View your Nous plan and change it in the browser", "查看 Nous 套餐并在浏览器中更改", "查看 Nous 方案並在瀏覽器中變更"],
   ["Voice", "语音", "語音"],
   ["Voice conversation", "语音对话", "語音對話"],
+  ["Voice discovery timed out. Try again in Voice settings.", "查找语音超时。请在语音设置中重试。", "尋找語音逾時。請在語音設定中重試。"],
   ["Voice saved.", "已保存语音设置。", "已儲存語音設定。"],
   ["Voice settings saved", "语音设置已保存", "語音設定已儲存"],
   ["WELCOME BACK / WHAT MOVED", "欢迎回来 / 功能位置变更", "歡迎回來 / 功能位置變更"],

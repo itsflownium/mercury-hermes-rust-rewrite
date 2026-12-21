@@ -1,32 +1,51 @@
-//! Installed speech services are optional. A slow service must not delay the
-//! main window or make an early playback request jump to another conversation.
+//! Voice discovery can start on demand before the main window draws.
+//! An unsuccessful scan tells us nothing about which voices are installed.
+use super::{Voice, tr};
 use iced::{Subscription, window};
 use std::time::Duration;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Discovery {
     Waiting,
     Loading,
     Complete,
+    Failed(Failure),
 }
 
-impl Discovery {
-    pub(super) fn first_redraw(self) -> Subscription<window::Id> {
-        if self != Discovery::Waiting {
-            return Subscription::none();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    TimedOut,
+    Unavailable,
+}
+
+impl Failure {
+    pub(super) fn message(self) -> &'static str {
+        match self {
+            Self::TimedOut => tr("Voice discovery timed out. Try again in Voice settings."),
+            Self::Unavailable => tr("The installed system speech service is unavailable"),
         }
-        iced::event::listen_raw(|event, _, id| {
-            matches!(
-                event,
-                iced::Event::Window(window::Event::RedrawRequested(_))
-            )
-            .then_some(id)
-        })
     }
 }
 
-pub(super) async fn bounded<T>(scan: impl Future<Output = Vec<T>>, limit: Duration) -> Vec<T> {
-    tokio::time::timeout(limit, scan).await.unwrap_or_default()
+pub(crate) type Scan = Result<Vec<Voice>, Failure>;
+
+pub(super) fn first_redraw(already_seen: bool) -> Subscription<window::Id> {
+    if already_seen {
+        return Subscription::none();
+    }
+    iced::event::listen_raw(|event, _, id| {
+        matches!(
+            event,
+            iced::Event::Window(window::Event::RedrawRequested(_))
+        )
+        .then_some(id)
+    })
+}
+
+pub(super) async fn bounded(scan: impl Future<Output = Scan>, limit: Duration) -> Scan {
+    tokio::time::timeout(limit, scan)
+        .await
+        .map_err(|_| Failure::TimedOut)?
 }
 
 #[cfg(test)]
@@ -34,12 +53,20 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn an_unresponsive_service_does_not_hold_up_speech_forever() {
-        let slow = std::future::pending::<Vec<u8>>();
-        assert!(bounded(slow, Duration::from_millis(1)).await.is_empty());
+    async fn timeout_failure_and_a_successful_empty_scan_are_distinct() {
+        let slow = std::future::pending::<Scan>();
         assert_eq!(
-            bounded(async { vec![1] }, Duration::from_secs(1)).await,
-            vec![1]
+            bounded(slow, Duration::from_millis(1)).await,
+            Err(Failure::TimedOut)
+        );
+        let failed = async { Err(Failure::Unavailable) };
+        assert_eq!(
+            bounded(failed, Duration::from_secs(1)).await,
+            Err(Failure::Unavailable)
+        );
+        assert_eq!(
+            bounded(async { Ok(vec![]) }, Duration::from_secs(1)).await,
+            Ok(vec![])
         );
     }
 }

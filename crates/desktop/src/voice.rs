@@ -36,7 +36,7 @@ const fn platform_dictation_unavailable() -> Option<&'static str> {
 #[derive(Clone)]
 pub(super) enum Action {
     FirstFrame(iced::window::Id),
-    Discovered(Vec<Voice>),
+    Discovered(discovery::Scan),
     Devices(devices::Change),
     Record,
     StopRecord,
@@ -198,6 +198,7 @@ pub(super) struct State {
     pub preferences: Preferences,
     #[cfg(not(target_os = "macos"))]
     wake_phrase_draft: String,
+    first_frame_seen: bool,
     discovery: Discovery,
     pub voices: Vec<Voice>,
     pub selected_voice: Option<Voice>,
@@ -243,6 +244,7 @@ impl Default for State {
             preferences: Preferences::default(),
             #[cfg(not(target_os = "macos"))]
             wake_phrase_draft: String::new(),
+            first_frame_seen: false,
             discovery: Discovery::Complete,
             voices: Vec::new(),
             selected_voice: None,
@@ -277,11 +279,11 @@ impl Default for State {
 }
 impl State {
     pub(super) fn first_redraw(&self) -> iced::Subscription<Action> {
-        self.discovery.first_redraw().map(Action::FirstFrame)
+        discovery::first_redraw(self.first_frame_seen).map(Action::FirstFrame)
     }
 
     pub(super) fn discovering(&self) -> bool {
-        self.discovery != Discovery::Complete
+        matches!(self.discovery, Discovery::Waiting | Discovery::Loading)
     }
 
     pub(super) fn install_voices(&mut self, voices: Vec<Voice>) {
@@ -387,6 +389,9 @@ impl State {
         if let Err(reason) = self.devices.output() {
             return Some(reason);
         }
+        if let Discovery::Failed(failure) = self.discovery {
+            return Some(failure.message());
+        }
         if self.discovering() || !self.voices.is_empty() {
             return None;
         }
@@ -424,7 +429,7 @@ impl State {
 impl Mercury {
     pub(super) fn voice_update(&mut self, action: Action) -> Task<Message> {
         match action {
-            Action::FirstFrame(id) => self.discover_voices(id),
+            Action::FirstFrame(id) => self.first_voice_frame(id),
             Action::Discovered(voices) => self.voices_discovered(voices),
             Action::Devices(change) => self.change_device(change),
             Action::Record => {
@@ -883,6 +888,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     body = body
         .push(Space::new().height(18))
         .push(text(tr("Speech output")).size(14));
+    let unavailable = app.voice.speech_unavailable();
     if app.voice.discovering() {
         let status = crate::i18n::language().select(
             "Looking for installed voices…",
@@ -890,8 +896,12 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
             "正在尋找已安裝的語音…",
         );
         body = body.push(text(status).size(12).color(p.muted));
-    } else if let Some(reason) = app.voice.speech_unavailable() {
+    } else if let Some(reason) = unavailable {
         body = body.push(text(reason).size(12).color(p.muted));
+        if matches!(app.voice.discovery, Discovery::Failed(_)) {
+            body = body.push(button(text(tr("Retry")).size(12))
+                .on_press(Message::SettingsView(super::settings::View::Voice)).padding([6,12]));
+        }
     } else {
         let voice = pick_list(
             app.voice.voices.clone(),
@@ -938,7 +948,9 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                 .on_press(Message::Voice(Action::Wake(true))).style(button::secondary)
         ].spacing(8).align_y(Alignment::Center));
     }
-    if let Some(error) = &app.voice.error {
+    if let Some(error) = &app.voice.error
+        && Some(error.as_str()) != unavailable
+    {
         body = body.push(text(error).size(12).color(p.muted));
     }
     scrollable(container(body).padding([12, 32]).width(Fill))
