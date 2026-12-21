@@ -40,6 +40,21 @@ async fn alt_arrows_move_one_visible_pin_and_respect_focus_and_bounds() {
     if !interaction_tests::in_isolated_profile() {
         return;
     }
+    let root = PathBuf::from(std::env::var_os("MERCURY_DATA_DIR").unwrap());
+    let config = mercury_engine::Config {
+        base_url: "http://127.0.0.1:1/v1".into(),
+        model: "pin-fixture".into(),
+        api_key: String::new(),
+        ..Default::default()
+    };
+    Preferences::save(&config, None).unwrap();
+    let host = mercury_gateway::GatewayHost::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
+    let _owner = host
+        .start_profile(mercury_gateway::GatewayConfig::new(&root, config))
+        .await
+        .unwrap();
     let (mut app, _) = Mercury::new();
     app.onboarding.open = false;
     app.screen = Screen::Chat;
