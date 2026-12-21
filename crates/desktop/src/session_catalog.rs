@@ -137,8 +137,8 @@ impl Mercury {
         }
     }
 
-    pub(super) fn refresh_command_center(&mut self) {
-        if self.chat.is_remote() {
+    pub(super) fn refresh_command_center(&mut self, remote: bool) {
+        if remote {
             self.command_sessions.clear();
             self.command_error = None;
             return;

@@ -132,7 +132,7 @@ fn archive_hint_and_command_center_follow_the_live_gateway_selection() {
         assert!(app.needs_archive_hint());
         app.command_sessions.clear();
         app.command_error = Some("old error".into());
-        app.refresh_command_center();
+        let _ = app.update(Message::CommandRefresh);
         assert!(app.command_error.is_none());
         assert!(app.command_sessions.iter().any(|s| s.id == old.id));
         assert!(app.command_sessions.iter().any(|s| s.id == active.id));
@@ -144,7 +144,7 @@ fn archive_hint_and_command_center_follow_the_live_gateway_selection() {
         app.chat.tasks.clear();
         assert!(app.chat.is_remote());
         assert!(!app.needs_archive_hint());
-        app.refresh_command_center();
+        let _ = app.update(Message::CommandRefresh);
         assert!(app.command_sessions.is_empty() && app.command_error.is_none());
         app.connections.config.mode = connections::Mode::Local;
         app.refresh_gateway_route();

@@ -17,6 +17,8 @@ mod visuals;
 use visuals::hex;
 pub(super) use visuals::{Palette, icon, palette, theme_for};
 mod composer_pages;
+mod gateway_controls;
+pub(super) use gateway_controls::gateway_controls;
 mod navigation;
 mod page_controls;
 mod windows;

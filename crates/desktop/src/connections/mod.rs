@@ -1665,7 +1665,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         Mode::Local => {
             body = body
                 .push(Space::new().height(8))
-                .push(super::local_gateway::view(app));
+                .push(ui::gateway_controls(app));
         }
         Mode::Remote => {
             let token_hint = if state.has_token {

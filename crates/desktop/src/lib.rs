@@ -2144,7 +2144,7 @@ impl Mercury {
             Message::Search(value) => self.search_chats(value),
             Message::CommandSearch(value) => self.command_search = value,
             Message::CommandSource(source) => self.command_source = source,
-            Message::CommandRefresh => self.refresh_command_center(),
+            Message::CommandRefresh => self.refresh_command_center(self.chat.is_remote()),
             Message::CommandOpenSession(id) => {
                 if self
                     .current
@@ -2467,7 +2467,7 @@ impl Mercury {
                     return self.open_routines();
                 }
                 if matches!(screen, Screen::CommandCenter | Screen::Agents) {
-                    self.refresh_command_center();
+                    self.refresh_command_center(self.chat.is_remote());
                 }
                 if screen == Screen::Artifacts {
                     return self
