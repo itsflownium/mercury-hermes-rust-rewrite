@@ -483,7 +483,7 @@ impl Summarizer<'_> {
             return Ok(false);
         }
         // The summarizer has the same window as the conversation. Feed it piece by piece.
-        let room = (budget / 2).max(1_000) * 4;
+        let room = (budget / 2).max(1_000).saturating_mul(4);
         let text = self.summarize_range(history, already..through, room, session).await?;
         history.summary = Some(Summary { through, text, compressions });
         Ok(true)
@@ -501,7 +501,9 @@ impl Summarizer<'_> {
         for index in range {
             let next = describe(&history.turns[index], session)?;
             for (part, cost) in text_cost::parts(&next, room) {
-                if !piece.is_empty() && used + cost > room {
+                // Account for a separator only when two turns share a request.
+                // Consecutive parts of a split turn cannot fit together.
+                if !piece.is_empty() && used + 1 + cost > room {
                     let Some(reply) = self.request(&text, &piece).await else {
                         return Ok(fallback::summary(&text, history, pending, self.redact));
                     };
@@ -509,12 +511,13 @@ impl Summarizer<'_> {
                     pending.start = index;
                     piece.clear();
                     used = 0;
+                } else if !piece.is_empty() {
+                    piece.push('\n');
+                    used += 1;
                 }
                 piece.push_str(part);
                 used += cost;
             }
-            piece.push('\n');
-            used += 1;
         }
         Ok(self.request(&text, &piece).await
             .unwrap_or_else(|| fallback::summary(&text, history, pending, self.redact)))

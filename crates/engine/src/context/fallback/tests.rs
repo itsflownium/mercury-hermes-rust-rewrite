@@ -298,7 +298,11 @@ async fn an_exact_fit_uses_one_request_and_the_next_symbol_starts_a_second_piece
         "split"
     );
     server.abort();
-    assert_eq!(seen.lock().unwrap().len(), 3);
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    let exact = requests[0]["messages"][1]["content"].as_str().unwrap();
+    let input = exact.split_once("Conversation:\n").unwrap().1;
+    assert_eq!(crate::context::text_cost::units(input), room);
 }
 
 #[tokio::test]
@@ -308,7 +312,12 @@ async fn the_provider_gets_half_the_token_budget_per_piece_and_a_split_refusal_s
     let session = Path::new(".");
     let description = describe(&history.turns[1], session).unwrap();
     let offset = description.find("terminal (not run)").unwrap();
-    history.turns[1].prompt = "x".repeat(8000 - offset) + &history.turns[1].prompt;
+    // Position the refusal at the 2,000-token boundary. In this ASCII
+    // fixture each punctuation mark costs one extra quarter token.
+    let prefix = &description[..offset];
+    assert!(prefix.is_ascii());
+    let punctuation = prefix.bytes().filter(u8::is_ascii_punctuation).count();
+    history.turns[1].prompt = "x".repeat(8000 - offset - punctuation) + &history.turns[1].prompt;
     assert!(
         compress(&mut history, 2, &provider, 4000, false, session, None)
             .await
@@ -320,7 +329,9 @@ async fn the_provider_gets_half_the_token_budget_per_piece_and_a_split_refusal_s
     let first = requests[0]["messages"][1]["content"].as_str().unwrap();
     assert!(first.contains("Agent requested terminal"));
     assert!(!first.contains("(not run)"));
-    assert_eq!(first.split_once("Conversation:\n").unwrap().1.len(), 8000);
+    let piece = first.split_once("Conversation:\n").unwrap().1;
+    assert_eq!(piece.len() + punctuation, 8000);
+    assert_eq!(crate::context::text_cost::tokens(piece), 2000);
     let second = requests[1]["messages"][1]["content"].as_str().unwrap();
     assert!(second.contains("Conversation:\nterminal (not run)"));
     let text = &history.active_summary().unwrap().text;
