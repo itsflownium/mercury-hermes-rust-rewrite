@@ -36,39 +36,40 @@ fn legacy_receipt_retry_identity_survives_edits() {
         "status":"queued", "outcome":null, "result":null, "turn_index":null, "admitted_ns":1});
     let mut receipt: Receipt = serde_json::from_value(legacy).unwrap();
     let mut original = receipt.clone();
-    let origin = AdmissionOrigin::Chat { actor: EffectActor::operator(None), login: None, expected_route_generation: None, local_native: true, client_turn: None };
-    original.actor = Some(origin.actor());
-    assert!(receipt.matches_submission(&original, &origin));
+    original.actor = Some(EffectActor::operator(None));
+    // Ordinary chat retries cannot use the legacy local background exception.
+    let local_background = false;
+    assert!(receipt.matches_submission(&original, local_background));
     let mut changed = original.clone();
     changed.text = "other".into();
-    assert!(!receipt.matches_submission(&changed, &origin));
+    assert!(!receipt.matches_submission(&changed, local_background));
     changed = original.clone();
     changed.unattended = true;
-    assert!(!receipt.matches_submission(&changed, &origin));
+    assert!(!receipt.matches_submission(&changed, local_background));
     changed = original.clone();
     changed.attachments.push(serde_json::from_value(json!({"name":"a", "digest":"abc", "media_type":"text/plain", "bytes":1})).unwrap());
-    assert!(!receipt.matches_submission(&changed, &origin));
+    assert!(!receipt.matches_submission(&changed, local_background));
     receipt.replace_queued_text("first edit");
     receipt.replace_queued_text("second edit");
     let persisted = serde_json::to_value(&receipt).unwrap();
     let recovered: Receipt = serde_json::from_value(persisted).unwrap();
-    assert!(recovered.matches_submission(&original, &origin));
+    assert!(recovered.matches_submission(&original, local_background));
     changed = original.clone();
     changed.text = "second edit".into();
-    assert!(!recovered.matches_submission(&changed, &origin));
+    assert!(!recovered.matches_submission(&changed, local_background));
     changed = original.clone();
     changed.unattended = true;
-    assert!(!recovered.matches_submission(&changed, &origin));
+    assert!(!recovered.matches_submission(&changed, local_background));
     changed = original.clone();
     changed.attachments.push(serde_json::from_value(json!({"name":"a", "digest":"abc", "media_type":"text/plain", "bytes":1})).unwrap());
-    assert!(!recovered.matches_submission(&changed, &origin));
+    assert!(!recovered.matches_submission(&changed, local_background));
     let mut rewound = recovered;
     rewound.attachments = changed.attachments.clone();
     rewound.redact_rewound_payload().unwrap();
     assert!(rewound.text.is_empty() && rewound.attachments.is_empty());
     let rewound: Receipt = serde_json::from_value(serde_json::to_value(rewound).unwrap()).unwrap();
-    assert!(rewound.matches_submission(&changed, &origin));
-    assert!(!rewound.matches_submission(&original, &origin));
+    assert!(rewound.matches_submission(&changed, local_background));
+    assert!(!rewound.matches_submission(&original, local_background));
 }
 
 #[tokio::test]
