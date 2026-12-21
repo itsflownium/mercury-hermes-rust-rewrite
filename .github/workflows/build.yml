@@ -269,11 +269,13 @@ jobs:
         run: |
           bash scripts/install-nextest.sh "$RUNNER_TEMP/nextest"
           export PATH="$RUNNER_TEMP/nextest:$PATH"
-          cargo nextest run --locked --workspace --features mercury-cliproxyapi-launcher/gateway --no-fail-fast
-      - name: Run workspace doctests
-        if: always() && !cancelled() && inputs.nextest
-        shell: bash
-        run: cargo test --doc --locked --workspace --features mercury-cliproxyapi-launcher/gateway --no-fail-fast
+          # Two standalone harnesses have their own main and no libtest listing.
+          args=(--locked --workspace --features mercury-cliproxyapi-launcher/gateway --no-fail-fast)
+          result=0
+          cargo nextest run "${args[@]}" -E 'not (binary(=editor) | binary(=status_report_environment))' || result=$?
+          cargo test "${args[@]}" --test editor --test status_report_environment || result=$?
+          cargo test "${args[@]}" --doc || result=$?
+          exit "$result"
       - name: Record the Windows desktop dependency footprint
         if: runner.os == 'Windows'
         shell: pwsh
