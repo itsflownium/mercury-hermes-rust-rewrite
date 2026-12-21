@@ -17,6 +17,39 @@ from check_crate_boundaries import check, read_metadata
 from check_semantic_architecture import RATCHET, ROOT, build_snapshot, check_ceilings, check_naming, check_scan_regressions
 
 
+class RustFormatting(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("rustfmt"), "needs rustfmt")
+    def test_only_added_blobs_are_formatted_in_isolation(self):
+        script = ROOT / "scripts/check-new-rust-format.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+            def check():
+                git("add", ".")
+                return subprocess.run(["bash", script, base, git("write-tree")],
+                                      cwd=repo, capture_output=True, text=True)
+
+            git("init", "-q")
+            source = repo / "crates" / "space in path"
+            source.mkdir(parents=True)
+            (source / "child.rs").write_text("fn   existing(){}\n")
+            git("add", ".")
+            base = git("write-tree")
+            parent = source / "lib.rs"
+            parent.write_text("mod child;\n")
+            good = check()
+            self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+            self.assertNotIn("skip_children", good.stderr)
+            parent.write_text("mod   child;\n")
+            bad = check()
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("lib.rs", bad.stderr)
+            self.assertEqual(parent.read_text(), "mod   child;\n")
+
+
 class PatchReport(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

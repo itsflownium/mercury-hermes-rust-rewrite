@@ -45,20 +45,19 @@ jobs:
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            BASE=$(git rev-parse "$HEAD_SHA^" 2>/dev/null || git hash-object -t tree /dev/null)
+            BASE=$(git rev-parse --verify "$HEAD_SHA^" 2>/dev/null || git hash-object -t tree /dev/null)
           fi
           base=$(git merge-base "$BASE" "$HEAD_SHA" 2>/dev/null || echo "$BASE")
           echo "BASE=$base" >> "$GITHUB_ENV"
           scripts/check-rust-only.sh "$base" "$HEAD_SHA" "$BRANCH"
       # Check the merge tree so growth on both branches is counted before the change lands.
-      - name: Check Rust file sizes and formatting of new modules
+      - name: Check Rust file sizes
         run: |
           base="$BASE"
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             base=HEAD^1
           fi
           scripts/check-rust-size.sh "$base" HEAD
-          scripts/check-new-rust-format.sh "$base" HEAD
   # Likely mistakes (not style) and known vulnerabilities in the locked dependencies.
   lint:
     name: ${{ github.event_name == 'pull_request' && github.event.label.name != 'run-ci' && 'Idle - ' || '' }}lint
@@ -72,7 +71,8 @@ jobs:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          # A push can add several commits. A PR needs only the merge and its parents.
+          fetch-depth: ${{ github.event_name != 'push' && 2 || 0 }}
       # A pull request builds on macOS only when it touches something macOS builds differently
       # (scripts/needs-macos.sh). Main and tags always do, so every release is built on macOS.
       - name: Decide whether this change needs the macOS build
@@ -86,6 +86,16 @@ jobs:
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
           echo "macOS build needed: $macos" >> "$GITHUB_STEP_SUMMARY"
       - run: rustc --version
+      - name: Check formatting of new Rust files
+        env:
+          PREVIOUS: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && -n "$PREVIOUS" ]] && git cat-file -e "$PREVIOUS^{commit}" 2>/dev/null; then
+            base=$(git merge-base "$PREVIOUS" HEAD 2>/dev/null || echo "$PREVIOUS")
+          else
+            base=$(git rev-parse --verify HEAD^1 2>/dev/null || git hash-object -t tree /dev/null)
+          fi
+          scripts/check-new-rust-format.sh "$base" HEAD
       - run: python3 -B scripts/check-zh-catalog.py
       - run: python3 -B -m unittest discover -s benchmarks
       # Pull requests reuse their own compiled dependencies between pushes. A tag or main build never

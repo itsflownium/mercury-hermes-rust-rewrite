@@ -7,9 +7,9 @@ head=${2:-HEAD}
 git diff --name-only --diff-filter=A -z "$base" "$head" -- 'crates/*.rs' |
 while IFS= read -r -d '' path; do
   if ! git show "$head:$path" |
-    rustfmt --edition 2024 --config skip_children=true --emit stdout |
+    rustfmt --edition 2024 --emit stdout |
     diff -u <(git show "$head:$path") -; then
-    printf 'Run rustfmt --edition 2024 --config skip_children=true %q\n' "$path" >&2
+    printf 'Preview the required formatting with rustfmt --edition 2024 --emit stdout < %q\n' "$path" >&2
     exit 1
   fi
 done
