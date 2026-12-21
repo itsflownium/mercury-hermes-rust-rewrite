@@ -653,10 +653,9 @@ impl Shared {
                     .ok_or_else(|| RpcError::new(4001, "prompt_stale", "This prompt is no longer waiting"))?;
                 self.check_prompt(view, id, workspace, ask.identity.as_ref(), settler)?;
                 before()?;
-                let settled = view.clarifications
-                    .remove(request)
-                    .is_some_and(|ask| ask.settle(answer.clone()));
+                let settled = ask.settle(answer.clone());
                 if settled {
+                    view.clarifications.remove(request);
                     self.emit_locked(
                         session, id, view, "clarify.settled",
                         json!({"request_id":request,"prompt_id":request,"status":"resolved"}),
@@ -784,11 +783,8 @@ impl Shared {
                 };
                 self.check_prompt(&view, &sid, settings.cwd.as_deref(), ask.identity.as_ref(), &settler)?;
                 let answer = clarification_answer(result)?;
-                let settled = view
-                    .clarifications
-                    .remove(&id)
-                    .is_some_and(|ask| ask.settle(answer));
-                if settled {
+                if ask.settle(answer) {
+                    view.clarifications.remove(&id);
                     self.emit_locked(
                         &session,
                         &sid,
@@ -887,9 +883,14 @@ impl Clarification {
         self.deadline.live() && !self.answer.is_closed()
     }
 
-    fn settle(self, text: String) -> bool {
+    fn settle(&self, text: String) -> bool {
+        // Delivery may lose to the engine deadline while the channel persists
+        // its claim. Leave the timer armed until delivery actually succeeds.
+        if !self.deadline.live() || self.answer.try_send(text).is_err() {
+            return false;
+        }
         self.timeout.cancel();
-        self.deadline.live() && self.answer.try_send(text).is_ok()
+        true
     }
 }
 

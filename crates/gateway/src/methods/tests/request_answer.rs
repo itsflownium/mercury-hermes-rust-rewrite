@@ -162,6 +162,50 @@ async fn request_answer_settles_clarification_by_id_across_sessions() {
 }
 
 #[tokio::test]
+async fn a_channel_losing_clarification_delivery_keeps_one_expiry_for_replay() {
+    let (_dir, gateway) = started_gateway().await;
+    let shared = &gateway.shared;
+    let sid = created_session(shared).await;
+    let live = shared.session(&sid).await.unwrap();
+    let identity = prompt_identity(shared, &live);
+    let generation = identity.execution_generation;
+    let (answer, receiver) = async_channel::bounded(1);
+    let timer = CancellationToken::new();
+    let request = "closing-question";
+    lock(&live.view).clarifications.insert(request.into(), Clarification {
+        payload: json!({"kind":"clarification","request_id":request}),
+        identity: Some(identity),
+        deadline: PromptDeadline::after(300),
+        timeout: timer.clone(),
+        answer,
+    });
+
+    let result = shared.answer_prompt_checked(
+        &live, request, generation, &crate::messaging::Response::Clarify("yes".into()),
+        None, &crate::EffectActor::operator(None), || {
+            receiver.close();
+            Ok(())
+        },
+    );
+    assert_eq!(result.unwrap_err().data["reason"], "prompt_stale");
+    assert!(!timer.is_cancelled());
+    {
+        let mut view = lock(&live.view);
+        view.clarifications.get_mut(request).unwrap().deadline = PromptDeadline::after(0);
+        shared.expire_prompt(&live, &sid, &mut view, request);
+        shared.finish_prompts(&live, &sid, &mut view, &json!("complete"));
+        let decisions: Vec<_> = view.replay_after(0)
+            .filter(|event| event["payload"]["request_id"] == request).collect();
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(decisions[0]["payload"]["status"], "expired");
+        assert!(timer.is_cancelled());
+        view.running = false;
+    }
+    drop(live);
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn request_answer_respects_deny_only_and_replays_one_expiry() {
     let (_dir, gateway) = started_gateway().await;
     let shared = &gateway.shared;
