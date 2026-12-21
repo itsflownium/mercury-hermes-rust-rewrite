@@ -5,6 +5,8 @@ fn main() {
     {
         // The desktop launcher's final link needs the Common Controls v6 manifest.
         println!("cargo:rustc-link-arg-bin=mercury-cliproxyapi-desktop=/MANIFEST:EMBED");
-        println!("cargo:rustc-link-arg-bin=mercury-cliproxyapi-desktop=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'");
+        println!(
+            "cargo:rustc-link-arg-bin=mercury-cliproxyapi-desktop=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
+        );
     }
 }

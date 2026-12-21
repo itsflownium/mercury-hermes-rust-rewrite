@@ -135,8 +135,10 @@ impl Store {
         }
         sql.query_row(
             "SELECT EXISTS(SELECT 1 FROM telegram_inboxes WHERE bot_id=?1)",
-            [bot_id], |row| row.get(0),
-        ).map_err(storage)
+            [bot_id],
+            |row| row.get(0),
+        )
+        .map_err(storage)
     }
 
     fn open_inbox(&self, bot: &Identity) -> Result<Connection, String> {
@@ -305,7 +307,9 @@ impl Store {
     ) -> Result<(), String> {
         let _settings = self.lock("settings.lock")?;
         let settings = self.connection_settings(bot, token)?;
-        let Some(_admission) = admit() else { return Ok(()) };
+        let Some(_admission) = admit() else {
+            return Ok(());
+        };
         if next_offset <= offset && messages.is_empty() {
             return Ok(());
         }
@@ -505,11 +509,12 @@ impl Store {
     ) -> Result<Option<i64>, String> {
         let _lock = self.lock("settings.lock")?;
         let settings = self.connection_settings(bot, token)?;
-        let allowed = settings.allowed.contains(&work.chat_id) && match work.cpa_reply {
-            Some(CpaReply::Report) => settings.cpa_operators.contains(&work.chat_id),
-            Some(CpaReply::Denied) => true,
-            None => settings.agent_replies,
-        };
+        let allowed = settings.allowed.contains(&work.chat_id)
+            && match work.cpa_reply {
+                Some(CpaReply::Report) => settings.cpa_operators.contains(&work.chat_id),
+                Some(CpaReply::Denied) => true,
+                None => settings.agent_replies,
+            };
         if !allowed {
             if work.cpa_reply.is_some() {
                 self.write_inbox(bot, |tx| {
@@ -688,7 +693,11 @@ fn append_message(
 
 /// The short identity of a received message, from its stored fingerprint.
 fn message_identity(fingerprint: &[u8]) -> String {
-    fingerprint.iter().take(8).map(|byte| format!("{byte:02x}")).collect()
+    fingerprint
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// The identity `Work::message` gives a message received with these fields.
@@ -763,29 +772,60 @@ mod tests {
         settings.cpa_operators.insert(42);
         store.save_settings(&settings).unwrap();
         let now = unix_time();
-        store.commit_poll(&bot, &token, &[
-            dm(&bot, 1, "Active turn"),
-            dm(&bot, 2, "A queued turn"),
-            dm(&bot, 3, "/cpa@other_bot current"),
-            dm(&bot, 4, "/CPA@fixture_bot quota current devin"),
-        ], 0, 5, now).unwrap();
+        store
+            .commit_poll(
+                &bot,
+                &token,
+                &[
+                    dm(&bot, 1, "Active turn"),
+                    dm(&bot, 2, "A queued turn"),
+                    dm(&bot, 3, "/cpa@other_bot current"),
+                    dm(&bot, 4, "/CPA@fixture_bot quota current devin"),
+                ],
+                0,
+                5,
+                now,
+            )
+            .unwrap();
         let ready = |store: &Store| {
-            store.ready(&bot, now).unwrap().into_iter()
-                .map(|work| (work.update_id, work.stage, work.head)).collect::<Vec<_>>()
+            store
+                .ready(&bot, now)
+                .unwrap()
+                .into_iter()
+                .map(|work| (work.update_id, work.stage, work.head))
+                .collect::<Vec<_>>()
         };
-        assert_eq!(ready(&store), [
-            (1, WorkStage::Received, true), (4, WorkStage::Received, false),
-        ]);
+        assert_eq!(
+            ready(&store),
+            [
+                (1, WorkStage::Received, true),
+                (4, WorkStage::Received, false),
+            ]
+        );
 
         let reopened = Store::new(root.path());
-        reopened.record_turn(&bot, 4, TurnOutcome::CpaReply("Conversation is busy".into(), CpaReply::Report))
+        reopened
+            .record_turn(
+                &bot,
+                4,
+                TurnOutcome::CpaReply("Conversation is busy".into(), CpaReply::Report),
+            )
             .unwrap();
-        assert_eq!(ready(&reopened), [
-            (1, WorkStage::Received, true), (4, WorkStage::Pending, false),
-        ]);
+        assert_eq!(
+            ready(&reopened),
+            [
+                (1, WorkStage::Received, true),
+                (4, WorkStage::Pending, false),
+            ]
+        );
         let report = reopened.ready(&bot, now).unwrap().pop().unwrap();
         assert_eq!(report.cpa_reply, Some(CpaReply::Report));
-        assert!(reopened.begin_send(&bot, &token, &report, now).unwrap().is_some());
+        assert!(
+            reopened
+                .begin_send(&bot, &token, &report, now)
+                .unwrap()
+                .is_some()
+        );
         assert_eq!(ready(&reopened), [(1, WorkStage::Received, true)]);
     }
 

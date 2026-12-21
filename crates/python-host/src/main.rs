@@ -15,8 +15,8 @@ use pyo3::exceptions::{PyOSError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use serde_json::Value;
 use std::ffi::CString;
-use std::sync::Arc;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 mod wire;
 
@@ -33,10 +33,17 @@ fn main() {
     }
     let code = match args.first().map(String::as_str) {
         Some("--version") => version(),
-        Some("serve") if args.len() >= 2 => serve(Path::new(&args[1]), args.get(2).map(PathBuf::from)),
+        Some("serve") if args.len() >= 2 => {
+            serve(Path::new(&args[1]), args.get(2).map(PathBuf::from))
+        }
         Some("run") if args.len() == 2 => run(Path::new(&args[1])),
         Some("install") if args.len() >= 3 => install(Path::new(&args[1]), &args[2..]),
-        _ => { eprintln!("usage: mercury-python-host serve <plugin dir> [<packages dir>] | install <packages dir> <requirement>... | run <script>"); 2 }
+        _ => {
+            eprintln!(
+                "usage: mercury-python-host serve <plugin dir> [<packages dir>] | install <packages dir> <requirement>... | run <script>"
+            );
+            2
+        }
     };
     std::process::exit(code);
 }
@@ -47,9 +54,22 @@ fn version() -> i32 {
     Python::attach(|py| -> PyResult<()> {
         let sys = py.import("sys")?;
         let version = sys.getattr("version_info")?;
-        println!("{}.{}.{} {}", version.get_item(0)?, version.get_item(1)?, version.get_item(2)?, sys.getattr("prefix")?);
+        println!(
+            "{}.{}.{} {}",
+            version.get_item(0)?,
+            version.get_item(1)?,
+            version.get_item(2)?,
+            sys.getattr("prefix")?
+        );
         Ok(())
-    }).map_or_else(|e| { eprintln!("{e}"); 1 }, |()| 0)
+    })
+    .map_or_else(
+        |e| {
+            eprintln!("{e}");
+            1
+        },
+        |()| 0,
+    )
 }
 
 /// The packaged runtime next to this executable, if there is one.
@@ -57,10 +77,24 @@ fn bundled_home() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     // Resolve symlinks (a Linux bin/ link) on Unix; Windows canonical paths are \\?\ paths,
     // which PYTHONHOME should not carry.
-    let exe = if cfg!(windows) { exe } else { exe.canonicalize().ok()? };
+    let exe = if cfg!(windows) {
+        exe
+    } else {
+        exe.canonicalize().ok()?
+    };
     let (dir, up) = (exe.parent()?, exe.parent()?.parent()?);
-    let stdlib = if cfg!(windows) { PathBuf::from("Lib/os.py") } else { PathBuf::from(format!("lib/python{VERSION}/os.py")) };
-    [up.join("Resources/python"), up.join("lib/mercury/python"), dir.join("python")].into_iter().find(|home| home.join(&stdlib).is_file())
+    let stdlib = if cfg!(windows) {
+        PathBuf::from("Lib/os.py")
+    } else {
+        PathBuf::from(format!("lib/python{VERSION}/os.py"))
+    };
+    [
+        up.join("Resources/python"),
+        up.join("lib/mercury/python"),
+        dir.join("python"),
+    ]
+    .into_iter()
+    .find(|home| home.join(&stdlib).is_file())
 }
 
 #[test]
@@ -68,7 +102,10 @@ fn bundled_home_finds_the_packaged_standard_library() {
     let exe = std::env::current_exe().unwrap();
     if let Some(home) = std::env::var_os("TEST_PYTHON_BUNDLE") {
         let expected = PathBuf::from(home);
-        assert_eq!(bundled_home().map(|p| p.canonicalize().unwrap()), Some(expected.canonicalize().unwrap()));
+        assert_eq!(
+            bundled_home().map(|p| p.canonicalize().unwrap()),
+            Some(expected.canonicalize().unwrap())
+        );
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -76,22 +113,39 @@ fn bundled_home_finds_the_packaged_standard_library() {
     std::fs::create_dir(&bin).unwrap();
     let copy = bin.join(exe.file_name().unwrap());
     std::fs::copy(&exe, &copy).unwrap();
-    let home = if cfg!(windows) { bin.join("python") } else if cfg!(target_os = "macos") {
+    let home = if cfg!(windows) {
+        bin.join("python")
+    } else if cfg!(target_os = "macos") {
         root.path().join("Resources/python")
-    } else { root.path().join("lib/mercury/python") };
-    let lib = if cfg!(windows) { home.join("Lib") } else { home.join(format!("lib/python{VERSION}")) };
+    } else {
+        root.path().join("lib/mercury/python")
+    };
+    let lib = if cfg!(windows) {
+        home.join("Lib")
+    } else {
+        home.join(format!("lib/python{VERSION}"))
+    };
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::write(lib.join("os.py"), "").unwrap();
     let status = std::process::Command::new(copy)
-        .args(["--exact", "bundled_home_finds_the_packaged_standard_library"])
-        .env("TEST_PYTHON_BUNDLE", home).status().unwrap();
+        .args([
+            "--exact",
+            "bundled_home_finds_the_packaged_standard_library",
+        ])
+        .env("TEST_PYTHON_BUNDLE", home)
+        .status()
+        .unwrap();
     assert!(status.success());
 }
 
 fn start() {
     // SAFETY: single-threaded; nothing else has started yet.
     unsafe {
-        if let Some(home) = bundled_home().or_else(|| option_env!("MERCURY_PYTHON_BUILD_HOME").map(PathBuf::from)) { std::env::set_var("PYTHONHOME", home); }
+        if let Some(home) =
+            bundled_home().or_else(|| option_env!("MERCURY_PYTHON_BUILD_HOME").map(PathBuf::from))
+        {
+            std::env::set_var("PYTHONHOME", home);
+        }
         // Isolated like `python -I`: no user site-packages, no PYTHONPATH from the caller.
         std::env::set_var("PYTHONNOUSERSITE", "1");
         // The runtime may sit in a signed app bundle; never write .pyc files into it.
@@ -123,8 +177,15 @@ fn install(target: &Path, requirements: &[String]) -> i32 {
     start();
     Python::attach(|py| -> PyResult<i32> {
         std::fs::create_dir_all(target).map_err(|e| PyOSError::new_err(e.to_string()))?;
-        helper(py)?.getattr("install")?.call1((target.to_string_lossy().into_owned(), requirements.to_vec()))?.extract()
-    }).unwrap_or_else(|e| { eprintln!("{e}"); 1 })
+        helper(py)?
+            .getattr("install")?
+            .call1((target.to_string_lossy().into_owned(), requirements.to_vec()))?
+            .extract()
+    })
+    .unwrap_or_else(|e| {
+        eprintln!("{e}");
+        1
+    })
 }
 
 #[pyclass]
@@ -168,17 +229,33 @@ def run(path):
 ";
     Python::attach(|py| -> PyResult<i32> {
         let module = PyModule::from_code(py, code, c"mercury_run.py", c"mercury_run")?;
-        module.getattr("run")?.call1((script.to_string_lossy(),))?.extract()
-    }).unwrap_or_else(|error| { eprintln!("{error}"); 1 })
+        module
+            .getattr("run")?
+            .call1((script.to_string_lossy(),))?
+            .extract()
+    })
+    .unwrap_or_else(|error| {
+        eprintln!("{error}");
+        1
+    })
 }
 
 /// `[flags…] -c <code> [args…]`, as multiprocessing's spawn and resource tracker run Python.
 fn python_command(args: &[String]) -> Option<(&str, &[String])> {
     let mut index = 0;
-    while let Some(flag) = args.get(index).filter(|arg| arg.starts_with('-') && *arg != "-c") {
+    while let Some(flag) = args
+        .get(index)
+        .filter(|arg| arg.starts_with('-') && *arg != "-c")
+    {
         // Only interpreter flags may come first; `-X` and `-W` take a value.
-        if !flag.bytes().skip(1).all(|b| b.is_ascii_alphabetic()) { return None; }
-        index += if matches!(flag.as_str(), "-X" | "-W") { 2 } else { 1 };
+        if !flag.bytes().skip(1).all(|b| b.is_ascii_alphabetic()) {
+            return None;
+        }
+        index += if matches!(flag.as_str(), "-X" | "-W") {
+            2
+        } else {
+            1
+        };
     }
     (args.get(index)? == "-c").then(|| Some((args.get(index + 1)?.as_str(), &args[index + 2..])))?
 }
@@ -275,7 +352,9 @@ fn run_code(source: &str, rest: &[String]) -> i32 {
     // A pending read on the inherited MCP pipe can block CPython's stdin initialization
     // on Windows (python/cpython#78961). Multiprocessing bootstraps over a separate handle.
     #[cfg(windows)]
-    if rest.first().is_some_and(|arg| arg == "--multiprocessing-fork")
+    if rest
+        .first()
+        .is_some_and(|arg| arg == "--multiprocessing-fork")
         && let Err(error) = redirect_worker_stdin()
     {
         eprintln!("Could not redirect Python worker stdin: {error}");
@@ -311,20 +390,41 @@ def run(source, rest, expose):
     Python::attach(|py| -> PyResult<i32> {
         let module = PyModule::from_code(py, code, c"mercury_run_code.py", c"mercury_run_code")?;
         let expose = helper(py)?.getattr("expose_plugin_to_worker")?;
-        module.getattr("run")?.call1((source, rest.to_vec(), expose))?.extract()
-    }).unwrap_or_else(|error| { eprintln!("{error}"); 1 })
+        module
+            .getattr("run")?
+            .call1((source, rest.to_vec(), expose))?
+            .extract()
+    })
+    .unwrap_or_else(|error| {
+        eprintln!("{error}");
+        1
+    })
 }
 
 fn dispatch(host: &Py<PyAny>, method: &str, request: &Value) -> Result<Value, String> {
-    let params = request.get("params").map(Value::to_string).unwrap_or_else(|| "{}".into());
+    let params = request
+        .get("params")
+        .map(Value::to_string)
+        .unwrap_or_else(|| "{}".into());
     Python::attach(|py| {
-        let encoded: String = host.call_method1(py, "dispatch_json", (method, params, request["id"].as_u64()))?.extract(py)?;
-        serde_json::from_str::<Value>(&encoded).map_err(|error| PyValueError::new_err(error.to_string()))
-    }).map_err(|error: PyErr| error.to_string())
+        let encoded: String = host
+            .call_method1(
+                py,
+                "dispatch_json",
+                (method, params, request["id"].as_u64()),
+            )?
+            .extract(py)?;
+        serde_json::from_str::<Value>(&encoded)
+            .map_err(|error| PyValueError::new_err(error.to_string()))
+    })
+    .map_err(|error: PyErr| error.to_string())
 }
 
 fn call_tool(host: &Py<PyAny>, request: &Value, tool: &wire::ToolCall) -> Result<Value, String> {
-    let params = request.get("params").map(Value::to_string).unwrap_or_else(|| "{}".into());
+    let params = request
+        .get("params")
+        .map(Value::to_string)
+        .unwrap_or_else(|| "{}".into());
     Python::attach(|py| {
         let running = host.call_method0(py, "prepare_tool")?;
         let cancel = running.clone_ref(py);
@@ -333,9 +433,17 @@ fn call_tool(host: &Py<PyAny>, request: &Value, tool: &wire::ToolCall) -> Result
         })) {
             running.call_method0(py, "cancel")?;
         }
-        let encoded: String = host.call_method1(py, "call_tool_json", (params, running, request["id"].as_u64()))?.extract(py)?;
-        serde_json::from_str::<Value>(&encoded).map_err(|error| PyValueError::new_err(error.to_string()))
-    }).map_err(|error: PyErr| error.to_string())
+        let encoded: String = host
+            .call_method1(
+                py,
+                "call_tool_json",
+                (params, running, request["id"].as_u64()),
+            )?
+            .extract(py)?;
+        serde_json::from_str::<Value>(&encoded)
+            .map_err(|error| PyValueError::new_err(error.to_string()))
+    })
+    .map_err(|error: PyErr| error.to_string())
 }
 
 fn serve(plugin_dir: &Path, packages: Option<PathBuf>) -> i32 {
@@ -354,15 +462,25 @@ fn serve(plugin_dir: &Path, packages: Option<PathBuf>) -> i32 {
         eprintln!("No plugin at {}", plugin_dir.display());
         return 2;
     };
-    let name = plugin_dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let home = std::env::var("HERMES_HOME").ok().filter(|value| !value.is_empty());
+    let name = plugin_dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let home = std::env::var("HERMES_HOME")
+        .ok()
+        .filter(|value| !value.is_empty());
     let wire = Arc::new(wire::Wire::default());
     let (incoming, cancelled) = wire.read_requests(mcp_stdin);
     let host = Python::attach(|py| -> PyResult<Py<PyAny>> {
         let helper = helper(py)?;
         let compat = if home.is_some() {
             let code = CString::new(COMPAT).expect("compat.py has no NUL");
-            Some(PyModule::from_code(py, &code, c"mercury_python_compat.py", c"mercury_python_compat")?)
+            Some(PyModule::from_code(
+                py,
+                &code,
+                c"mercury_python_compat.py",
+                c"mercury_python_compat",
+            )?)
         } else {
             None
         };
@@ -370,9 +488,18 @@ fn serve(plugin_dir: &Path, packages: Option<PathBuf>) -> i32 {
             .then(|| Py::new(py, Services { wire: wire.clone() }))
             .transpose()?;
         let packages = packages.map(|path| path.to_string_lossy().into_owned());
-        Ok(helper.getattr("start")?.call1((
-            plugin_dir.to_string_lossy(), name, packages, home, compat, service, env!("CARGO_PKG_VERSION"),
-        ))?.unbind())
+        Ok(helper
+            .getattr("start")?
+            .call1((
+                plugin_dir.to_string_lossy(),
+                name,
+                packages,
+                home,
+                compat,
+                service,
+                env!("CARGO_PKG_VERSION"),
+            ))?
+            .unbind())
     });
     let host = match host {
         Ok(host) => host,
@@ -385,10 +512,16 @@ fn serve(plugin_dir: &Path, packages: Option<PathBuf>) -> i32 {
         }
     };
     let host = Arc::new(host);
-    std::thread::spawn(move || for cancel in cancelled {
-        cancel();
+    std::thread::spawn(move || {
+        for cancel in cancelled {
+            cancel();
+        }
     });
-    for wire::Request { message: request, tool } in incoming {
+    for wire::Request {
+        message: request,
+        tool,
+    } in incoming
+    {
         let id = &request["id"];
         let method = request["method"].as_str().unwrap_or_default();
         // Tools run beside each other, as in the Python agent, so a slow one in one chat does not

@@ -35,7 +35,9 @@ impl ToolCall {
     /// Returns whether cancellation was requested while the tool was queued.
     pub fn set_cancel_handler(&self, cancel: Cancel) -> bool {
         let mut tools = self.wire.tools.lock().unwrap();
-        let tool = tools.get_mut(&self.id).expect("the request is registered until it is dropped");
+        let tool = tools
+            .get_mut(&self.id)
+            .expect("the request is registered until it is dropped");
         if matches!(tool, ToolState::Cancelled) {
             return true;
         }
@@ -66,7 +68,10 @@ pub struct Wire {
 
 impl Wire {
     /// Requests, and cancellation callbacks to run outside the read pump.
-    pub fn read_requests(self: &Arc<Self>, input: impl Read + Send + 'static) -> (Receiver<Request>, Receiver<Cancel>) {
+    pub fn read_requests(
+        self: &Arc<Self>,
+        input: impl Read + Send + 'static,
+    ) -> (Receiver<Request>, Receiver<Cancel>) {
         let (send, requests) = mpsc::sync_channel(64);
         let (cancel, cancelled) = mpsc::channel();
         let wire = self.clone();
@@ -74,11 +79,19 @@ impl Wire {
         (requests, cancelled)
     }
 
-    fn read(self: &Arc<Self>, mut input: impl BufRead, requests: SyncSender<Request>, cancelled: mpsc::Sender<Cancel>) {
+    fn read(
+        self: &Arc<Self>,
+        mut input: impl BufRead,
+        requests: SyncSender<Request>,
+        cancelled: mpsc::Sender<Cancel>,
+    ) {
         let mut line = Vec::new();
         loop {
             line.clear();
-            match (&mut input).take((MAX_MESSAGE + 1) as u64).read_until(b'\n', &mut line) {
+            match (&mut input)
+                .take((MAX_MESSAGE + 1) as u64)
+                .read_until(b'\n', &mut line)
+            {
                 Ok(1..=MAX_MESSAGE) => {}
                 // An oversized message is dropped, not the connection: skip to its end and go on.
                 Ok(_) if line.last() != Some(&b'\n') => {
@@ -90,7 +103,9 @@ impl Wire {
                 }
                 _ => break,
             }
-            let Ok(message) = serde_json::from_slice::<Value>(&line) else { continue };
+            let Ok(message) = serde_json::from_slice::<Value>(&line) else {
+                continue;
+            };
             if message["jsonrpc"] != "2.0" {
                 continue;
             }
@@ -109,7 +124,10 @@ impl Wire {
                 let request = match self.register_request(message) {
                     Ok(request) => request,
                     Err(id) => {
-                        if self.reply(&id, Err("The tool request ID is already in use".into())).is_err() {
+                        if self
+                            .reply(&id, Err("The tool request ID is already in use".into()))
+                            .is_err()
+                        {
                             break;
                         }
                         continue;
@@ -117,7 +135,10 @@ impl Wire {
                 };
                 match requests.try_send(request) {
                     Err(TrySendError::Full(request)) => {
-                        if self.reply(&request.message["id"], Err("The plugin is busy".into())).is_err() {
+                        if self
+                            .reply(&request.message["id"], Err("The plugin is busy".into()))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -141,7 +162,10 @@ impl Wire {
                 return Err(message["id"].clone());
             };
             entry.insert(ToolState::Queued);
-            Some(ToolCall { wire: self.clone(), id })
+            Some(ToolCall {
+                wire: self.clone(),
+                id,
+            })
         } else {
             None
         };
@@ -158,13 +182,21 @@ impl Wire {
     }
 
     fn receive_service_reply(&self, reply: Value) {
-        let Some(id) = reply["id"].as_str() else { return };
+        let Some(id) = reply["id"].as_str() else {
+            return;
+        };
         let waiter = self.pending.lock().unwrap().requests.remove(id);
         if let Some(waiter) = waiter {
             let result = if let Some(error) = reply.get("error") {
-                Err(error["message"].as_str().unwrap_or("Gateway service request failed").to_owned())
+                Err(error["message"]
+                    .as_str()
+                    .unwrap_or("Gateway service request failed")
+                    .to_owned())
             } else {
-                reply.get("result").cloned().ok_or_else(|| "Gateway service reply has no result".into())
+                reply
+                    .get("result")
+                    .cloned()
+                    .ok_or_else(|| "Gateway service reply has no result".into())
             };
             let _ = waiter.send(result);
         }
@@ -183,15 +215,21 @@ impl Wire {
             }
             pending.requests.insert(id.clone(), sender);
         }
-        let timeout = params["kwargs"]["timeout"].as_f64()
+        let timeout = params["kwargs"]["timeout"]
+            .as_f64()
             .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-            .unwrap_or(30.0).clamp(1.0, 300.0);
+            .unwrap_or(30.0)
+            .clamp(1.0, 300.0);
         let request = json!({"jsonrpc": "2.0", "id": id, "method": "hermes/service",
             "params": {"operation": operation, "args": params["args"], "kwargs": params["kwargs"], "parent":params["parent"]}});
-        let result = self.write(&request).map_err(|error| error.to_string()).and_then(|()| {
-            receiver.recv_timeout(Duration::from_secs_f64(timeout + 1.0))
-                .map_err(|error| format!("Gateway service reply unavailable: {error}"))?
-        });
+        let result = self
+            .write(&request)
+            .map_err(|error| error.to_string())
+            .and_then(|()| {
+                receiver
+                    .recv_timeout(Duration::from_secs_f64(timeout + 1.0))
+                    .map_err(|error| format!("Gateway service reply unavailable: {error}"))?
+            });
         self.pending.lock().unwrap().requests.remove(&id);
         result
     }
@@ -199,7 +237,9 @@ impl Wire {
     pub fn reply(&self, id: &Value, result: Reply) -> std::io::Result<()> {
         let message = match result {
             Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-            Err(message) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": message}}),
+            Err(message) => {
+                json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": message}})
+            }
         };
         match self.write(&message) {
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => self.write(&json!({
@@ -213,7 +253,10 @@ impl Wire {
     fn write(&self, message: &Value) -> std::io::Result<()> {
         let mut bytes = serde_json::to_vec(message)?;
         if bytes.len() >= MAX_MESSAGE {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Message is too large"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Message is too large",
+            ));
         }
         bytes.push(b'\n');
         let mut stdout = std::io::stdout().lock();
@@ -234,12 +277,22 @@ mod tests {
         assert!(wire.tools.lock().unwrap().is_empty());
 
         let message = json!({"id": id, "method": "tools/call"});
-        let queued = wire.register_request(message.clone()).unwrap().tool.unwrap();
+        let queued = wire
+            .register_request(message.clone())
+            .unwrap()
+            .tool
+            .unwrap();
         assert!(wire.cancel_tool(&id).is_none());
-        assert!(queued.set_cancel_handler(Box::new(|| unreachable!("queued cancellation is immediate"))));
+        assert!(queued.set_cancel_handler(Box::new(|| unreachable!(
+            "queued cancellation is immediate"
+        ))));
         drop(queued);
 
-        let running = wire.register_request(message.clone()).unwrap().tool.unwrap();
+        let running = wire
+            .register_request(message.clone())
+            .unwrap()
+            .tool
+            .unwrap();
         let (send, received) = mpsc::channel();
         assert!(!running.set_cancel_handler(Box::new(move || send.send(()).unwrap())));
         let cancel = wire.cancel_tool(&id).unwrap();
@@ -249,7 +302,9 @@ mod tests {
         drop(running);
 
         let finished = wire.register_request(message).unwrap().tool.unwrap();
-        assert!(!finished.set_cancel_handler(Box::new(|| unreachable!("finished tools cannot be cancelled"))));
+        assert!(!finished.set_cancel_handler(Box::new(|| unreachable!(
+            "finished tools cannot be cancelled"
+        ))));
         drop(finished);
         assert!(wire.cancel_tool(&id).is_none());
         assert!(wire.tools.lock().unwrap().is_empty());

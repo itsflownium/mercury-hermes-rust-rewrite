@@ -18,7 +18,14 @@ const BINARY: &str = env!("CARGO_BIN_EXE_mercury-cliproxyapi-gateway");
 
 async fn start_owner(root: &Path) -> (Child, owner::OwnerConnection) {
     let process = Command::new(BINARY)
-        .args(["gateway", "run", "--ephemeral-token", "--port", "0", "--data-dir"])
+        .args([
+            "gateway",
+            "run",
+            "--ephemeral-token",
+            "--port",
+            "0",
+            "--data-dir",
+        ])
         .arg(root)
         .env("MERCURY_PROVIDER_KIND", "auto")
         .env("MERCURY_BASE_URL", "http://127.0.0.1:1/v1")
@@ -56,7 +63,11 @@ model: {provider: cpa-work, default: saved-model}
 "#,
     )
     .unwrap();
-    std::fs::write(root.join(".env"), "MERCURY_CPA_FIXTURE_KEY=fixture-client\n").unwrap();
+    std::fs::write(
+        root.join(".env"),
+        "MERCURY_CPA_FIXTURE_KEY=fixture-client\n",
+    )
+    .unwrap();
     assert!(
         mercury_engine::models::configured_cliproxyapi(root)
             .iter()
@@ -162,11 +173,13 @@ async fn gateway_reports_missing_session_as_structured_rpc_error() {
 
     owner.stop().await.unwrap();
     assert!(process.wait().await.unwrap().success());
-    assert!(!missing.status.success(), "missing session unexpectedly succeeded");
+    assert!(
+        !missing.status.success(),
+        "missing session unexpectedly succeeded"
+    );
     assert!(missing.stdout.is_empty());
-    let report: Value = serde_json::from_slice(&missing.stderr).unwrap_or_else(|error| {
-        panic!("{error}: {}", String::from_utf8_lossy(&missing.stderr))
-    });
+    let report: Value = serde_json::from_slice(&missing.stderr)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&missing.stderr)));
     assert_eq!(report["error"]["stage"], "rpc");
     assert_eq!(report["error"]["code"], 4004);
     assert_eq!(report["error"]["data"]["reason"], "not_found");

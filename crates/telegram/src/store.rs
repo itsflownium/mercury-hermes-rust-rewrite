@@ -1,9 +1,11 @@
 //! Native Telegram settings, connection ownership, and per-bot inbox storage.
 mod inbox;
 
-pub use inbox::{CpaReply, DeliveryOutcome, DeliveryResolution, TurnOutcome, Work, WorkStage, incoming_identity};
 use super::telegram::{Identity, Token};
 use fs2::FileExt;
+pub use inbox::{
+    CpaReply, DeliveryOutcome, DeliveryResolution, TurnOutcome, Work, WorkStage, incoming_identity,
+};
 use mercury_engine::secret;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -99,7 +101,9 @@ impl Store {
         let mut saved = self.read_saved()?;
         let settings = Self::decode_settings(saved.clone())?;
         // Older versions could leave the token in plaintext.
-        if let Some(token) = saved["token"].as_str().filter(|token| !secret::is_sealed(token))
+        if let Some(token) = saved["token"]
+            .as_str()
+            .filter(|token| !secret::is_sealed(token))
             && let Ok(sealed) = secret::seal(&self.root, token)
             && secret::is_sealed(&sealed)
         {
@@ -153,7 +157,9 @@ impl Store {
         saved["bot"] = Value::Null;
         saved["enabled"] = Value::Bool(false);
         atomic_json(&path, &saved)?;
-        serde_json::from_value(saved).map(Some).map_err(|_| "Could not read native Telegram storage".into())
+        serde_json::from_value(saved)
+            .map(Some)
+            .map_err(|_| "Could not read native Telegram storage".into())
     }
     pub fn set_disabled(&self) -> Result<(), String> {
         let _lock = self.lock("settings.lock")?;
@@ -165,7 +171,12 @@ impl Store {
         saved["enabled"] = Value::Bool(false);
         atomic_json(&path, &saved)
     }
-    pub fn remember_bot(&self, identity: &Identity, token: &Token, require_enabled: bool) -> Result<(), String> {
+    pub fn remember_bot(
+        &self,
+        identity: &Identity,
+        token: &Token,
+        require_enabled: bool,
+    ) -> Result<(), String> {
         let _lock = self.lock("settings.lock")?;
         let mut saved = self.read_saved()?;
         let settings = Self::decode_settings(saved.clone())?;
@@ -221,7 +232,9 @@ impl Store {
             return Err("Telegram bot identity is invalid".into());
         }
         self.ensure_directory()?;
-        let installation = self.profile.parent()
+        let installation = self
+            .profile
+            .parent()
             .filter(|parent| parent.file_name().is_some_and(|name| name == "profiles"))
             .and_then(Path::parent)
             .unwrap_or(&self.profile);
@@ -235,7 +248,8 @@ impl Store {
             .open(leases.root.join(format!("bot-{bot_id}.connection.lock")))
             .map_err(|error| error.to_string())?;
         file.try_lock_exclusive().map_err(|_| {
-            "This Telegram bot is already connected to another profile in this installation".to_owned()
+            "This Telegram bot is already connected to another profile in this installation"
+                .to_owned()
         })?;
         Ok(Arc::new(file))
     }
@@ -243,10 +257,20 @@ impl Store {
     /// Detect records that need a cutover before a different runtime can
     /// acknowledge updates for this bot. Check while holding the account lease.
     pub fn has_native_state(&self, bot_id: i64) -> Result<bool, String> {
-        if self.root.join(format!("bot-{bot_id}.inbox.json")).try_exists().map_err(|e| e.to_string())? {
+        if self
+            .root
+            .join(format!("bot-{bot_id}.inbox.json"))
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
             return Ok(true);
         }
-        if self.root.join("settings.json").try_exists().map_err(|e| e.to_string())? {
+        if self
+            .root
+            .join("settings.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
             let _lock = self.lock("settings.lock")?;
             let settings = self.read_saved()?;
             let saved_bot = settings.pointer("/bot/id").and_then(Value::as_i64);
@@ -335,7 +359,10 @@ mod tests {
 
         if std::env::var_os(CHILD).is_some() {
             let store = Store::new(&data_dir);
-            assert_eq!(store.load_settings().unwrap().unwrap().token.as_ref(), Some(&token));
+            assert_eq!(
+                store.load_settings().unwrap().unwrap().token.as_ref(),
+                Some(&token)
+            );
             let bot = Identity {
                 id: 123456,
                 username: "synthetic_bot".into(),
@@ -368,7 +395,11 @@ mod tests {
         };
         let run_gateway = || {
             let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--ignored", "--exact", "store::tests::managed_gateway_preserves_saved_ciphertext"])
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "store::tests::managed_gateway_preserves_saved_ciphertext",
+                ])
                 .env("MERCURY_DATA_DIR", profile.path())
                 .env(CHILD, "1")
                 .output()

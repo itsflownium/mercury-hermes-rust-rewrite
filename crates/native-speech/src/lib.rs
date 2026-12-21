@@ -416,7 +416,8 @@ pub fn wake_command<'a>(phrase: &str, transcript: &'a str) -> Option<&'a str> {
             let end = if is_han(first) {
                 first.len_utf8()
             } else {
-                chars.find(|&(_, ch)| !ch.is_alphanumeric() || is_han(ch))
+                chars
+                    .find(|&(_, ch)| !ch.is_alphanumeric() || is_han(ch))
                     .map_or(text.len(), |(at, _)| at)
             };
             let (word, rest) = text.split_at(end);
@@ -503,8 +504,15 @@ mod tests {
     #[test]
     fn joins_han_speech_across_windows_without_inserting_spaces() {
         for (left, right) in [
-            ("", "你好"), ("你好", ""), ("您好", "水星"), ("𠮷", "野"), ("二〇", "二六"),
-            ("台灣，", "天氣"), ("台北", "。"), ("hello ", "world"), ("hello", "\u{3000}水星"),
+            ("", "你好"),
+            ("你好", ""),
+            ("您好", "水星"),
+            ("𠮷", "野"),
+            ("二〇", "二六"),
+            ("台灣，", "天氣"),
+            ("台北", "。"),
+            ("hello ", "world"),
+            ("hello", "\u{3000}水星"),
         ] {
             assert_eq!(speech_separator(left, right), "");
         }
@@ -515,10 +523,19 @@ mod tests {
 
     #[test]
     fn wake_command_handles_contiguous_han_and_mixed_scripts() {
-        assert_eq!(wake_command("你好水星", "你好水星打开笔记"), Some("打开笔记"));
-        assert_eq!(wake_command("你好水星", "你好，水星！打開筆記。"), Some("打開筆記。"));
+        assert_eq!(
+            wake_command("你好水星", "你好水星打开笔记"),
+            Some("打开笔记")
+        );
+        assert_eq!(
+            wake_command("你好水星", "你好，水星！打開筆記。"),
+            Some("打開筆記。")
+        );
         assert_eq!(wake_command("你好水星", "你 好 水 星。"), Some(""));
-        assert_eq!(wake_command("你好 Mercury", "你好Mercury查一下"), Some("查一下"));
+        assert_eq!(
+            wake_command("你好 Mercury", "你好Mercury查一下"),
+            Some("查一下")
+        );
         assert_eq!(wake_command("你好水星", "请说你好水星"), None);
         assert_eq!(wake_command("你好水星", "你好火星打开笔记"), None);
         assert_eq!(wake_command("你好 Mercury", "你好Mercuryish"), None);
@@ -527,7 +544,10 @@ mod tests {
     #[test]
     fn wake_command_preserves_the_suffix_after_multibyte_names_and_punctuation() {
         let phrase = "Mercury 𠮷野";
-        assert_eq!(wake_command(phrase, "「MERCURY𠮷野」，播放 A/B！  "), Some("播放 A/B！"));
+        assert_eq!(
+            wake_command(phrase, "「MERCURY𠮷野」，播放 A/B！  "),
+            Some("播放 A/B！")
+        );
         assert_eq!(wake_command(phrase, "Mercury𠮷"), None);
         assert_eq!(wake_command(phrase, "Mercury2𠮷野播放"), None);
     }
@@ -538,7 +558,10 @@ mod tests {
             wake_command("Hey Jerry", "Hey, Jerry! Open my notes."),
             Some("Open my notes.")
         );
-        assert_eq!(wake_command("Hey Mercury", "HEY, MERCURY! Read this."), Some("Read this."));
+        assert_eq!(
+            wake_command("Hey Mercury", "HEY, MERCURY! Read this."),
+            Some("Read this.")
+        );
         assert_eq!(wake_command("Hey Mercury", "Hey Mercuryish"), None);
         assert_eq!(wake_command("hey jerry", "HEY JERRY."), Some(""));
         assert_eq!(wake_command("hey jerry", "Okay, hey Jerry."), None);

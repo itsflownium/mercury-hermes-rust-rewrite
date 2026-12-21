@@ -6,10 +6,15 @@
 fn main() {
     let config = pyo3_build_config::get();
     let version = config.version();
-    println!("cargo:rustc-env=MERCURY_PYTHON_VERSION={}.{}", version.major, version.minor);
+    println!(
+        "cargo:rustc-env=MERCURY_PYTHON_VERSION={}.{}",
+        version.major, version.minor
+    );
     let target = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     match target.as_str() {
-        "macos" => println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Resources/python/lib"),
+        "macos" => {
+            println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Resources/python/lib")
+        }
         "linux" => println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../lib/mercury/python/lib"),
         _ => {}
     }
@@ -18,9 +23,17 @@ fn main() {
         pyo3_build_config::add_python_framework_link_args();
         // An embedded interpreter whose executable is not python cannot always find its own
         // standard library (a relocatable build's compiled-in prefix is a placeholder).
-        let home = config.executable().and_then(|python| std::process::Command::new(python).args(["-c", "import sys; print(sys.base_prefix)"]).output().ok());
+        let home = config.executable().and_then(|python| {
+            std::process::Command::new(python)
+                .args(["-c", "import sys; print(sys.base_prefix)"])
+                .output()
+                .ok()
+        });
         if let Some(home) = home.filter(|o| o.status.success()) {
-            println!("cargo:rustc-env=MERCURY_PYTHON_BUILD_HOME={}", String::from_utf8_lossy(&home.stdout).trim());
+            println!(
+                "cargo:rustc-env=MERCURY_PYTHON_BUILD_HOME={}",
+                String::from_utf8_lossy(&home.stdout).trim()
+            );
         }
     }
 }
