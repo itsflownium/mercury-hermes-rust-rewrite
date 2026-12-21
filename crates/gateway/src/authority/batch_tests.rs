@@ -84,9 +84,15 @@ mod tests {
         let mut chat = receipt("a", "work");
         let old = root.path().join("old/sessions/chat/workspace");
         chat.workspace = Some(old.to_string_lossy().into_owned());
-        assert!(chat.restore_workspace(&session, &settings));
+        assert!(chat.restore_workspace(&session, &settings, Some(&old)));
         assert_eq!(chat.status, "queued");
         assert!(chat.matches_workspace(Some(&cwd)));
+        let mut missing = receipt("unrelated", "missing");
+        let external = root.path().join("other/sessions/chat/workspace");
+        missing.workspace = Some(external.to_string_lossy().into_owned());
+        assert!(missing.restore_workspace(&session, &settings, Some(&old)));
+        assert_eq!(missing.status, "parked");
+        assert!(missing.matches_workspace(Some(&external)));
         for path in ["other/project", "old/sessions/another/workspace", "old/sessions/chat/workspace"] {
             let original = root.path().join(path);
             if path.ends_with("chat/workspace") {
@@ -94,15 +100,15 @@ mod tests {
             }
             let mut pending = receipt("b", "work");
             pending.workspace = Some(original.to_string_lossy().into_owned());
-            assert!(pending.restore_workspace(&session, &settings));
+            assert!(pending.restore_workspace(&session, &settings, None));
             assert_eq!(pending.status, "parked");
             assert!(pending.matches_workspace(Some(&original)));
-            assert!(!pending.restore_workspace(&session, &settings));
+            assert!(!pending.restore_workspace(&session, &settings, None));
             if path.ends_with("chat/workspace") {
                 let mut copied = receipt("c", "copy");
                 copied.private_workspace = true;
                 copied.workspace = pending.workspace;
-                assert!(copied.restore_workspace(&session, &settings));
+                assert!(copied.restore_workspace(&session, &settings, None));
                 assert!(copied.matches_workspace(Some(&cwd)));
                 assert_eq!(copied.status, "queued");
             }

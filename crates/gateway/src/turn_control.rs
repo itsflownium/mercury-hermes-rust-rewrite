@@ -470,7 +470,7 @@ impl Shared {
             next.persist(&session.writer, None)
                 .map_err(RpcError::internal)?;
             view.authority = next;
-            view.clear_claim_failure_for(admission);
+            // Editing text keeps the same queued head and its pending retry.
             view.revision += 1;
             result
         };
@@ -492,6 +492,7 @@ impl Shared {
     ) -> RpcResult {
         let sid = lock(&session.summary).id.clone();
         let result = {
+            let settings = lock(&session.settings);
             let mut view = lock(&session.view);
             if let Some(peer) = peer { peer.check_native_route(&view)?; }
             let receipt = view
@@ -536,6 +537,9 @@ impl Shared {
             }
             if let Some(peer) = peer {
                 Self::check_active_controller(&view, peer)?;
+            }
+            if !receipt.matches_workspace(settings.cwd.as_deref()) {
+                return Err(authority::stale_workspace(&view));
             }
             let sender = view
                 .corrections
@@ -692,21 +696,24 @@ impl Shared {
             return Ok(false);
         };
         self.check_prompt(view, id, workspace, live.identity.as_ref(), settler)?;
-        // Reusable channel permission must only be recorded for a live, authorized prompt.
-        before()?;
-        if let Some(Approval { action: ApprovalAction::Tool(answer), timeout, .. }) =
-            view.approvals.remove(request)
-        {
-            timeout.cancel();
-            if answer.try_send(approve).is_ok() {
-                self.emit_locked(
-                    session, id, view, "approval.settled",
-                    json!({"request_id":request,"prompt_id":request,"status":"resolved"}),
-                );
-                return Ok(true);
-            }
+        if approve && !live.payload["choices"].as_array().is_some_and(|options| options.iter().any(|c| c == "once")) {
+            return Err(RpcError::invalid("This request only offers Deny"));
         }
-        Ok(false)
+        // Record the channel decision only after the actor and scope checks.
+        before()?;
+        // The engine can stop waiting while the adapter commits. Keep the
+        // request for the expiry or turn-end handler if delivery lost that race.
+        let ApprovalAction::Tool(answer) = &live.action else { return Ok(false) };
+        if !live.tool_is_live() || answer.try_send(approve).is_err() {
+            return Ok(false);
+        }
+        live.timeout.cancel();
+        view.approvals.remove(request);
+        self.emit_locked(
+            session, id, view, "approval.settled",
+            json!({"request_id":request,"prompt_id":request,"status":"resolved"}),
+        );
+        Ok(true)
     }
 
     /// Upstream `request.answer`: deliver a result to an open server request
@@ -912,7 +919,7 @@ impl Shared {
         });
     }
 
-    fn expire_prompt(&self, session: &LiveSession, sid: &str, view: &mut View, request: &str) {
+    pub(super) fn expire_prompt(&self, session: &LiveSession, sid: &str, view: &mut View, request: &str) {
         let event = if view
             .clarifications
             .get(request)
@@ -946,7 +953,7 @@ impl Shared {
 
     /// The engine can finish before the timer is polled. Remove under the
     /// same view lock so a timeout cannot turn into a second cancellation.
-    pub(super) fn finish_prompts(&self, session: &LiveSession, sid: &str, view: &mut View) {
+    pub(super) fn finish_prompts(&self, session: &LiveSession, sid: &str, view: &mut View, status: &Value) {
         let pending: Vec<_> = view
             .approvals
             .keys()
@@ -963,6 +970,24 @@ impl Shared {
         self.messaging
             .close_requests(sid, &questions.into_keys().collect::<Vec<_>>());
         view.corrections = None;
+        // Identity reviews remain live beyond the turn. Only pending tool
+        // requests belong in the cancellation frame, never an expired prompt.
+        let mut cancelled = Vec::new();
+        view.approvals.retain(|request, approval| {
+            if matches!(approval.action, ApprovalAction::Identity { .. }) {
+                return true;
+            }
+            approval.timeout.cancel();
+            approval.decline();
+            cancelled.push(request.clone());
+            false
+        });
+        if !cancelled.is_empty() {
+            self.emit_locked(session, sid, view, "approval.cancelled", json!({
+                "session_id":sid,"stored_session_id":sid,"reason":status,
+                "cancelled_count":cancelled.len(),"request_ids":cancelled
+            }));
+        }
     }
 
     pub(super) fn ask_clarification(
@@ -1025,9 +1050,8 @@ impl Shared {
         cancel: &CancellationToken,
         call: mercury_engine::ToolCall,
         answer: async_channel::Sender<bool>,
-        until: tokio::time::Instant,
+        deadline: PromptDeadline,
     ) {
-        let deadline = PromptDeadline::new(until);
         if stream.unattended || !deadline.live() || answer.is_closed() {
             let _ = answer.try_send(false);
             return;

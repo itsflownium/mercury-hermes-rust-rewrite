@@ -111,8 +111,9 @@ pub enum Event {
     Snapshot(History),
     Text(String),
     Warning(String),
-    /// The deadline follows the request across queues and delegated agents.
-    Approval { call: ToolCall, answer: Sender<bool>, deadline: tokio::time::Instant },
+    /// Both clocks follow the request through queues and delegated agents.
+    /// The monotonic deadline controls delivery. Clients display expires_ms.
+    Approval { call: ToolCall, answer: Sender<bool>, deadline: tokio::time::Instant, expires_ms: i64 },
     Clarification { question: String, choices: Vec<String>, answer: Sender<String>, deadline: tokio::time::Instant },
     Correction { text: String },
     /// A delegated child agent changed state (Agents page spawn tree).
@@ -1836,8 +1837,11 @@ fn messages_have_images(messages: &[Value]) -> bool {
 
 async fn request_approval(call: ToolCall, events: &Sender<Event>, timeout:u64) -> Result<bool> {
     let (answer, decision) = async_channel::bounded(1);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
-    events.send(Event::Approval { call, answer, deadline }).await.context("Conversation window closed")?;
+    let duration = Duration::from_secs(timeout);
+    let deadline = tokio::time::Instant::now() + duration;
+    let expires_ms = chrono::Utc::now().timestamp_millis()
+        .saturating_add(i64::try_from(duration.as_millis()).unwrap_or(i64::MAX));
+    events.send(Event::Approval { call, answer, deadline, expires_ms }).await.context("Conversation window closed")?;
     match tokio::time::timeout_at(deadline, decision.recv()).await {
         Ok(Ok(approved)) => Ok(approved),
         Ok(Err(_)) if tokio::time::Instant::now() < deadline => bail!("Approval dialog closed"),

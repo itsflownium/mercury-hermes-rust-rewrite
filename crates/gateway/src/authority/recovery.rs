@@ -1,6 +1,54 @@
 //! Scan durable queues on a worker before admitting recovered work on the gateway runtime.
 use super::*;
 
+impl Receipt {
+    // A legacy Teams key identifies member work but cannot prove its grant.
+    fn unverified_member_background(&self) -> bool {
+        !self.internal_background && self.submitter.is_none() && self.member_turn.is_none()
+            && matches!(&self.actor, Some(EffectActor::Producer { class }) if class == "delegated")
+            && self.input_id.as_deref().is_some_and(|id| id.starts_with("teams:"))
+    }
+}
+
+impl View {
+    /// A new submission can wait behind a failed claim, but cannot retry it.
+    pub(super) fn can_claim_on_submit(&self, settings: &Settings) -> Result<bool, RpcError> {
+        if let Some(head) = self.failed_queue_head() {
+            if !head.matches_workspace(settings.cwd.as_deref()) {
+                return Err(stale_workspace(self));
+            }
+            return Ok(false);
+        }
+        Ok(!self.running)
+    }
+}
+
+impl Authority {
+    // Group children have their own keys. Their original Teams key belongs to
+    // the round root, which may already be terminal when recovery starts.
+    pub(super) fn unverified_background(&self, receipt: &Receipt) -> bool {
+        receipt.unverified_member_background() || receipt.group.as_ref().is_some_and(|member| {
+            !member.first && self.round_receipts(&member.round).next().is_some_and(Receipt::unverified_member_background)
+        })
+    }
+
+    pub(super) fn restore_queue_bindings(&mut self, dir: &Path, settings: &Settings, relocated_from: Option<&Path>) -> bool {
+        let mut changed = false;
+        for index in 0..self.receipts.len() {
+            let receipt = &self.receipts[index];
+            if !matches!(receipt.status.as_str(), "queued" | "parked") {
+                continue;
+            }
+            if receipt.status == "queued" && self.unverified_background(receipt) {
+                self.receipts[index].status = "parked".into();
+                changed = true;
+            }
+            changed |= self.receipts[index].restore_workspace(dir, settings, relocated_from);
+        }
+        changed
+    }
+}
+
 impl Shared {
     pub(crate) async fn recover_queued(self: &Arc<Self>) -> Result<()> {
         for (id, inspection) in inspect_queues(self.library.clone(), self.hosted_rooms).await? {
@@ -259,19 +307,26 @@ impl Receipt {
     /// A chat's private workspace travels with its profile. An external
     /// project (including a missing directory that fell back to an ancestor)
     /// must never be rebound just because the owner reopened the chat.
-    pub(super) fn restore_workspace(&mut self, dir: &Path, settings: &Settings) -> bool {
+    pub(super) fn restore_workspace(
+        &mut self,
+        dir: &Path,
+        settings: &Settings,
+        relocated_from: Option<&Path>,
+    ) -> bool {
         if self.status == "terminal" || self.matches_workspace(settings.cwd.as_deref()) {
             return false;
         }
         let target = dir.join("workspace");
-        let portable = settings.private_workspace(dir)
-            && self.workspace.as_deref().is_some_and(|old| {
-                let prior = Path::new(old);
-                let Some(id) = dir.file_name() else { return false };
-                prior.is_absolute()
-                    && prior.ends_with(Path::new("sessions").join(id).join("workspace"))
-                    && (self.private_workspace || prior.try_exists().is_ok_and(|exists| !exists))
+        // For pre-marker receipts the exact path relocated by the settings
+        // is the only evidence. An unrelated missing folder may share its suffix.
+        let old = self.workspace.as_deref().map(Path::new);
+        let moved = relocated_from.is_some() && old == relocated_from;
+        let marked = self.private_workspace && settings.private_workspace(dir)
+            && old.zip(dir.file_name()).is_some_and(|(path, id)| {
+                path.is_absolute() && path.ends_with(Path::new("sessions").join(id).join("workspace"))
             });
+        let portable = settings.cwd.as_deref() == Some(target.as_path())
+            && settings.source != "scheduled" && (moved || marked);
         if portable {
             self.private_workspace = true;
             self.workspace = Some(target.to_string_lossy().into_owned());
