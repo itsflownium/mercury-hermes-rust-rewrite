@@ -1,6 +1,12 @@
 //! A round can ask the provider for a first checkpoint and still need the
 //! usual local limits. Only a replayable checkpoint can replace those limits.
-use crate::{Session, SessionInput, TurnControls, provider::Provider};
+use crate::{
+    Event, Session, SessionInput, TurnControls, context, privacy,
+    provider::{self, Provider},
+};
+use anyhow::{Context, Result, ensure};
+use async_channel::Sender;
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TurnCompaction {
@@ -54,6 +60,56 @@ impl TurnCompaction {
 const SEAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 impl Session {
+    pub(super) async fn fit_model_messages(
+        &mut self,
+        index: usize,
+        provider: &Provider,
+        messages: &mut Vec<Value>,
+        tools: &[Value],
+        budget: usize,
+        replay: Option<&str>,
+        events: &Sender<Event>,
+        defer_commit: bool,
+    ) -> Result<()> {
+        let redact = self.settings.redact_secrets;
+        if context::compress(
+            &mut self.history,
+            index,
+            provider,
+            budget,
+            redact,
+            &self.directory,
+            self.optimization_plugin,
+        )
+        .await?
+        {
+            let entries = self.history.turns[index].entries.len();
+            let mut earlier =
+                provider::conversation_messages(&self.history, &self.directory, replay)?;
+            let prefix = earlier
+                .len()
+                .checked_sub(entries + 1)
+                .context("Missing history prefix")?;
+            let current = messages
+                .len()
+                .checked_sub(entries)
+                .context("Missing current turn")?;
+            ensure!(prefix > 0 && current > 0, "Missing system instructions");
+            earlier.truncate(prefix);
+            // The current turn carries its original system snapshot and turn-local input.
+            let current = messages.split_off(current);
+            earlier[0] = std::mem::take(&mut messages[0]);
+            if redact {
+                privacy::redact_messages(&mut earlier);
+            }
+            earlier.extend(current);
+            *messages = earlier;
+            self.publish(events, defer_commit)?;
+        }
+        context::shorten_tool_results(messages, tools, budget);
+        Ok(())
+    }
+
     /// Only the user's own interactive conversation may use the subscription.
     fn is_personal(&self, input: SessionInput) -> bool {
         input == SessionInput::Native && !self.child && !self.scheduled && self.bot_chat.is_none()
@@ -81,7 +137,8 @@ impl Session {
             return Ok(false);
         };
         let mut provider =
-            crate::context::open_chat_route(config, &self.profile_root, &self.directory, options).await?;
+            crate::context::open_chat_route(config, &self.profile_root, &self.directory, options)
+                .await?;
         let (messages, tools) = self.seal_request(&settled, &provider, &settings)?;
         tokio::time::timeout(SEAL_TIMEOUT, provider.seal(history, messages, &tools)).await?
     }
@@ -107,7 +164,9 @@ impl Session {
         }
         let credentials = provider.failed_credentials();
         anyhow::ensure!(
-            tools.iter().all(|spec| crate::prompt_snapshot::safe_tool_definition(spec, &credentials)),
+            tools
+                .iter()
+                .all(|spec| crate::prompt_snapshot::safe_tool_definition(spec, &credentials)),
             "The active provider credential conflicts with a saved tool definition"
         );
         if settings.redact_secrets {

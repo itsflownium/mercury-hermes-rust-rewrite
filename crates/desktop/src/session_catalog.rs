@@ -181,10 +181,10 @@ impl Mercury {
 
 // Both keyboard and drag moves use the catalog insert-before operation.
 impl Mercury {
-    pub(super) fn pin_drag_action(&mut self, action: PinDrag) -> Task<Message> {
+    pub(super) fn pin_drag_action(&mut self, action: PinDrag, local: bool) -> Task<Message> {
         match action {
             PinDrag::Start(id) => {
-                if !self.chat.is_remote() {
+                if local {
                     self.pin_drag = Some(PinReorder {
                         id,
                         target: None,
@@ -213,7 +213,7 @@ impl Mercury {
                 else {
                     return Task::none();
                 };
-                if epoch != self.run_id || self.chat.is_remote() {
+                if epoch != self.run_id || !local {
                     return Task::none();
                 }
 
@@ -227,7 +227,6 @@ impl Mercury {
         self.screen == Screen::Chat
             && self.sidebar_open
             && !self.pinned_collapsed
-            && !self.chat.is_remote()
             && self.pin_drag.is_none()
             && !self.chat_search
             && self.search.trim().is_empty()

@@ -2,56 +2,6 @@
 use super::*;
 
 impl Session {
-    pub(super) async fn fit_model_messages(
-        &mut self,
-        index: usize,
-        provider: &Provider,
-        messages: &mut Vec<Value>,
-        tools: &[Value],
-        budget: usize,
-        replay: Option<&str>,
-        events: &Sender<Event>,
-        defer_commit: bool,
-    ) -> Result<()> {
-        let redact = self.settings.redact_secrets;
-        if context::compress(
-            &mut self.history,
-            index,
-            provider,
-            budget,
-            redact,
-            &self.directory,
-            self.optimization_plugin,
-        )
-        .await?
-        {
-            let entries = self.history.turns[index].entries.len();
-            let mut earlier =
-                provider::conversation_messages(&self.history, &self.directory, replay)?;
-            let prefix = earlier
-                .len()
-                .checked_sub(entries + 1)
-                .context("Missing history prefix")?;
-            let current = messages
-                .len()
-                .checked_sub(entries)
-                .context("Missing current turn")?;
-            ensure!(prefix > 0 && current > 0, "Missing system instructions");
-            earlier.truncate(prefix);
-            // The current turn carries its original system snapshot and turn-local input.
-            let current = messages.split_off(current);
-            earlier[0] = std::mem::take(&mut messages[0]);
-            if redact {
-                privacy::redact_messages(&mut earlier);
-            }
-            earlier.extend(current);
-            *messages = earlier;
-            self.publish(events, defer_commit)?;
-        }
-        context::shorten_tool_results(messages, tools, budget);
-        Ok(())
-    }
-
     /// Whether any of these turns carries a clip this profile sends as audio.
     pub(super) fn sends_clip(&self, turns: std::ops::Range<usize>) -> bool {
         self.settings.audio_input != settings::AudioInput::Text

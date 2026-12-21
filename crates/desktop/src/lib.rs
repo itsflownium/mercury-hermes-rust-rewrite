@@ -1233,7 +1233,7 @@ impl Mercury {
     fn dispatch_navigation(&mut self, event: keyboard::Event, status: iced::event::Status) -> Task<Message> {
         if self.tray.open && matches!(&event, keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) { return self.update(Message::Tray(tray::Action::Close)); }
         if self.usage_stats.dialog && matches!(&event, keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) { return self.update(Message::UsageStats(usage_stats::Action::Close)); }
-        if status == iced::event::Status::Ignored && let Some(task) = self.pin_shortcut(&event) {
+        if status == iced::event::Status::Ignored && !self.chat.is_remote() && let Some(task) = self.pin_shortcut(&event) {
             return task;
         }
         // The portal Library's open image: Escape steps back, the arrows walk the images.
@@ -1730,7 +1730,7 @@ impl Mercury {
                     }
                 }
             }
-            Message::PinDrag(action) => return self.pin_drag_action(action),
+            Message::PinDrag(action) => return self.pin_drag_action(action, !self.chat.is_remote()),
             Message::FreeTier(action) => return free_tier::update(self, action),
             Message::PinMoved(epoch, result) if epoch == self.run_id => match result {
                 Ok(_) => self.refresh_sessions(),
