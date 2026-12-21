@@ -10,11 +10,13 @@ Dictate, have a voice conversation, or turn on a wake phrase without a Python re
 
 Windows and Linux use Mercury's Rust recognizer for dictation and conversation input. It runs quantized Whisper base on the CPU, without taking graphics memory. macOS desktop uses the system's on-device speech recognizer. The gateway uses the Rust recognizer for eligible voice notes. None of these paths use the Python plugin host.
 
+After ten minutes without a recognition request, Mercury releases the Rust model from memory. The model files stay on disk for the next request. An active wake phrase listener keeps a loaded model available until listening stops.
+
 While the Rust recorder is listening for dictation or a conversation, the composer shows a small level meter beside the microphone, so you can tell whether sound is reaching Mercury. During dictation it also shows the words heard so far. These words are temporary: they come from the same recording and the same local model, appear only once the model is installed, and are replaced by the transcript when you finish. A preview never downloads or repairs the model: if a file is missing or damaged there are no previews, and the final transcript fetches it as usual. When the recording ends, by you or because the microphone stopped, a preview still being recognized is cancelled so the final transcript does not wait for it. A preview is never added to your draft or sent. Stopping, cancelling, changing chats or switching microphones clears it. Silence asks for no preview, one preview runs at a time at most every two seconds, and a recording longer than thirty seconds keeps its level meter and leaves the words to the final transcript.
 
 ## When speech becomes available
 
-Mercury checks installed voices in the background at the first main-window redraw. Opening **Settings → Voice** or requesting speech earlier starts the same check immediately. If you select **Read aloud** during that check, Mercury holds the request for that chat. Stopping playback or switching chats cancels the pending request. Your saved voice remains selected when it is available. The check does not open the microphone.
+Mercury checks installed voices in the background at the first main-window redraw. Opening **Settings → Voice**, opening an agent’s **Voice** section or requesting speech earlier starts the same check immediately. If you select **Read aloud** during that check, Mercury holds the request for that chat. Stopping playback or switching chats cancels the pending request. Your saved voice remains selected when it is available. The check does not open the microphone.
 
 If the speech service fails or takes more than 15 seconds, Mercury keeps your saved voice and cancels queued speech. Open **Settings → Voice** to try again, or choose **Retry** if the page is already open. Request playback again after the check succeeds. Only a completed scan can report a saved voice as missing.
 
