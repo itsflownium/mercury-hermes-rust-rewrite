@@ -1256,7 +1256,7 @@ impl Mercury {
         if self.hud.on && matches!(&message, Message::Edit(_) | Message::Send | Message::Gateway(..)) { self.hud.touch(); }
         if matches!(&message,Message::Models(models::Action::Disconnected(_))|Message::PortalStart){self.billing.clear();}
         let work = self.update_inner(message);
-        sync::flush(self);
+        self.flush_profile();
         let drafting = self.settle_endpoint_draft(endpoint_draft);
         accounts::sign_in::retain_local(self);
         let after = (self.config.kind, self.config.base_url.clone(), self.config.model.clone(), self.config.api_key.clone(), self.config.cliproxyapi.clone(), serde_json::json!(self.models.options));
@@ -2253,7 +2253,7 @@ impl Mercury {
                     Err(e) => self.error(crate::tr_format!("Could not open a new window: {e}", "无法打开新窗口：{e}", "無法開啟新視窗：{e}")),
                 }
             }
-            Message::Sync(observation) => sync::observe(self, observation),
+            Message::Sync(observation) => self.observe_profile(observation),
             #[cfg(feature = "ui-test")]
             Message::HudTestInput => {
                 #[cfg(target_os = "macos")]

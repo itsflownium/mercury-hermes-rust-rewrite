@@ -2,9 +2,8 @@
 //! standalone desktop, commits to the same catalog. Neither a gateway connection
 //! nor an open chat is required. A transcript still belongs to its one window.
 use super::{
-    Mercury, Message,
     changes::{Changes, Interest},
-    connections, notifications,
+    notifications,
 };
 use iced::{Subscription, futures::SinkExt};
 use mercury_library::{CatalogSnapshot, Library};
@@ -27,17 +26,18 @@ struct Source {
 }
 
 impl Source {
-    fn for_app(app: &Mercury) -> Option<Self> {
+    fn new(library: Option<&Library>, local: bool) -> Option<Self> {
         Some(Self {
-            library: app.library.clone()?,
-            local: app.connections.config.mode == connections::Mode::Local,
+            library: library?.clone(),
+            local,
         })
     }
 
-    fn active(&self, app: &Mercury) -> bool {
-        app.library.as_ref().is_some_and(|live| {
-            live.root() == self.library.root() && live.identity() == self.library.identity()
-        }) && self.local == (app.connections.config.mode == connections::Mode::Local)
+    fn active(&self, library: Option<&Library>, local: bool) -> bool {
+        self.local == local
+            && library.is_some_and(|live| {
+                live.root() == self.library.root() && live.identity() == self.library.identity()
+            })
     }
 }
 
@@ -90,11 +90,11 @@ impl Seen {
     }
 }
 
-fn watch(source: &Source) -> impl iced::futures::Stream<Item = Message> + use<> {
+fn watch(source: &Source) -> impl iced::futures::Stream<Item = Observation> + use<> {
     let source = source.clone();
     iced::stream::channel(
         1,
-        move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+        move |mut out: iced::futures::channel::mpsc::Sender<Observation>| async move {
             let mut changes =
                 Changes::start(source.library.root().to_owned(), Interest::Profile).await;
             let mut seen = Seen::default();
@@ -110,7 +110,7 @@ fn watch(source: &Source) -> impl iced::futures::Stream<Item = Message> + use<> 
                 };
                 seen = next;
                 if let Some(observation) = observation
-                    && out.send(Message::Sync(observation)).await.is_err()
+                    && out.send(observation).await.is_err()
                 {
                     return;
                 }
@@ -120,46 +120,55 @@ fn watch(source: &Source) -> impl iced::futures::Stream<Item = Message> + use<> 
     )
 }
 
-pub(super) fn subscription(app: &Mercury) -> Subscription<Message> {
-    match Source::for_app(app) {
+pub(super) fn subscription(library: Option<&Library>, local: bool) -> Subscription<Observation> {
+    match Source::new(library, local) {
         Some(source) => Subscription::run_with(source, watch),
         None => Subscription::none(),
     }
 }
 
-pub(super) fn observe(app: &mut Mercury, observation: Observation) {
-    if !observation.source.active(app) {
-        return;
+impl State {
+    pub(super) fn observe(
+        &mut self,
+        library: Option<&Library>,
+        local: bool,
+        notifications: &mut notifications::State,
+        observation: Observation,
+    ) {
+        if !observation.source.active(library, local) {
+            return;
+        }
+        notifications.apply(observation.started, observation.prefs.clone());
+        if observation.catalog.is_some() {
+            self.pending = Some(observation);
+        }
     }
-    app.notifications
-        .apply(observation.started, observation.prefs.clone());
-    if observation.catalog.is_some() {
-        app.sync.pending = Some(observation);
-    }
-}
 
-pub(super) fn flush(app: &mut Mercury) {
-    if app.rename.is_none()
-        && let Some(observation) = app.sync.pending.take()
-        && observation.source.active(app)
-        && app
-            .sync
-            .last_read
-            .is_none_or(|at| at <= observation.started)
-        && let Some(catalog) = observation.catalog
-    {
-        app.sync.last_read = Some(observation.started);
-        app.refresh_local_sessions(&catalog);
+    pub(super) fn take_catalog(
+        &mut self,
+        library: Option<&Library>,
+        local: bool,
+    ) -> Option<Arc<CatalogSnapshot>> {
+        let observation = self.pending.take()?;
+        if !observation.source.active(library, local)
+            || self.last_read.is_some_and(|at| at > observation.started)
+        {
+            return None;
+        }
+        self.last_read = Some(observation.started);
+        observation.catalog
     }
 }
 
 #[cfg(test)]
-pub(super) fn tick(app: &mut Mercury) {
-    if let Some(source) = Source::for_app(app)
-        && let Some(observation) = Seen::default().read(&source)
+pub(super) fn tick(app: &mut super::Mercury) {
+    if let Some(source) = Source::new(
+        app.library.as_ref(),
+        app.connections.config.mode == super::connections::Mode::Local,
+    ) && let Some(observation) = Seen::default().read(&source)
     {
-        observe(app, observation);
-        flush(app);
+        app.observe_profile(observation);
+        app.flush_profile();
     }
 }
 
@@ -170,21 +179,21 @@ mod tests {
     fn unchanged_reads_stay_silent_and_a_rename_defers_publication() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _) = Mercury::new();
-            let source = super::Source::for_app(&app).unwrap();
+            let source = super::Source::new(app.library.as_ref(), true).unwrap();
             let mut seen = super::Seen::default();
             let observation = seen.read(&source).unwrap();
             assert!(seen.read(&source).is_none());
             app.rename = Some("draft".into());
-            super::observe(&mut app, observation);
-            super::flush(&mut app);
+            app.observe_profile(observation);
+            app.flush_profile();
             assert!(app.sync.pending.is_some());
             app.rename = None;
-            super::flush(&mut app);
+            app.flush_profile();
             assert!(app.sync.pending.is_none());
             assert!(app.sync.last_read.is_some());
             let mut stale = super::Seen::default().read(&source).unwrap();
             stale.source.local = !source.local;
-            super::observe(&mut app, stale);
+            app.observe_profile(stale);
             assert!(app.sync.pending.is_none());
         });
     }

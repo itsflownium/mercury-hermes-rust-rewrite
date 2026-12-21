@@ -2,6 +2,26 @@
 use super::*;
 
 impl Mercury {
+    pub(super) fn observe_profile(&mut self, observation: sync::Observation) {
+        self.sync.observe(
+            self.library.as_ref(),
+            self.connections.config.mode == connections::Mode::Local,
+            &mut self.notifications,
+            observation,
+        );
+    }
+
+    pub(super) fn flush_profile(&mut self) {
+        if self.rename.is_none()
+            && let Some(catalog) = self.sync.take_catalog(
+                self.library.as_ref(),
+                self.connections.config.mode == connections::Mode::Local,
+            )
+        {
+            self.refresh_local_sessions(&catalog);
+        }
+    }
+
     fn status_subscriptions(&self) -> Subscription<Message> {
         let show_status = self.statusbar.preferences.visible && !self.minimized && !self.hud.on;
         let memory = if show_status && self.statusbar.shows("system-resources") {
@@ -23,7 +43,6 @@ impl Mercury {
     }
 
     pub(super) fn subscription(&self) -> Subscription<Message> {
-        // A tab drag ends wherever the button is released.
         // A pin drag ends wherever the button comes up; it drops on the row under the pointer.
         let pin_drag = if self.pin_drag.is_some() {
             iced::event::listen_with(|event, _, _| {
@@ -94,6 +113,7 @@ impl Mercury {
             self.voice.first_redraw().map(Message::Voice),
             if HANDOFF_PRIMARY.load(std::sync::atomic::Ordering::Relaxed) {
                 handoff_ipc::subscription(self.library.as_ref())
+                    .map(|(path, uri)| Message::Handoff(path, uri))
             } else {
                 Subscription::none()
             },
@@ -121,7 +141,11 @@ impl Mercury {
             system_theme,
             iced::system::theme_changes().map(Message::SystemTheme),
             self.scheduled.subscription().map(Message::Scheduled),
-            sync::subscription(self),
+            sync::subscription(
+                self.library.as_ref(),
+                self.connections.config.mode == connections::Mode::Local,
+            )
+            .map(Message::Sync),
             self.reveal.subscription().map(Message::Motion),
             self.hud
                 .subscription(self.running || !self.approvals.is_empty())

@@ -1,14 +1,11 @@
 //! Local delivery of protocol links to the first running desktop process.
-use super::{
-    Message,
-    changes::{Changes, Interest},
-};
+use super::changes::{Changes, Interest};
 use fs2::FileExt;
 use iced::{Subscription, futures::SinkExt};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub(super) struct HandoffLock(File);
@@ -84,6 +81,9 @@ pub(super) fn send(root: &Path, uri: &str) -> Result<(), String> {
     fs::rename(temporary, queue.join(format!("{id}.uri"))).map_err(|e| e.to_string())
 }
 
+// Bound pending sign-in material even if many launches arrive together.
+const BATCH_SIZE: usize = 16;
+
 fn drain(queue: &Path) -> Vec<String> {
     let mut links = Vec::new();
     let Ok(entries) = fs::read_dir(queue) else {
@@ -107,25 +107,34 @@ fn drain(queue: &Path) -> Vec<String> {
             && let Some(link) = canonical_link(&value)
         {
             links.push(link.to_owned());
+            if links.len() == BATCH_SIZE {
+                break;
+            }
         }
     }
     links
 }
 
-fn links(root: &Path) -> impl iced::futures::Stream<Item = Message> + use<> {
+type Delivery = (PathBuf, String);
+
+fn links(root: &Path) -> impl iced::futures::Stream<Item = Delivery> + use<> {
     let root = root.to_owned();
     iced::stream::channel(
         8,
-        move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+        move |mut out: iced::futures::channel::mpsc::Sender<Delivery>| async move {
             let queue = root.join("mercury-handoffs");
             let mut changes = Changes::start(queue.clone(), Interest::Links).await;
             loop {
                 let path = queue.clone();
                 if let Ok(batch) = tokio::task::spawn_blocking(move || drain(&path)).await {
+                    let full = batch.len() == BATCH_SIZE;
                     for uri in batch {
-                        if out.send(Message::Handoff(root.clone(), uri)).await.is_err() {
+                        if out.send((root.clone(), uri)).await.is_err() {
                             return;
                         }
+                    }
+                    if full {
+                        continue;
                     }
                 }
                 changes.changed().await;
@@ -134,7 +143,7 @@ fn links(root: &Path) -> impl iced::futures::Stream<Item = Message> + use<> {
     )
 }
 
-pub(super) fn subscription(library: Option<&mercury_library::Library>) -> Subscription<Message> {
+pub(super) fn subscription(library: Option<&mercury_library::Library>) -> Subscription<Delivery> {
     match library {
         Some(library) => Subscription::run_with(library.root().to_owned(), |root| links(root)),
         None => Subscription::none(),
@@ -160,21 +169,19 @@ mod tests {
         let first = tokio::time::timeout(Duration::from_secs(4), stream.next())
             .await
             .unwrap();
-        assert!(
-            matches!(first, Some(Message::Handoff(path, uri)) if path == root && uri == LAUNCH)
-        );
+        assert!(matches!(first, Some((path, uri)) if path == root && uri == LAUNCH));
         let queue = root.join("mercury-handoffs");
         fs::write(queue.join("partial.tmp"), LAUNCH).unwrap();
         fs::write(queue.join("oversize.uri"), "x".repeat(8192)).unwrap();
-        for i in 0..3 {
+        for i in 0..BATCH_SIZE + 2 {
             send(&root, &format!("mercury://gateway-sign-in?request={i}")).unwrap();
         }
         let mut received = std::collections::HashSet::new();
-        for _ in 0..3 {
+        for _ in 0..BATCH_SIZE + 2 {
             let event = tokio::time::timeout(Duration::from_secs(4), stream.next())
                 .await
                 .unwrap();
-            let Some(Message::Handoff(path, uri)) = event else {
+            let Some((path, uri)) = event else {
                 panic!("missing link")
             };
             assert_eq!(root, path);
