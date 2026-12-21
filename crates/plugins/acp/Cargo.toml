@@ -8,16 +8,16 @@ publish = false
 anyhow.workspace = true
 hex = "0.4"
 mercury-gateway-core = { path = "../../gateway/core" }
-ring = "0.17"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tempfile = "3"
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["io-std"] }
-uuid = { version = "1", features = ["v4"] }
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-futures-util = "0.3"
-tokio-tungstenite = "0.30"
+futures-util.workspace = true
+tokio-tungstenite.workspace = true
 
 [[test]]
 name = "editor"

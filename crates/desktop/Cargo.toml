@@ -33,40 +33,40 @@ mercury-gateway = { path = "../gateway", default-features = false }
 mercury-reliquary-plugin = { path = "../plugins/reliquary", features = ["native"], optional = true }
 iced = { version = "0.14", default-features = false, features = ["advanced", "wgpu", "tiny-skia", "tokio", "x11", "wayland", "linux-theme-detection", "markdown", "image-without-codecs", "svg", "canvas"] }
 mundy = { version = "0.2.3", default-features = false, features = ["async-io", "reduced-motion"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 async-channel.workspace = true
 tokio-util.workspace = true
 tokio.workspace = true
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-cap-std = "4"
-tempfile = "3"
+serde.workspace = true
+serde_json.workspace = true
+cap-std.workspace = true
+tempfile.workspace = true
 same-file = "1"
-axum = "0.8"
-tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+axum = { workspace = true, default-features = true }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 vt100 = "0.16"
 cpal = "0.16"
-directories = "6"
-ring = "0.17"
-regex = "1"
-unicode-normalization = "0.1"
-unicode-segmentation = "1"
+directories.workspace = true
+ring.workspace = true
+regex.workspace = true
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
 unicode-width = "0.2"
-url = "2"
-percent-encoding = "2"
-base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-fs2 = "0.4"
-uuid = { version = "1", features = ["v4", "v7"] }
-zeroize = "1"
+url.workspace = true
+percent-encoding.workspace = true
+base64.workspace = true
+chrono.workspace = true
+reqwest = { workspace = true, features = ["json", "rustls-tls"] }
+fs2.workspace = true
+uuid = { workspace = true, features = ["v4", "v7"] }
+zeroize.workspace = true
 wry = { version = "0.57.3", default-features = false, features = ["os-webview"] }
 raw-window-handle = "0.6"
 
 [dev-dependencies]
 # `#[cfg_attr(test, mutants::skip)]` marks code the tests can never reach: the clipboard is an OS
 # call, so a mutant of it cannot be told apart from the real thing in CI.
-mutants = "0.0.3"
+mutants.workspace = true
 # Exercise optional integrations in tests and mutation checks.
 mercury-desktop = { path = ".", default-features = false, features = ["warlock", "video-frames", "pdf-pages"] }
 mercury-cliproxyapi-plugin = { path = "../providers/cliproxyapi" }
@@ -74,8 +74,8 @@ iced_core = "0.14"
 iced_runtime = "0.14"
 iced_tiny_skia = "0.14"
 tiny-skia = "0.11"
-tempfile = "3"
-axum = "0.8"
+tempfile.workspace = true
+axum = { workspace = true, default-features = true }
 tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -98,8 +98,8 @@ version="0.6"
 version="0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.101", features = ["Data_Xml_Dom", "UI_Notifications"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Registry", "Win32_System_Console", "Win32_Security", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Data_Xml_Dom", "UI_Notifications"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Registry", "Win32_System_Console", "Win32_Security", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version="5", default-features=false, features=["tokio"] }

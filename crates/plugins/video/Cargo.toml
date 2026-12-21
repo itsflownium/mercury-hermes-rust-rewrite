@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
-tempfile = "3"
+image = { workspace = true, features = ["jpeg"] }
+tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

@@ -37,23 +37,23 @@ mercury-kanban-plugin = { path = "../plugins/kanban" }
 mercury-whatsapp-plugin = { path = "../plugins/whatsapp" }
 mercury-timeline-plugin = { path = "../plugins/timeline", optional = true }
 mercury-engine = { path = "../engine", optional = true }
-serde_json = { version = "1", optional = true }
+serde_json = { workspace = true, optional = true }
 mercury-reliquary-plugin = { path = "../plugins/reliquary", optional = true }
 tokio.workspace = true
 
 [dev-dependencies]
-axum = { version = "0.8", features = ["ws", "multipart"] }
-base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-futures-util = "0.3"
+axum = { workspace = true, default-features = true, features = ["ws", "multipart"] }
+base64.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
 mercury-engine = { path = "../engine" }
 mercury-library = { path = "../library" }
 mercury-timeline-plugin = { path = "../plugins/timeline" }
-rcgen = "0.14"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
-ring = "0.17"
-rusqlite = { version = "0.43", features = ["bundled"] }
-serde_json = "1"
-tempfile = "3"
-tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
-uuid = { version = "1", features = ["v4"] }
+rcgen.workspace = true
+reqwest = { workspace = true, features = ["json", "rustls-tls", "stream"] }
+ring.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+uuid = { workspace = true, features = ["v4"] }

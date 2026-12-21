@@ -5,12 +5,12 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-serde_json = "1"
+serde_json.workspace = true
 # Warlock v0.5.3
 warlock-operations = { git = "https://github.com/Lokee86/warlock-toolchain.git", rev = "278b34d9ad0df536dab24220005024678337cf2c" }
 anyhow.workspace = true
 tokio.workspace = true
-process-wrap = { version = "11.0.0", default-features = false, features = ["tokio1", "creation-flags", "job-object", "kill-on-drop", "process-group"] }
+process-wrap.workspace = true
 rmcp = { version = "=3.13.0", default-features = false, features = ["client", "transport-child-process", "elicitation"] }
 tokio-util = { workspace = true, features = ["rt"] }
 

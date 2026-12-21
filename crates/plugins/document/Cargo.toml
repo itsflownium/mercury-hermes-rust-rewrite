@@ -6,5 +6,5 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-tempfile = "3"
+tempfile.workspace = true
 tokio.workspace = true

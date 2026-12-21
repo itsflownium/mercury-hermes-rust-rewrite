@@ -16,50 +16,50 @@ anyhow.workspace = true
 mercury-native-speech = { path = "../native-speech" }
 tokio.workspace = true
 tokio-util.workspace = true
-process-wrap = { version = "11.0.0", default-features = false, features = ["tokio1", "creation-flags", "job-object", "kill-on-drop", "process-group"] }
+process-wrap.workspace = true
 async-channel.workspace = true
-ring = "0.17"
-rusqlite = { version = "0.43", features = ["bundled"] }
-base64 = "0.22"
+ring.workspace = true
+rusqlite.workspace = true
+base64.workspace = true
 chrono-tz = "0.10"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-directories = "6"
-cap-std = "4"
+chrono.workspace = true
+directories.workspace = true
+cap-std.workspace = true
 eventsource-stream = "0.2"
-fs2 = "0.4"
-glob = "0.3"
-regex = "1"
-flate2 = "1"
+fs2.workspace = true
+glob.workspace = true
+regex.workspace = true
+flate2.workspace = true
 fancy-regex = "0.16"
-unicode-normalization = "0.1"
-futures-util = "0.3"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-serde_yaml = "0.9"
-tempfile = "3"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+unicode-normalization.workspace = true
+futures-util.workspace = true
+reqwest = { workspace = true, features = ["json", "stream", "rustls-tls"] }
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tempfile.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = "0.1"
 keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
-windows = { version = "0.101.0", features = ["Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_Security"] }
+windows = { workspace = true, features = ["Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_Security"] }
 
 [dev-dependencies]
 mercury-optimization-plugin = { path = "../plugins/optimization" }
 # `#[cfg_attr(test, mutants::skip)]` marks code the tests can never reach: the
 # directory sync is an OS call, so a mutant of it cannot be told apart from
 # the real thing in CI.
-mutants = "0.0.3"
+mutants.workspace = true
 # Exercise the optional Warlock path in tests and mutation checks.
 mercury-engine = { path = ".", features = ["warlock"] }
-axum = "0.8"
-axum-server = { version = "0.9", features = ["tls-rustls-ring"] }
+axum = { workspace = true, default-features = true }
+axum-server.workspace = true
 mercury-cliproxyapi-plugin = { path = "../providers/cliproxyapi" }
-rcgen = "0.14"
+rcgen.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }

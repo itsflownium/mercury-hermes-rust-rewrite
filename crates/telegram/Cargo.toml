@@ -5,15 +5,15 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-fs2 = "0.4"
-futures-util = "0.3"
+fs2.workspace = true
+futures-util.workspace = true
 mercury-engine = { path = "../engine" }
-reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream"] }
-ring = "0.17"
-rusqlite = { version = "0.43", features = ["bundled"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tempfile = "3"
+reqwest = { workspace = true, features = ["json", "multipart", "rustls-tls", "stream"] }
+ring.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
-url = "2"
+url.workspace = true

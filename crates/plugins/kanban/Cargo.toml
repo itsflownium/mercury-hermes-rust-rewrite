@@ -10,11 +10,11 @@ github-checks = ["dep:reqwest"]
 [dependencies]
 anyhow.workspace = true
 mercury-gateway-core = { path = "../../gateway/core" }
-reqwest = { version = "0.12", optional = true, default-features = false, features = ["blocking", "rustls-tls"] }
-rusqlite = { version = "0.43", features = ["bundled"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-uuid = { version = "1", features = ["v4"] }
+reqwest = { workspace = true, optional = true, features = ["blocking", "rustls-tls"] }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true

@@ -12,9 +12,45 @@ version = "0.4.0"
 reliquary-memory = { git = "https://github.com/Lokee86/Reliquary.git", rev = "1a18e743c86e4b3ce139af8cf2adf2d04bc7479e" }
 reliquary-governance = { git = "https://github.com/Lokee86/Reliquary.git", rev = "1a18e743c86e4b3ce139af8cf2adf2d04bc7479e" }
 anyhow = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "process", "io-util"] }
 async-channel = "2"
+axum = { version = "0.8", default-features = false }
+axum-server = { version = "0.9", features = ["tls-rustls-ring"] }
+base64 = "0.22"
+blake3 = "1"
+cap-std = "4"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+directories = "6"
+flate2 = "1"
+fs2 = "0.4"
+futures-util = "0.3"
+glob = "0.3"
+image = { version = "0.25", default-features = false }
+libc = "0.2"
+mutants = "0.0.3"
+ogg = "0.9.2"
+opus2 = "0.4"
+percent-encoding = "2"
+process-wrap = { version = "11.0.0", default-features = false, features = ["tokio1", "creation-flags", "job-object", "kill-on-drop", "process-group"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+rcgen = "0.14"
+regex = "1"
+reqwest = { version = "0.12", default-features = false }
+ring = "0.17"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "process", "io-util"] }
+tokio-tungstenite = "0.30"
 tokio-util = "0.7"
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
+url = "2"
+uuid = "1"
+windows = "0.101.0"
+windows-sys = "0.61"
+zeroize = "1"
 
 [profile.dev]
 debug = 0
