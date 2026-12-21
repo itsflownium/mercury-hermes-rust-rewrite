@@ -184,6 +184,15 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn peer_controls_and_optional_forwarding_do_not_grant_member_session_access() {
+        for method in ["peer.submit", "peer.result", "peer.cancel", "a2a.forward"] {
+            let operation = classify(method, &json!({"session_id":"local"})).unwrap();
+            assert_eq!(operation.target, Target::UnscopedProfile, "{method}");
+            assert!(operation.actions.is_empty(), "{method}");
+        }
+    }
+
+    #[test]
     fn plugins_manage_reads_discover_and_writes_manage() {
         for params in [
             json!({}),
