@@ -1671,13 +1671,14 @@ impl Shared {
     }
 
     fn queue_parked_receipt(
-        &self, next: &mut Authority, index: usize, peer: &Peer, summary: &SessionSummary, cwd: Option<&Path>,
+        &self, next: &mut Authority, index: usize, peer: &Peer, summary: &SessionSummary,
+        cwd: Option<&Path>, view: &View,
     ) -> Result<Receipt, RpcError> {
         let mut root = next.receipts[index].clone();
         if next.unverified_background(&root) {
             return Err(teams::denied());
         }
-        root.check_parked_scope(cwd, peer, &self.profile_id, &summary.id)?;
+        root.check_parked_scope(cwd, peer, &self.profile_id, &summary.id, view)?;
         root.member_turn = self.refresh_member_turn(root.member_turn.as_ref(), peer, summary)?;
         if let Some(login) = peer.verified_identity.as_ref()
             && root.verified_login.as_ref().is_some_and(|prior| prior.identity() == login.identity())
@@ -1757,11 +1758,8 @@ impl Shared {
             if next.receipts[index].status != "parked" {
                 return Ok(next.receipts[index].value(&self.profile_id, &sid, self.authority_epoch, false));
             }
-            if next.receipts[index].workspace.is_some() && !next.receipts[index].matches_workspace(cwd.as_deref()) {
-                return Err(stale_workspace(&view));
-            }
             self.require_admission()?;
-            let root = self.queue_parked_receipt(&mut next, index, peer, &summary, cwd.as_deref())?;
+            let root = self.queue_parked_receipt(&mut next, index, peer, &summary, cwd.as_deref(), &view)?;
             let result = root.value(&self.profile_id, &sid, self.authority_epoch, false);
             if peer.member.is_some() {
                 let actions: &[&str] = if root.attachments.is_empty() {
@@ -1838,7 +1836,8 @@ impl Shared {
                     // A legacy group root can insert members and shift the following indices.
                     let index = next.receipts.iter().position(|receipt| &receipt.id == id)
                         .expect("expanding a parked round retains the other parked receipts");
-                    let receipt = self.queue_parked_receipt(&mut next, index, peer, &summary, cwd.as_deref())?;
+                    next.receipts[index].check_controller(peer)?;
+                    let receipt = self.queue_parked_receipt(&mut next, index, peer, &summary, cwd.as_deref(), &view)?;
                     if !receipt.attachments.is_empty() && !actions.contains(&"attach_files") {
                         actions.push("attach_files");
                     }

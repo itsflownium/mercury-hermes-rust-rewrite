@@ -368,6 +368,7 @@ impl Receipt {
         peer: &Peer,
         profile: &str,
         sid: &str,
+        view: &View,
     ) -> Result<(), RpcError> {
         self.check_recovery_actor(peer, profile, sid)?;
         // A pre-binding record gets its first workspace only on explicit
@@ -376,11 +377,7 @@ impl Receipt {
             self.workspace = cwd.map(|path| path.to_string_lossy().into_owned());
         }
         if !self.matches_workspace(cwd) {
-            return Err(RpcError::new(
-                4001,
-                "workspace_changed",
-                "Restore the original workspace before resuming this turn",
-            ));
+            return Err(stale_workspace(view));
         }
         Ok(())
     }
