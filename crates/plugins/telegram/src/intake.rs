@@ -1,10 +1,10 @@
 mod coverage;
 
-use coverage::Coverage;
 use super::{
     Connection, IntakeMode, Telegram, address::Destination, connection_failure, delivery, lock,
     media, updates,
 };
+use coverage::Coverage;
 use mercury_gateway_core::messaging::{
     ActorKind, Advance, Command, ConnectionFailure, Control, Disposition, GatewayError,
     InboundBody, InboundEvent, Ingress, InputAlias, MemberEvidence, Message, Response, Room,
@@ -227,7 +227,10 @@ impl Telegram {
                     return Err(ConnectionFailure::Configuration);
                 }
                 confirm_webhook(&ingress, url.as_str()).map_err(gateway_failure)?;
-                coverage.commit(&ingress, None).await.map_err(gateway_failure)?;
+                coverage
+                    .commit(&ingress, None)
+                    .await
+                    .map_err(gateway_failure)?;
                 {
                     let mut verification = lock(&self.0.verification);
                     verification["intake_health"] = json!("webhook");

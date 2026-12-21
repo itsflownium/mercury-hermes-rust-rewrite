@@ -5,7 +5,9 @@ use fixtures::*;
 use mercury_gateway_core::{
     RunningGateway,
     messaging::{
-        AdapterFuture, AudioService, GatewayError, test_support::{Model, dispatch}, voice_codec,
+        AdapterFuture, AudioService, GatewayError,
+        test_support::{Model, dispatch},
+        voice_codec,
     },
 };
 use mercury_telegram_plugin::STOCK_ADAPTER;
@@ -596,24 +598,47 @@ async fn reject_rich_part(part: usize, reason: &'static str) {
     let mut settings = fixture.settings(false);
     settings["rich_messages"] = json!(true);
     settings["drafts"] = json!(true);
-    model.set_waiting_reply(&format!("**first** {}\n{} **second**", "a".repeat(3000), "b".repeat(3000)));
+    model.set_waiting_reply(&format!(
+        "**first** {}\n{} **second**",
+        "a".repeat(3000),
+        "b".repeat(3000)
+    ));
     let mut input = message(130, 42, "steer wait");
     input["message"]["message_thread_id"] = json!(7);
     fixture.queue(vec![input]);
     fixture.create(&gateway, settings).await;
     until(|| !model.requests().is_empty()).await;
     model.release_waiting_turn();
-    status(&gateway, |value| value["deliveries"].as_array().unwrap().iter().any(|row|
-        row["part"] == part && row["part_state"] == "rejected"
-    )).await;
+    status(&gateway, |value| {
+        value["deliveries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["part"] == part && row["part_state"] == "rejected")
+    })
+    .await;
     let writes = fixture.requests("sendRichMessage");
     assert_eq!(writes.len(), part + 1);
-    assert!(writes.iter().all(|call| call["chat_id"] == 42 && call["message_thread_id"] == 7));
+    assert!(
+        writes
+            .iter()
+            .all(|call| call["chat_id"] == 42 && call["message_thread_id"] == 7)
+    );
     assert_eq!(writes[0]["reply_parameters"]["message_id"], 330);
-    assert!(writes[0]["rich_message"]["html"].as_str().unwrap().contains("first"));
+    assert!(
+        writes[0]["rich_message"]["html"]
+            .as_str()
+            .unwrap()
+            .contains("first")
+    );
     if part == 1 {
         assert!(writes[1].get("reply_parameters").is_none());
-        assert!(writes[1]["rich_message"]["html"].as_str().unwrap().contains("second"));
+        assert!(
+            writes[1]["rich_message"]["html"]
+                .as_str()
+                .unwrap()
+                .contains("second")
+        );
     }
     assert!(fixture.requests("sendMessage").is_empty());
     gateway.shutdown().await.unwrap();
@@ -674,7 +699,12 @@ async fn a_typed_group_reply_to_a_voice_note_stays_text_in_its_topic() {
     assert_eq!(writes[0]["chat_id"], -100123);
     assert_eq!(writes[0]["message_thread_id"], 9);
     assert_eq!(writes[0]["reply_parameters"]["message_id"], 340);
-    assert!(writes[0]["text"].as_str().unwrap().contains("keep this typed"));
+    assert!(
+        writes[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("keep this typed")
+    );
     assert!(fixture.requests("sendVoice").is_empty());
     assert!(fixture.requests("getFile").is_empty());
     gateway.shutdown().await.unwrap();
@@ -695,10 +725,15 @@ async fn stop_before_binding(forum: bool) {
     let mut settings = fixture.settings(false);
     settings["access"]["operators"] = json!(["42"]);
     let album = |update, topic, file| {
-        let mut item = if forum { forum_message(update, topic, "") } else { message(update, 42, "") };
+        let mut item = if forum {
+            forum_message(update, topic, "")
+        } else {
+            message(update, 42, "")
+        };
         if forum {
             item["message"]["caption"] = json!("@fixture_bot photo");
-            item["message"]["caption_entities"] = json!([{"type":"mention","offset":0,"length":12}]);
+            item["message"]["caption_entities"] =
+                json!([{"type":"mention","offset":0,"length":12}]);
         }
         let body = item["message"].as_object_mut().unwrap();
         body.remove("text");
@@ -708,22 +743,44 @@ async fn stop_before_binding(forum: bool) {
         item
     };
     for file in ["old", "other", "new"] {
-        fixture.api.lock().unwrap().files.insert(file.into(), b"data".to_vec());
+        fixture
+            .api
+            .lock()
+            .unwrap()
+            .files
+            .insert(file.into(), b"data".to_vec());
     }
-    let mut stop = if forum { forum_message(152, 7, "/stop") } else { message(152, 42, "/stop") };
+    let mut stop = if forum {
+        forum_message(152, 7, "/stop")
+    } else {
+        message(152, 42, "/stop")
+    };
     stop["message"]["message_thread_id"] = json!(7);
-    fixture.queue(vec![album(150, 7, "old"), album(151, 8, "other"), stop.clone(), album(153, 7, "new")]);
+    fixture.queue(vec![
+        album(150, 7, "old"),
+        album(151, 8, "other"),
+        stop.clone(),
+        album(153, 7, "new"),
+    ]);
     fixture.queue(vec![stop]);
     fixture.create(&gateway, settings).await;
     wait_for_sent_replies(&gateway, 2).await;
-    let mut files: Vec<_> = fixture.requests("getFile").into_iter().map(|req| req["file_id"].clone()).collect();
+    let mut files: Vec<_> = fixture
+        .requests("getFile")
+        .into_iter()
+        .map(|req| req["file_id"].clone())
+        .collect();
     files.sort_by_key(|value| value.to_string());
     assert_eq!(files, [json!("new"), json!("other")]);
     assert_eq!(model.requests().len(), 2);
     let writes = fixture.requests("sendMessage");
     for (topic, anchor) in [(7, 353), (8, 351)] {
-        assert!(writes.iter().any(|reply| reply["message_thread_id"] == topic
-            && reply["reply_parameters"]["message_id"] == anchor));
+        assert!(
+            writes
+                .iter()
+                .any(|reply| reply["message_thread_id"] == topic
+                    && reply["reply_parameters"]["message_id"] == anchor)
+        );
     }
     gateway.shutdown().await.unwrap();
 }
@@ -760,7 +817,12 @@ async fn an_owner_notification_can_use_a_verified_home_without_starting_a_turn()
 async fn an_animation_and_its_compatibility_document_download_once() {
     let (_root, model, fixture, gateway) = opening().await;
     let mut item = message(141, 42, "read this animation");
-    fixture.api.lock().unwrap().files.insert("clip".into(), b"animation data".to_vec());
+    fixture
+        .api
+        .lock()
+        .unwrap()
+        .files
+        .insert("clip".into(), b"animation data".to_vec());
     let file = json!({"file_id":"clip","file_name":"clip.mp4","file_size":14});
     item["message"]["animation"] = file.clone();
     item["message"]["document"] = file;
@@ -779,15 +841,31 @@ async fn a_caption_edit_is_refused_without_admitting_another_turn() {
     let raw = original["message"].as_object_mut().unwrap();
     raw.remove("text");
     raw.insert("caption".into(), json!("first caption"));
-    raw.insert("document".into(), json!({"file_id":"note","file_name":"note.txt","file_size":4}));
-    fixture.api.lock().unwrap().files.insert("note".into(), b"note".to_vec());
+    raw.insert(
+        "document".into(),
+        json!({"file_id":"note","file_name":"note.txt","file_size":4}),
+    );
+    fixture
+        .api
+        .lock()
+        .unwrap()
+        .files
+        .insert("note".into(), b"note".to_vec());
     fixture.queue(vec![original.clone()]);
     fixture.create(&gateway, fixture.settings(false)).await;
     until(|| !fixture.requests("sendMessage").is_empty()).await;
     original["message"]["caption"] = json!("corrected caption");
-    fixture.queue(vec![json!({"update_id":143,"edited_message":original["message"]})]);
-    status(&gateway, |s| s["input"].as_array().unwrap().iter().any(|r|
-        r["id"] == "telegram-update-0-143" && r["state"] == "refused")).await;
+    fixture.queue(vec![
+        json!({"update_id":143,"edited_message":original["message"]}),
+    ]);
+    status(&gateway, |s| {
+        s["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == "telegram-update-0-143" && r["state"] == "refused")
+    })
+    .await;
     assert_eq!(fixture.requests("getFile").len(), 1);
     assert_eq!(model.requests().len(), 1);
     gateway.shutdown().await.unwrap();

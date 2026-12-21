@@ -19,9 +19,10 @@ pub use memory::copied_turn_payload;
 pub use query::ContextHistory;
 pub use reliquary_memory::{
     GovernedClient, GovernedClientSession, GovernedContextId, GovernedContextOperation,
-    GovernedRelOperation, GovernedRelTarget, GovernedSourceIdentity, HermesCopiedMessage as CopiedMessage,
-    HermesCopiedRole as CopiedRole, HostHandoffKey, MemoryContextDeliveryOutcome, MemoryContextFollowUp,
-    MemoryContextProjection, MemoryDeliveryOperation, OwnerId, ProductError, ProductErrorKind,
+    GovernedRelOperation, GovernedRelTarget, GovernedSourceIdentity,
+    HermesCopiedMessage as CopiedMessage, HermesCopiedRole as CopiedRole, HostHandoffKey,
+    MemoryContextDeliveryOutcome, MemoryContextFollowUp, MemoryContextProjection,
+    MemoryDeliveryOperation, OwnerId, ProductError, ProductErrorKind,
 };
 
 #[cfg(feature = "test-support")]

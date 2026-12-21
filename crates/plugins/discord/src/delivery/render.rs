@@ -1,7 +1,7 @@
 use crate::messaging::{
-    DeliveryBody, DeliveryIntent, DeliveryPart, Effect, EffectDependency, EffectOperation, Message,
-    PreparationFailure, Prompt, PromptText, ProvisionResource, ReceiptKind, RoomKind,
-    MAX_ATTACHMENT_PLAN_PARTS,
+    DeliveryBody, DeliveryIntent, DeliveryPart, Effect, EffectDependency, EffectOperation,
+    MAX_ATTACHMENT_PLAN_PARTS, Message, PreparationFailure, Prompt, PromptText, ProvisionResource,
+    ReceiptKind, RoomKind,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
@@ -246,13 +246,17 @@ pub(crate) fn prepare_with(
 }
 
 pub(crate) fn add_voice_note(intent: &DeliveryIntent, parts: &mut Vec<DeliveryPart>) {
-    let DeliveryBody::Reply(message) = &intent.body else { return };
+    let DeliveryBody::Reply(message) = &intent.body else {
+        return;
+    };
     if message.text.trim().is_empty() || parts.is_empty() || parts.len() >= MAX_PARTS {
         return;
     }
     let provisioned = matches!(parts[0].effect.operation, EffectOperation::Provision { .. });
     // Files and progress edits already have their own ordering and fallback.
-    let voice_first = parts.len() == 1 && !provisioned && message.attachments.is_empty()
+    let voice_first = parts.len() == 1
+        && !provisioned
+        && message.attachments.is_empty()
         && parts[0].edit_target.is_none()
         && matches!(&parts[0].body, DeliveryBody::Reply(text) if measure(&text.text) <= CONTENT_LIMIT);
     let ordinal = if voice_first { 0 } else { parts.len() as u32 };
@@ -264,10 +268,18 @@ pub(crate) fn add_voice_note(intent: &DeliveryIntent, parts: &mut Vec<DeliveryPa
     if provisioned {
         effect.operation = publish_using_destination();
     }
-    let voice = part(intent, DeliveryBody::Reply(Message::text(&message.text)), effect);
+    let voice = part(
+        intent,
+        DeliveryBody::Reply(Message::text(&message.text)),
+        effect,
+    );
     if voice_first {
         let text = &mut parts[0];
-        let reply = text.effect.operation_key.as_deref().is_some_and(references_message);
+        let reply = text
+            .effect
+            .operation_key
+            .as_deref()
+            .is_some_and(references_message);
         text.effect.operation_key = Some(nonce(&intent.id, 1, reply));
         text.effect.attachment_fallback_for = Some(0);
         parts.insert(0, voice);

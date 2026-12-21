@@ -2,10 +2,10 @@ use super::{
     ActivePlayback, AudioLink, Binding, CancellationToken, Ingress, TrackFinished, VOICE_ORIGIN,
     Voice, authorized, playback_completed,
 };
+use crate::messaging::{FirstToolFeedback, InboundBody, InboundEvent, Sender};
 use crate::{
     media::decode_voice_note, settings::DiscordVoiceFxSettings, voice_note::wav_pcm_format,
 };
-use crate::messaging::{FirstToolFeedback, InboundBody, InboundEvent, Sender};
 use songbird::{
     events::{EventData, TrackEvent},
     input::{Input, RawAdapter},
@@ -458,11 +458,7 @@ fn lead_silence_and_pcm_stay_aligned_to_stereo_frames() {
 fn configured_ambient_clips_are_bounded_and_missing_files_use_a_loop() {
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().join("ambient.wav");
-    std::fs::write(
-        &local,
-        crate::media::pcm_wave(&[2000; 320]),
-    )
-    .unwrap();
+    std::fs::write(&local, crate::media::pcm_wave(&[2000; 320])).unwrap();
     let clip = ambient_clip(Some(&local));
     assert_eq!(clip.rate, 16_000);
     assert_eq!(clip.pcm.len(), 320 * size_of::<f32>());

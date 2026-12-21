@@ -448,10 +448,16 @@ fn relocate_legacy_owner_paths(topology: &mut Topology, from: &Path, to: &Path) 
 /// interrupted profile operation can be adopted as part of a root upgrade.
 pub fn relocate_native_profile(staged: &Path, old: &Path, new: &Path) -> Result<()> {
     if let Some(mut location) = Location::load(staged)? {
-        ensure!(location.home == old && location.root == data_root(old),
-            "Reliquary registration belongs to another profile");
-        ensure!(location.staging_folder.is_none() && location.rename.is_none() && location.deletion.is_none(),
-            "Complete the pending Reliquary operation before upgrading");
+        ensure!(
+            location.home == old && location.root == data_root(old),
+            "Reliquary registration belongs to another profile"
+        );
+        ensure!(
+            location.staging_folder.is_none()
+                && location.rename.is_none()
+                && location.deletion.is_none(),
+            "Complete the pending Reliquary operation before upgrading"
+        );
         let directory = data_root(staged).join(&location.folder);
         let topology = Topology::load(&directory, &location.profile_id(), true)?;
         for owner in topology.owners.values() {
@@ -540,13 +546,23 @@ fn check_directory(path: &Path) -> Result<()> {
 
 /// Resolve the existing owner IDs without taking their storage leases. The
 /// caller still needs the actual plain mount or protected service to use one.
-pub(super) fn registered_capture_owner(home: &Path, project: Option<&str>) -> Result<Option<[u8; 16]>> {
+pub(super) fn registered_capture_owner(
+    home: &Path,
+    project: Option<&str>,
+) -> Result<Option<[u8; 16]>> {
     let home = fs::canonicalize(home)?;
     let topology = match Location::load(&home)? {
         Some(location) => {
-            ensure!(location.belongs_to(&home), "Reliquary registration belongs to another profile");
-            ensure!(location.staging_folder.is_none() && location.rename.is_none() && location.deletion.is_none(),
-                "Reliquary registration is being updated");
+            ensure!(
+                location.belongs_to(&home),
+                "Reliquary registration belongs to another profile"
+            );
+            ensure!(
+                location.staging_folder.is_none()
+                    && location.rename.is_none()
+                    && location.deletion.is_none(),
+                "Reliquary registration is being updated"
+            );
             let directory = location.profile_directory();
             check_directory(&directory)?;
             Topology::load(&directory, &location.profile_id(), true)?
@@ -573,7 +589,10 @@ pub fn enrolled_fixture_rel(home: &Path) -> Result<PathBuf> {
     let location = Location::load(home)?.context("The fixture profile is not enrolled")?;
     let directory = location.profile_directory();
     let topology = Topology::load(&directory, &location.profile_id(), true)?;
-    let owner = topology.owners.get(&topology.main_rel).context("Fixture REL is not registered")?;
+    let owner = topology
+        .owners
+        .get(&topology.main_rel)
+        .context("Fixture REL is not registered")?;
     topology.owner_path(&directory, owner)
 }
 

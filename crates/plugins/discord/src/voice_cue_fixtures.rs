@@ -1,14 +1,14 @@
 use super::*;
+use crate::messaging::{
+    Adapter, AdapterFactory, AdapterFuture, AudioService, ConnectionFailure, DeliveryIntent,
+    DeliveryPart, DeliveryResult, Descriptor, FirstToolFeedback, GatewayError, InboundEvent,
+    Ingress, PreparationFailure, SendAttempt, VerifiedAdapter, VerifiedInstallation,
+};
 use crate::{
     DiscordAdapter,
     client::DiscordClient,
     settings::{SessionStartLimit, VerifiedBot},
     voice::FixtureCall,
-};
-use crate::messaging::{
-    Adapter, AdapterFactory, AdapterFuture, AudioService, ConnectionFailure, DeliveryIntent,
-    DeliveryPart, DeliveryResult, Descriptor, FirstToolFeedback, GatewayError, InboundEvent,
-    Ingress, PreparationFailure, SendAttempt, VerifiedAdapter, VerifiedInstallation,
 };
 use tokio_util::sync::CancellationToken;
 

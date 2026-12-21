@@ -6,6 +6,7 @@ use crate::{
     intake, outbound,
 };
 use anyhow::{Context, Result, ensure};
+use ipc::{Bridge, Setup};
 use mercury_gateway_core::messaging::{
     AccessPolicy, Adapter, AdapterFactory, AdapterFuture, CONTRACT_VERSION, Capabilities,
     ConnectionFailure, DeliveryIntent, DeliveryPart, DeliveryResult, Descriptor,
@@ -15,14 +16,16 @@ use mercury_gateway_core::messaging::{
     runtime::{blocking, db, now},
     storage,
 };
-use ipc::{Bridge, Setup};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
@@ -108,7 +111,9 @@ impl Settings {
             "Invalid WhatsApp home destination"
         );
         ensure!(
-            self.web_version.as_deref().is_none_or(|pin| web_build(pin).is_some()),
+            self.web_version
+                .as_deref()
+                .is_none_or(|pin| web_build(pin).is_some()),
             "WhatsApp web_version must be three numbers separated by dots, such as 2.3000.1023223821"
         );
         ensure!(
@@ -225,7 +230,9 @@ pub fn fixture_linked_adapter(
 /// A `major.minor.build` WhatsApp Web version.
 fn web_build(pin: &str) -> Option<[u32; 3]> {
     let mut parts = pin.trim().split('.').map(|part| {
-        (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())).then(|| part.parse().ok()).flatten()
+        (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| part.parse().ok())
+            .flatten()
     });
     let build = [parts.next()??, parts.next()??, parts.next()??];
     parts.next().is_none().then_some(build)
@@ -270,17 +277,26 @@ impl Factory {
     /// A bridge that WhatsApp closed with 405 presented a Web build WhatsApp no longer accepts.
     /// Every retry gets the same refusal, so consecutive refusals back off from 3 s to 5 min and
     /// the status names the build and, from the third, the remedy. A 405 never touches the session.
-    async fn closed(&self, bridge: &Bridge, failure: ConnectionFailure, cancel: &CancellationToken) -> ConnectionFailure {
+    async fn closed(
+        &self,
+        bridge: &Bridge,
+        failure: ConnectionFailure,
+        cancel: &CancellationToken,
+    ) -> ConnectionFailure {
         if bridge.state().close != Some(405) {
             return failure;
         }
-        let refusals = self.refusals.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+        let refusals = self
+            .refusals
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
         let wait = refused_wait(refusals);
         {
             let mut status = lock(&self.status);
             status["bridge"] = json!("web_version_refused");
             status["close_code"] = json!(405);
-            status["web_version"] = json!(self.settings.web_version.as_deref().unwrap_or("bundled"));
+            status["web_version"] =
+                json!(self.settings.web_version.as_deref().unwrap_or("bundled"));
             status["refusals"] = json!(refusals);
             status["retry_in_s"] = json!(wait.as_secs());
             if refusals >= 3 {
@@ -401,7 +417,12 @@ impl AdapterFactory for Factory {
             if let Some(old) = old {
                 old.bridge.stop().await;
             }
-            bridge.start(None, &self.settings.account, self.settings.burst_ms, self.web_build())?;
+            bridge.start(
+                None,
+                &self.settings.account,
+                self.settings.burst_ms,
+                self.web_build(),
+            )?;
             lock(&self.status)["bridge"] = json!("pairing");
             let deadline = lease.expires_at.saturating_sub(now()).max(0) as u64;
             let expires = bridge.clone();
@@ -494,7 +515,12 @@ impl AdapterFactory for Factory {
                 ConnectionFailure::Credentials
             })?;
             let bridge = self.launch()?;
-            bridge.start(Some(auth), &self.settings.account, self.settings.burst_ms, self.web_build())?;
+            bridge.start(
+                Some(auth),
+                &self.settings.account,
+                self.settings.burst_ms,
+                self.web_build(),
+            )?;
             lock(&self.status)["bridge"] = json!("reconnecting");
             let clock = tokio::time::timeout(
                 Duration::from_secs(25),
@@ -672,11 +698,25 @@ mod web_build_tests {
 
     #[test]
     fn a_web_version_pin_is_three_numbers_and_refusals_back_off_to_five_minutes() {
-        assert_eq!(web_build("2.3000.1023223821"), Some([2, 3000, 1_023_223_821]));
-        for bad in ["", "2.3000", "2.3000.1.4", "2.x.1", "2..1", "-2.3000.1", "2.3000.99999999999"] {
+        assert_eq!(
+            web_build("2.3000.1023223821"),
+            Some([2, 3000, 1_023_223_821])
+        );
+        for bad in [
+            "",
+            "2.3000",
+            "2.3000.1.4",
+            "2.x.1",
+            "2..1",
+            "-2.3000.1",
+            "2.3000.99999999999",
+        ] {
             assert_eq!(web_build(bad), None, "{bad}");
         }
         let waits: Vec<_> = [1, 2, 3, 7, 8, 40].map(refused_wait).to_vec();
-        assert_eq!(waits, [3, 6, 12, 192, 300, 300].map(Duration::from_secs).to_vec());
+        assert_eq!(
+            waits,
+            [3, 6, 12, 192, 300, 300].map(Duration::from_secs).to_vec()
+        );
     }
 }

@@ -165,8 +165,12 @@ impl<C: Owner> Editor<C> {
         let options = if let Some(options) = self.pending.get(cwd) {
             options.clone()
         } else {
-            let project = self.owner.call("projects.for_cwd", json!({"cwd":cwd})).await?;
-            let mut options = json!({"source":"acp","cwd":cwd,"request_id":uuid::Uuid::new_v4().to_string()});
+            let project = self
+                .owner
+                .call("projects.for_cwd", json!({"cwd":cwd}))
+                .await?;
+            let mut options =
+                json!({"source":"acp","cwd":cwd,"request_id":uuid::Uuid::new_v4().to_string()});
             if let Some(id) = project["project"]["id"].as_str() {
                 options["project_id"] = json!(id);
             }
@@ -274,7 +278,8 @@ impl<C: Owner> Editor<C> {
                     && outcome["optionId"] == "once";
                 // A prompt can settle while the editor is answering. The
                 // response must not terminate the other editor sessions.
-                let _ = self.owner
+                let _ = self
+                    .owner
                     .call(
                         "approval.respond",
                         json!({"session_id":session,"prompt_id":id,

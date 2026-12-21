@@ -11,8 +11,9 @@ pub(crate) use render::prepare;
 pub(crate) use render::{DeliverySurface, PROMPT_TEXT, PlanOptions, add_voice_note, prepare_with};
 
 use super::{
-    DiscordAdapter, DiscordClient, voice_note,
+    DiscordAdapter, DiscordClient,
     manual_thread::{ManualThreadIngress, Reservation, verified_thread},
+    voice_note,
 };
 use crate::messaging::{
     DeliveryBody, DeliveryResult, EffectIdentity, EffectObservation, EffectOperation,
@@ -87,7 +88,12 @@ async fn send_inner(
 }
 
 pub(crate) fn sends_voice_note(attempt: &SendAttempt) -> bool {
-    attempt.payload.effect.operation_key.as_deref().is_some_and(is_voice_nonce)
+    attempt
+        .payload
+        .effect
+        .operation_key
+        .as_deref()
+        .is_some_and(is_voice_nonce)
 }
 
 pub(crate) async fn observe_create(
@@ -312,40 +318,68 @@ async fn publish_voice_note(
     channel: &str,
     adapter: Option<&DiscordAdapter>,
 ) -> SendResult<DeliveryResult> {
-    let Some(key) = attempt.payload.effect.operation_key.as_deref().filter(|key| is_voice_nonce(key))
-    else { return Err(DeliveryResult::Rejected) };
+    let Some(key) = attempt
+        .payload
+        .effect
+        .operation_key
+        .as_deref()
+        .filter(|key| is_voice_nonce(key))
+    else {
+        return Err(DeliveryResult::Rejected);
+    };
     if attempt.payload.edit_target.is_some()
         || !matches!(&attempt.payload.body, DeliveryBody::Reply(message) if message.attachments.is_empty())
     {
         return Err(DeliveryResult::Rejected);
     }
     // No provider mutation has occurred if synthesis, reading or encoding fails.
-    let file = ingress.synthesize_reply(attempt).await.map_err(|_| DeliveryResult::AttachmentNotPublished)?;
-    let wav = ingress.reply_artifact(attempt, &file).await.map_err(|_| DeliveryResult::AttachmentNotPublished)?;
+    let file = ingress
+        .synthesize_reply(attempt)
+        .await
+        .map_err(|_| DeliveryResult::AttachmentNotPublished)?;
+    let wav = ingress
+        .reply_artifact(attempt, &file)
+        .await
+        .map_err(|_| DeliveryResult::AttachmentNotPublished)?;
     let note = crate::messaging::runtime::blocking(move || voice_note::encode(&wav))
-        .await.map_err(|_| DeliveryResult::AttachmentNotPublished)?;
+        .await
+        .map_err(|_| DeliveryResult::AttachmentNotPublished)?;
     let flags = voice_note::FLAG
-        | if attempt.payload.effect.visibility.notify { 0 } else { u64::from(QUIET) };
+        | if attempt.payload.effect.visibility.notify {
+            0
+        } else {
+            u64::from(QUIET)
+        };
     let payload = json!({
         "flags": flags, "nonce":key, "enforce_nonce": true,
         "attachments":[note.attachment()],
     });
-    let audio = multipart::Part::bytes(note.bytes).file_name(voice_note::FILENAME)
-        .mime_str(voice_note::MIME).map_err(|_| DeliveryResult::AttachmentNotPublished)?;
-    let form = multipart::Form::new().text("payload_json", payload.to_string()).part("files[0]", audio);
+    let audio = multipart::Part::bytes(note.bytes)
+        .file_name(voice_note::FILENAME)
+        .mime_str(voice_note::MIME)
+        .map_err(|_| DeliveryResult::AttachmentNotPublished)?;
+    let form = multipart::Form::new()
+        .text("payload_json", payload.to_string())
+        .part("files[0]", audio);
     if adapter.is_some_and(|adapter| {
         !adapter.should_send_voice_note(ingress, &attempt.delivery_id, &attempt.payload.room)
     }) {
         return Err(DeliveryResult::AttachmentNotPublished);
     }
-    let publication = client.execute(
-        client.bot(Method::POST, &["channels", channel, "messages"]).multipart(form),
-        Call::Mutation,
-    ).await?;
-    let created = publication.into_json(Call::Mutation).map_err(|error| match error {
-        DeliveryResult::Rejected => DeliveryResult::AttachmentNotPublished,
-        error => error,
-    })?;
+    let publication = client
+        .execute(
+            client
+                .bot(Method::POST, &["channels", channel, "messages"])
+                .multipart(form),
+            Call::Mutation,
+        )
+        .await?;
+    let created = publication
+        .into_json(Call::Mutation)
+        .map_err(|error| match error {
+            DeliveryResult::Rejected => DeliveryResult::AttachmentNotPublished,
+            error => error,
+        })?;
     if !voice_note::accepted_note(&created)
         || !created["nonce"].is_null() && created["nonce"].as_str() != Some(key)
     {
@@ -673,7 +707,9 @@ async fn render_message(
         DeliveryBody::Progress { text, .. } => {
             payload["content"] = json!(limit(text, CONTENT_LIMIT))
         }
-        DeliveryBody::Retire { .. } | DeliveryBody::ModelMenu { .. } => return Err(DeliveryResult::Rejected),
+        DeliveryBody::Retire { .. } | DeliveryBody::ModelMenu { .. } => {
+            return Err(DeliveryResult::Rejected);
+        }
     }
     if !uploads.is_empty() {
         payload["attachments"] = Value::Array(
@@ -816,7 +852,15 @@ impl Rest<'_> {
             }
             check_authority(self.ingress, self.attempt, self.destination).await?;
         }
-        execute_http(self.ingress, route.as_ref(), client, request, call, self.attempt.attempt).await
+        execute_http(
+            self.ingress,
+            route.as_ref(),
+            client,
+            request,
+            call,
+            self.attempt.attempt,
+        )
+        .await
     }
 
     async fn json(&self, request: RequestBuilder, call: Call) -> SendResult<Value> {
@@ -852,16 +896,7 @@ async fn execute_http(
         }
     }
     let body = serde_json::from_slice(&data).unwrap_or(Value::Null);
-    if let Some(result) = buckets::observe(
-        ingress,
-        route,
-        status,
-        &headers,
-        &body,
-        attempt,
-    )
-    .await
-    {
+    if let Some(result) = buckets::observe(ingress, route, status, &headers, &body, attempt).await {
         return Err(result);
     }
     Ok(HttpReply { status, body })

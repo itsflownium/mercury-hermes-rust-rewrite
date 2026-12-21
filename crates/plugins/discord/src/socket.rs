@@ -1,10 +1,7 @@
+use super::{DiscordAdapter, Ingress, client::DiscordClient};
 use crate::messaging::{
     Advance, ConnectionFailure, GatewayError,
     runtime::{blocking, db, now},
-};
-use super::{
-    DiscordAdapter, Ingress,
-    client::DiscordClient,
 };
 use futures_util::{SinkExt, StreamExt};
 use ring::rand::{SecureRandom, SystemRandom};

@@ -89,7 +89,12 @@ async fn discord_cpa_refuses_requests_without_the_provider_plugin() {
         "grants":{"users":["7","8"]}, "operators":["7"],
         "guilds":{"11":{"channels":{"21":{}}}},"commands":{"sync":false}
     });
-    let gateway = model.gateway(root.path(), vec![fixture.configuration_with(root.path(), settings)]).await;
+    let gateway = model
+        .gateway(
+            root.path(),
+            vec![fixture.configuration_with(root.path(), settings)],
+        )
+        .await;
     fixture.activate(&gateway).await;
     let mut wire = fixture.wire().await;
     wire.authentication(2).await;
@@ -97,20 +102,42 @@ async fn discord_cpa_refuses_requests_without_the_provider_plugin() {
     let mut request = model_interaction(2, "7", "20", None);
     request["data"] = json!({"name":"cpa","options":[{"name":"args","value":"quota current"}]});
     wire.dispatch(2, "INTERACTION_CREATE", request).await;
-    let Write::Callback(unavailable) = fixture.next_write("unavailable CPA request", |write| matches!(write, Write::Callback(_))).await
-        else { unreachable!() };
+    let Write::Callback(unavailable) = fixture
+        .next_write("unavailable CPA request", |write| {
+            matches!(write, Write::Callback(_))
+        })
+        .await
+    else {
+        unreachable!()
+    };
     assert_eq!(unavailable["type"], 4);
     assert_eq!(unavailable["data"]["flags"], 64);
-    assert!(unavailable["data"]["content"].as_str().unwrap().contains("refused"));
+    assert!(
+        unavailable["data"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("refused")
+    );
 
     let mut request = model_interaction(3, "8", "21", None);
     request["data"] = json!({"name":"cpa","options":[]});
     wire.dispatch(3, "INTERACTION_CREATE", request).await;
-    let Write::Callback(denied) = fixture.next_write("denied CPA request", |write| matches!(write, Write::Callback(_))).await
-        else { unreachable!() };
+    let Write::Callback(denied) = fixture
+        .next_write("denied CPA request", |write| {
+            matches!(write, Write::Callback(_))
+        })
+        .await
+    else {
+        unreachable!()
+    };
     assert_eq!(denied["type"], 4);
     assert_eq!(denied["data"]["flags"], 64);
-    assert!(denied["data"]["content"].as_str().unwrap().contains("refused"));
+    assert!(
+        denied["data"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("refused")
+    );
     assert!(model.requests().is_empty());
     gateway.shutdown().await.unwrap();
 }
@@ -340,7 +367,10 @@ async fn discord_reset_rotates_an_idle_native_session_once_and_preserves_the_old
         .unwrap();
     assert_eq!(current["route"], old_route);
     assert_ne!(current["session"], old_session);
-    let prior = mercury_library::Library::open(root.path()).unwrap().session(old_session).unwrap();
+    let prior = mercury_library::Library::open(root.path())
+        .unwrap()
+        .session(old_session)
+        .unwrap();
     let (history, _) = mercury_engine::read_conversation(&prior.directory).unwrap();
     assert!(
         history

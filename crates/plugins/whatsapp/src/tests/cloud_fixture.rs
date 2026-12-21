@@ -408,16 +408,36 @@ async fn whatsapp_cpa_refuses_requests_without_the_provider_plugin() {
     let graph = Fixture::start().await;
     let model = model().await;
     let gateway = model.gateway(root.path(), vec![]).await;
-    graph.add(&gateway, "cloud-one", graph.settings(ACCOUNT1, PHONE1, true)).await;
+    graph
+        .add(
+            &gateway,
+            "cloud-one",
+            graph.settings(ACCOUNT1, PHONE1, true),
+        )
+        .await;
     let url = graph.url(&gateway).await;
     one(&graph, &url, event(BOB, "cpa-denied", "/cpa quota", now())).await;
-    one(&graph, &url, event(ALICE, "cpa-allowed", "/cpa quota", now())).await;
+    one(
+        &graph,
+        &url,
+        event(ALICE, "cpa-allowed", "/cpa quota", now()),
+    )
+    .await;
     state(&gateway, |status| {
         status["input"].as_array().is_some_and(|inputs| {
-            inputs.iter().filter(|row| row["id"].as_str().is_some_and(|id| id.starts_with("whatsapp-cloud-inbound-"))
-                && row["state"] == "refused").count() == 2
+            inputs
+                .iter()
+                .filter(|row| {
+                    row["id"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with("whatsapp-cloud-inbound-"))
+                        && row["state"] == "refused"
+                })
+                .count()
+                == 2
         })
-    }).await;
+    })
+    .await;
     assert!(graph.sends().is_empty());
     assert!(model.requests().is_empty());
     gateway.shutdown().await.unwrap();
@@ -992,16 +1012,32 @@ async fn a_quoted_text_answer_resolves_a_clarification_without_choices() {
     let graph = Fixture::start().await;
     let model = model().await;
     let gateway = model.gateway(root.path(), vec![]).await;
-    graph.add(&gateway, "cloud-one", graph.settings(ACCOUNT1, PHONE1, true)).await;
+    graph
+        .add(
+            &gateway,
+            "cloud-one",
+            graph.settings(ACCOUNT1, PHONE1, true),
+        )
+        .await;
     let url = graph.url(&gateway).await;
-    one(&graph,&url,event(ALICE,"question","ask an open question",now())).await;
+    one(
+        &graph,
+        &url,
+        event(ALICE, "question", "ask an open question", now()),
+    )
+    .await;
     wait(|| !graph.sends().is_empty()).await;
     let card = graph.sends()[0].clone();
-    assert_eq!(card.json["type"],"text");
-    assert!(card.json["text"]["body"].as_str().unwrap().contains("Which city?"));
-    let mut answer = event(ALICE,"answer","Sydney",now());
+    assert_eq!(card.json["type"], "text");
+    assert!(
+        card.json["text"]["body"]
+            .as_str()
+            .unwrap()
+            .contains("Which city?")
+    );
+    let mut answer = event(ALICE, "answer", "Sydney", now());
     answer["context"] = json!({"id":card.wamid});
-    one(&graph,&url,answer).await;
+    one(&graph, &url, answer).await;
     wait(|| model.requests().len() == 2).await;
     assert!(model.requests()[1].to_string().contains("Sydney"));
     gateway.shutdown().await.unwrap();
@@ -1013,10 +1049,18 @@ async fn a_spoken_reply_contains_the_entire_multichunk_message() {
     #[derive(Default)]
     struct Speech(Mutex<Vec<String>>);
     impl AudioService for Speech {
-        fn transcribe<'a>(&'a self, _: &'a std::path::Path, _: &'a [u8]) -> AdapterFuture<'a, Result<String,GatewayError>> {
+        fn transcribe<'a>(
+            &'a self,
+            _: &'a std::path::Path,
+            _: &'a [u8],
+        ) -> AdapterFuture<'a, Result<String, GatewayError>> {
             Box::pin(async { Err(GatewayError::Unsupported) })
         }
-        fn synthesize<'a>(&'a self, _: &'a std::path::Path, text: &'a str) -> AdapterFuture<'a, Result<Vec<u8>,GatewayError>> {
+        fn synthesize<'a>(
+            &'a self,
+            _: &'a std::path::Path,
+            text: &'a str,
+        ) -> AdapterFuture<'a, Result<Vec<u8>, GatewayError>> {
             Box::pin(async move {
                 self.0.lock().unwrap().push(text.to_owned());
                 Ok(voice_codec::pcm_wave(&[512; 320]))
@@ -1027,13 +1071,20 @@ async fn a_spoken_reply_contains_the_entire_multichunk_message() {
     let graph = Fixture::start().await;
     let model = model().await;
     let speech = Arc::new(Speech::default());
-    let gateway = model.gateway_with_audio(root.path(),vec![],Some(speech.clone())).await;
+    let gateway = model
+        .gateway_with_audio(root.path(), vec![], Some(speech.clone()))
+        .await;
     let mut settings = graph.settings(ACCOUNT1, PHONE1, true);
     settings["access"]["direct_spoken_replies"] = json!(true);
     settings["access"]["scope"]["spoken_reply_default"] = json!("always");
-    graph.add(&gateway,"cloud-one",settings).await;
-    let prompt = format!("{} last words","x".repeat(3900));
-    one(&graph,&graph.url(&gateway).await,event(ALICE,"long-message",&prompt,now())).await;
+    graph.add(&gateway, "cloud-one", settings).await;
+    let prompt = format!("{} last words", "x".repeat(3900));
+    one(
+        &graph,
+        &graph.url(&gateway).await,
+        event(ALICE, "long-message", &prompt, now()),
+    )
+    .await;
     wait(|| !speech.0.lock().unwrap().is_empty()).await;
     assert_eq!(*speech.0.lock().unwrap(), [format!("answer {prompt}")]);
     gateway.shutdown().await.unwrap();

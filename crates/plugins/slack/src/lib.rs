@@ -13,13 +13,13 @@ mod socket;
 pub use settings::{PeerBotMode, ReactionTrigger, Settings};
 
 use api::{Api, Credential, Failure};
+use identity::Identity;
 use mercury_gateway_core::messaging::{
     Adapter, AdapterFactory, AdapterFuture, CONTRACT_VERSION, Capabilities, ConnectionFailure,
     DeliveryIntent, DeliveryPart, DeliveryResult, Descriptor, EffectCapabilities,
     EnrollmentCredential, Ingress, PreparationFailure, SendAttempt, StockAdapter, VerifiedAdapter,
     VerifiedInstallation,
 };
-use identity::Identity;
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,

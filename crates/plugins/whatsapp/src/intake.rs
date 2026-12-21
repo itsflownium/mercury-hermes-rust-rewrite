@@ -160,7 +160,8 @@ pub(crate) async fn stage(ingress: &Ingress, source: Source) -> Result<bool, Gat
         return Ok(false);
     }
     if !ingress.is_accepting_work() {
-        let answer = outbound::answer(ingress, &source)?.ok_or(GatewayError::TemporarilyUnavailable)?;
+        let answer =
+            outbound::answer(ingress, &source)?.ok_or(GatewayError::TemporarilyUnavailable)?;
         return submit_control(ingress, source.event(InboundBody::Control(answer))).await;
     }
     let scope = ingress.clone();
@@ -432,16 +433,19 @@ async fn hydrate<M: MediaReader>(
                 client.signal(ingress, &saved, cancel).await;
                 let history = source_at(ingress, &reference.room, &reference.message_id)?;
                 let quote = match &history {
-                    Some(source) if !source.text.is_empty() => {
-                        Some((source.text.clone(), QuoteAuthor::Sender(source.actor.clone())))
-                    }
+                    Some(source) if !source.text.is_empty() => Some((
+                        source.text.clone(),
+                        QuoteAuthor::Sender(source.actor.clone()),
+                    )),
                     _ => outbound::confirmed_text(ingress, &reference.room, &reference.message_id)?
                         .map(|text| (text, QuoteAuthor::Connection)),
                 }
-                .map_or(QuoteLookup::Unavailable, |(text, author)| QuoteLookup::Found {
-                    source: reference,
-                    text: text.chars().take(3_500).collect(),
-                    author,
+                .map_or(QuoteLookup::Unavailable, |(text, author)| {
+                    QuoteLookup::Found {
+                        source: reference,
+                        text: text.chars().take(3_500).collect(),
+                        author,
+                    }
                 });
                 let message = read_media(ingress, client, &item, saved, history, cancel).await?;
                 Ok(QuoteHydration {

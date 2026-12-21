@@ -1,3 +1,11 @@
+use super::{
+    DiscordAdapter, Ingress,
+    channels::{read_id, snowflake},
+    client::{DiscordClient, RestFailure, json_response},
+    dispatch::refuse,
+    media::{self, AttachmentSource},
+    socket::intake_failure,
+};
 use crate::messaging::{
     Advance, ConnectionFailure, DeferredInput, DeliveryResult, Disposition, EffectReceipt,
     GatewayError, Handoff, HandoffItem, InboundBody, InboundEvent, MediaSource, Message,
@@ -7,14 +15,6 @@ use crate::messaging::{
     quotes::{MAX_SCROLLBACK_BYTES, MAX_SCROLLBACK_MESSAGE_BYTES},
     runtime::{blocking, db, now},
     storage as store,
-};
-use super::{
-    DiscordAdapter, Ingress,
-    channels::{read_id, snowflake},
-    client::{DiscordClient, RestFailure, json_response},
-    dispatch::refuse,
-    media::{self, AttachmentSource},
-    socket::intake_failure,
 };
 use mercury_engine::ChannelHistoryMessage;
 use reqwest::Method;
@@ -273,8 +273,7 @@ impl DiscordAdapter {
             .receipts
             .first()
             .is_some_and(|receipt| receipt.disposition == Disposition::Deferred)
-            && let Some(staged) =
-                db(ingress.storage().preparation(&id)).map_err(intake_failure)?
+            && let Some(staged) = db(ingress.storage().preparation(&id)).map_err(intake_failure)?
             && let Some(event) = staged.into_event()
         {
             self.start_preparation(
@@ -451,8 +450,19 @@ async fn hydrate(
                 };
                 let quote = if let Some(count) = manifest.scrollback {
                     let (messages, quote) = tokio::join!(
-                        read_scrollback(client, bot, &manifest.channel, &requested.message_id, count),
-                        read_scrollback_quote(client, bot, &manifest.channel, manifest.quote.clone()),
+                        read_scrollback(
+                            client,
+                            bot,
+                            &manifest.channel,
+                            &requested.message_id,
+                            count
+                        ),
+                        read_scrollback_quote(
+                            client,
+                            bot,
+                            &manifest.channel,
+                            manifest.quote.clone()
+                        ),
                     );
                     QuoteLookup::Scrollback {
                         messages,
@@ -598,9 +608,15 @@ async fn read_scrollback_quote(
         return Ok(None);
     };
     match get_quote(client, bot, channel, reference).await? {
-        QuoteLookup::Found { source, text, author } => {
-            Ok(Some(ScrollbackQuote { source, text, author }))
-        }
+        QuoteLookup::Found {
+            source,
+            text,
+            author,
+        } => Ok(Some(ScrollbackQuote {
+            source,
+            text,
+            author,
+        })),
         QuoteLookup::Unavailable => Ok(None),
         _ => Err(GatewayError::Invalid),
     }

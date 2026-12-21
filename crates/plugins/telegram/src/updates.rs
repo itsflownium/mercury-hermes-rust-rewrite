@@ -310,9 +310,14 @@ fn command(text: &str, username: &str) -> Option<InboundBody> {
         "status" => Command::Status,
         "queue" => Command::Queue,
         "history" => Command::History,
-        "cpa" => Command::Cpa { args: argument.into(), private: false },
+        "cpa" => Command::Cpa {
+            args: argument.into(),
+            private: false,
+        },
         "new" | "reset" => Command::Reset,
-        "model" => Command::ChannelModel { args: argument.to_owned() },
+        "model" => Command::ChannelModel {
+            args: argument.to_owned(),
+        },
         "sethome" => Command::SetHome,
         "bg" if !argument.is_empty() => Command::Background {
             text: argument.to_owned(),
@@ -324,7 +329,9 @@ fn command(text: &str, username: &str) -> Option<InboundBody> {
                 input: input.trim().to_owned(),
             }
         }
-        "mute" => Command::Mute { change: mercury_gateway_core::messaging::MuteChange::parse(argument) },
+        "mute" => Command::Mute {
+            change: mercury_gateway_core::messaging::MuteChange::parse(argument),
+        },
         "voice" => Command::SpokenReplies {
             change: match argument {
                 "on" => SpokenReplyChange::Set(SpokenReplyMode::Always),

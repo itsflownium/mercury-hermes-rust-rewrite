@@ -30,7 +30,11 @@ pub fn fixture_adapter(
     Ok(messaging::AdapterConfig {
         name: name.into(),
         policy: settings.host_policy(),
-        factory: Arc::new(settings::DiscordFactory::for_fixture(root.to_owned(), settings, origin)?),
+        factory: Arc::new(settings::DiscordFactory::for_fixture(
+            root.to_owned(),
+            settings,
+            origin,
+        )?),
     })
 }
 
@@ -45,14 +49,14 @@ async fn start_test_gateway(mut config: GatewayConfig) -> anyhow::Result<Running
     mercury_gateway_core::Gateway::start(config).await
 }
 
+use channels::Channel;
+use client::DiscordClient;
+use delivery::{DeliverySurface, PlanOptions};
 use messaging::{
     Adapter, AdapterFuture, ConnectionFailure, DeliveryBody, DeliveryIntent, DeliveryPart,
     DeliveryResult, Effect, FirstToolFeedback, InboundEvent, Ingress, Message, PreparationFailure,
     Room, RoomKind, SendAttempt, Sender, SpokenReplyMode, VerifiedInstallation,
 };
-use channels::Channel;
-use client::DiscordClient;
-use delivery::{DeliverySurface, PlanOptions};
 use settings::VerifiedBot;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -83,7 +87,9 @@ fn new_id() -> String {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 struct DiscordAdapter {
@@ -99,7 +105,10 @@ struct DiscordAdapter {
 
 impl DiscordAdapter {
     fn new(settings: DiscordSettings, client: DiscordClient, bot: VerifiedBot) -> Self {
-        let voice = Voice::new(bot.bot_id.parse().unwrap_or_default(), settings.voice_fx.clone());
+        let voice = Voice::new(
+            bot.bot_id.parse().unwrap_or_default(),
+            settings.voice_fx.clone(),
+        );
         Self {
             client,
             settings,
@@ -194,16 +203,18 @@ impl DiscordAdapter {
 }
 
 impl DiscordAdapter {
-    fn should_send_voice_note(
-        &self,
-        ingress: &Ingress,
-        delivery: &str,
-        room: &Room,
-    ) -> bool {
-        match ingress.spoken_reply_mode(room).unwrap_or(SpokenReplyMode::Off) {
+    fn should_send_voice_note(&self, ingress: &Ingress, delivery: &str, room: &Room) -> bool {
+        match ingress
+            .spoken_reply_mode(room)
+            .unwrap_or(SpokenReplyMode::Off)
+        {
             SpokenReplyMode::Off => false,
-            SpokenReplyMode::VoiceNotes => voice_note::spoken_source(ingress, delivery, room).unwrap_or(false),
-            SpokenReplyMode::Always => voice_note::channel_reply(ingress, delivery, room).unwrap_or(false),
+            SpokenReplyMode::VoiceNotes => {
+                voice_note::spoken_source(ingress, delivery, room).unwrap_or(false)
+            }
+            SpokenReplyMode::Always => {
+                voice_note::channel_reply(ingress, delivery, room).unwrap_or(false)
+            }
         }
     }
 }
@@ -240,8 +251,15 @@ impl Adapter for DiscordAdapter {
         })
     }
 
-    fn first_tool_feedback(&self, ingress: Ingress, event: &InboundEvent) -> Option<FirstToolFeedback> {
-        self.settings.voice_enabled.then(|| self.voice.first_tool_feedback(ingress, event)).flatten()
+    fn first_tool_feedback(
+        &self,
+        ingress: Ingress,
+        event: &InboundEvent,
+    ) -> Option<FirstToolFeedback> {
+        self.settings
+            .voice_enabled
+            .then(|| self.voice.first_tool_feedback(ingress, event))
+            .flatten()
     }
 
     fn prepare(&self, intent: &DeliveryIntent) -> Result<Vec<DeliveryPart>, PreparationFailure> {
@@ -314,7 +332,11 @@ impl Adapter for DiscordAdapter {
                 return self.voice.play(&ingress, &attempt).await;
             }
             if delivery::sends_voice_note(&attempt)
-                && !self.should_send_voice_note(&ingress, &attempt.delivery_id, &attempt.payload.room)
+                && !self.should_send_voice_note(
+                    &ingress,
+                    &attempt.delivery_id,
+                    &attempt.payload.room,
+                )
             {
                 return DeliveryResult::AttachmentNotPublished;
             }

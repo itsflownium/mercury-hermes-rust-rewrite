@@ -396,7 +396,10 @@ async fn api(
                 "is_member":allowed,"is_archived":!allowed,"user":ACTOR}})
         }
         "conversations.members" => {
-            let page = body["cursor"].as_str().and_then(|cursor| cursor.parse::<usize>().ok()).unwrap_or(1);
+            let page = body["cursor"]
+                .as_str()
+                .and_then(|cursor| cursor.parse::<usize>().ok())
+                .unwrap_or(1);
             if page < state.membership_pages {
                 json!({"ok":true,"members":[],"response_metadata":{"next_cursor":(page + 1).to_string()}})
             } else {
@@ -409,17 +412,35 @@ async fn api(
             let bound = |key: &str| body[key].as_str().map(str::to_owned);
             let (oldest, latest) = (bound("oldest"), bound("latest"));
             let order = |left: &str, right: &str| (left.len(), left).cmp(&(right.len(), right));
-            let range: Vec<Value> = state.history.iter().filter(|message| {
-                let time = message["ts"].as_str().unwrap_or_default();
-                oldest.as_deref().is_none_or(|oldest| order(time, oldest).is_gt())
-                    && latest.as_deref().is_none_or(|latest| order(time, latest).is_lt())
-            }).cloned().collect();
-            let start = body["cursor"].as_str().and_then(|cursor| cursor.parse::<usize>().ok()).unwrap_or(0);
+            let range: Vec<Value> = state
+                .history
+                .iter()
+                .filter(|message| {
+                    let time = message["ts"].as_str().unwrap_or_default();
+                    oldest
+                        .as_deref()
+                        .is_none_or(|oldest| order(time, oldest).is_gt())
+                        && latest
+                            .as_deref()
+                            .is_none_or(|latest| order(time, latest).is_lt())
+                })
+                .cloned()
+                .collect();
+            let start = body["cursor"]
+                .as_str()
+                .and_then(|cursor| cursor.parse::<usize>().ok())
+                .unwrap_or(0);
             // The client sends a form, so numbers arrive as strings.
-            let limit = body["limit"].as_u64().or_else(|| body["limit"].as_str()?.parse().ok())
+            let limit = body["limit"]
+                .as_u64()
+                .or_else(|| body["limit"].as_str()?.parse().ok())
                 .map_or(range.len(), |limit| limit as usize);
             let end = (start + limit).min(range.len());
-            let next = if end < range.len() { end.to_string() } else { String::new() };
+            let next = if end < range.len() {
+                end.to_string()
+            } else {
+                String::new()
+            };
             json!({"ok":true,"messages":range[start.min(end)..end],"has_more":end < range.len(),
                 "response_metadata":{"next_cursor":next}})
         }

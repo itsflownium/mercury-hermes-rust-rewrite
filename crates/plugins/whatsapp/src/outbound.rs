@@ -254,7 +254,10 @@ pub(crate) struct OptionChoice {
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum SavedPrompt {
-    Typed { clarification: bool, choices: Vec<OptionChoice> },
+    Typed {
+        clarification: bool,
+        choices: Vec<OptionChoice>,
+    },
     Legacy(Vec<OptionChoice>),
 }
 
@@ -390,9 +393,14 @@ pub(crate) fn answer(ingress: &Ingress, source: &Source) -> Result<Option<Contro
         return Ok(None);
     };
     let (clarification, options) = match options {
-        SavedPrompt::Typed { clarification, choices } => (clarification, choices),
+        SavedPrompt::Typed {
+            clarification,
+            choices,
+        } => (clarification, choices),
         SavedPrompt::Legacy(choices) => (
-            choices.first().is_none_or(|option| matches!(option.response, Response::Clarify(_))),
+            choices
+                .first()
+                .is_none_or(|option| matches!(option.response, Response::Clarify(_))),
             choices,
         ),
     };
@@ -413,10 +421,7 @@ pub(crate) fn answer(ingress: &Ingress, source: &Source) -> Result<Option<Contro
             .and_then(|index| index.checked_sub(1));
         if let Some(option) = index.and_then(|index| options.get(index)) {
             Some(option.response.clone())
-        } else if clarification
-            && !text.is_empty()
-            && text.len() <= 500
-        {
+        } else if clarification && !text.is_empty() && text.len() <= 500 {
             Some(Response::Clarify(text.into()))
         } else {
             None
@@ -557,9 +562,20 @@ mod tests {
             deny_only,
         };
         let responses = |prompt: &Prompt| -> Vec<Response> {
-            options(prompt).1.into_iter().map(|(_, response)| response).collect()
+            options(prompt)
+                .1
+                .into_iter()
+                .map(|(_, response)| response)
+                .collect()
         };
-        assert_eq!(responses(&approval(false)), [Response::Approve, Response::ApproveForSession, Response::Deny]);
+        assert_eq!(
+            responses(&approval(false)),
+            [
+                Response::Approve,
+                Response::ApproveForSession,
+                Response::Deny
+            ]
+        );
         let denied = Prompt::Approval {
             text: "card".into(),
             allow_session: false,
@@ -572,12 +588,21 @@ mod tests {
 
     #[test]
     fn only_real_markdown_emphasis_is_rewritten_for_whatsapp() {
-        assert_eq!(format_text("**bold**, *italic*, _also_ and ~~gone~~"), "*bold*, _italic_, _also_ and ~gone~");
-        assert_eq!(format_text("***both*** and __é__ with ~one~ or ~~two~~"), "_*both*_ and *é* with ~one~ or ~two~");
+        assert_eq!(
+            format_text("**bold**, *italic*, _also_ and ~~gone~~"),
+            "*bold*, _italic_, _also_ and ~gone~"
+        );
+        assert_eq!(
+            format_text("***both*** and __é__ with ~one~ or ~~two~~"),
+            "_*both*_ and *é* with ~one~ or ~two~"
+        );
         for literal in ["2 ** 3 = 8", "snake__case", "a ~~ b", "x * y * z"] {
             assert_eq!(format_text(literal), literal);
         }
         let code = "Use `**kwargs`:\n\n```js\nconst s = `**bold**`;\n```\nthen **done**.";
-        assert_eq!(format_text(code), "Use `**kwargs`:\n\n```js\nconst s = `**bold**`;\n```\nthen *done*.");
+        assert_eq!(
+            format_text(code),
+            "Use `**kwargs`:\n\n```js\nconst s = `**bold**`;\n```\nthen *done*."
+        );
     }
 }

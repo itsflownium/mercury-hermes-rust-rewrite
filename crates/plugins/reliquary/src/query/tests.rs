@@ -38,19 +38,41 @@ fn provenance_rejects_incomplete_retrieval_selections() -> Result<()> {
     let chat = library.create_session(None, None)?;
     let binding = memory.binding_for_new_session(&chat)?.unwrap();
     let (owner, instance) = memory.route(&binding)?;
-    let sources = NativeChat { id: chat.id, binding };
+    let sources = NativeChat {
+        id: chat.id,
+        binding,
+    };
     let check = |preview: &RetrievalPreview| {
-        check_provenance(preview, owner, &[], instance, &memory, &sources, &sources.binding.profile_id)
+        check_provenance(
+            preview,
+            owner,
+            &[],
+            instance,
+            &memory,
+            &sources,
+            &sources.binding.profile_id,
+        )
     };
     let mut preview = RetrievalPreview {
         cut: RetrievalCut {
-            owner_id: owner.to_string(), owner_kind: "rel", rel_turn: 0,
-            memory_version: 0, graph_version: 0, observation_version: None,
-            community_generation: None, community_graph_version: None, profile_id: None,
+            owner_id: owner.to_string(),
+            owner_kind: "rel",
+            rel_turn: 0,
+            memory_version: 0,
+            graph_version: 0,
+            observation_version: None,
+            community_generation: None,
+            community_graph_version: None,
+            profile_id: None,
         },
-        phy_cut: None, ranked: vec![], query: "fixture".into(),
-        temporal_filter: None, temporal_evidence: None,
-        memories: vec![], observations: vec![], truncated: false,
+        phy_cut: None,
+        ranked: vec![],
+        query: "fixture".into(),
+        temporal_filter: None,
+        temporal_evidence: None,
+        memories: vec![],
+        observations: vec![],
+        truncated: false,
     };
     check(&preview)?;
     preview.truncated = true;
@@ -58,10 +80,16 @@ fn provenance_rejects_incomplete_retrieval_selections() -> Result<()> {
     preview.truncated = false;
     preview.ranked.push(RetrievalRankedHit::Memory {
         reference: RetrievalMemoryReference {
-            owner_id: owner.to_string(), memory_id: "01".repeat(32), revision: 1, body_id: "02".repeat(32),
+            owner_id: owner.to_string(),
+            memory_id: "01".repeat(32),
+            revision: 1,
+            body_id: "02".repeat(32),
         },
     });
-    assert!(check(&preview).is_err(), "a ranked hit needs a matching memory");
+    assert!(
+        check(&preview).is_err(),
+        "a ranked hit needs a matching memory"
+    );
     Ok(())
 }
 

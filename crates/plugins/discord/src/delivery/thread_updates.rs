@@ -346,8 +346,9 @@ pub(crate) async fn maintain(
                    AND j.next_ms<=?3 AND j.expires_ms>?3 AND d.stage='sent'
                  ORDER BY j.next_ms,d.position,j.action LIMIT ?4",
             )?;
-            let rows =
-                stmt.query_map(params![ingress.connection_name(), install, now(), BATCH], |row| {
+            let rows = stmt.query_map(
+                params![ingress.connection_name(), install, now(), BATCH],
+                |row| {
                     Ok(Job {
                         intent: store::decode(row, 0)?,
                         sender: store::decode(row, 1)?,
@@ -356,7 +357,8 @@ pub(crate) async fn maintain(
                         request: store::decode(row, 3)?,
                         issued: row.get::<_, String>(4)? == "issued",
                     })
-                })?;
+                },
+            )?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         }))
     });

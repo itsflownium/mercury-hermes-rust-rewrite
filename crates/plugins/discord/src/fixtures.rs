@@ -1,7 +1,11 @@
 use super::{DiscordSettings, settings::DiscordFactory};
 use crate::{
     RunningGateway,
-    messaging::{AdapterConfig, EnrollmentCredential, runtime::now, test_support::{self, Model}},
+    messaging::{
+        AdapterConfig, EnrollmentCredential,
+        runtime::now,
+        test_support::{self, Model},
+    },
 };
 use axum::{
     Json, Router,
@@ -39,20 +43,20 @@ mod history_fixtures;
 #[path = "feedback_fixtures.rs"]
 mod feedback_fixtures;
 
-#[path = "command_fixtures.rs"]
-mod command_fixtures;
 #[path = "background_fixtures.rs"]
 mod background_fixtures;
+#[path = "command_fixtures.rs"]
+mod command_fixtures;
 #[path = "manual_thread_fixtures.rs"]
 mod manual_thread_fixtures;
-#[path = "voice_note_fixtures.rs"]
-mod voice_note_fixtures;
-#[path = "voice_cue_fixtures.rs"]
-mod voice_cue_fixtures;
 #[path = "membership_fixtures.rs"]
 mod membership_fixtures;
 #[path = "thread_update_fixtures.rs"]
 mod thread_update_fixtures;
+#[path = "voice_cue_fixtures.rs"]
+mod voice_cue_fixtures;
+#[path = "voice_note_fixtures.rs"]
+mod voice_note_fixtures;
 
 const LIMIT: Duration = Duration::from_secs(15);
 
@@ -166,7 +170,11 @@ fn check_fixture_reply() {
     let text = "answer hello 🌍";
     let intent = DeliveryIntent {
         id: "fixture-reply".into(),
-        room: Room { kind: RoomKind::Direct, chat: "20".into(), thread: None },
+        room: Room {
+            kind: RoomKind::Direct,
+            chat: "20".into(),
+            thread: None,
+        },
         reply_anchor: Some("74".into()),
         edit_target: None,
         body: DeliveryBody::Reply(Message::text(text)),
@@ -391,9 +399,15 @@ async fn rest(State(state): State<Server>, request: Request) -> Response {
         return StatusCode::NO_CONTENT.into_response();
     }
     if request.uri().path().starts_with("/attachments/") && method == Method::GET {
-        assert!(auth.is_none(), "Discord CDN must not receive bot credentials");
+        assert!(
+            auth.is_none(),
+            "Discord CDN must not receive bot credentials"
+        );
         let file = crate::lock(&state.cdn).get(request.uri().path()).cloned();
-        return file.map_or_else(|| StatusCode::NOT_FOUND.into_response(), IntoResponse::into_response);
+        return file.map_or_else(
+            || StatusCode::NOT_FOUND.into_response(),
+            IntoResponse::into_response,
+        );
     }
     if auth != Some("Bot fixture-bot-secret") {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -434,7 +448,8 @@ async fn rest(State(state): State<Server>, request: Request) -> Response {
         }
         (Method::GET, ["guilds", guild, "members", actor]) => {
             let found = crate::lock(&state.member_responses)
-                .get(&(guild.to_string(), actor.to_string())).cloned();
+                .get(&(guild.to_string(), actor.to_string()))
+                .cloned();
             let Some(response) = found else {
                 return if *guild == "11" && *actor == "7" {
                     Json(json!({"user":{"id":"7","bot":false},"roles":[]})).into_response()
@@ -486,8 +501,11 @@ async fn rest(State(state): State<Server>, request: Request) -> Response {
         }
         (Method::PUT, ["channels", thread, "messages", "pins", id]) => {
             if state.limit_next_pin.swap(false, Ordering::SeqCst) {
-                return (StatusCode::TOO_MANY_REQUESTS,
-                    Json(json!({"retry_after":2.75,"global":true}))).into_response();
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(json!({"retry_after":2.75,"global":true})),
+                )
+                    .into_response();
             }
             {
                 let mut messages = crate::lock(&state.messages);
@@ -548,7 +566,9 @@ async fn rest(State(state): State<Server>, request: Request) -> Response {
             message
         }
         (Method::POST, ["channels", channel, "messages"]) => {
-            let multipart = request.headers().get("content-type")
+            let multipart = request
+                .headers()
+                .get("content-type")
                 .and_then(|value| value.to_str().ok())
                 .is_some_and(|value| value.starts_with("multipart/form-data"));
             if multipart {
@@ -556,7 +576,8 @@ async fn rest(State(state): State<Server>, request: Request) -> Response {
             }
             let bytes = to_bytes(request.into_body(), 256 * 1024).await.unwrap();
             let payload = serde_json::from_slice::<Value>(&bytes).unwrap();
-            if state.suppress_progress.load(Ordering::SeqCst) && payload["content"] == "Working…" {
+            if state.suppress_progress.load(Ordering::SeqCst) && payload["content"] == "Working…"
+            {
                 return StatusCode::FORBIDDEN.into_response();
             }
             let id = state.counter.fetch_add(1, Ordering::SeqCst).to_string();
@@ -828,7 +849,10 @@ async fn discord_verified_thread_receives_routine_and_signed_webhook_without_a_c
         .unwrap();
     let request = json!({"job_id":job.id,"request_id":"single-trigger"});
     let trigger = || test_support::dispatch(&gateway, "cron.trigger", &request, true);
-    assert_eq!(trigger().await.unwrap()["run_id"], trigger().await.unwrap()["run_id"]);
+    assert_eq!(
+        trigger().await.unwrap()["run_id"],
+        trigger().await.unwrap()["run_id"]
+    );
     let Write::Message {
         channel, payload, ..
     } = fixture.reply().await
@@ -1061,8 +1085,14 @@ async fn discord_fresh_sessions_repair_bounded_history_without_admitting_overlap
     crate::lock(&fixture.transport.history).insert("21".into(), vec![missing, original]);
     crate::lock(&fixture.transport.history).insert("29".into(), vec![in_thread]);
     crate::lock(&fixture.transport.threads).extend([
-        ("28".into(), json!({"id":"28","type":12,"guild_id":"11","parent_id":"21"})),
-        ("29".into(), json!({"id":"29","type":11,"guild_id":"11","parent_id":"21"})),
+        (
+            "28".into(),
+            json!({"id":"28","type":12,"guild_id":"11","parent_id":"21"}),
+        ),
+        (
+            "29".into(),
+            json!({"id":"29","type":11,"guild_id":"11","parent_id":"21"}),
+        ),
     ]);
     first.data(json!({"op":9,"d":false})).await;
     let mut replacement = fixture.wire().await;
@@ -1073,7 +1103,10 @@ async fn discord_fresh_sessions_repair_bounded_history_without_admitting_overlap
         ("29", "answer recovered active thread"),
     ]);
     for _ in 0..remaining.len() {
-        let Write::Message { channel, payload, .. } = fixture.reply().await else {
+        let Write::Message {
+            channel, payload, ..
+        } = fixture.reply().await
+        else {
             panic!("expected reply to recovered Discord history")
         };
         let expected = remaining

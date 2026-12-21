@@ -353,11 +353,7 @@ impl FixtureCall {
         link
     }
 
-    pub(crate) fn attach(
-        voice: &Voice,
-        ingress: &Ingress,
-        guild: u64,
-    ) -> Option<Self> {
+    pub(crate) fn attach(voice: &Voice, ingress: &Ingress, guild: u64) -> Option<Self> {
         let (signals, receiver) = mpsc::channel(96);
         let link = Self::new_link();
         let binding = {

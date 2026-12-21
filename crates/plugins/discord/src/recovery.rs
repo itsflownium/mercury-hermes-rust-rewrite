@@ -1,12 +1,12 @@
-use crate::messaging::{
-    Advance, ConnectionFailure, GatewayError,
-    runtime::{db, now},
-};
 use super::{
     DiscordAdapter, Ingress,
     channels::{Channel, read_id, snowflake_timestamp},
     client::{RestFailure, json_response},
     socket::{MAX_BURST_MESSAGES, TRUSTED_BURST_WINDOW, intake_failure},
+};
+use crate::messaging::{
+    Advance, ConnectionFailure, GatewayError,
+    runtime::{db, now},
 };
 use reqwest::Method;
 use rusqlite::{OptionalExtension, params};

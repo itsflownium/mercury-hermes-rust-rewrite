@@ -527,9 +527,21 @@ mod tests {
 
     #[test]
     fn only_the_same_channel_and_stream_prove_a_stop() {
-        assert!(echoes_stream(&json!({"channel":"C1","ts":"1.2"}), "C1", "1.2"));
-        assert!(!echoes_stream(&json!({"channel":"C1","ts":"9.9"}), "C1", "1.2"));
-        assert!(!echoes_stream(&json!({"channel":"C9","ts":"1.2"}), "C1", "1.2"));
+        assert!(echoes_stream(
+            &json!({"channel":"C1","ts":"1.2"}),
+            "C1",
+            "1.2"
+        ));
+        assert!(!echoes_stream(
+            &json!({"channel":"C1","ts":"9.9"}),
+            "C1",
+            "1.2"
+        ));
+        assert!(!echoes_stream(
+            &json!({"channel":"C9","ts":"1.2"}),
+            "C1",
+            "1.2"
+        ));
         assert!(!echoes_stream(&json!({}), "C1", "1.2"));
     }
 }

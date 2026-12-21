@@ -198,15 +198,26 @@ async fn replies(
         let Some(page) = response["messages"].as_array() else {
             // A malformed first page is returned as is, so the caller rejects it as before.
             if messages.is_empty() {
-                return Ok(Replies { response, resume: None });
+                return Ok(Replies {
+                    response,
+                    resume: None,
+                });
             }
             break None;
         };
         messages.extend(page.iter().cloned());
         pages += 1;
-        match response.pointer("/response_metadata/next_cursor").and_then(Value::as_str) {
+        match response
+            .pointer("/response_metadata/next_cursor")
+            .and_then(Value::as_str)
+        {
             Some(next) if !next.is_empty() => request["cursor"] = json!(next),
-            _ => return Ok(Replies { response: json!({"messages":messages}), resume: None }),
+            _ => {
+                return Ok(Replies {
+                    response: json!({"messages":messages}),
+                    resume: None,
+                });
+            }
         }
     };
     // Keep what was already read, and resume after it.
@@ -214,7 +225,10 @@ async fn replies(
         return Err(stopped.unwrap_or(Failure::Unknown));
     };
     let resume = Some(last.to_owned());
-    Ok(Replies { response: json!({"messages":messages}), resume })
+    Ok(Replies {
+        response: json!({"messages":messages}),
+        resume,
+    })
 }
 
 /// The thread root (it frames the conversation) and then the replies nearest `before`, in order.
@@ -262,7 +276,10 @@ fn bounded_history(
             .filter(|actor| id(actor, b"UW"))
             .or_else(|| message["bot_id"].as_str().filter(|actor| id(actor, b"B")))?;
         let text = message["text"].as_str()?;
-        let limit = budget.get().min(MAX_SCROLLBACK_MESSAGE_BYTES).min(text.len());
+        let limit = budget
+            .get()
+            .min(MAX_SCROLLBACK_MESSAGE_BYTES)
+            .min(text.len());
         let text = &text[..text.floor_char_boundary(limit)];
         if text.is_empty() || text.contains('\0') {
             return None;

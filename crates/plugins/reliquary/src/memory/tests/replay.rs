@@ -1,17 +1,24 @@
 use super::*;
 
 #[test]
-fn rewinding_a_copied_chat_replays_the_same_head_and_keeps_only_the_surviving_message() -> Result<()> {
+fn rewinding_a_copied_chat_replays_the_same_head_and_keeps_only_the_surviving_message() -> Result<()>
+{
     let temp = tempfile::tempdir()?;
     let library = mercury_library::Library::open(temp.path().join("profile"))?;
     let memory = crate::storage::open(&library, "default", true)?.unwrap();
     let (source, surviving) = copy_chat(&memory, &library);
     let (owner, instance) = memory.route(&source.binding)?;
     let scope = CopyScope::new(source.binding.profile_id.clone(), source.session_id.clone())?;
-    let rewind = || memory.rewind_source(
-        &source.binding, &source.session_id, "rewind-1", source.source_sha256,
-        Some(&surviving), &Config::default(),
-    );
+    let rewind = || {
+        memory.rewind_source(
+            &source.binding,
+            &source.session_id,
+            "rewind-1",
+            source.source_sha256,
+            Some(&surviving),
+            &Config::default(),
+        )
+    };
     let head = rewind()?;
     assert_eq!(rewind()?, head);
     assert_ne!(head, source.source_sha256);
@@ -69,7 +76,8 @@ fn committed_turn_replays_real_archive_receipt_under_frozen_project_and_principa
     summary.project_id = Some("example".to_owned());
     let binding = mem.binding_for_new_session(&summary).unwrap().unwrap();
     assert_eq!(binding.rel_id, project.owner_id().to_string());
-    let turn = Turn { message_times: vec![],
+    let turn = Turn {
+        message_times: vec![],
         prompt: "remember this project".into(),
         entries: vec![Entry::Assistant {
             continuation: None,
@@ -82,14 +90,12 @@ fn committed_turn_replays_real_archive_receipt_under_frozen_project_and_principa
         context: String::new(),
     };
     let capture =
-        PendingMemoryCapture::new(&binding, &summary.id, "admission", 1, 0, 10, 11, &turn)
-            .unwrap();
+        PendingMemoryCapture::new(&binding, &summary.id, "admission", 1, 0, 10, 11, &turn).unwrap();
     let receipt = mem.stage(&capture, &turn, None).unwrap();
     let mut foreign = binding.clone();
     foreign.principal_id = "other".into();
     let denied =
-        PendingMemoryCapture::new(&foreign, &summary.id, "admission", 1, 0, 10, 11, &turn)
-            .unwrap();
+        PendingMemoryCapture::new(&foreign, &summary.id, "admission", 1, 0, 10, 11, &turn).unwrap();
     assert!(mem.stage(&denied, &turn, None).is_err());
     drop(mem);
     let reopened = legacy(tmp.path(), "default").unwrap().unwrap();
@@ -155,11 +161,22 @@ fn committed_turn_replays_real_archive_receipt_under_frozen_project_and_principa
     source.tombstoned = false;
     save_state(&path, &source, true).unwrap();
     save_state(&path.with_extension("terminal"), &summary.id, true).unwrap();
-    assert!(reopened.source_change_pending(&NoJournal, &summary.id).unwrap());
-    assert_eq!(reopened.unfinished_removals().unwrap(), [summary.id.clone()]);
+    assert!(
+        reopened
+            .source_change_pending(&NoJournal, &summary.id)
+            .unwrap()
+    );
+    assert_eq!(
+        reopened.unfinished_removals().unwrap(),
+        [summary.id.clone()]
+    );
     source.tombstoned = true;
     save_state(&path, &source, true).unwrap();
-    assert!(!reopened.source_change_pending(&NoJournal, &summary.id).unwrap());
+    assert!(
+        !reopened
+            .source_change_pending(&NoJournal, &summary.id)
+            .unwrap()
+    );
     assert!(reopened.unfinished_removals().unwrap().is_empty());
 
     let retired = library

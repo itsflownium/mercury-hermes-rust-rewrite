@@ -210,11 +210,17 @@ impl ManualThread {
 #[async_trait::async_trait]
 pub(super) trait ManualThreadIngress {
     async fn commit_manual_thread(
-        &self, request: ManualThread, advance: Advance, pin_first_message: bool,
+        &self,
+        request: ManualThread,
+        advance: Advance,
+        pin_first_message: bool,
     ) -> Result<Disposition, GatewayError>;
     fn manual_thread_delivery(&self, delivery: &str) -> Result<Option<Reservation>, GatewayError>;
-    async fn manual_thread_outcome(&self, request: &ManualThread, expires_ms: i64)
-        -> Result<ThreadOutcome, GatewayError>;
+    async fn manual_thread_outcome(
+        &self,
+        request: &ManualThread,
+        expires_ms: i64,
+    ) -> Result<ThreadOutcome, GatewayError>;
 }
 
 #[async_trait::async_trait]
@@ -310,10 +316,7 @@ impl ManualThreadIngress for Ingress {
         Ok(accepted)
     }
 
-    fn manual_thread_delivery(
-        &self,
-        delivery: &str,
-    ) -> Result<Option<Reservation>, GatewayError> {
+    fn manual_thread_delivery(&self, delivery: &str) -> Result<Option<Reservation>, GatewayError> {
         db(self.storage().read(|db| {
             Ok(db
                 .query_row(

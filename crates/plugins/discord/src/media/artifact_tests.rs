@@ -267,7 +267,9 @@ async fn stages_a_full_size_discord_file_and_only_discloses_pages_in_its_authori
     })
     .await
     .unwrap();
-    let transcript = crate::messaging::test_support::transcript(&gateway, &snapshot).await.to_string();
+    let transcript = crate::messaging::test_support::transcript(&gateway, &snapshot)
+        .await
+        .to_string();
     assert!(transcript.contains("read_channel_attachment"));
     assert!(transcript.contains("Attachment opened for the active request"));
     assert!(!transcript.contains(SENTINEL));

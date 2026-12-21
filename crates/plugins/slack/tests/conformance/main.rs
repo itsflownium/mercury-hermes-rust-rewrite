@@ -656,16 +656,24 @@ async fn cpa_slash_refuses_requests_without_the_provider_plugin() {
     settings["access"]["users"] = json!([ACTOR, "UPEER"]);
     let mut peer = receiver(&fixture, &gateway, settings).await;
     let endpoint = format!("{}actions/cpa-fixture", fixture.origin);
-    let slash = |actor, envelope, trigger| json!({
-        "type":"slash_commands","envelope_id":envelope,"accepts_response_payload":true,
-        "payload":{"api_app_id":APP,"team_id":FIRST,"channel_id":"DROOM","user_id":actor,
-            "trigger_id":trigger,"command":"/cpa","text":"quota","response_url":endpoint}
-    });
+    let slash = |actor, envelope, trigger| {
+        json!({
+            "type":"slash_commands","envelope_id":envelope,"accepts_response_payload":true,
+            "payload":{"api_app_id":APP,"team_id":FIRST,"channel_id":"DROOM","user_id":actor,
+                "trigger_id":trigger,"command":"/cpa","text":"quota","response_url":endpoint}
+        })
+    };
     let denied = peer.ack(slash("UPEER", "cpa-denied", "cpa-0")).await;
-    assert_eq!(denied["payload"]["text"], "This Mercury command is unavailable here.");
+    assert_eq!(
+        denied["payload"]["text"],
+        "This Mercury command is unavailable here."
+    );
     assert!(fixture.calls("response_url").is_empty());
     let ack = peer.ack(slash(ACTOR, "cpa-command", "cpa-1")).await;
-    assert_eq!(ack["payload"], json!({"response_type":"ephemeral","text":"This Mercury command is unavailable here."}));
+    assert_eq!(
+        ack["payload"],
+        json!({"response_type":"ephemeral","text":"This Mercury command is unavailable here."})
+    );
     assert!(fixture.calls("response_url").is_empty());
     assert!(fixture.calls("chat.postMessage").is_empty());
     assert!(model.requests().is_empty());
@@ -1037,11 +1045,17 @@ async fn thread_history_is_attributed_and_uses_a_durable_delta_after_restart() {
     second["payload"]["event"]["thread_ts"] = json!(thread);
     peer.ack(second).await;
     state(&gateway, |status| {
-        status["deliveries"].as_array().unwrap().iter()
+        status["deliveries"]
+            .as_array()
+            .unwrap()
+            .iter()
             .filter(|row| row["state"] == "sent")
             .filter_map(|row| row["id"].as_str())
-            .collect::<std::collections::HashSet<_>>().len() == 2
-    }).await;
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == 2
+    })
+    .await;
     assert!(fixture.calls("chat.postMessage").len() > first_posts);
     let history = fixture.calls("conversations.replies");
     assert_eq!(history[1].body["oldest"], "1730000000.000041");
@@ -1111,7 +1125,12 @@ async fn rate_limit_on_one_workspace_method_preserves_other_workspace_delivery()
             .keys()
             .any(|(team, _)| team == FIRST)
     );
-    fixture.service.lock().unwrap().rate_limited.remove(&limited);
+    fixture
+        .service
+        .lock()
+        .unwrap()
+        .rate_limited
+        .remove(&limited);
     until(|| fixture.service.lock().unwrap().sent.len() == 2).await;
     let mut accepted = fixture
         .service
@@ -1266,11 +1285,14 @@ async fn finalized_stream_reply(reply: &str, completion: StreamCompletion) {
         assert_eq!((append_count, stop_count), (1, 1));
         assert!(posts.is_empty());
     }
-    assert!(sql.query_row(
-        "SELECT closed FROM messaging_slack_presentations WHERE connection=?1 AND message=?2",
-        [&connection, &stream],
-        |row| row.get::<_, bool>(0),
-    ).unwrap());
+    assert!(
+        sql.query_row(
+            "SELECT closed FROM messaging_slack_presentations WHERE connection=?1 AND message=?2",
+            [&connection, &stream],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap()
+    );
 
     gateway.shutdown().await.unwrap();
     drop(peer);
@@ -1770,11 +1792,15 @@ async fn agent_stop(finalized: bool) {
     );
     let sql = rusqlite::Connection::open(root.path().join("mercury.db")).unwrap();
     sql.busy_timeout(Duration::from_secs(5)).unwrap();
-    until(|| sql.query_row(
-        "SELECT closed FROM messaging_slack_presentations WHERE message=?1",
-        [&recorded],
-        |row| row.get::<_, bool>(0),
-    ).unwrap()).await;
+    until(|| {
+        sql.query_row(
+            "SELECT closed FROM messaging_slack_presentations WHERE message=?1",
+            [&recorded],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap()
+    })
+    .await;
     gateway.shutdown().await.unwrap();
 }
 
@@ -1929,9 +1955,22 @@ async fn a_channel_member_on_page_six_receives_their_reply() {
     let (_root, model, fixture, gateway) = setup().await;
     fixture.service.lock().unwrap().membership_pages = 6;
     let mut peer = receiver(&fixture, &gateway, fixture.settings(FIRST, true)).await;
-    peer.ack(event(FIRST, "page-six", "EvPageSix", "CPUBLIC", 43, "<@UBOT1> check membership")).await;
+    peer.ack(event(
+        FIRST,
+        "page-six",
+        "EvPageSix",
+        "CPUBLIC",
+        43,
+        "<@UBOT1> check membership",
+    ))
+    .await;
     until(|| !fixture.calls("chat.postMessage").is_empty()).await;
-    assert!(fixture.calls("conversations.members").iter().any(|call| call.body["cursor"] == "6"));
+    assert!(
+        fixture
+            .calls("conversations.members")
+            .iter()
+            .any(|call| call.body["cursor"] == "6")
+    );
     assert_eq!(model.requests().len(), 1);
     gateway.shutdown().await.unwrap();
 }

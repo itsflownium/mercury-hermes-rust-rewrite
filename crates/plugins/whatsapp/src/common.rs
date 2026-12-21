@@ -191,7 +191,10 @@ pub(crate) fn action(text: &str) -> Option<Command> {
         "status" => Command::Status,
         "queue" => Command::Queue,
         "history" => Command::History,
-        "cpa" => Command::Cpa { args: argument.into(), private: false },
+        "cpa" => Command::Cpa {
+            args: argument.into(),
+            private: false,
+        },
         "reset" | "new" => Command::Reset,
         "model" if argument.is_empty() => Command::ModelPicker,
         "model" => Command::SelectModel {
@@ -211,7 +214,9 @@ pub(crate) fn action(text: &str) -> Option<Command> {
                 input: input.trim().into(),
             }
         }
-        "mute" => Command::Mute { change: mercury_gateway_core::messaging::MuteChange::parse(argument) },
+        "mute" => Command::Mute {
+            change: mercury_gateway_core::messaging::MuteChange::parse(argument),
+        },
         "voice" => Command::SpokenReplies {
             change: match argument {
                 "on" => SpokenReplyChange::Set(SpokenReplyMode::Always),

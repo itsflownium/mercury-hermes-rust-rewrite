@@ -1,9 +1,9 @@
 use super::client::{DiscordClient, RestFailure};
+pub(super) use crate::messaging::voice_codec::{decode_voice_note, pcm_wave};
 use crate::messaging::{
     AttachmentManifest, GatewayError, Ingress, MediaPurpose, MediaSource, Message,
     media::{MAX_ADAPTER_FILE, MAX_ADAPTER_INPUT_BYTES, PreparedAudio, valid_name},
 };
-pub(super) use crate::messaging::voice_codec::{decode_voice_note, pcm_wave};
 
 use futures_util::TryStreamExt;
 use reqwest::{StatusCode, Url};
@@ -114,19 +114,29 @@ fn verified_cdn_url(url: &str, channel: &str, artifact: &str) -> Result<Url, Gat
 }
 
 fn attachment_path(url: &Url, channel: &str, artifact: &str) -> bool {
-    let Some(mut path) = url.path_segments() else { return false };
-    url.username().is_empty() && url.password().is_none() && url.fragment().is_none()
-        && path.next() == Some("attachments") && path.next() == Some(channel)
-        && path.next() == Some(artifact) && path.next().is_some_and(|name| !name.is_empty())
+    let Some(mut path) = url.path_segments() else {
+        return false;
+    };
+    url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && path.next() == Some("attachments")
+        && path.next() == Some(channel)
+        && path.next() == Some(artifact)
+        && path.next().is_some_and(|name| !name.is_empty())
         && path.next().is_none()
 }
 
 fn attachment_url(
-    _client: &DiscordClient, url: &str, channel: &str, artifact: &str,
+    _client: &DiscordClient,
+    url: &str,
+    channel: &str,
+    artifact: &str,
 ) -> Result<Url, GatewayError> {
     #[cfg(test)]
     if let Ok(candidate) = Url::parse(url)
-        && _client.fixture_media_url(&candidate) && attachment_path(&candidate, channel, artifact)
+        && _client.fixture_media_url(&candidate)
+        && attachment_path(&candidate, channel, artifact)
     {
         return Ok(candidate);
     }
@@ -246,7 +256,8 @@ where
                     } else {
                         None
                     },
-                    || open(url, attachment.size), decode_voice_note,
+                    || open(url, attachment.size),
+                    decode_voice_note,
                 )
                 .await?
             {

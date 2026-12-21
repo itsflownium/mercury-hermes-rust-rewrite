@@ -107,10 +107,19 @@ mod tests {
         let path = root.path().join("invalid\0.sqlite3");
         let issuer = "https://accounts.google.com";
         let owner = VerifiedIdentity::from_verified_claims(issuer, "owner");
-        let error = initialize(&path, issuer, owner, ProfileId::new(), ScopeId::from_bytes([1; 16]))
-            .err()
-            .expect("the catalog filename is invalid");
-        assert_eq!(error.to_string(), "Could not check the Teams policy catalog");
+        let error = initialize(
+            &path,
+            issuer,
+            owner,
+            ProfileId::new(),
+            ScopeId::from_bytes([1; 16]),
+        )
+        .err()
+        .expect("the catalog filename is invalid");
+        assert_eq!(
+            error.to_string(),
+            "Could not check the Teams policy catalog"
+        );
     }
 
     #[cfg(unix)]

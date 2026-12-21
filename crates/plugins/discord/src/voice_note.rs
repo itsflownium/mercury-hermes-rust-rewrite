@@ -1,5 +1,7 @@
+use crate::messaging::voice_codec::{
+    MAX_ENCODED_BYTES as MAX_BYTES, MAX_ENCODED_SECONDS as MAX_SECONDS,
+};
 use crate::messaging::{GatewayError, Ingress, MediaSource, Room, runtime::db, storage as store};
-use crate::messaging::voice_codec::{MAX_ENCODED_BYTES as MAX_BYTES, MAX_ENCODED_SECONDS as MAX_SECONDS};
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -48,7 +50,11 @@ pub(super) fn channel_reply(
                 JOIN messaging_effect_sources s ON s.delivery=d.id
                 WHERE d.connection=?1 AND d.id=?2 AND d.sender IS NOT NULL
                   AND json_extract(d.intent,'$.room')=json(?3))",
-                params![ingress.connection_name(), delivery, serde_json::to_string(room)?],
+                params![
+                    ingress.connection_name(),
+                    delivery,
+                    serde_json::to_string(room)?
+                ],
                 |row| row.get(0),
             )?)
         }))

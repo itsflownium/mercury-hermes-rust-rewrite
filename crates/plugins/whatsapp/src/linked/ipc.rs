@@ -98,7 +98,9 @@ pub(super) enum CallFailure {
 /// per-user install locations (the desktop may be launched without a shell profile).
 fn bun_runtime() -> Option<PathBuf> {
     let name = if cfg!(windows) { "bun.exe" } else { "bun" };
-    if let Some(configured) = std::env::var_os("MERCURY_BUN").or_else(|| std::env::var_os("HERMES_BUN")) {
+    if let Some(configured) =
+        std::env::var_os("MERCURY_BUN").or_else(|| std::env::var_os("HERMES_BUN"))
+    {
         let configured = PathBuf::from(configured);
         if configured.is_file() {
             return Some(configured);
@@ -355,7 +357,9 @@ async fn reader(
                 return Ok(());
             }
             "closed" => {
-                let close = frame.data["status"].as_u64().and_then(|code| u16::try_from(code).ok());
+                let close = frame.data["status"]
+                    .as_u64()
+                    .and_then(|code| u16::try_from(code).ok());
                 setup.send_modify(|state| state.close = close);
                 push(&updates, frame)?;
             }

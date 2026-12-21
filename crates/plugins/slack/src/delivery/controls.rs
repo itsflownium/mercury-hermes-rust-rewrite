@@ -445,7 +445,11 @@ mod tests {
     use super::*;
 
     fn responses(prompt: &Prompt) -> Vec<Response> {
-        options(prompt).1.into_iter().map(|(_, response)| response).collect()
+        options(prompt)
+            .1
+            .into_iter()
+            .map(|(_, response)| response)
+            .collect()
     }
 
     #[test]
@@ -458,7 +462,12 @@ mod tests {
         };
         assert_eq!(
             responses(&approval(false)),
-            [Response::Approve, Response::ApproveForSession, Response::ApprovePersistently, Response::Deny]
+            [
+                Response::Approve,
+                Response::ApproveForSession,
+                Response::ApprovePersistently,
+                Response::Deny
+            ]
         );
         let denied = Prompt::Approval {
             text: "card".into(),
@@ -480,7 +489,9 @@ mod tests {
     #[test]
     fn the_adapter_declares_the_prompt_limit_its_delivery_keeps() {
         let settings = json!({"app_id":"A1","team_id":"T1","bot_id":"B1"});
-        let adapter = crate::settings::configure(std::path::Path::new(""), settings).unwrap().factory;
+        let adapter = crate::settings::configure(std::path::Path::new(""), settings)
+            .unwrap()
+            .factory;
         let declared = adapter.descriptor().capabilities.prompt_text;
         assert_eq!((declared.limit, declared.escaped), (2_800, true));
     }

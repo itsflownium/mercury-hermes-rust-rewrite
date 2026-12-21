@@ -132,18 +132,23 @@ fn persistent_native_profiles_keep_distinct_rel_ids_when_sharing_owners_and_rena
         RelDependencyScope::PrimaryOnly
     );
     let (owner, _) = a.route(&unscoped).unwrap();
-    let personal = a.ego_authority.as_ref().unwrap().ego_context_with_options(
-        Some(owner),
-        phy,
-        "",
-        None,
-        EgoContextOptions {
-            budget: 400,
-            identity: EgoIdentityPolicy::Exclude,
-            dependencies: a.knowledge_scope(Some(&unscoped)),
-        },
-        str::len,
-    ).unwrap();
+    let personal = a
+        .ego_authority
+        .as_ref()
+        .unwrap()
+        .ego_context_with_options(
+            Some(owner),
+            phy,
+            "",
+            None,
+            EgoContextOptions {
+                budget: 400,
+                identity: EgoIdentityPolicy::Exclude,
+                dependencies: a.knowledge_scope(Some(&unscoped)),
+            },
+            str::len,
+        )
+        .unwrap();
     assert!(personal.standing_context.contains("Agent A pin"));
     assert!(!personal.standing_context.contains("Shared project pin"));
     assert!(!personal.standing_context.contains("Agent B pin"));
@@ -246,8 +251,16 @@ fn root_migration_preserves_managed_identity_and_legacy_owner_paths() -> Result<
     let profile = new.join("profiles/work");
     relocate_native_profile(&profile, &work, &profile)?;
     let topology = Topology::load(&profile.join("reliquary"), "work", false)?;
-    assert_eq!(topology.owners[&general].path, profile.join("reliquary/general.rel"));
-    assert!(topology.owners.values().any(|o| o.path.ends_with("external.rel") && !o.path.starts_with(&new)));
+    assert_eq!(
+        topology.owners[&general].path,
+        profile.join("reliquary/general.rel")
+    );
+    assert!(
+        topology
+            .owners
+            .values()
+            .any(|o| o.path.ends_with("external.rel") && !o.path.starts_with(&new))
+    );
     Ok(())
 }
 
@@ -687,10 +700,16 @@ async fn check_native_ego_request(persistent_agent: bool) {
         // The durable topology remains an agent even if the current toggle is off.
         ProfileSettings::update(
             &library,
-            json!({"memory_persistent_agent":false}).as_object().unwrap(),
+            json!({"memory_persistent_agent":false})
+                .as_object()
+                .unwrap(),
         )
         .unwrap();
-        assert!(!ProfileSettings::load(&home).unwrap().memory_persistent_agent);
+        assert!(
+            !ProfileSettings::load(&home)
+                .unwrap()
+                .memory_persistent_agent
+        );
     }
     let binding = CaptureBinding {
         profile_id: "work".into(),
@@ -794,7 +813,11 @@ async fn check_native_ego_request(persistent_agent: bool) {
     let prompt = |index: usize| requests[index]["messages"][0]["content"].as_str().unwrap();
     assert!(prompt(0).contains("Mercury fallback persona."));
     assert!(!prompt(0).contains(draft));
-    assert_eq!(prompt(1), prompt(0), "approval alone must not replace the pinned prompt");
+    assert_eq!(
+        prompt(1),
+        prompt(0),
+        "approval alone must not replace the pinned prompt"
+    );
     assert!(!prompt(1).contains(draft));
     if persistent_agent {
         assert!(prompt(2).contains("Mercury fallback persona."));
@@ -820,13 +843,23 @@ async fn check_native_ego_request(persistent_agent: bool) {
     let second = requests[1]["messages"].as_array().unwrap();
     assert_eq!(second[1]["content"], "Before approval.");
     assert_eq!(second[2]["content"], "Fixture reply");
-    assert!(second[3]["content"].as_str().unwrap().starts_with("After approval."));
+    assert!(
+        second[3]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("After approval.")
+    );
     let third = requests[2]["messages"].as_array().unwrap();
     assert_eq!(third[1]["content"], "Before approval.");
     assert_eq!(third[2]["content"], "Fixture reply");
     assert_eq!(third[3]["content"], "After approval.");
     assert_eq!(third[4]["content"], "Fixture reply");
-    assert!(third[5]["content"].as_str().unwrap().starts_with("After refresh."));
+    assert!(
+        third[5]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("After refresh.")
+    );
     for name in ["list_pins", "pin_anchor", "modify_anchor", "delete_anchor"] {
         assert_eq!(
             requests[1]["tools"]
@@ -839,7 +872,9 @@ async fn check_native_ego_request(persistent_agent: bool) {
         );
     }
 
-    let pending = ego.prepare_identity("Identity awaiting review.".into()).unwrap();
+    let pending = ego
+        .prepare_identity("Identity awaiting review.".into())
+        .unwrap();
     let directory = home.join("reliquary");
     let replacement = Phylactery::create(directory.join("replacement.phy")).unwrap();
     let mut topology = legacy_topology(&home);
@@ -851,7 +886,12 @@ async fn check_native_ego_request(persistent_agent: bool) {
     assert!((pending.apply)().is_err());
     assert!(ego.context("current preferences", 4096).is_err());
     assert!(ego.identity().is_err());
-    assert!(ego.pin(PinRequest::ListPins { scope: PinScope::Phy }).is_err());
+    assert!(
+        ego.pin(PinRequest::ListPins {
+            scope: PinScope::Phy
+        })
+        .is_err()
+    );
 }
 
 // The archive side (the export leaves out the locator) is tested in mercury-library. Here the
@@ -881,11 +921,17 @@ fn restoring_an_export_at_the_same_path_enrolls_independent_memory_owners() {
     drop((original, profile));
     let saved = temp.path().join("saved");
     copy_without_locator(&home, &saved, &location_path(&home));
-    catalog.delete_profile_with_cleanup("work", |home| purge_profile_data(home, "work")).unwrap();
+    catalog
+        .delete_profile_with_cleanup("work", |home| purge_profile_data(home, "work"))
+        .unwrap();
     fs::rename(&saved, &home).unwrap();
     let profile = Library::open(&home).unwrap();
     let restored = open(&profile, "work", true).unwrap().unwrap();
     assert!(!original_rels.is_empty() && !restored.instances.is_empty());
-    assert!(original_rels.iter().all(|owner| !restored.instances.contains_key(owner)));
+    assert!(
+        original_rels
+            .iter()
+            .all(|owner| !restored.instances.contains_key(owner))
+    );
     assert_ne!(original_phy, restored.phy);
 }

@@ -45,62 +45,59 @@ pub fn copied_turn_payload(
 ) -> Result<(Vec<CopiedMessage>, Vec<CopiedEcho>)> {
     let rows = capture.verified_rows(turn)?;
     let messages = rows
-                .into_iter()
-                .map(|row| CopiedMessage {
-                    author: author.filter(|(uid, _)| *uid == row.message_uid).map(|(_, principal)| {
-                        CopiedAuthor { id: Some(principal.to_owned()), is_bot: Some(false) }
-                    }),
-                    message_uid: row.message_uid,
-                    role: if row.role == "user" {
-                        CopiedRole::User
-                    } else if row.commentary {
-                        CopiedRole::Commentary
-                    } else {
-                        CopiedRole::Assistant
+        .into_iter()
+        .map(|row| CopiedMessage {
+            author: author
+                .filter(|(uid, _)| *uid == row.message_uid)
+                .map(|(_, principal)| CopiedAuthor {
+                    id: Some(principal.to_owned()),
+                    is_bot: Some(false),
+                }),
+            message_uid: row.message_uid,
+            role: if row.role == "user" {
+                CopiedRole::User
+            } else if row.commentary {
+                CopiedRole::Commentary
+            } else {
+                CopiedRole::Assistant
+            },
+            timestamp_ns: row.timestamp_ns,
+            content: row.content,
+        })
+        .collect();
+    let echo = capture
+        .verified_echo(turn)?
+        .into_iter()
+        .map(|event| {
+            Ok(CopiedEcho {
+                timestamp_ns: capture.committed_ns,
+                message_uid: event.message_uid,
+                sequence: event.sequence.try_into()?,
+                model_round: event.model_round.try_into()?,
+                kind: match event.kind {
+                    CapturedEchoKind::ModelRoundStarted => CopiedEchoKind::ModelRoundStarted,
+                    CapturedEchoKind::ModelRoundCompleted => CopiedEchoKind::ModelRoundCompleted,
+                    CapturedEchoKind::ToolCall => CopiedEchoKind::ToolCall {
+                        call_id: event.correlation_id,
+                        tool_name: event.name,
+                        redacted_arguments: event.content,
                     },
-                    timestamp_ns: row.timestamp_ns,
-                    content: row.content,
-                })
-                .collect();
-        let echo = capture
-            .verified_echo(turn)?
-            .into_iter()
-            .map(|event| {
-                Ok(CopiedEcho {
-                    timestamp_ns: capture.committed_ns,
-                    message_uid: event.message_uid,
-                    sequence: event.sequence.try_into()?,
-                    model_round: event.model_round.try_into()?,
-                    kind: match event.kind {
-                        CapturedEchoKind::ModelRoundStarted => {
-                            CopiedEchoKind::ModelRoundStarted
-                        }
-                        CapturedEchoKind::ModelRoundCompleted => {
-                            CopiedEchoKind::ModelRoundCompleted
-                        }
-                        CapturedEchoKind::ToolCall => CopiedEchoKind::ToolCall {
-                            call_id: event.correlation_id,
-                            tool_name: event.name,
-                            redacted_arguments: event.content,
+                    CapturedEchoKind::ToolResult => CopiedEchoKind::ToolResult {
+                        call_id: event.correlation_id,
+                        outcome: if event.succeeded {
+                            CopiedToolOutcome::Succeeded
+                        } else {
+                            CopiedToolOutcome::Failed
                         },
-                        CapturedEchoKind::ToolResult => CopiedEchoKind::ToolResult {
-                            call_id: event.correlation_id,
-                            outcome: if event.succeeded {
-                                CopiedToolOutcome::Succeeded
-                            } else {
-                                CopiedToolOutcome::Failed
-                            },
-                            redacted_result: event.content,
-                        },
-                        CapturedEchoKind::ReasoningSummary => {
-                            CopiedEchoKind::ReasoningSummary {
-                                redacted_summary: event.content,
-                            }
-                        }
+                        redacted_result: event.content,
                     },
-                })
+                    CapturedEchoKind::ReasoningSummary => CopiedEchoKind::ReasoningSummary {
+                        redacted_summary: event.content,
+                    },
+                },
             })
-            .collect::<Result<Vec<_>>>()?;
+        })
+        .collect::<Result<Vec<_>>>()?;
     Ok((messages, echo))
 }
 
@@ -282,7 +279,9 @@ impl EmbeddedMemory {
         credentials.push(HostCredentialBinding::new(
             &topology.principal_id,
             &move_token,
-            tokens.iter().filter(|(_, (_, manager))| manager.is_some())
+            tokens
+                .iter()
+                .filter(|(_, (_, manager))| manager.is_some())
                 .map(|(owner, _)| OwnerGrant::OperateRel(*owner))
                 .chain([OwnerGrant::ViewPhylactery(phy)]),
         ));
@@ -314,22 +313,50 @@ impl EmbeddedMemory {
         }
         // Historical project captures remain owned by this profile even when their REL is now
         // read-only knowledge or is hidden by a shared project assignment. These grants stay private.
-        let historical_projects = topology.projects.iter().filter(|_| topology.persistent_agent)
-            .map(|(project, owner)| (project.clone(), owner.rel_id)).collect::<BTreeMap<_, _>>();
+        let historical_projects = topology
+            .projects
+            .iter()
+            .filter(|_| topology.persistent_agent)
+            .map(|(project, owner)| (project.clone(), owner.rel_id))
+            .collect::<BTreeMap<_, _>>();
         let mut historical_tokens = BTreeMap::new();
-        for owner in historical_projects.values().copied().filter(|owner| *owner != topology.main_rel) {
-            if historical_tokens.contains_key(&owner) { continue; }
-            let token = tokens.contains_key(&owner).then(|| Uuid::new_v4().simple().to_string());
+        for owner in historical_projects
+            .values()
+            .copied()
+            .filter(|owner| *owner != topology.main_rel)
+        {
+            if historical_tokens.contains_key(&owner) {
+                continue;
+            }
+            let token = tokens
+                .contains_key(&owner)
+                .then(|| Uuid::new_v4().simple().to_string());
             if let Some(token) = &token {
-                credentials.push(HostCredentialBinding::new(&topology.principal_id, token, [OwnerGrant::ManageRel(owner)]));
+                credentials.push(HostCredentialBinding::new(
+                    &topology.principal_id,
+                    token,
+                    [OwnerGrant::ManageRel(owner)],
+                ));
             }
             historical_tokens.insert(owner, (owner_path(owner, OwnerKind::Rel)?, token));
         }
         let (adapter, _) = TrustedHostAdmission::new(credentials).install(&gateway)?;
-        let historical_owners = historical_tokens.into_iter().map(|(owner, (path, token))| {
-            Ok((owner, HistoricalCaptureOwner { path, knowledge_manager: token.as_deref()
-                .map(|token| adapter.authenticate(token)).transpose()?, detached: Mutex::new(false) }))
-        }).collect::<Result<BTreeMap<_, _>>>()?;
+        let historical_owners = historical_tokens
+            .into_iter()
+            .map(|(owner, (path, token))| {
+                Ok((
+                    owner,
+                    HistoricalCaptureOwner {
+                        path,
+                        knowledge_manager: token
+                            .as_deref()
+                            .map(|token| adapter.authenticate(token))
+                            .transpose()?,
+                        detached: Mutex::new(false),
+                    },
+                ))
+            })
+            .collect::<Result<BTreeMap<_, _>>>()?;
         let notice_instance = adapter.authenticate(&notice_token)?;
         let context_history = crate::query::ContextHistory::new(directory.join("memory-context"));
         let delivery_status = context_history.clone();
@@ -417,26 +444,58 @@ impl EmbeddedMemory {
     }
 
     fn copied_source_owner(&self, binding: &CaptureBinding) -> Result<OwnerId> {
-        ensure!(binding.profile_id == self.profile_id && binding.principal_id == self.principal_id,
-            "Copied source belongs to another profile or principal");
+        ensure!(
+            binding.profile_id == self.profile_id && binding.principal_id == self.principal_id,
+            "Copied source belongs to another profile or principal"
+        );
         let owner = binding.rel_id.parse()?;
         if self.persistent_agent && owner != self.general {
-            ensure!(binding.project_id.as_ref().and_then(|project| self.historical_projects.get(project)) == Some(&owner)
-                && self.historical_owners.contains_key(&owner), "Original copied source owner unavailable");
+            ensure!(
+                binding
+                    .project_id
+                    .as_ref()
+                    .and_then(|project| self.historical_projects.get(project))
+                    == Some(&owner)
+                    && self.historical_owners.contains_key(&owner),
+                "Original copied source owner unavailable"
+            );
         } else {
-            ensure!(self.instances.contains_key(&owner), "Original memory owner unavailable");
+            ensure!(
+                self.instances.contains_key(&owner),
+                "Original memory owner unavailable"
+            );
         }
         Ok(owner)
     }
 
-    fn with_copied_source_owner(&self, owner: OwnerId, operation: impl FnOnce(&Instance) -> Result<bool>) -> Result<bool> {
+    fn with_copied_source_owner(
+        &self,
+        owner: OwnerId,
+        operation: impl FnOnce(&Instance) -> Result<bool>,
+    ) -> Result<bool> {
         if !self.persistent_agent || owner == self.general {
-            return operation(self.instances.get(&owner).context("Original memory owner unavailable")?);
+            return operation(
+                self.instances
+                    .get(&owner)
+                    .context("Original memory owner unavailable")?,
+            );
         }
-        let historical = self.historical_owners.get(&owner).context("Original copied source owner unavailable")?;
-        let mut detached = historical.detached.lock().expect("historical memory owner lock");
-        let knowledge = historical.knowledge_manager.as_ref().map(|manager| manager.workspace_management(owner)).transpose()?;
-        if let Some(knowledge) = &knowledge && !*detached {
+        let historical = self
+            .historical_owners
+            .get(&owner)
+            .context("Original copied source owner unavailable")?;
+        let mut detached = historical
+            .detached
+            .lock()
+            .expect("historical memory owner lock");
+        let knowledge = historical
+            .knowledge_manager
+            .as_ref()
+            .map(|manager| manager.workspace_management(owner))
+            .transpose()?;
+        if let Some(knowledge) = &knowledge
+            && !*detached
+        {
             knowledge.quiesce()?;
             *detached = true;
         }
@@ -447,14 +506,19 @@ impl EmbeddedMemory {
             gateway.mount_owner_path(&historical.path, OwnerKind::Rel, true, Some(owner))?;
             let token = Uuid::new_v4().simple().to_string();
             let (admission, _) = TrustedHostAdmission::new([HostCredentialBinding::new(
-                &self.principal_id, &token, [OwnerGrant::OperateRel(owner)],
-            )]).install(&gateway)?;
+                &self.principal_id,
+                &token,
+                [OwnerGrant::OperateRel(owner)],
+            )])
+            .install(&gateway)?;
             operation(&admission.authenticate(&token)?)
         })();
         // Settled imports may only need their final completion. Release their worker's writer
         // before restoring the read-only knowledge mount, including when deletion needs a retry.
         let job = self.jobs.lock().expect("memory jobs lock").remove(&owner);
-        if let Some((_, job)) = job { let _ = job.join(); }
+        if let Some((_, job)) = job {
+            let _ = job.join();
+        }
         if let Some(knowledge) = knowledge {
             knowledge.reopen()?;
             *detached = false;
@@ -462,7 +526,12 @@ impl EmbeddedMemory {
         result
     }
 
-    fn archive_routes<'a>(&self, projects: &'a [Project], project_id: Option<&str>, include_related: bool) -> Result<Vec<(OwnerId, &'a str)>> {
+    fn archive_routes<'a>(
+        &self,
+        projects: &'a [Project],
+        project_id: Option<&str>,
+        include_related: bool,
+    ) -> Result<Vec<(OwnerId, &'a str)>> {
         let mut routes = Vec::new();
         if self.persistent_agent || project_id.is_none() || include_related {
             routes.push((self.general, "General"));
@@ -475,7 +544,9 @@ impl EmbeddedMemory {
             if let Some(owner) = self.projects.get(project_id) {
                 routes.push((*owner, project.name.as_str()));
             } else if self.managed_projects.is_none() {
-                if !routes.iter().any(|(owner, _)| *owner == self.general) { routes.push((self.general, "General")); }
+                if !routes.iter().any(|(owner, _)| *owner == self.general) {
+                    routes.push((self.general, "General"));
+                }
             } else {
                 anyhow::bail!("The current project has no assigned Archive");
             }
@@ -491,11 +562,22 @@ impl EmbeddedMemory {
         Ok(routes)
     }
 
-    fn archive_source_visible(&self, source: &CopiedSource, projects: &[Project], project: Option<&str>, related: bool) -> bool {
+    fn archive_source_visible(
+        &self,
+        source: &CopiedSource,
+        projects: &[Project],
+        project: Option<&str>,
+        related: bool,
+    ) -> bool {
         let origin = source.binding.project_id.as_deref();
-        source.binding.profile_id == self.profile_id && source.binding.principal_id == self.principal_id
+        source.binding.profile_id == self.profile_id
+            && source.binding.principal_id == self.principal_id
             && source.binding.rel_id == self.general.to_string()
-            && (origin == project || related && (origin.is_none() || project.is_none() && projects.iter().any(|p| Some(p.id.as_str()) == origin)))
+            && (origin == project
+                || related
+                    && (origin.is_none()
+                        || project.is_none()
+                            && projects.iter().any(|p| Some(p.id.as_str()) == origin)))
     }
 
     pub(super) fn knowledge_scope(&self, binding: Option<&CaptureBinding>) -> RelDependencyScope {
@@ -547,12 +629,14 @@ impl EmbeddedMemory {
         self.runtime_on_route(owner, instance, &ProviderRoute::new(config.clone(), None))
     }
 
-    pub(super) fn runtime_on_route(&self, owner: OwnerId, instance: &Instance, route: &ProviderRoute)
-        -> Result<Option<reliquary_memory::ConfiguredRuntime>> {
+    pub(super) fn runtime_on_route(
+        &self,
+        owner: OwnerId,
+        instance: &Instance,
+        route: &ProviderRoute,
+    ) -> Result<Option<reliquary_memory::ConfiguredRuntime>> {
         let switchboard = switchboard_config(&self.home)?;
-        let Some(hosted) =
-            super::hosted::from_switchboard(&self.home, route, &switchboard)?
-        else {
+        let Some(hosted) = super::hosted::from_switchboard(&self.home, route, &switchboard)? else {
             return Ok(None);
         };
         self.check_embedding_identity(owner, instance, &hosted.embedding)?;
@@ -567,7 +651,10 @@ impl EmbeddedMemory {
         if source == destination || !reader.has_active_vectors(source)? {
             return Ok(());
         }
-        let path = self.directory.join("embedding-identities-v1").join(format!("{source}.json"));
+        let path = self
+            .directory
+            .join("embedding-identities-v1")
+            .join(format!("{source}.json"));
         let recorded: super::hosted::EmbeddingIdentity =
             read_state(regular_file(&path)?.context("Missing source embedding identity")?)?;
         self.check_embedding_identity(destination, target, &recorded)
@@ -703,9 +790,15 @@ impl EmbeddedMemory {
         let removed = self.with_copied_source_owner(owner, |instance| {
             self.stop_before_removal(owner, instance, source, config)?;
             let moved = source.import_id.starts_with("move:");
-            let status = if moved { None } else { instance.native_import_status(owner, &source.import_id)? };
+            let status = if moved {
+                None
+            } else {
+                instance.native_import_status(owner, &source.import_id)?
+            };
             if moved || status.is_some() {
-                if status.is_some_and(|s| s.source_key != hex(&source.source_sha256) || s.receipt_digest.is_none()) {
+                if status.is_some_and(|s| {
+                    s.source_key != hex(&source.source_sha256) || s.receipt_digest.is_none()
+                }) {
                     return Ok(false);
                 }
                 let scope = CopyScope::new(self.profile_id.clone(), source.session_id.clone())?;
@@ -726,7 +819,9 @@ impl EmbeddedMemory {
             }
             Ok(true)
         })?;
-        if !removed { return Ok(false); }
+        if !removed {
+            return Ok(false);
+        }
         source.tombstoned = true;
         save_state(path, source, true)?;
         Ok(true)
@@ -767,7 +862,9 @@ impl EmbeddedMemory {
         config: &Config,
     ) -> Result<()> {
         let import_id = source.latest_import.as_deref().unwrap_or(&source.import_id);
-        if import_id.starts_with("move:") { return Ok(()); }
+        if import_id.starts_with("move:") {
+            return Ok(());
+        }
         let Some(status) = instance.native_import_status(owner, import_id)? else {
             return Ok(());
         };
@@ -795,11 +892,21 @@ impl EmbeddedMemory {
         import_id: &str,
         config: &Config,
     ) -> Result<()> {
-        self.start_import_on_route(owner, instance, import_id, &ProviderRoute::new(config.clone(), None))
+        self.start_import_on_route(
+            owner,
+            instance,
+            import_id,
+            &ProviderRoute::new(config.clone(), None),
+        )
     }
 
-    fn start_import_on_route(&self, owner: OwnerId, instance: &Instance, import_id: &str,
-        route: &ProviderRoute) -> Result<()> {
+    fn start_import_on_route(
+        &self,
+        owner: OwnerId,
+        instance: &Instance,
+        import_id: &str,
+        route: &ProviderRoute,
+    ) -> Result<()> {
         let mut jobs = self.jobs.lock().expect("memory jobs lock");
         if jobs.get(&owner).is_some_and(|(_, job)| !job.is_finished()) {
             return Ok(());
@@ -906,10 +1013,11 @@ impl MemoryStore for EmbeddedMemory {
         let route_changed = perception.route.as_ref() != Some(route);
         let decision = perception.decision.clone();
         drop(perception);
-        let changed = route_changed || match decision {
-            Some(decision) => !decision.is_current(),
-            None => general_decision_route(&self.home).is_ok_and(|saved| saved.is_some()),
-        };
+        let changed = route_changed
+            || match decision {
+                Some(decision) => !decision.is_current(),
+                None => general_decision_route(&self.home).is_ok_and(|saved| saved.is_some()),
+            };
         if changed {
             self.configure_profile_route(route)?;
         }
@@ -919,8 +1027,8 @@ impl MemoryStore for EmbeddedMemory {
     fn needs_profile_remount(&self) -> Result<bool> {
         let settings = ProfileSettings::load(&self.home)?;
         let ego = settings.memory_ego_enabled;
-        let phy_perception = settings.memory_phy_perception_enabled
-            && general_decision_route(&self.home)?.is_some();
+        let phy_perception =
+            settings.memory_phy_perception_enabled && general_decision_route(&self.home)?.is_some();
         Ok(!self.active_phy_unchanged()?
             || settings.memory_persistent_agent && !self.persistent_agent
             || settings.memory_shared_phylactery != self.shared_phy_setting
@@ -1004,7 +1112,10 @@ impl MemoryStore for EmbeddedMemory {
     }
 
     fn binding_for_bot_chat(&self, summary: &SessionSummary) -> Result<Option<CaptureBinding>> {
-        if summary.archived || summary.bot.is_none() || !matches!(summary.source, SessionSource::Native) {
+        if summary.archived
+            || summary.bot.is_none()
+            || !matches!(summary.source, SessionSource::Native)
+        {
             return Ok(None);
         }
         Ok(Some(CaptureBinding {
@@ -1024,12 +1135,14 @@ impl MemoryStore for EmbeddedMemory {
         self.check_active_phy_scope()?;
         let (owner, instance) = self.route(binding)?;
         let retained = instance.prepare_memory_retention(owner, key, self.retention_phy)?;
-        Ok(Some(mercury_engine::memory_capture::MemoryRetentionBinding {
-            request_id: retained.request_id,
-            owner: retained.owner,
-            history_generation: retained.history_generation,
-            phy: retained.phy,
-        }))
+        Ok(Some(
+            mercury_engine::memory_capture::MemoryRetentionBinding {
+                request_id: retained.request_id,
+                owner: retained.owner,
+                history_generation: retained.history_generation,
+                phy: retained.phy,
+            },
+        ))
     }
 
     fn memory_retention_status(
@@ -1040,8 +1153,10 @@ impl MemoryStore for EmbeddedMemory {
     ) -> Result<Option<serde_json::Value>> {
         self.check_active_phy_scope()?;
         let (owner, instance) = self.route(binding)?;
-        let conversation = CopyScope::new(self.profile_id.clone(), session.to_owned())?.conversation_id();
-        instance.memory_retention_status(owner, request, Some(&conversation))?
+        let conversation =
+            CopyScope::new(self.profile_id.clone(), session.to_owned())?.conversation_id();
+        instance
+            .memory_retention_status(owner, request, Some(&conversation))?
             .map(|status| serde_json::to_value(status).map_err(Into::into))
             .transpose()
     }
@@ -1053,12 +1168,23 @@ impl MemoryStore for EmbeddedMemory {
         previous: Option<[u8; 32]>,
     ) -> Result<CaptureReceipt> {
         let (rel, instance) = self.route(&capture.binding)?;
-        let explicit_uid = capture.memory_retention.map(|_| {
-            capture.verified_rows(turn)?.into_iter().find(|row| row.role == "user").map(|row| row.message_uid)
-                .context("explicit Memory requires the admitted user row")
-        }).transpose()?;
+        let explicit_uid = capture
+            .memory_retention
+            .map(|_| {
+                capture
+                    .verified_rows(turn)?
+                    .into_iter()
+                    .find(|row| row.role == "user")
+                    .map(|row| row.message_uid)
+                    .context("explicit Memory requires the admitted user row")
+            })
+            .transpose()?;
         let (messages, echo) = copied_turn_payload(
-            capture, turn, explicit_uid.as_deref().map(|uid| (uid, instance.principal())),
+            capture,
+            turn,
+            explicit_uid
+                .as_deref()
+                .map(|uid| (uid, instance.principal())),
         )?;
         let snapshot = CopiedSnapshot {
             scope: CopyScope::new(self.profile_id.clone(), capture.session_id.clone())?,
@@ -1078,17 +1204,21 @@ impl MemoryStore for EmbeddedMemory {
         };
         let plan = if let (Some(retention), Some(uid)) = (capture.memory_retention, explicit_uid) {
             let plan = match retention.phy.map(OwnerId::from_bytes) {
-                Some(phy) if self.retention_phy == Some(phy) =>
-                    plan.bind_hermes_live_source(phy, Some(uid.clone()))?,
+                Some(phy) if self.retention_phy == Some(phy) => {
+                    plan.bind_hermes_live_source(phy, Some(uid.clone()))?
+                }
                 Some(_) => anyhow::bail!("the admitted private Memory owner is unavailable"),
                 None => plan,
             };
-            plan.bind_memory_retention(reliquary_memory::MemoryRetentionBinding {
+            plan.bind_memory_retention(
+                reliquary_memory::MemoryRetentionBinding {
                     request_id: retention.request_id,
                     owner: retention.owner,
                     history_generation: retention.history_generation,
                     phy: retention.phy,
-                }, uid)?
+                },
+                uid,
+            )?
         } else {
             plan
         };
@@ -1128,11 +1258,21 @@ impl MemoryStore for EmbeddedMemory {
         receipt: &CaptureReceipt,
         config: &Config,
     ) -> Result<bool> {
-        self.ensure_processing_on_route(binding, session_id, receipt, &ProviderRoute::new(config.clone(), None))
+        self.ensure_processing_on_route(
+            binding,
+            session_id,
+            receipt,
+            &ProviderRoute::new(config.clone(), None),
+        )
     }
 
-    fn ensure_processing_on_route(&self, binding: &CaptureBinding, session_id: &str,
-        receipt: &CaptureReceipt, route: &ProviderRoute) -> Result<bool> {
+    fn ensure_processing_on_route(
+        &self,
+        binding: &CaptureBinding,
+        session_id: &str,
+        receipt: &CaptureReceipt,
+        route: &ProviderRoute,
+    ) -> Result<bool> {
         let _guard = self.source_index.lock().expect("memory source index lock");
         let path = self.source_path(session_id)?;
         if let Some(state) = regular_file(&path)? {
@@ -1209,8 +1349,7 @@ impl MemoryStore for EmbeddedMemory {
                         {
                             return Ok(false);
                         }
-                        let scope =
-                            CopyScope::new(self.profile_id.clone(), session_id.to_owned())?;
+                        let scope = CopyScope::new(self.profile_id.clone(), session_id.to_owned())?;
                         if instance
                             .read_hermes_copy_source(owner, &scope, proof.source_sha256, uid, uid)?
                             .is_none()
@@ -1288,15 +1427,26 @@ impl MemoryStore for EmbeddedMemory {
         Ok(unfinished)
     }
 
-    fn check_move_source(&self, from:&CaptureBinding, to:&CaptureBinding, session_id:&str) -> Result<()> {
+    fn check_move_source(
+        &self,
+        from: &CaptureBinding,
+        to: &CaptureBinding,
+        session_id: &str,
+    ) -> Result<()> {
         self.route(from)?;
         self.route(to)?;
         let _guard = self.source_index.lock().expect("memory source index lock");
         let path = self.source_path(session_id)?;
-        let state: CopiedSource = read_state(regular_file(&path)?.context("Missing copied source")?)?;
-        ensure!(state.binding == *from && state.session_id == session_id && !state.terminal
-            && !state.tombstoned && regular_file(&path.with_extension("terminal"))?.is_none(),
-            "Memory source has changed owners or was withdrawn");
+        let state: CopiedSource =
+            read_state(regular_file(&path)?.context("Missing copied source")?)?;
+        ensure!(
+            state.binding == *from
+                && state.session_id == session_id
+                && !state.terminal
+                && !state.tombstoned
+                && regular_file(&path.with_extension("terminal"))?.is_none(),
+            "Memory source has changed owners or was withdrawn"
+        );
         self.bind_move_embeddings(from, to)
     }
 
@@ -1312,9 +1462,12 @@ impl MemoryStore for EmbeddedMemory {
         let (source, _) = self.route(from)?;
         let (destination, _) = self.route(to)?;
         let path = self.source_path(session_id)?;
-        let mut saved: CopiedSource = read_state(regular_file(&path)?.context("Missing copied source")?)?;
+        let mut saved: CopiedSource =
+            read_state(regular_file(&path)?.context("Missing copied source")?)?;
         ensure!(
-            saved.session_id == session_id && !saved.terminal && !saved.tombstoned
+            saved.session_id == session_id
+                && !saved.terminal
+                && !saved.tombstoned
                 && regular_file(&path.with_extension("terminal"))?.is_none(),
             "Memory source has been withdrawn"
         );
@@ -1335,14 +1488,18 @@ impl MemoryStore for EmbeddedMemory {
                 work_phy: proof.work_phy,
             });
         }
-        ensure!(saved.binding == *from || (source == destination && saved.binding == *to),
-            "Memory source has changed owners");
+        ensure!(
+            saved.binding == *from || (source == destination && saved.binding == *to),
+            "Memory source has changed owners"
+        );
         let next = if source == destination {
             MoveReceipt::unchanged(head)
         } else {
             let scope = CopyScope::new(self.profile_id.clone(), session_id.to_owned())?;
             self.bind_move_embeddings(from, to)?;
-            let receipt = self.move_authority.move_hermes_copy(source, destination, &scope, head, move_id)?;
+            let receipt =
+                self.move_authority
+                    .move_hermes_copy(source, destination, &scope, head, move_id)?;
             saved.import_id = receipt_id;
             saved.latest_import = None;
             saved.source_sha256 = receipt.resulting_head;
@@ -1388,7 +1545,10 @@ impl MemoryStore for EmbeddedMemory {
             let job = instance.start_processing(
                 owner,
                 &runtime,
-                ProcessOptions { destination, ..ProcessOptions::default() },
+                ProcessOptions {
+                    destination,
+                    ..ProcessOptions::default()
+                },
             )?;
             jobs.insert(owner, (key, job));
         }
@@ -1437,20 +1597,35 @@ impl MemoryStore for EmbeddedMemory {
         query: &str,
         config: &Config,
     ) -> Result<Vec<UserArchiveHit>> {
-        self.search_user_archive_on_route(sources, projects, project_id, include_related, query,
-            &ProviderRoute::new(config.clone(), None))
+        self.search_user_archive_on_route(
+            sources,
+            projects,
+            project_id,
+            include_related,
+            query,
+            &ProviderRoute::new(config.clone(), None),
+        )
     }
 
-    fn search_user_archive_on_route(&self, sources: &dyn MemorySources, projects: &[Project],
-        project_id: Option<&str>, include_related: bool, query: &str, route: &ProviderRoute)
-        -> Result<Vec<UserArchiveHit>> {
+    fn search_user_archive_on_route(
+        &self,
+        sources: &dyn MemorySources,
+        projects: &[Project],
+        project_id: Option<&str>,
+        include_related: bool,
+        query: &str,
+        route: &ProviderRoute,
+    ) -> Result<Vec<UserArchiveHit>> {
         ensure!(
             route.config.api_key.is_empty() || !query.contains(&route.config.api_key),
             "Invalid Archive query"
         );
         let mut hits = Vec::new();
         for (owner, name) in self.archive_routes(projects, project_id, include_related)? {
-            let instance = self.instances.get(&owner).context("Archive owner unavailable")?;
+            let instance = self
+                .instances
+                .get(&owner)
+                .context("Archive owner unavailable")?;
             let runtime = self
                 .runtime_on_route(owner, instance, route)?
                 .context("Configure an Archive embedding endpoint first")?;
@@ -1485,9 +1660,19 @@ impl MemoryStore for EmbeddedMemory {
                 for row in &rows {
                     if self.persistent_agent && owner == self.general {
                         let path = self.source_path(&row.source.session_id)?;
-                        let Some(file) = regular_file(&path)? else { pending = true; break };
+                        let Some(file) = regular_file(&path)? else {
+                            pending = true;
+                            break;
+                        };
                         let copied: CopiedSource = read_state(file)?;
-                        if copied.session_id != row.source.session_id || !self.archive_source_visible(&copied, projects, project_id, include_related) {
+                        if copied.session_id != row.source.session_id
+                            || !self.archive_source_visible(
+                                &copied,
+                                projects,
+                                project_id,
+                                include_related,
+                            )
+                        {
                             pending = true;
                             break;
                         }

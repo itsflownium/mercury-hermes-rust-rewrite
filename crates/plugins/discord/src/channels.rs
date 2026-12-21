@@ -1,12 +1,9 @@
-use crate::messaging::{
-    ActorKind, ConnectionFailure, GatewayError, MemberEvidence, Room, RoomKind,
-    Sender, runtime::now,
-};
 use super::{
-    DiscordAdapter, Ingress,
-    client::RestFailure,
-    membership::MEMBERSHIP_MS,
-    settings::scoped_role,
+    DiscordAdapter, Ingress, client::RestFailure, membership::MEMBERSHIP_MS, settings::scoped_role,
+};
+use crate::messaging::{
+    ActorKind, ConnectionFailure, GatewayError, MemberEvidence, Room, RoomKind, Sender,
+    runtime::now,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -261,11 +258,17 @@ impl DiscordAdapter {
         } else {
             ActorKind::Person
         };
-        ingress.observe_membership(
-            user.id.clone(), kind,
-            MemberEvidence { room: route.room.clone(), roles: roles.clone() },
-            now() + MEMBERSHIP_MS,
-        ).await?;
+        ingress
+            .observe_membership(
+                user.id.clone(),
+                kind,
+                MemberEvidence {
+                    room: route.room.clone(),
+                    roles: roles.clone(),
+                },
+                now() + MEMBERSHIP_MS,
+            )
+            .await?;
         Ok(Sender {
             id: user.id.clone(),
             roles,
@@ -278,15 +281,22 @@ impl DiscordAdapter {
         guild: &str,
         actor: &str,
     ) -> Result<(), GatewayError> {
-        let affected: BTreeSet<_> = self.settings.guilds.get(guild)
-            .into_iter().flat_map(|guild| guild.channels.keys().cloned()).collect();
+        let affected: BTreeSet<_> = self
+            .settings
+            .guilds
+            .get(guild)
+            .into_iter()
+            .flat_map(|guild| guild.channels.keys().cloned())
+            .collect();
         let affects_direct = self.settings.dm_role_guild.as_deref() == Some(guild);
-        ingress.withdraw_observed_memberships(actor.to_owned(), move |member| {
-            if member.room.kind == RoomKind::Direct {
-                !affects_direct
-            } else {
-                !affected.contains(&member.room.chat)
-            }
-        }).await
+        ingress
+            .withdraw_observed_memberships(actor.to_owned(), move |member| {
+                if member.room.kind == RoomKind::Direct {
+                    !affects_direct
+                } else {
+                    !affected.contains(&member.room.chat)
+                }
+            })
+            .await
     }
 }

@@ -135,7 +135,12 @@ impl Fixture {
             .collect()
     }
 
-    pub(super) async fn receive(&self, gateway: &RunningGateway, update: &Value, secret: bool) -> StatusCode {
+    pub(super) async fn receive(
+        &self,
+        gateway: &RunningGateway,
+        update: &Value,
+        secret: bool,
+    ) -> StatusCode {
         let (url, token) = {
             let api = self.api.lock().unwrap();
             (
@@ -193,10 +198,14 @@ async fn bot_api(
         ),
         "getUpdates" => answer(json!(api.batches.pop_front().unwrap_or_default())),
         "sendMessage" | "sendRichMessage" | "editMessageText" | "editMessageReplyMarkup" => {
-            if method == "sendRichMessage" && let Some((part, reason)) = api.reject_rich
+            if method == "sendRichMessage"
+                && let Some((part, reason)) = api.reject_rich
                 && api.calls.iter().filter(|(name, _)| name == &method).count() == part + 1
             {
-                return (StatusCode::BAD_REQUEST, Json(json!({"ok":false,"error_code":400,"description":reason})));
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"ok":false,"error_code":400,"description":reason})),
+                );
             }
             let chat = body["chat_id"].as_i64().unwrap();
             if method == "sendMessage" && api.lose_send.take_if(|id| *id == chat).is_some() {

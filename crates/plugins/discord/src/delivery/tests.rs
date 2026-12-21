@@ -555,7 +555,10 @@ async fn deferred_write_bucket_survives_restart_and_other_operations_stay_eligib
     };
     ingress
         .storage()
-        .enqueue(&ingress.storage().route(&route).unwrap().unwrap(), &progress)
+        .enqueue(
+            &ingress.storage().route(&route).unwrap().unwrap(),
+            &progress,
+        )
         .unwrap();
     fixture.sent().await;
     status(&gateway, |row| {
@@ -1334,7 +1337,10 @@ fn discord_counts_exact_limits_and_splits_a_single_oversized_cluster_losslessly(
     assert_eq!(render::split_markdown(&exact), [exact]);
     let cluster = format!("a{}", "\u{301}".repeat(CONTENT_LIMIT + 2));
     let parts = render::split_markdown(&cluster);
-    assert_eq!(parts.iter().map(|p| measure(p)).collect::<Vec<_>>(), [CONTENT_LIMIT, 3]);
+    assert_eq!(
+        parts.iter().map(|p| measure(p)).collect::<Vec<_>>(),
+        [CONTENT_LIMIT, 3]
+    );
     assert_eq!(parts.concat(), cluster);
 
     // The cluster fits on its own, but each split needs both fences.
@@ -1343,7 +1349,11 @@ fn discord_counts_exact_limits_and_splits_a_single_oversized_cluster_losslessly(
     let mut recovered = String::new();
     for piece in parts {
         assert!(measure(&piece) <= CONTENT_LIMIT);
-        let code = piece.strip_prefix("```\n").unwrap().strip_suffix("```").unwrap();
+        let code = piece
+            .strip_prefix("```\n")
+            .unwrap()
+            .strip_suffix("```")
+            .unwrap();
         recovered.push_str(code.trim_end_matches('\n'));
     }
     assert_eq!(recovered, body);

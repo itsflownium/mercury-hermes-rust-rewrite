@@ -45,7 +45,9 @@ impl Route {
             (&Method::GET, ["channels", _, "messages", _]) => "get-message",
             (&Method::POST, ["channels", _, "messages"]) => "create-message",
             (&Method::POST, ["channels", _, "typing"]) => "typing",
-            (&Method::PUT, ["channels", _, "messages", _, "reactions", _, "@me"]) => "create-reaction",
+            (&Method::PUT, ["channels", _, "messages", _, "reactions", _, "@me"]) => {
+                "create-reaction"
+            }
             (&Method::PATCH, ["channels", _]) => "edit-channel",
             (&Method::PATCH, ["channels", _, "messages", _]) => "edit-message",
             (&Method::PUT, ["channels", _, "messages", "pins", _]) => "pin-message",

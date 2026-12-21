@@ -1,6 +1,10 @@
 //! Optional scripted conversation. Only the profile's plugin data is mutable.
 use serde::{Deserialize, Serialize};
-use std::{fs, io::{self, Write}, path::Path};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,7 +25,14 @@ pub struct Guide {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action { Start, Files, Chat, Next, Finish, Skip }
+pub enum Action {
+    Start,
+    Files,
+    Chat,
+    Next,
+    Finish,
+    Skip,
+}
 
 pub struct Line {
     pub text: &'static str,
@@ -49,12 +60,29 @@ impl Guide {
     }
 
     pub fn line(&self) -> Option<Line> {
-        if !self.enabled { return None; }
+        if !self.enabled {
+            return None;
+        }
         let (text, replies): (_, &'static [_]) = match self.step {
-            Step::Welcome => ("What would you like to try first?", &[("Ask a question", Action::Chat), ("Work with a file", Action::Files)]),
-            Step::Files => ("Use the attachment button beside the composer. Pick a file and describe the change you want.", &[("I found it", Action::Next)]),
-            Step::Chat => ("Choose a model in the composer. Ask a question and describe the answer you need.", &[("I chose a model", Action::Next)]),
-            Step::Try => ("Send your first prompt whenever you like. Your chat stays here when you leave the guide.", &[("Finish guide", Action::Finish)]),
+            Step::Welcome => (
+                "What would you like to try first?",
+                &[
+                    ("Ask a question", Action::Chat),
+                    ("Work with a file", Action::Files),
+                ],
+            ),
+            Step::Files => (
+                "Use the attachment button beside the composer. Pick a file and describe the change you want.",
+                &[("I found it", Action::Next)],
+            ),
+            Step::Chat => (
+                "Choose a model in the composer. Ask a question and describe the answer you need.",
+                &[("I chose a model", Action::Next)],
+            ),
+            Step::Try => (
+                "Send your first prompt whenever you like. Your chat stays here when you leave the guide.",
+                &[("Finish guide", Action::Finish)],
+            ),
             Step::Done => return None,
         };
         Some(Line { text, replies })
@@ -62,12 +90,16 @@ impl Guide {
 
     fn advance(mut self, action: Action) -> io::Result<Self> {
         if action == Action::Start {
-            if self.step == Step::Done { self.step = Step::Welcome; }
+            if self.step == Step::Done {
+                self.step = Step::Welcome;
+            }
             self.enabled = true;
         } else if self.enabled && action == Action::Skip {
             self.enabled = false;
         } else {
-            let line = self.line().ok_or_else(|| io::Error::other("Guide is inactive"))?;
+            let line = self
+                .line()
+                .ok_or_else(|| io::Error::other("Guide is inactive"))?;
             if !line.replies.iter().any(|(_, choice)| *choice == action) {
                 return Err(io::Error::other("That guide step is no longer active"));
             }
@@ -80,7 +112,10 @@ impl Guide {
             };
             self.enabled = self.step != Step::Done;
         }
-        self.revision = self.revision.checked_add(1).ok_or_else(|| io::Error::other("Invalid guide revision"))?;
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("Invalid guide revision"))?;
         Ok(self)
     }
 
@@ -89,10 +124,16 @@ impl Guide {
     pub fn apply(self, root: &Path, action: Action) -> io::Result<Self> {
         let dir = root.join(DIR);
         fs::create_dir_all(&dir)?;
-        let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("progress.lock"))?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join("progress.lock"))?;
         lock.lock()?;
         let current = Self::load(root)?;
-        if self != current { return Ok(current); }
+        if self != current {
+            return Ok(current);
+        }
         let next = current.advance(action)?;
         let mut file = tempfile::NamedTempFile::new_in(&dir)?;
         serde_json::to_writer(&mut file, &next)?;
@@ -124,11 +165,18 @@ mod tests {
         assert_eq!(Guide::load(profile).unwrap(), paused);
         let resumed = paused.apply(profile, Action::Start).unwrap();
         assert_eq!(resumed.line().unwrap().text, chosen.line().unwrap().text);
-        let done = resumed.apply(profile, Action::Next).unwrap().apply(profile, Action::Finish).unwrap();
+        let done = resumed
+            .apply(profile, Action::Next)
+            .unwrap()
+            .apply(profile, Action::Finish)
+            .unwrap();
         assert!(done.line().is_none());
         assert_eq!(done.start_label(), "Replay guide");
         assert_eq!(Guide::load(&profile.join("other")).unwrap(), off);
-        assert_eq!(done.apply(profile, Action::Start).unwrap().step, Step::Welcome);
+        assert_eq!(
+            done.apply(profile, Action::Start).unwrap().step,
+            Step::Welcome
+        );
     }
 
     #[test]

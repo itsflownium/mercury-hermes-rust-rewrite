@@ -364,10 +364,23 @@ fn a_definitive_gateway_error_frees_the_lane_and_keeps_retry_available() {
     assert_eq!(first["task_id"], "a");
     let key = job(root, &first, false).key;
     assert!(bind(root, &key, "worker-a").unwrap());
-    assert_eq!(record(root, &key, receipt("worker-a", "error")).unwrap()["state"], "failed");
+    assert_eq!(
+        record(root, &key, receipt("worker-a", "error")).unwrap()["state"],
+        "failed"
+    );
     let next = ticket(root, "dev", "next");
-    assert_eq!(next["task_id"], "b", "a terminal error releases the only lane");
-    assert_eq!(call(root, "kanban.retry", json!({"board":"dev","task_id":"a","run_id":1}))["state"], "ready");
+    assert_eq!(
+        next["task_id"], "b",
+        "a terminal error releases the only lane"
+    );
+    assert_eq!(
+        call(
+            root,
+            "kanban.retry",
+            json!({"board":"dev","task_id":"a","run_id":1})
+        )["state"],
+        "ready"
+    );
 }
 
 #[test]
@@ -380,11 +393,24 @@ fn an_unknown_gateway_error_keeps_its_lane_and_cannot_be_retried() {
     let first = ticket(root, "dev", "first");
     let key = job(root, &first, false).key;
     assert!(bind(root, &key, "worker-a").unwrap());
-    let WorkerReport::Receipt(mut report) = receipt("worker-a", "error") else { unreachable!() };
+    let WorkerReport::Receipt(mut report) = receipt("worker-a", "error") else {
+        unreachable!()
+    };
     report["result"]["unknown_execution"] = json!(true);
-    assert_eq!(record(root, &key, WorkerReport::Receipt(report)).unwrap()["state"], "uncertain");
+    assert_eq!(
+        record(root, &key, WorkerReport::Receipt(report)).unwrap()["state"],
+        "uncertain"
+    );
     assert!(call(root, "kanban.claim", pick("dev", "next"))["claim"].is_null());
-    assert!(command(root, "alpha", "kanban.retry", json!({"board":"dev","task_id":"a","run_id":1})).is_err());
+    assert!(
+        command(
+            root,
+            "alpha",
+            "kanban.retry",
+            json!({"board":"dev","task_id":"a","run_id":1})
+        )
+        .is_err()
+    );
 }
 
 #[test]

@@ -158,20 +158,35 @@ pub(crate) async fn receive(
             return Err(GatewayError::TemporarilyUnavailable);
         }
         match kind {
-            "interactive" if payload["actions"][0]["action_id"].as_str()
-                .is_some_and(|id| id.starts_with("mercury-respond-")) => {
+            "interactive"
+                if payload["actions"][0]["action_id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("mercury-respond-")) =>
+            {
                 return delivery::interaction(connection, scope, payload, &wire).await;
             }
-            "events_api" if payload["type"] == "app_rate_limited"
-                || matches!(payload["event"]["type"].as_str(), Some("app_uninstalled" | "member_left_channel")) => {
+            "events_api"
+                if payload["type"] == "app_rate_limited"
+                    || matches!(
+                        payload["event"]["type"].as_str(),
+                        Some("app_uninstalled" | "member_left_channel")
+                    ) =>
+            {
                 event(connection, scope, payload, &wire).await?;
                 return Ok(None);
             }
-            "events_api" if matches!(payload["event"]["type"].as_str(), Some("message" | "app_mention")) => {
+            "events_api"
+                if matches!(
+                    payload["event"]["type"].as_str(),
+                    Some("message" | "app_mention")
+                ) =>
+            {
                 let event = &payload["event"];
                 if let Some(mut source) = message(connection, event, event, scope)?
-                    && source.peer.is_none() && parse_command(&source.text).is_none()
-                    && let Some(response) = delivery::text_response(connection, scope, &source.event, &source.text)?
+                    && source.peer.is_none()
+                    && parse_command(&source.text).is_none()
+                    && let Some(response) =
+                        delivery::text_response(connection, scope, &source.event, &source.text)?
                 {
                     observe(scope, &source.event.room, &source.event.sender.id).await?;
                     source.event.body = InboundBody::Control(response);
@@ -1133,7 +1148,10 @@ fn parse_command(text: &str) -> Option<Command> {
         "status" => Command::Status,
         "queue" => Command::Queue,
         "history" => Command::History,
-        "cpa" => Command::Cpa { args: argument.into(), private: false },
+        "cpa" => Command::Cpa {
+            args: argument.into(),
+            private: false,
+        },
         "new" | "reset" => Command::Reset,
         "model" if argument.is_empty() => Command::ModelPicker,
         "model" => Command::SelectModel {
@@ -1153,7 +1171,9 @@ fn parse_command(text: &str) -> Option<Command> {
                 input: input.trim().into(),
             }
         }
-        "mute" => Command::Mute { change: mercury_gateway_core::messaging::MuteChange::parse(argument) },
+        "mute" => Command::Mute {
+            change: mercury_gateway_core::messaging::MuteChange::parse(argument),
+        },
         "voice" => Command::SpokenReplies {
             change: match argument {
                 "off" => SpokenReplyChange::Set(SpokenReplyMode::Off),
@@ -1185,22 +1205,39 @@ async fn slash(
         roles: BTreeSet::new(),
     };
     if payload["command"] == "/cpa" {
-        let Some(endpoint) = payload["response_url"].as_str().filter(|url| connection.api.validate_response(url).is_ok()) else {
-            return Ok(accepts_inline.then(|| Acknowledgement::ephemeral("Slack did not provide a private reply endpoint.".into())));
+        let Some(endpoint) = payload["response_url"]
+            .as_str()
+            .filter(|url| connection.api.validate_response(url).is_ok())
+        else {
+            return Ok(accepts_inline.then(|| {
+                Acknowledgement::ephemeral("Slack did not provide a private reply endpoint.".into())
+            }));
         };
         observe(ingress, &room, user).await?;
         let event = InboundEvent {
-            id: wire.into(), room, sender, reply_anchor: None, mentioned: true,
+            id: wire.into(),
+            room,
+            sender,
+            reply_anchor: None,
+            mentioned: true,
             body: InboundBody::Command(Command::Cpa {
-                args: payload["text"].as_str().unwrap_or_default().trim().into(), private: true,
+                args: payload["text"].as_str().unwrap_or_default().trim().into(),
+                private: true,
             }),
         };
         let result = ingress.submit(vec![event.clone()], None).await?;
-        let accepted = result.receipts.first().is_some_and(|receipt| receipt.disposition == Disposition::Accepted);
+        let accepted = result
+            .receipts
+            .first()
+            .is_some_and(|receipt| receipt.disposition == Disposition::Accepted);
         if accepted {
             callbacks::stage_cpa(ingress, event, endpoint).await?;
         }
-        let text = if accepted { "Checking CLIProxyAPI…" } else { "This Mercury command is unavailable here." };
+        let text = if accepted {
+            "Checking CLIProxyAPI…"
+        } else {
+            "This Mercury command is unavailable here."
+        };
         return Ok(accepts_inline.then(|| Acknowledgement::ephemeral(text.into())));
     }
     let command = match payload["command"].as_str() {

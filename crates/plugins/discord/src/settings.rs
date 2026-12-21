@@ -7,9 +7,9 @@ use crate::{
     lock,
     messaging::{
         AccessPolicy, AdapterFactory, AdapterFuture, CONTRACT_VERSION, Capabilities,
-        ConnectionFailure, DeliveryPolicy, Descriptor, EffectCapabilities,
-        EnrollmentCredential, RequesterCommandGrant, RoomGrant, RoomRules, SpokenReplyMode, TurnPolicy,
-        VerifiedAdapter, VerifiedInstallation,
+        ConnectionFailure, DeliveryPolicy, Descriptor, EffectCapabilities, EnrollmentCredential,
+        RequesterCommandGrant, RoomGrant, RoomRules, SpokenReplyMode, TurnPolicy, VerifiedAdapter,
+        VerifiedInstallation,
     },
 };
 use anyhow::{Context, Result, ensure};
@@ -45,12 +45,19 @@ pub(super) const CREATE_PUBLIC_THREADS: u64 = 1 << 35;
 pub(super) const SEND_IN_THREADS: u64 = 1 << 38;
 const MAX_DEPLOYMENT_SECRET_BYTES: u64 = 8192;
 
-pub(crate) fn configure(root: &Path, settings: serde_json::Value) -> Result<crate::messaging::StockConfiguration> {
+pub(crate) fn configure(
+    root: &Path,
+    settings: serde_json::Value,
+) -> Result<crate::messaging::StockConfiguration> {
     let settings: DiscordSettings = serde_json::from_value(settings)?;
     let policy = settings.host_policy();
     let document = serde_json::to_value(&settings)?;
     let factory = Arc::new(DiscordFactory::new(root.to_owned(), settings)?);
-    Ok(crate::messaging::StockConfiguration { settings: document, policy, factory })
+    Ok(crate::messaging::StockConfiguration {
+        settings: document,
+        policy,
+        factory,
+    })
 }
 
 pub(crate) fn replace_credential(previous: &serde_json::Value, next: &serde_json::Value) -> bool {
@@ -146,14 +153,18 @@ impl Default for DiscordVoiceFxSettings {
 
 impl DiscordVoiceFxSettings {
     fn validate(&self) -> Result<()> {
-        ensure!(self.lead_silence_ms <= 1000, "Invalid Discord voice cue lead silence");
+        ensure!(
+            self.lead_silence_ms <= 1000,
+            "Invalid Discord voice cue lead silence"
+        );
         ensure!(
             self.ack_phrases.as_ref().is_none_or(|phrases| {
-                phrases.len() <= 16 && phrases.iter().all(|phrase| {
-                    !phrase.trim().is_empty()
-                        && phrase.len() <= crate::messaging::media::MAX_FEEDBACK_TEXT
-                        && !phrase.chars().any(char::is_control)
-                })
+                phrases.len() <= 16
+                    && phrases.iter().all(|phrase| {
+                        !phrase.trim().is_empty()
+                            && phrase.len() <= crate::messaging::media::MAX_FEEDBACK_TEXT
+                            && !phrase.chars().any(char::is_control)
+                    })
             }),
             "Invalid Discord voice acknowledgement phrases"
         );
@@ -470,7 +481,8 @@ impl DiscordSettings {
         );
         ensure!(
             (1..=32).contains(&self.delivery.max_inline_parts)
-                && (1..=crate::messaging::media::MAX_ADAPTER_FILE as u64).contains(&self.media.max_inbound_bytes),
+                && (1..=crate::messaging::media::MAX_ADAPTER_FILE as u64)
+                    .contains(&self.media.max_inbound_bytes),
             "Invalid Discord attachment or delivery limit"
         );
         if let Some(name) = &self.deployment_secret {
@@ -653,7 +665,9 @@ impl DiscordSettings {
         policy.scope.require_actor_evidence = true;
         policy.scope.scoped_commands_disabled = !self.commands.enabled;
         policy.direct_spoken_replies = self.sends_voice_notes();
-        policy.scope.spoken_reply_default = self.sends_voice_notes().then_some(self.media.spoken_replies);
+        policy.scope.spoken_reply_default = self
+            .sends_voice_notes()
+            .then_some(self.media.spoken_replies);
         policy.scope.pair_direct = self.direct.pairing;
         policy
             .scope
@@ -733,7 +747,9 @@ impl DiscordSettings {
                 editing: true,
                 progress: true,
                 effects: EffectCapabilities {
-                    prepare_resources: self.commands.enabled || self.auto_thread || self.delivery.forum_posts,
+                    prepare_resources: self.commands.enabled
+                        || self.auto_thread
+                        || self.delivery.forum_posts,
                     durable_presentation: true,
                     ..Capabilities::TEXT.effects
                 },
@@ -744,7 +760,8 @@ impl DiscordSettings {
     }
 
     pub(super) fn sends_voice_notes(&self) -> bool {
-        self.media.attachments && self.delivery.uploads
+        self.media.attachments
+            && self.delivery.uploads
             && self.media.spoken_replies != SpokenReplyMode::Off
     }
 
@@ -1269,19 +1286,42 @@ pub(super) async fn thread_permissions(
     );
     let (channel, installed, bot_member, requester, roles) = match requests {
         Ok(result) => result,
-        Err(RestFailure::Forbidden | RestFailure::Missing | RestFailure::Invalid) => return Ok(None),
+        Err(RestFailure::Forbidden | RestFailure::Missing | RestFailure::Invalid) => {
+            return Ok(None);
+        }
         Err(error) => return Err(error),
     };
-    if channel.id != parent || channel.guild_id != guild || !matches!(channel.kind, 0 | 5)
-        || requester.roles.len() > 128 || requester.roles.iter().any(|role| !snowflake(role))
+    if channel.id != parent
+        || channel.guild_id != guild
+        || !matches!(channel.kind, 0 | 5)
+        || requester.roles.len() > 128
+        || requester.roles.iter().any(|role| !snowflake(role))
     {
         return Ok(None);
     }
-    let bot_access = effective_permissions(guild, bot, true, &installed, &bot_member, &roles, &channel.overwrites);
-    let actor_access = effective_permissions(guild, actor, false, &installed, &requester, &roles, &channel.overwrites);
-    Ok((bot_access.is_some_and(|bits| bits & bot_permissions == bot_permissions)
-        && actor_access.is_some_and(|bits| bits & actor_permissions == actor_permissions))
-        .then_some(requester.roles))
+    let bot_access = effective_permissions(
+        guild,
+        bot,
+        true,
+        &installed,
+        &bot_member,
+        &roles,
+        &channel.overwrites,
+    );
+    let actor_access = effective_permissions(
+        guild,
+        actor,
+        false,
+        &installed,
+        &requester,
+        &roles,
+        &channel.overwrites,
+    );
+    Ok(
+        (bot_access.is_some_and(|bits| bits & bot_permissions == bot_permissions)
+            && actor_access.is_some_and(|bits| bits & actor_permissions == actor_permissions))
+        .then_some(requester.roles),
+    )
 }
 
 pub(super) fn effective_permissions(

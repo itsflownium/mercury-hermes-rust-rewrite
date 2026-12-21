@@ -111,8 +111,7 @@ impl DiscordClient {
 
     #[cfg(test)]
     pub(super) fn fixture_media_url(&self, url: &Url) -> bool {
-        self.fixture && url.scheme() == "http" && loopback(url)
-            && url.origin() == self.api.origin()
+        self.fixture && url.scheme() == "http" && loopback(url) && url.origin() == self.api.origin()
     }
 
     pub(super) fn public_get(&self, url: Url) -> RequestBuilder {

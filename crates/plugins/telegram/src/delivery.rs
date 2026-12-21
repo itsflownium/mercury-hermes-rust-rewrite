@@ -211,7 +211,11 @@ impl<'a> Fence<'a> {
         if marker.starts_with('`') && info.contains('`') {
             return None;
         }
-        let fence = Self { opening, marker, reopening_units: opening.encode_utf16().count() + 1 };
+        let fence = Self {
+            opening,
+            marker,
+            reopening_units: opening.encode_utf16().count() + 1,
+        };
         // A reopened block must have room for a Unicode scalar and the closing fence.
         (fence.reopening_units + fence.closing_units() + 2 <= MAX_TEXT).then_some(fence)
     }
@@ -329,8 +333,14 @@ fn fence(line: &str) -> Option<&str> {
         return None;
     }
     let text = line.trim_start_matches(' ');
-    let mark = text.chars().next().filter(|mark| matches!(mark, '`' | '~'))?;
-    let length = text.chars().take_while(|character| *character == mark).count();
+    let mark = text
+        .chars()
+        .next()
+        .filter(|mark| matches!(mark, '`' | '~'))?;
+    let length = text
+        .chars()
+        .take_while(|character| *character == mark)
+        .count();
     (length >= 3).then(|| &text[..length])
 }
 
@@ -353,15 +363,26 @@ fn positive_id(value: &str) -> Option<i64> {
 // A rich-text downgrade cannot repair a deleted topic or reply target.
 // Preserve the destination and let the outbox settle this exact part.
 fn missing_target(error: &Error) -> bool {
-    if error.kind != ErrorKind::Rejected { return false; }
+    if error.kind != ErrorKind::Rejected {
+        return false;
+    }
     let message = error.message.to_ascii_lowercase();
-    ["message thread not found", "message to be replied not found", "message to reply not found",
-        "reply_message_not_found", "topic_closed", "topic_deleted", "topic_id_invalid"]
-        .iter().any(|reason| message.contains(reason))
+    [
+        "message thread not found",
+        "message to be replied not found",
+        "message to reply not found",
+        "reply_message_not_found",
+        "topic_closed",
+        "topic_deleted",
+        "topic_id_invalid",
+    ]
+    .iter()
+    .any(|reason| message.contains(reason))
 }
 
 fn can_downgrade(method: &Method, error: &Error) -> bool {
-    error.kind == ErrorKind::Rejected && !missing_target(error)
+    error.kind == ErrorKind::Rejected
+        && !missing_target(error)
         && (matches!(method, Method::SendRichMessage) || error.message.contains("parse entities"))
 }
 
@@ -605,7 +626,9 @@ pub(super) async fn send(
             .await
     };
     if let Some(plain) = plain_fallback
-        && result.as_ref().is_err_and(|error| can_downgrade(&method, error))
+        && result
+            .as_ref()
+            .is_err_and(|error| can_downgrade(&method, error))
         && ingress.recheck_send(&attempt).await.is_ok()
     {
         let plain_method = if editing {
@@ -1007,8 +1030,14 @@ mod tests {
         let unsupported = rejected("Bad Request: rich messages unsupported");
         assert!(can_downgrade(&Method::SendRichMessage, &unsupported));
         assert!(!can_downgrade(&Method::EditMessageText, &unsupported));
-        assert!(can_downgrade(&Method::EditMessageText, &rejected("can't parse entities")));
-        assert_eq!(failure(unsupported, true, false), DeliveryResult::EditNotPublished);
+        assert!(can_downgrade(
+            &Method::EditMessageText,
+            &rejected("can't parse entities")
+        ));
+        assert_eq!(
+            failure(unsupported, true, false),
+            DeliveryResult::EditNotPublished
+        );
 
         let lost = rejected("Bad Request: message thread not found");
         assert!(!can_downgrade(&Method::SendRichMessage, &lost));
@@ -1018,7 +1047,11 @@ mod tests {
     #[test]
     fn a_deny_only_card_offers_deny_alone() {
         let responses = |prompt: &Prompt| -> Vec<Response> {
-            prompt_options(prompt).1.into_iter().map(|(_, response)| response).collect()
+            prompt_options(prompt)
+                .1
+                .into_iter()
+                .map(|(_, response)| response)
+                .collect()
         };
         let approval = |deny_only| Prompt::Approval {
             text: "card".into(),
@@ -1026,7 +1059,10 @@ mod tests {
             allow_persistent: false,
             deny_only,
         };
-        assert_eq!(responses(&approval(false)), [Response::Approve, Response::Deny]);
+        assert_eq!(
+            responses(&approval(false)),
+            [Response::Approve, Response::Deny]
+        );
         assert_eq!(responses(&approval(true)), [Response::Deny]);
         let text = "x".repeat(PROMPT_TEXT.limit);
         assert_eq!(bounded(&text, MAX_TEXT), text);
@@ -1034,7 +1070,9 @@ mod tests {
 
     #[test]
     fn the_adapter_declares_the_prompt_limit_its_delivery_keeps() {
-        let adapter = crate::settings::configure(std::path::Path::new(""), json!({"bot_id":42})).unwrap().factory;
+        let adapter = crate::settings::configure(std::path::Path::new(""), json!({"bot_id":42}))
+            .unwrap()
+            .factory;
         let declared = adapter.descriptor().capabilities.prompt_text;
         assert_eq!((declared.limit, declared.escaped), (4_000, false));
     }
@@ -1054,15 +1092,32 @@ mod tests {
 
     #[test]
     fn a_code_block_split_across_pieces_stays_code_in_each() {
-        let text = format!("```python\n{}pattern = \"*src*\"\nprint(pattern)\n```\nDone *now*.", "# comment\n".repeat(399));
+        let text = format!(
+            "```python\n{}pattern = \"*src*\"\nprint(pattern)\n```\nDone *now*.",
+            "# comment\n".repeat(399)
+        );
         let pieces = split(&text);
         assert_eq!(pieces.len(), 2);
-        assert!(pieces.iter().all(|part| part.encode_utf16().count() <= MAX_TEXT));
-        assert!(pieces[0].ends_with("\n```"), "the first piece closes its block");
-        assert!(pieces[1].starts_with("```python\n"), "the second reopens it: {:?}", &pieces[1][..40]);
+        assert!(
+            pieces
+                .iter()
+                .all(|part| part.encode_utf16().count() <= MAX_TEXT)
+        );
+        assert!(
+            pieces[0].ends_with("\n```"),
+            "the first piece closes its block"
+        );
+        assert!(
+            pieces[1].starts_with("```python\n"),
+            "the second reopens it: {:?}",
+            &pieces[1][..40]
+        );
         let second = crate::format::html(&pieces[1], false).unwrap();
         assert!(second.contains("pattern = &quot;*src*&quot;"), "{second}");
-        assert!(second.contains("<i>now</i>"), "text after the block is still Markdown: {second}");
+        assert!(
+            second.contains("<i>now</i>"),
+            "text after the block is still Markdown: {second}"
+        );
         // Text with no code block is cut exactly as before.
         let plain = "word ".repeat(1_000);
         assert_eq!(split(&plain).concat(), plain);
@@ -1071,9 +1126,17 @@ mod tests {
     #[test]
     fn long_fence_openers_cannot_leave_oversized_messages() {
         let ticks = "```";
-        let text = format!("{ticks}{}\n{}\n{ticks}\n", "x".repeat(MAX_TEXT), "body ".repeat(MAX_TEXT));
+        let text = format!(
+            "{ticks}{}\n{}\n{ticks}\n",
+            "x".repeat(MAX_TEXT),
+            "body ".repeat(MAX_TEXT)
+        );
         let pieces = split(&text);
-        assert!(pieces.iter().all(|part| part.encode_utf16().count() <= MAX_TEXT));
+        assert!(
+            pieces
+                .iter()
+                .all(|part| part.encode_utf16().count() <= MAX_TEXT)
+        );
         assert_eq!(pieces.concat(), text);
     }
 
@@ -1093,28 +1156,44 @@ mod tests {
         let prefix = "p".repeat(MAX_TEXT - opening.len() - closing.len() - 2) + "\n";
         assert_eq!(
             split(&format!("{prefix}{opening}code\n{closing}")),
-            [format!("{prefix}{opening}{closing}"), format!("{opening}code\n{closing}")],
+            [
+                format!("{prefix}{opening}{closing}"),
+                format!("{opening}code\n{closing}")
+            ],
         );
         let almost_fits = format!("p{prefix}");
         let fenced = format!("{opening}code\n{closing}");
-        assert_eq!(split(&format!("{almost_fits}{fenced}")), [almost_fits, fenced]);
+        assert_eq!(
+            split(&format!("{almost_fits}{fenced}")),
+            [almost_fits, fenced]
+        );
 
         let body = "x".repeat(MAX_TEXT - opening.len() - closing.len() - 2) + "\n";
         let exact = format!("{opening}{body}````");
         assert_eq!(split(&exact), [exact]);
         assert_eq!(
             split(&format!("{opening}{body}````\nAfter")),
-            [format!("{opening}{body}{closing}"), format!("{opening}````\nAfter")],
+            [
+                format!("{opening}{body}{closing}"),
+                format!("{opening}````\nAfter")
+            ],
         );
         let padded = format!("{closing}{}\n", " ".repeat(MAX_TEXT / 2));
         assert_eq!(
             split(&format!("{opening}{body}{padded}")),
-            [format!("{opening}{body}{closing}"), format!("{opening}{padded}")],
+            [
+                format!("{opening}{body}{closing}"),
+                format!("{opening}{padded}")
+            ],
         );
         let padded_close = format!("{opening}{body}{closing}{}\nAfter", " ".repeat(MAX_TEXT));
         let pieces = split(&padded_close);
         assert_eq!(pieces.concat(), padded_close);
-        assert!(pieces.iter().all(|piece| piece.encode_utf16().count() <= MAX_TEXT));
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| piece.encode_utf16().count() <= MAX_TEXT)
+        );
     }
 
     #[test]
@@ -1150,7 +1229,11 @@ mod tests {
         let padded_open = format!("~~~{}\n{content}", " ".repeat(MAX_TEXT));
         let pieces = split(&padded_open);
         assert_eq!(pieces.concat(), padded_open);
-        assert!(pieces.iter().all(|piece| piece.encode_utf16().count() <= MAX_TEXT));
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| piece.encode_utf16().count() <= MAX_TEXT)
+        );
     }
 
     #[test]

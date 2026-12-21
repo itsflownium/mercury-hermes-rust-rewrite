@@ -2,9 +2,7 @@
 
 use super::memory::regular_file;
 use anyhow::{Context, Result, ensure};
-use mercury_engine::{
-    inference::InferenceTarget, settings::ProfileSettings,
-};
+use mercury_engine::{inference::InferenceTarget, settings::ProfileSettings};
 use std::{fs::OpenOptions, path::Path};
 
 pub use reliquary_memory::{
@@ -100,24 +98,42 @@ mod tests {
     fn switchboard_accepts_a_saved_group_and_rejects_invalid_routes_atomically() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
-        EndpointStore::open(&home.join("providers")).unwrap().save(
-            Some("proxy"), "Proxy", &Config {
-                kind: mercury_engine::ProviderKind::CliProxyApi,
-                base_url: "http://127.0.0.1:8317/v1".into(),
-                model: "model".into(),
-                api_key: "fixture-key".into(),
-                commandcode_env_zdr: None,
-                cliproxyapi: None,
-            },
-        ).unwrap();
-        let route = HostedModelRoute { endpoint: "endpoint:proxy:team".into(), model: None,
-            reasoning_effort: None, embedding: None };
+        EndpointStore::open(&home.join("providers"))
+            .unwrap()
+            .save(
+                Some("proxy"),
+                "Proxy",
+                &Config {
+                    kind: mercury_engine::ProviderKind::CliProxyApi,
+                    base_url: "http://127.0.0.1:8317/v1".into(),
+                    model: "model".into(),
+                    api_key: "fixture-key".into(),
+                    commandcode_env_zdr: None,
+                    cliproxyapi: None,
+                },
+            )
+            .unwrap();
+        let route = HostedModelRoute {
+            endpoint: "endpoint:proxy:team".into(),
+            model: None,
+            reasoning_effort: None,
+            embedding: None,
+        };
         save_switchboard_config(home, &[(ModelSlot::Dream, Some(route.clone()))]).unwrap();
-        assert_eq!(switchboard_config(home).unwrap().model(ModelSlot::Dream), Some(&route));
+        assert_eq!(
+            switchboard_config(home).unwrap().model(ModelSlot::Dream),
+            Some(&route)
+        );
 
-        let invalid = HostedModelRoute { endpoint: "endpoint:missing:team".into(), ..route.clone() };
+        let invalid = HostedModelRoute {
+            endpoint: "endpoint:missing:team".into(),
+            ..route.clone()
+        };
         assert!(save_switchboard_config(home, &[(ModelSlot::Dream, Some(invalid))]).is_err());
-        assert_eq!(switchboard_config(home).unwrap().model(ModelSlot::Dream), Some(&route));
+        assert_eq!(
+            switchboard_config(home).unwrap().model(ModelSlot::Dream),
+            Some(&route)
+        );
     }
 
     #[test]

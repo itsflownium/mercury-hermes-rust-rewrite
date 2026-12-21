@@ -306,9 +306,14 @@ async fn owner_can_create_update_and_restore_a_disabled_discord_factory() {
     };
     let gateway = open().await.unwrap();
     let request = json!({"name":"discord-fixture","settings":{"grants":{"users":["72"]}}});
-    let denied = dispatch(&gateway, "messaging.profile.discord.create", &request, false)
-        .await
-        .unwrap_err();
+    let denied = dispatch(
+        &gateway,
+        "messaging.profile.discord.create",
+        &request,
+        false,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(denied, 4403);
     let created = dispatch(&gateway, "messaging.profile.discord.create", &request, true)
         .await
@@ -322,13 +327,14 @@ async fn owner_can_create_update_and_restore_a_disabled_discord_factory() {
             .is_err()
     );
     assert!(
-        dispatch(&gateway,
-                "messaging.profile.discord.create",
-                &json!({"name":"invalid","settings":{"token":"this-is-forbidden"}}),
-                true
-            )
-            .await
-            .is_err()
+        dispatch(
+            &gateway,
+            "messaging.profile.discord.create",
+            &json!({"name":"invalid","settings":{"token":"this-is-forbidden"}}),
+            true
+        )
+        .await
+        .is_err()
     );
     let altered = json!({"name":"discord-fixture","revision":0,
         "settings":{"grants":{"users":["73"]},"dispatch_silence_secs":60}});
@@ -362,13 +368,14 @@ async fn owner_can_create_update_and_restore_a_disabled_discord_factory() {
         60
     );
     assert_eq!(profiles["connections"][0]["enabled"], false);
-    let enrollment = dispatch(&resumed,
-            "messaging.profile.enrollment_begin",
-            &json!({"name":"discord-fixture"}),
-            true,
-        )
-        .await
-        .unwrap();
+    let enrollment = dispatch(
+        &resumed,
+        "messaging.profile.enrollment_begin",
+        &json!({"name":"discord-fixture"}),
+        true,
+    )
+    .await
+    .unwrap();
     assert!(enrollment["id"].is_string());
     assert_eq!(
         resumed.messaging_status().await.unwrap()["verification"]["discord-fixture"]["rest_verified"],

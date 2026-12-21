@@ -36,8 +36,7 @@ fn attachment_identity_excludes_signed_url_and_binds_exact_cdn_path() {
     assert_eq!(attachment_sources(&current).unwrap(), expected);
     assert!(!serde_json::to_string(&expected).unwrap().contains("https"));
     assert!(!within_inbound_limit(&expected, 3));
-    let default_limit =
-        crate::settings::DiscordMediaSettings::default().max_inbound_bytes;
+    let default_limit = crate::settings::DiscordMediaSettings::default().max_inbound_bytes;
     current["attachments"][0]["size"] = json!(default_limit);
     let at_limit = attachment_sources(&current).unwrap();
     assert!(within_inbound_limit(&at_limit, default_limit));

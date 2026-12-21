@@ -1,3 +1,13 @@
+use super::{
+    DiscordAdapter, Ingress,
+    channels::{Member, User, read_id, snowflake, snowflake_timestamp},
+    client::{DiscordClient, RestFailure, json_response},
+    dispatch::{refuse, skip},
+    manual_thread::{
+        ManualThread, ManualThreadIngress, ThreadOutcome, ThreadSpec, has_permissions,
+    },
+    socket::{Dispatch, intake_failure},
+};
 use crate::messaging::{
     Advance, Command, ConnectionFailure, Control, DeliveryBody, DeliveryIntent, Disposition,
     GatewayError, InboundBody, InboundEvent, InvocationOutcome, Prompt, Response, Room, Sender,
@@ -5,14 +15,6 @@ use crate::messaging::{
     commands::{COMMANDS, RequesterCommand, RequesterInvocation, format_cpa_report},
     runtime::{db, now, valid_id},
     storage as store,
-};
-use super::{
-    DiscordAdapter, Ingress,
-    channels::{Member, User, read_id, snowflake, snowflake_timestamp},
-    client::{DiscordClient, RestFailure, json_response},
-    dispatch::{refuse, skip},
-    manual_thread::{ManualThread, ManualThreadIngress, ThreadOutcome, ThreadSpec, has_permissions},
-    socket::{Dispatch, intake_failure},
 };
 use reqwest::Method;
 use serde::Deserialize;
@@ -137,7 +139,10 @@ impl DiscordAdapter {
             );
             return Ok(());
         };
-        let actor_permissions = input.member.as_ref().and_then(|member| member.permissions.clone());
+        let actor_permissions = input
+            .member
+            .as_ref()
+            .and_then(|member| member.permissions.clone());
         let (user, membership) = match input.member.take() {
             Some(member) => (Some(member.user), Some(member.membership)),
             None => (input.user.take(), None),
@@ -149,24 +154,41 @@ impl DiscordAdapter {
         let event_id = format!("discord-interaction-{}", input.id);
         let name = input.data.get("name").and_then(Value::as_str);
         let background = input.kind == 2 && name == Some("bg");
-        let recorded = db(
-            ingress.storage().read(|tx| store::intake_receipt(tx, ingress.connection_name(), &event_id))
-        ).map_err(intake_failure)?;
+        let recorded = db(ingress
+            .storage()
+            .read(|tx| store::intake_receipt(tx, ingress.connection_name(), &event_id)))
+        .map_err(intake_failure)?;
         let (sender, allowed_command) = if recorded.is_some() {
             // A replay's role snapshot may predate a later membership change.
-            let sender = Sender { id: user.id.clone(), roles: BTreeSet::new() };
-            let allowed = !self.settings.commands.has_explicit_grants() || ingress.checked(true, |state| {
-                Ok(ingress.effective_sender(&state.policy, &route.room, &sender)?
-                    .is_some_and(|(actor, _)| state.policy.requester_command_grant(&route.room, &actor).is_some()))
-            }).map_err(intake_failure)?;
+            let sender = Sender {
+                id: user.id.clone(),
+                roles: BTreeSet::new(),
+            };
+            let allowed = !self.settings.commands.has_explicit_grants()
+                || ingress
+                    .checked(true, |state| {
+                        Ok(ingress
+                            .effective_sender(&state.policy, &route.room, &sender)?
+                            .is_some_and(|(actor, _)| {
+                                state
+                                    .policy
+                                    .requester_command_grant(&route.room, &actor)
+                                    .is_some()
+                            }))
+                    })
+                    .map_err(intake_failure)?;
             (sender, allowed)
         } else {
             let Some(roles) = self.roles(&route, &user.id, membership).await? else {
                 return skip(ingress, advance).await;
             };
-            let sender = self.record_sender(ingress, &route, &user, &roles)
-                .await.map_err(intake_failure)?;
-            let allowed = self.settings.allows_command(&user.id, route.guild.as_deref(), &roles);
+            let sender = self
+                .record_sender(ingress, &route, &user, &roles)
+                .await
+                .map_err(intake_failure)?;
+            let allowed = self
+                .settings
+                .allows_command(&user.id, route.guild.as_deref(), &roles);
             (sender, allowed)
         };
         let mut event = InboundEvent {
@@ -189,8 +211,7 @@ impl DiscordAdapter {
             return Ok(());
         }
         let expired = deadline(&input.id, ACK_MS).is_none_or(|until| until <= now());
-        let can_finish_as_message =
-            input.kind == 2 && matches!(name, Some("skill" | "bg"));
+        let can_finish_as_message = input.kind == 2 && matches!(name, Some("skill" | "bg"));
         if expired && !can_finish_as_message {
             if recorded.is_some() {
                 skip(ingress, advance).await?;
@@ -216,19 +237,30 @@ impl DiscordAdapter {
         };
         if let Action::Thread(spec) = &action {
             let parent = crate::lock(&self.channels)
-                .get(&route.room.chat).is_some_and(|channel| matches!(channel.kind, 0 | 5));
+                .get(&route.room.chat)
+                .is_some_and(|channel| matches!(channel.kind, 0 | 5));
             let valid_surface = route.room.thread.is_none() && parent && route.guild.is_some();
             let allowed = has_permissions(input.app_permissions.as_deref(), spec.bot_permissions())
                 && has_permissions(actor_permissions.as_deref(), spec.actor_permissions());
             if !valid_surface || !allowed {
-                let refusal = if valid_surface { Disposition::Forbidden } else { Disposition::Unsupported };
+                let refusal = if valid_surface {
+                    Disposition::Forbidden
+                } else {
+                    Disposition::Unsupported
+                };
                 refuse(ingress, event, refusal, advance).await?;
                 let text = if valid_surface {
                     "Discord thread permissions are missing."
                 } else {
                     "Run /thread in a guild text or announcement channel."
                 };
-                self.respond(ingress, input, Presentation::Text(text.into()), frame.received, cancel);
+                self.respond(
+                    ingress,
+                    input,
+                    Presentation::Text(text.into()),
+                    frame.received,
+                    cancel,
+                );
                 return Ok(());
             }
             let request = ManualThread {
@@ -388,10 +420,15 @@ impl DiscordAdapter {
             "status" => command(Command::Status),
             "queue" => command(Command::Queue),
             "history" => command(Command::History),
-            "cpa" => command(Command::Cpa { args: option("args").unwrap_or_default(), private: true }),
+            "cpa" => command(Command::Cpa {
+                args: option("args").unwrap_or_default(),
+                private: true,
+            }),
             "reset" => command(Command::Reset),
             "mute" => command(Command::Mute {
-                change: mercury_gateway_core::messaging::MuteChange::parse(option("duration").as_deref().unwrap_or_default()),
+                change: mercury_gateway_core::messaging::MuteChange::parse(
+                    option("duration").as_deref().unwrap_or_default(),
+                ),
             }),
             "model" => command(match option("model") {
                 Some(model) => Command::SelectProfileModel { model },
@@ -476,12 +513,18 @@ impl DiscordAdapter {
                         let operator = ingress.checked(true, |state| {
                             ingress.authorize_operator(&state.policy, room, sender)
                         })?;
-                        interaction.guild_id.clone().filter(|_| operator).map(|guild| Action::Voice {
-                            guild,
-                            leave: action.as_deref() == Some("leave"),
-                        })
+                        interaction
+                            .guild_id
+                            .clone()
+                            .filter(|_| operator)
+                            .map(|guild| Action::Voice {
+                                guild,
+                                leave: action.as_deref() == Some("leave"),
+                            })
                     }
-                    Some("status") => command(Command::SpokenReplies { change: SpokenReplyChange::Status }),
+                    Some("status") => command(Command::SpokenReplies {
+                        change: SpokenReplyChange::Status,
+                    }),
                     change if self.settings.sends_voice_notes() => {
                         let change = match change {
                             None => SpokenReplyChange::Toggle,
@@ -593,12 +636,24 @@ impl DiscordAdapter {
             (Some(Prompt::Approval { .. }), 3, "once", None) => Response::Approve,
             // The stored prompt bounds the choices even if the room's policy
             // later changes. The owner still checks current policy at commit.
-            (Some(Prompt::Approval { allow_session: true, .. }), 3, "session", None) => {
-                Response::ApproveForSession
-            }
-            (Some(Prompt::Approval { allow_persistent: true, .. }), 3, "always", None) => {
-                Response::ApprovePersistently
-            }
+            (
+                Some(Prompt::Approval {
+                    allow_session: true,
+                    ..
+                }),
+                3,
+                "session",
+                None,
+            ) => Response::ApproveForSession,
+            (
+                Some(Prompt::Approval {
+                    allow_persistent: true,
+                    ..
+                }),
+                3,
+                "always",
+                None,
+            ) => Response::ApprovePersistently,
             (Some(Prompt::Approval { .. }), 3, "deny", None) => Response::Deny,
             (Some(Prompt::Clarification { choices, .. }), 3, "c", Some(index)) => {
                 let Some(answer) = index
@@ -692,8 +747,9 @@ impl DiscordAdapter {
                     };
                     json!({"type":4,"data":private_text(&text)})
                 }
-                Presentation::Deferred { .. } | Presentation::ManualThread(_) =>
-                    json!({"type":5,"data":{"flags":EPHEMERAL}}),
+                Presentation::Deferred { .. } | Presentation::ManualThread(_) => {
+                    json!({"type":5,"data":{"flags":EPHEMERAL}})
+                }
                 Presentation::Modal { id, question } => json!({"type":9,"data":{
                     "custom_id":id,"title":question.chars().take(45).collect::<String>(),
                     "components":[{"type":1,"components":[{"type":4,"custom_id":"answer",
@@ -721,9 +777,18 @@ impl DiscordAdapter {
                 }
             }
             let (event, room, sender, thread, cpa) = match presentation {
-                Presentation::Deferred { input, room, sender, cpa } => (input, room, sender, None, cpa),
+                Presentation::Deferred {
+                    input,
+                    room,
+                    sender,
+                    cpa,
+                } => (input, room, sender, None, cpa),
                 Presentation::ManualThread(request) => (
-                    request.event.clone(), request.room.clone(), request.sender.clone(), Some(request), false
+                    request.event.clone(),
+                    request.room.clone(),
+                    request.sender.clone(),
+                    Some(request),
+                    false,
                 ),
                 _ => return,
             };
@@ -738,24 +803,35 @@ impl DiscordAdapter {
                     return;
                 }
                 let outcome = if let Some(request) = &thread {
-                    ingress.manual_thread_outcome(request, expires_ms).await.map(|outcome| match outcome {
-                        ThreadOutcome::Pending => None,
-                        ThreadOutcome::Refused => Some((response_content("The thread was not created."), false)),
-                        ThreadOutcome::Created { id, starter_failed } => {
-                            let text = if starter_failed {
-                                format!("Created <#{id}>. Discord refused the starter message.")
-                            } else {
-                                format!("Created <#{id}>.")
-                            };
-                            Some((response_content(&text), false))
-                        }
-                    })
+                    ingress
+                        .manual_thread_outcome(request, expires_ms)
+                        .await
+                        .map(|outcome| match outcome {
+                            ThreadOutcome::Pending => None,
+                            ThreadOutcome::Refused => {
+                                Some((response_content("The thread was not created."), false))
+                            }
+                            ThreadOutcome::Created { id, starter_failed } => {
+                                let text = if starter_failed {
+                                    format!("Created <#{id}>. Discord refused the starter message.")
+                                } else {
+                                    format!("Created <#{id}>.")
+                                };
+                                Some((response_content(&text), false))
+                            }
+                        })
                 } else {
-                    ingress.callback_outcome(event.clone(), room.clone(), sender.clone(), expires_ms).await
-                        .map(|outcome| outcome.map(|outcome| match outcome {
-                            InvocationOutcome::ModelPicker(picker) => (model_picker_payload(&event, &picker.choices), true),
-                            outcome => (response_content(&outcome_text(outcome)), false),
-                        }))
+                    ingress
+                        .callback_outcome(event.clone(), room.clone(), sender.clone(), expires_ms)
+                        .await
+                        .map(|outcome| {
+                            outcome.map(|outcome| match outcome {
+                                InvocationOutcome::ModelPicker(picker) => {
+                                    (model_picker_payload(&event, &picker.choices), true)
+                                }
+                                outcome => (response_content(&outcome_text(outcome)), false),
+                            })
+                        })
                 };
                 let (payload, is_picker) = match outcome {
                     Ok(Some(outcome)) => outcome,
@@ -859,25 +935,33 @@ fn outcome_text(outcome: InvocationOutcome) -> String {
         InvocationOutcome::History { turns } if turns.is_empty() => {
             "This conversation has no delivered turns yet.".into()
         }
-        InvocationOutcome::History { turns } => turns.into_iter().map(|turn| {
-            format!("**You**\n{}\n**Mercury**\n{}", turn.prompt, turn.reply)
-        }).collect::<Vec<_>>().join("\n\n"),
+        InvocationOutcome::History { turns } => turns
+            .into_iter()
+            .map(|turn| format!("**You**\n{}\n**Mercury**\n{}", turn.prompt, turn.reply))
+            .collect::<Vec<_>>()
+            .join("\n\n"),
         InvocationOutcome::HistoryCursor(_) => "The history is unavailable.".into(),
         InvocationOutcome::CpaReport { text } => format_cpa_report(&text, 2000),
         InvocationOutcome::SpokenReplies { mode } => match mode {
             SpokenReplyMode::Off => "Voice replies are off.",
             SpokenReplyMode::VoiceNotes => "Voice replies follow incoming voice notes.",
             SpokenReplyMode::Always => "Mercury will speak channel replies.",
-        }.into(),
-        InvocationOutcome::Muted { until_ms: None } => {
-            "Muted. Mercury ignores messages here until you send /mute again; commands still work.".into()
         }
-        InvocationOutcome::Muted { until_ms: Some(until) } => format!(
+        .into(),
+        InvocationOutcome::Muted { until_ms: None } => {
+            "Muted. Mercury ignores messages here until you send /mute again; commands still work."
+                .into()
+        }
+        InvocationOutcome::Muted {
+            until_ms: Some(until),
+        } => format!(
             "Muted until <t:{}:t>. Commands still work, and /mute again lifts it early.",
             until.div_euclid(1_000)
         ),
         InvocationOutcome::Unmuted => "Unmuted. Mercury is listening to this chat again.".into(),
-        InvocationOutcome::MuteUsage => "Usage: /mute [duration], such as /mute, /mute 30m or /mute 2h.".into(),
+        InvocationOutcome::MuteUsage => {
+            "Usage: /mute [duration], such as /mute, /mute 30m or /mute 2h.".into()
+        }
         InvocationOutcome::Applied => "Applied.".into(),
         InvocationOutcome::PendingResult => "The result is still pending.".into(),
         InvocationOutcome::Busy => {
@@ -928,7 +1012,8 @@ pub(super) async fn synchronize(
                         field["required"] = json!(false);
                     }
                     if name == "mute" {
-                        field["description"] = json!("How long, such as 30m, 2h or 1d; empty toggles");
+                        field["description"] =
+                            json!("How long, such as 30m, 2h or 1d; empty toggles");
                         field["max_length"] = json!(20);
                     }
                     if name == "cpa" {
@@ -958,26 +1043,46 @@ pub(super) async fn synchronize(
     ]);
     if voice || voice_notes {
         let mut choices = vec!["status"];
-        if voice_notes { choices.extend(["on", "off", "tts"]); }
-        if voice { choices.extend(["join", "leave"]); }
+        if voice_notes {
+            choices.extend(["on", "off", "tts"]);
+        }
+        if voice {
+            choices.extend(["join", "leave"]);
+        }
         let mut action = option("action");
         action["required"] = json!(false);
-        action["choices"] = json!(choices.into_iter().map(|name| json!({"name":name,"value":name})).collect::<Vec<_>>());
+        action["choices"] = json!(
+            choices
+                .into_iter()
+                .map(|name| json!({"name":name,"value":name}))
+                .collect::<Vec<_>>()
+        );
         catalogue.push(("voice", vec![action], true));
     }
     for (name, options, operator) in catalogue {
         if !names.insert(name) {
             continue;
         }
-        let description = if name == "cpa" { "Show CLIProxyAPI account health or live quota".into() } else if name == "mute" { "Silence this chat until you send /mute again".into() } else { format!("Mercury {name}") };
+        let description = if name == "cpa" {
+            "Show CLIProxyAPI account health or live quota".into()
+        } else if name == "mute" {
+            "Silence this chat until you send /mute again".into()
+        } else {
+            format!("Mercury {name}")
+        };
         let mut desired = json!({"name":name,"type":1,"description":description,
             "options":options,"default_member_permissions":if operator { Some("0") } else { None }});
         if guild.is_none() {
-            desired["contexts"] = if name == "thread" { json!([0]) } else { json!([0, 1]) };
+            desired["contexts"] = if name == "thread" {
+                json!([0])
+            } else {
+                json!([0, 1])
+            };
             desired["integration_types"] = json!([0]);
         }
         if name == "thread" {
-            desired["default_member_permissions"] = json!(super::settings::CREATE_PUBLIC_THREADS.to_string());
+            desired["default_member_permissions"] =
+                json!(super::settings::CREATE_PUBLIC_THREADS.to_string());
         }
         let mut path = collection.clone();
         let method = if let Some(existing) = old.iter().find(|item| {

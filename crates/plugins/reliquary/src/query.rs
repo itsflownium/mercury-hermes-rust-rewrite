@@ -7,7 +7,8 @@ mod tests;
 use super::memory::{EmbeddedMemory, hex};
 use anyhow::{Context, Result, ensure};
 use mercury_engine::{
-    Config, inference::ProviderRoute,
+    Config,
+    inference::ProviderRoute,
     memory_capture::{CaptureBinding, contains_inline_data},
     native_memory::{
         ContextHandoff, ContextProjection, MemoryQuery, MemoryRequest, MemorySelection, MemoryTool,
@@ -17,9 +18,8 @@ use mercury_engine::{
 use mercury_library::memory_plugin::{MemorySources, MemoryTurn};
 use reliquary_memory::{
     ChatRetrieval, HermesCopiedSourceTurn as CopiedSourceTurn, HermesCopyScope as CopyScope,
-    InspectionItem, InspectionQuery, Instance, MemoryId,
-    OwnerId, ProductErrorKind, RetrievalPreview, RetrievalRankedHit, SourceAvailability,
-    TemporalBasis,
+    InspectionItem, InspectionQuery, Instance, MemoryId, OwnerId, ProductErrorKind,
+    RetrievalPreview, RetrievalRankedHit, SourceAvailability, TemporalBasis,
 };
 use serde_json::{Value, json};
 use std::{
@@ -120,7 +120,11 @@ impl MemoryQuery for GatewayMemoryQuery {
         self.context_notice_on_route(prompt, &ProviderRoute::new(config.clone(), None))
     }
 
-    fn context_notice_on_route(&self, prompt: &str, route: &ProviderRoute) -> Result<Option<String>> {
+    fn context_notice_on_route(
+        &self,
+        prompt: &str,
+        route: &ProviderRoute,
+    ) -> Result<Option<String>> {
         if self.context_mode {
             self.availability_notice(prompt, route)
         } else {
@@ -150,11 +154,23 @@ impl MemoryQuery for GatewayMemoryQuery {
         self.invoke_on_route(request, &ProviderRoute::new(config.clone(), None))
     }
 
-    fn invoke_on_route(&self, request: MemoryRequest, route: &ProviderRoute) -> Result<MemorySelection> {
-        if !self.context_mode && let MemoryRequest::Query { query } = &request {
-            let first = self.invoke_once(MemoryRequest::Query { query: query.clone() }, route);
+    fn invoke_on_route(
+        &self,
+        request: MemoryRequest,
+        route: &ProviderRoute,
+    ) -> Result<MemorySelection> {
+        if !self.context_mode
+            && let MemoryRequest::Query { query } = &request
+        {
+            let first = self.invoke_once(
+                MemoryRequest::Query {
+                    query: query.clone(),
+                },
+                route,
+            );
             let stale = first.as_ref().err().is_some_and(|error| {
-                error.downcast_ref::<reliquary_memory::ProductError>()
+                error
+                    .downcast_ref::<reliquary_memory::ProductError>()
                     .is_some_and(|error| error.kind() == ProductErrorKind::Stale)
             });
             if stale {
@@ -169,7 +185,11 @@ impl MemoryQuery for GatewayMemoryQuery {
 }
 
 impl GatewayMemoryQuery {
-    fn invoke_once(&self, request: MemoryRequest, route: &ProviderRoute) -> Result<MemorySelection> {
+    fn invoke_once(
+        &self,
+        request: MemoryRequest,
+        route: &ProviderRoute,
+    ) -> Result<MemorySelection> {
         if self.context_mode {
             return self.invoke_context(request, route);
         }
@@ -191,7 +211,10 @@ impl GatewayMemoryQuery {
             .lock()
             .map_err(|_| anyhow::anyhow!("Memory turn lock unavailable"))?;
         if state.is_none() {
-            let id = format!("mercury-{}-{}", self.turn.session_id, self.turn.admission_id);
+            let id = format!(
+                "mercury-{}-{}",
+                self.turn.session_id, self.turn.admission_id
+            );
             *state = Some(match self.memory.knowledge_scope(Some(&self.binding)) {
                 reliquary_memory::RelDependencyScope::All => instance.begin_scoped_chat_retrieval(
                     Some(owner),
@@ -533,10 +556,8 @@ fn check_provenance(
                     })
                     .context("missing copied-source provenance")?;
                 if source == owner {
-                    let scope = CopyScope::new(
-                        profile_id.to_owned(),
-                        imported.conversation_id.clone(),
-                    )?;
+                    let scope =
+                        CopyScope::new(profile_id.to_owned(), imported.conversation_id.clone())?;
                     ensure!(
                         scope.conversation_id() == turn.conversation_id
                             && !memory.source_change_pending(sources, &imported.conversation_id)?,
