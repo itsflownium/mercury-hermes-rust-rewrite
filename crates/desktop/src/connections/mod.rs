@@ -1182,6 +1182,21 @@ fn provider_card(state: &State, dark: bool) -> Element<'_, Message> {
     card.into()
 }
 
+/// Build the export solely from in-memory, typed fields. Never copy a file
+/// from a writable profile or pass a free-form error through to the clipboard.
+fn diagnostic_snapshot(connection: Mode, chat_ready: bool) -> String {
+    use std::env::consts::{ARCH, OS};
+    serde_json::json!({
+        "version": crate::updates::current(),
+        "os": OS,
+        "arch": ARCH,
+        "connection": connection,
+        "chat_ready": chat_ready,
+        "startup_ms": crate::startup::milestones(),
+    })
+    .to_string()
+}
+
 pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     let p = ui::palette(app.dark); let dark = app.dark; let state = &app.connections; let mode = state.selected_mode;
     let input = |placeholder: &'static str, value: &str, on: fn(String) -> Action| text_input(placeholder, value).size(13).padding([7, 10]).width(280)
@@ -1373,8 +1388,12 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
             .style(settings::field_style(dark)).on_input(|v| Message::Connection(Action::Filter(v)))).padding([12, 16]).into());
     }
     body = body.push(Space::new().height(16)).push(settings::section_title(tr("Saved connections"), dark)).push(settings::card(saved_rows, dark));
+    let (connection, ready) = (state.config.mode, app.chat.ready);
     body = body.push(Space::new().height(16)).push(settings::section_title(tr("Diagnostics"), dark)).push(settings::card(vec![settings::card_row(
-        tr("Open logs"), tr("Reveal the desktop data folder in your file manager — useful when the gateway fails to start."),
+        tr("Copy diagnostics"), tr("Copy the app version, system type, connection mode, chat readiness and startup timings."),
+        button(text(tr("Copy")).size(13)).padding([7, 12])
+            .on_press_with(move || Message::Copy(diagnostic_snapshot(connection, ready))).into(), dark),
+        settings::card_row(tr("Open logs"), tr("Reveal the desktop data folder in your file manager — useful when the gateway fails to start."),
         button(text(tr("Open logs")).size(13)).padding([7, 12]).on_press(Message::Connection(Action::OpenLogs)).into(), dark)], dark));
     settings::settings_content(body.into())
 }
@@ -1382,6 +1401,26 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_has_only_build_platform_connection_and_timing_fields() {
+        use std::env::consts::{ARCH, OS};
+        let data: serde_json::Value = serde_json::from_str(&diagnostic_snapshot(Mode::Ssh, false)).unwrap();
+        let object = data.as_object().unwrap();
+        assert_eq!(object.len(), 6);
+        assert_eq!(data["connection"], "ssh");
+        assert_eq!(data["chat_ready"], false);
+        assert_eq!(data["version"], crate::updates::current());
+        assert_eq!(data["os"], OS);
+        assert_eq!(data["arch"], ARCH);
+        assert!(
+            data["startup_ms"]
+                .as_object()
+                .unwrap()
+                .values()
+                .all(|v| v.is_u64() || v.is_null())
+        );
+    }
 
     #[test]
     fn ssh_aliases_are_distinct_from_the_manual_choice_in_every_language() {

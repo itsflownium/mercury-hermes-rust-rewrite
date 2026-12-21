@@ -313,6 +313,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     HANDOFF_PRIMARY.store(handoff_guard.is_some(), std::sync::atomic::Ordering::Relaxed);
+    if owns_recovery(handoff_guard.is_some(), secondary_session().is_some()) {
+        recovery::diagnostics::install(&root);
+    }
     #[cfg(target_os = "macos")]
     let _macos_url_handler = macos_uri::install();
     // A daemon: the app window plus the HUD band (its own window, as in Electron).

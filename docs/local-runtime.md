@@ -201,6 +201,10 @@ Without a reservation, keep polling. Dropping a receiver discards its pending ev
 
 The main window records that it is running in the profile folder, and removes the record when you quit or hand the app to the installer. If the record is still there at the next launch, the previous window did not reach a clean exit. Once the main window is usable, one notice above every screen names the local profile folder, which holds the diagnostics and saved state (the same folder **Settings → Connections → Diagnostics → Open logs** reveals). Dismiss the notice after checking it.
 
+If the primary desktop process encounters a Rust panic, it replaces `desktop-last-panic.json` in that folder. The report contains the version, operating system, CPU architecture, process ID, timestamp and Rust source filename and position when available. It omits panic text, paths and stack traces. A caught panic can leave a report even if Mercury keeps running. A forced shutdown may leave only the running record.
+
+For a bug report, use **Settings → Connections → Diagnostics → Copy**. The clipboard receives the app version, operating system, CPU architecture, connection mode, chat readiness and startup timings in milliseconds. A missing timing appears as `null`. The copy excludes logs, panic reports, chat content, addresses and credentials. Review the text before sharing it.
+
 The notice is consumed only once it is shown. A launch that stops before the window is usable leaves it for the next one, and a newer crash never replaces it. A protocol handoff to an already running window, a secondary chat window opened with `--open-session`, and the headless `gateway`, `--help` and `--version` commands neither create nor consume the notice.
 
 ## Recover a chat without resending

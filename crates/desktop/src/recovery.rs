@@ -10,6 +10,8 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+pub(super) mod diagnostics;
+
 const RUNNING: &str = "desktop-running.json";
 const PENDING: &str = "desktop-recovery.json";
 
@@ -26,7 +28,7 @@ fn read(root: &Path, name: &str) -> Option<Record> {
     serde_json::from_slice(&bytes).ok()
 }
 
-fn write(root: &Path, name: &str, record: &Record) -> std::io::Result<()> {
+fn write(root: &Path, name: &str, record: &impl Serialize) -> std::io::Result<()> {
     let file = tempfile::NamedTempFile::new_in(root)?;
     serde_json::to_writer(file.as_file(), record).map_err(std::io::Error::other)?;
     file.persist(root.join(name)).map(|_| ()).map_err(|error| error.error)

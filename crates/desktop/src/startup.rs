@@ -1,4 +1,4 @@
-//! Opt-in, content-free launch timings. Never log paths, chat text or provider details.
+//! Content-free launch timings. Only the opt-in trace writes to stderr.
 use iced::{Task, widget};
 use std::{
     io::Write,
@@ -7,11 +7,24 @@ use std::{
 };
 
 static START: OnceLock<Instant> = OnceLock::new();
+static TRACE: OnceLock<bool> = OnceLock::new();
+static PROVIDER: OnceLock<u64> = OnceLock::new();
+static CATALOG: OnceLock<u64> = OnceLock::new();
+static WINDOW: OnceLock<u64> = OnceLock::new();
+static REDRAW: OnceLock<u64> = OnceLock::new();
 
 pub(super) fn begin() {
-    if std::env::var_os("MERCURY_STARTUP_TRACE").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        START.get_or_init(Instant::now);
-    }
+    START.get_or_init(Instant::now);
+    TRACE.get_or_init(|| {
+        std::env::var_os("MERCURY_STARTUP_TRACE").as_deref() == Some(std::ffi::OsStr::new("1"))
+    });
+}
+
+pub(super) fn milestones() -> serde_json::Value {
+    serde_json::json!({
+        "provider": PROVIDER.get(), "catalog": CATALOG.get(),
+        "window_open": WINDOW.get(), "first_redraw": REDRAW.get(),
+    })
 }
 
 fn line(stage: &'static str, elapsed: Duration) -> String {
@@ -20,7 +33,20 @@ fn line(stage: &'static str, elapsed: Duration) -> String {
 
 pub(super) fn mark(stage: &'static str) {
     if let Some(start) = START.get() {
-        let _ = writeln!(std::io::stderr().lock(), "{}", line(stage, start.elapsed()));
+        let elapsed = start.elapsed();
+        let milestone = match stage {
+            "provider" => Some(&PROVIDER),
+            "catalog" => Some(&CATALOG),
+            "window_open" => Some(&WINDOW),
+            "first_redraw" => Some(&REDRAW),
+            _ => None,
+        };
+        if let Some(destination) = milestone {
+            let _ = destination.set(elapsed.as_millis() as u64);
+        }
+        if TRACE.get() == Some(&true) {
+            let _ = writeln!(std::io::stderr().lock(), "{}", line(stage, elapsed));
+        }
     }
 }
 
@@ -28,7 +54,7 @@ pub(super) fn mark(stage: &'static str) {
 /// screens can legitimately have no composer. Never manufacture an input.
 pub(super) fn focus<T: Send + 'static>(id: &'static str) -> Task<T> {
     let focus = widget::operation::focus(id);
-    if START.get().is_none() {
+    if TRACE.get() != Some(&true) {
         return focus;
     }
     focus.chain(widget::operation::is_focused(id).then(|focused| {
