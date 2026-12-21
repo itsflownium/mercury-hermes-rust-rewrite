@@ -245,7 +245,7 @@ The mounted listener selects the profile. Each request uses the existing full-pr
 
 An approval or clarification has one engine deadline. Requests include the remaining whole seconds rounded up in `timeout_s` and a wall-clock estimate in `expires_ms`. Opening another client or reconnecting leaves that deadline unchanged. Expiry emits a single `approval.settled` or `clarify.settled` event with `status: "expired"`. A late answer cannot start the tool. Disabling a terminal tool during review also prevents execution.
 
-A retry must match the admitted actor and input. A queued turn whose workspace has changed stays parked until you restore its original directory. A workspace created under a session moves with that session during a profile rename or restore. External projects do not follow that rule.
+A retry must match the admitted actor and input. Changing an idle session’s directory leaves queued and parked turns bound to their original workspace. Restore that directory before resuming or steering the turn. A workspace created under a session moves with that session during a profile rename or restore. External projects do not follow that rule.
 
 #### Public API sessions and live runs
 

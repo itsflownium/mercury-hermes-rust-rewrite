@@ -241,8 +241,12 @@ impl LiveSession {
                 "session_busy", "Change the working directory after the turn finishes", &view,
             ));
         }
+        // Queued and parked receipts retain their own workspace. A controller
+        // must be able to return to it even when the next job uses another one.
+        // Claim, resume and steer each recheck that binding under the view lock.
         if view.authority.receipts.iter().any(|receipt| {
-            receipt.status != "terminal" && receipt.workspace.is_some() && !receipt.matches_workspace(Some(cwd))
+            !matches!(receipt.status.as_str(), "terminal" | "queued" | "parked")
+                && receipt.workspace.is_some() && !receipt.matches_workspace(Some(cwd))
         }) {
             return Err(RpcError::fenced(
                 "session_busy", "Resolve the pending turns before changing the workspace", &view,
