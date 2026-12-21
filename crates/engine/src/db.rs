@@ -2,7 +2,8 @@
 //! catalog, and routines with their runs. Mercury owns this file and never opens the stock profile's
 //! `state.db`. Settings, drafts, attachments and credentials stay in their own files.
 //!
-//! Connections are short-lived, except that an open chat keeps one. Writers hold the same file locks
+//! Open chats keep a connection. A library can retain one read-only revision probe on Unix.
+//! Writers hold the same file locks
 //! as before (`session.lock`, `library.lock`, `cron/.jobs.lock`); SQLite makes each change atomic.
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
@@ -14,6 +15,9 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+
+mod revision;
+pub use revision::RevisionReader;
 
 pub const FILE: &str = "mercury.db";
 /// Appended to a JSON file whose contents are now in the database.
@@ -156,16 +160,20 @@ pub fn open_current_read_only(root: &Path) -> Result<Option<Connection>> {
         .union(OpenFlags::SQLITE_OPEN_NOFOLLOW);
     let db = Connection::open_with_flags(path.canonicalize()?, flags)?;
     db.busy_timeout(Duration::from_secs(15))?;
+    Ok(current_reader(&db)?.then_some(db))
+}
+
+fn current_reader(db: &Connection) -> Result<bool> {
     let journal: String = db.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
-    if version(&db)? != SCHEMA_VERSION || !journal.eq_ignore_ascii_case("wal") {
-        return Ok(None);
+    if version(db)? != SCHEMA_VERSION || !journal.eq_ignore_ascii_case("wal") {
+        return Ok(false);
     }
     let extensions: i64 = db.query_row(
         "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('search_messages', 'skill_proposal_sources')",
         [],
         |row| row.get(0),
     )?;
-    Ok((extensions == 2).then_some(db))
+    Ok(extensions == 2)
 }
 
 /// The profile's database, if it has one yet.
@@ -348,6 +356,10 @@ pub struct Document {
 /// Changes whenever the document does.
 pub fn document_revision(root: &Path, name: &str) -> Result<Option<i64>> {
     let Some(db) = open_existing(root)? else { return Ok(None) };
+    query_revision(&db, name)
+}
+
+fn query_revision(db: &Connection, name: &str) -> Result<Option<i64>> {
     Ok(db.query_row("SELECT revision FROM documents WHERE name = ?1", [name], |row| row.get(0)).optional()?)
 }
 

@@ -21,7 +21,7 @@ fn a_refused_delete_is_shown_as_delete_incomplete_until_retried() {
     assert!(all[0].name == "default" && !all[0].delete_incomplete, "the default profile is untouched");
     let shown = all.iter().find(|profile| profile.name == "work").unwrap();
     assert!(shown.delete_incomplete, "the registry shows the profile as delete incomplete, not normal");
-    assert!(Library { root: work.path.clone(), identity: None }.profile_delete_incomplete("work"), "a named library answers from its registry");
+    assert!(Library { root: work.path.clone(), identity: None, revisions: Default::default() }.profile_delete_incomplete("work"), "a named library answers from its registry");
     let open = Library::open(&work.path).unwrap_err();
     assert!(open.to_string().contains("did not finish"), "ordinary startup refuses the remnants: {open:#}");
     let create = library.create_profile("work").unwrap_err();

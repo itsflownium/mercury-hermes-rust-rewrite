@@ -253,6 +253,7 @@ impl Default for Catalog {
 #[derive(Debug, Clone)]
 pub struct Library {
     root: PathBuf,
+    revisions: db::RevisionReader,
     /// The id the profile's home recorded when this library opened it, `None` for the default
     /// profile. A save hands it back so a window opened before a delete or rename cannot write into
     /// the folder that took the name afterwards.
@@ -313,7 +314,7 @@ impl Library {
         let root = fs::canonicalize(&root).context("Could not resolve the native library directory")?;
         Self::refuse_incomplete_deletion(&root)?;
         let identity = profiles::named_home_identity(&root)?;
-        let library = Self { root, identity };
+        let library = Self { root, identity, revisions: Default::default() };
         let sessions = library.root.join("sessions");
         if sessions.exists() {
             ensure!(
@@ -391,7 +392,7 @@ impl Library {
         let mut catalog = Catalog::from_document(&document)?;
         migrate_project_folders(&mut catalog);
         validate_catalog(&catalog)?;
-        let library = Self { root: root.to_owned(), identity: Some(identity) };
+        let library = Self { root: root.to_owned(), identity: Some(identity), revisions: Default::default() };
         if !catalog.activity_migrated || !catalog.pending_deletion.is_empty()
             || library.repair_pending(profiles::registry_root(root)?)
         {
@@ -952,7 +953,7 @@ impl Library {
     /// Validate an offline profile copy before publishing a native root move.
     pub fn validate_staged_catalog(root: &Path) -> Result<()> {
         if root.join(db::FILE).try_exists()? || root.join("library.json").try_exists()? {
-            let library = Self { root: root.to_owned(), identity: None };
+            let library = Self { root: root.to_owned(), identity: None, revisions: Default::default() };
             library.with_catalog(false, |_| Ok(()))?;
         }
         Ok(())
@@ -1028,7 +1029,7 @@ impl Library {
 
     /// Changes whenever the catalog does, in this process or another.
     pub fn catalog_revision(&self) -> Option<i64> {
-        db::document_revision(&self.root, CATALOG).ok().flatten()
+        self.revisions.read(&self.root, CATALOG).ok().flatten()
     }
 }
 
