@@ -1,54 +1,152 @@
-//! Authorization classification for Mercury's advertised gateway operations.
+//! Teams authorization for gateway methods outside the profile registry.
+use crate::profile_registry::{self, on};
+pub use crate::profile_registry::{ClassificationError, Operation, Target};
+use Target::*;
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Target {
-    Public,
-    Admission,
-    Profile,
-    ProviderAdministration,
-    UnscopedProfile,
-    Session,
-    SessionCreate,
-    SessionCollection,
-    BulkSessions,
-    Project,
-    ProjectCollection,
-    ProjectPath,
-    Bot,
-    BotCollection,
-    Group,
-    GroupCollection,
-    Workspace,
-    Routine,
-    Messaging,
-    Slash,
+pub fn classify(method: &str, params: &Value) -> Result<Operation, ClassificationError> {
+    if let Some((registered, _)) = profile_registry::resolve(method) {
+        return registered.team_operation(params);
+    }
+    match method.split_once('.').map(|(namespace, _)| namespace) {
+        Some("session") => session_operation(method, params),
+        Some("approval" | "prompt" | "process" | "request" | "clarify") => turn_operation(method),
+        Some("telegram" | "messaging") => messaging_operation(method),
+        Some("groups" | "bots" | "catalog") => catalog_operation(method, params),
+        _ => gateway_operation(method),
+    }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Operation {
-    pub target: Target,
-    pub actions: &'static [&'static str],
+fn session_operation(method: &str, params: &Value) -> Result<Operation, ClassificationError> {
+    Ok(match method {
+        "session.account_usage"
+        | "session.activate"
+        | "session.close"
+        | "session.control.read"
+        | "session.detach"
+        | "session.events.since"
+        | "session.events.stats"
+        | "session.export"
+        | "session.history"
+        | "session.info"
+        | "session.resume"
+        | "session.stats"
+        | "session.status"
+        | "session.transcript" => on(Session, &["view_session"]),
+        "session.active_list" | "session.list" => on(SessionCollection, &["view_session"]),
+        "session.branch" | "session.branch_whole" | "session.create" => {
+            on(SessionCreate, &["create_session", "view_session"])
+        }
+        "session.control" => on(Session, &["control_session"]),
+        "session.cwd.set" => on(Session, &["set_session_cwd"]),
+        "session.handoff" | "session.rewind.preview" | "session.route" => on(UnscopedProfile, &[]),
+        "session.interrupt" => on(Session, &["interrupt_turn"]),
+        "session.mutate" => session_mutate_operation(params)?,
+        "session.redirect" => on(Session, &["redirect_turn"]),
+        "session.steer" => on(Session, &["steer_turn"]),
+        "session.title" => on(Session, &["rename_session"]),
+        _ => return Err(ClassificationError::UnknownMethod),
+    })
 }
 
-const fn on(target: Target, actions: &'static [&'static str]) -> Operation {
-    Operation { target, actions }
+fn turn_operation(method: &str) -> Result<Operation, ClassificationError> {
+    Ok(match method {
+        "approval.pending" | "approval.received" => on(Session, &["view_approvals"]),
+        "approval.respond" => on(Session, &["respond_to_approval"]),
+        "clarify.respond" => on(Session, &["clarify_turn"]),
+        "process.kill" => on(Session, &["kill_process"]),
+        "process.list" => on(Session, &["list_processes"]),
+        "process.stop" => on(Session, &["stop_process"]),
+        "prompt.background" | "prompt.submit" => on(Session, &["use_session"]),
+        "prompt.cancel" => on(Session, &["cancel_turn"]),
+        "prompt.receipt" => on(Session, &["view_session"]),
+        "prompt.replace_queued" => on(Session, &["edit_queued_input"]),
+        "prompt.resolve_unknown" => on(Session, &["resolve_unknown_turn"]),
+        "prompt.resume_parked" | "prompt.resume_queue" => on(Session, &["resume_parked_turn"]),
+        "prompt.steer_queued" => on(Session, &["steer_turn"]),
+        // A bare request id has no session scope, so only an owner may answer it.
+        "request.answer" => on(UnscopedProfile, &[]),
+        _ => return Err(ClassificationError::UnknownMethod),
+    })
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ClassificationError {
-    UnknownMethod,
-    UnknownAction,
+fn messaging_operation(method: &str) -> Result<Operation, ClassificationError> {
+    Ok(match method {
+        "messaging.bind_conversation" => on(Messaging, &["bind_conversation"]),
+        "messaging.bind_provisioned_destination" => on(Messaging, &["bind_destination"]),
+        "messaging.profile.enable" => on(Messaging, &["enable_connector"]),
+        "messaging.profile.enrollment_begin" | "messaging.profile.enrollment_complete" => {
+            on(Messaging, &["enroll_connector"])
+        }
+        "messaging.profile.pair" => on(Messaging, &["pair_connector"]),
+        "messaging.profile.pending_pairings" => on(Messaging, &["view_pairings"]),
+        "messaging.profile.policy" => on(Messaging, &["edit_route_policy"]),
+        "messaging.profile.settings" => on(Messaging, &["view_connector_settings"]),
+        "messaging.profile.unpair" => on(Messaging, &["unpair_connector"]),
+        "messaging.resolve_delivery" | "telegram.resolve_delivery" => {
+            on(Messaging, &["resolve_delivery"])
+        }
+        "messaging.restore_route" => on(Messaging, &["restore_route"]),
+        "messaging.send" | "telegram.send" => on(Messaging, &["send_message"]),
+        "messaging.status" | "telegram.status" => on(Messaging, &["view_connector_state"]),
+        "messaging.wake_target" => on(Messaging, &["wake_target"]),
+        "telegram.connect" => on(Messaging, &["connect_connector"]),
+        "telegram.disconnect" => on(Messaging, &["disconnect_connector"]),
+        _ => return Err(ClassificationError::UnknownMethod),
+    })
 }
 
-/// The string an `action` field names, Unicode-trimmed the way the
-/// `plugins.manage` handler trims it (`str::trim`). The dispatch
-/// write-gate and this classifier must read the action through the same
-/// normalization as the handler, or a whitespace-padded write action
-/// (`" toggle "`) slips past the gate/classifier as an unknown read
-/// while the handler still executes it as the write.
-pub(crate) fn trimmed_action<'a>(params: &'a Value, field: &str) -> Option<&'a str> {
-    params.get(field)?.as_str().map(str::trim)
+fn catalog_operation(method: &str, params: &Value) -> Result<Operation, ClassificationError> {
+    Ok(match method {
+        "bots.create" => on(Profile, &["create_bot"]),
+        "bots.delete" | "catalog.bot.delete" => on(Bot, &["delete_bot"]),
+        "bots.list" => on(BotCollection, &["view_session"]),
+        "bots.open" => on(Bot, &["view_session", "create_session"]),
+        "bots.update" => on(Bot, &["edit_bot"]),
+        "catalog.archive_inactive" => on(BulkSessions, &["archive_session"]),
+        "catalog.session.delete" => on(Session, &["delete_session"]),
+        "catalog.session.move" => on(Session, &["rename_session"]),
+        "catalog.session.move_pin" => on(UnscopedProfile, &[]),
+        "catalog.session.set" => catalog_flags(params)?,
+        "groups.capabilities" => on(Admission, &[]),
+        "groups.create" => on(Profile, &["create_group"]),
+        "groups.delete" => on(Group, &["delete_group"]),
+        "groups.get" => on(Group, &["view_session"]),
+        "groups.list" | "groups.list_all" => on(GroupCollection, &["view_session"]),
+        "groups.open" => on(Group, &["view_session", "create_session"]),
+        "groups.update" => on(Group, &["edit_group"]),
+        _ => return Err(ClassificationError::UnknownMethod),
+    })
+}
+
+fn gateway_operation(method: &str) -> Result<Operation, ClassificationError> {
+    Ok(match method {
+        "client.capabilities"
+        | "client.hello"
+        | "gateway.capabilities"
+        | "rpc.discover"
+        | "runtime.describe" => on(Admission, &[]),
+        "commands.catalog" => on(Profile, &["discover_commands"]),
+        "cron.chat" => on(Routine, &["view_routines", "view_session"]),
+        "cron.trigger" => on(Routine, &["run_routine"]),
+        "delegation.cancel" | "delegation.list" | "peer.result" | "peer.submit"
+        | "room.handoff" => on(UnscopedProfile, &[]),
+        "file.attach" => on(Session, &["attach_files"]),
+        "gateway.ping" | "ping" => on(Public, &[]),
+        "memory.provider.set" => on(Profile, &["set_memory_provider"]),
+        "memory.providers" => on(Profile, &["discover_memory_providers"]),
+        "model.disconnect" | "model.save_key" | "provider.get" | "provider.set" => {
+            on(ProviderAdministration, &[])
+        }
+        "plugins.memory.archive_search" | "plugins.memory.source_read" => {
+            on(Session, &["view_session"])
+        }
+        "plugins.memory.sync" => on(Profile, &["sync_memory"]),
+        "provider.usage" => on(Profile, &["view_model_options"]),
+        "shell.exec" => on(Workspace, &["run_shell"]),
+        "slash.exec" => on(Slash, &[]),
+        _ => return Err(ClassificationError::UnknownMethod),
+    })
 }
 
 fn session_mutate_operation(params: &Value) -> Result<Operation, ClassificationError> {
@@ -60,337 +158,18 @@ fn session_mutate_operation(params: &Value) -> Result<Operation, ClassificationE
     }
 }
 
-fn inline_pdf(params: &Value) -> bool {
-    ["content_base64", "data"]
-        .into_iter()
-        .any(|field| trimmed_action(params, field).is_some_and(|value| !value.is_empty()))
-}
-
-pub(crate) fn host_pdf_path(params: &Value) -> bool {
-    !inline_pdf(params) && trimmed_action(params, "path").is_some_and(|path| !path.is_empty())
-}
-
-fn pdf_attach_operation(params: &Value) -> Operation {
-    if inline_pdf(params) {
-        on(Target::Session, &["attach_files"])
-    } else {
-        on(Target::UnscopedProfile, &[])
-    }
-}
-
-pub fn classify(method: &str, params: &Value) -> Result<Operation, ClassificationError> {
-    use ClassificationError::{UnknownAction, UnknownMethod};
-    use Target::*;
-
-    let operation = match method {
-        "ping" | "gateway.ping" | "i18n.languages" | "i18n.catalog" => on(Public, &[]),
-        "rpc.discover" | "runtime.describe" | "gateway.capabilities" | "client.capabilities" | "client.hello" => {
-            on(Admission, &[])
+fn catalog_flags(params: &Value) -> Result<Operation, ClassificationError> {
+    Ok(match (params.get("pinned"), params.get("archived")) {
+        (Some(pin), Some(archive)) if pin.is_boolean() && archive.is_boolean() => {
+            on(Session, &["pin_session", "archive_session"])
         }
-        "session.create" => on(SessionCreate, &["create_session", "view_session"]),
-        "session.branch" | "session.branch_whole" => {
-            on(SessionCreate, &["create_session", "view_session"])
-        }
-        "session.list" | "session.active_list" | "session.most_recent" => {
-            on(SessionCollection, &["view_session"])
-        }
-        "session.resume"
-        | "session.activate"
-        | "session.history"
-        | "session.info"
-        | "session.status"
-        | "session.export"
-        | "session.transcript"
-        | "session.stats"
-        | "session.events.since"
-        | "session.events.stats"
-        | "session.context_breakdown"
-        | "session.usage"
-        | "session.account_usage"
-        | "prompt.receipt"
-        | "session.control.read" => on(Session, &["view_session"]),
-        "session.close" | "session.detach" => on(Session, &["view_session"]),
-        "prompt.submit" => on(Session, &["use_session"]),
-        "prompt.background" => on(Session, &["use_session"]),
-        "prompt.btw" => on(Session, &["view_session", "use_session"]),
-        "prompt.cancel" => on(Session, &["cancel_turn"]),
-        "session.interrupt" => on(Session, &["interrupt_turn"]),
-        "prompt.replace_queued" => on(Session, &["edit_queued_input"]),
-        "prompt.steer_queued" => on(Session, &["steer_turn"]),
-        "session.steer" => on(Session, &["steer_turn"]),
-        "session.redirect" => on(Session, &["redirect_turn"]),
-        "clarify.respond" => on(Session, &["clarify_turn"]),
-        "session.control" => on(Session, &["control_session"]),
-        "prompt.resolve_unknown" => on(Session, &["resolve_unknown_turn"]),
-        // Cross-session by bare request id, with no session to scope it to:
-        // owner-only, like the other unscoped profile effects. A member who
-        // missed a prompt frame answers through the session-scoped verbs.
-        "request.answer" => on(UnscopedProfile, &[]),
-        "prompt.resume_parked" | "prompt.resume_queue" => on(Session, &["resume_parked_turn"]),
-        "session.title" => on(Session, &["rename_session"]),
-        "session.cwd.set" => on(Session, &["set_session_cwd"]),
-        "session.mutate" => session_mutate_operation(params)?,
-        "catalog.session.set" => match (params.get("pinned"), params.get("archived")) {
-            (Some(pin), Some(archive)) if pin.is_boolean() && archive.is_boolean() => {
-                on(Session, &["pin_session", "archive_session"])
-            }
-            (Some(pin), None) if pin.is_boolean() => on(Session, &["pin_session"]),
-            (None, Some(archive)) if archive.is_boolean() => on(Session, &["archive_session"]),
-            _ => return Err(UnknownAction),
-        },
-        "catalog.session.move" => on(Session, &["rename_session"]),
-        "catalog.archive_inactive" => on(BulkSessions, &["archive_session"]),
-        "session.prune" => on(BulkSessions, &["delete_session"]),
-        "session.archive" => on(Session, &["archive_session"]),
-        "session.branch_stored" => on(SessionCreate, &["create_session", "view_session"]),
-        "session.set_hidden" => on(Session, &["archive_session"]),
-        "session.save" => on(Session, &["view_session"]),
-        "session.workspace.move" => on(Session, &["set_session_cwd"]),
-        "session.undo" => on(Session, &["rewind_session"]),
-        "terminal.resize" if params["cols"].is_null() => on(Session, &["view_session"]),
-        "terminal.resize" => on(Session, &["control_session"]),
-        "catalog.session.delete" | "session.delete" => on(Session, &["delete_session"]),
-        "session.compress" => on(Session, &["compress_session"]),
-        "session.rewind.preview" => on(UnscopedProfile, &[]),
-        "session.context.refresh" => on(UnscopedProfile, &[]),
-        "profiles.describe" | "profiles.list" | "profiles.get_asset" => on(Profile, &["view_profile"]),
-        "profiles.create" => on(Profile, &["create_profile"]),
-        "profiles.configure" | "profiles.set_asset" => on(Profile, &["edit_profile"]),
-        "spawn_tree.list" | "spawn_tree.load" => on(Profile, &["view_profile"]),
-        "spawn_tree.save" => on(Profile, &["edit_profile"]),
-        "projects.for_cwd" => on(ProjectPath, &["view_project"]),
-        "projects.get" => on(Project, &["view_project"]),
-        "projects.project_sessions" => on(Project, &["view_project"]),
-        "projects.list" => on(ProjectCollection, &["view_project"]),
-        "projects.tree" => on(ProjectCollection, &["view_project"]),
-        "projects.discover_repos" => on(ProjectCollection, &["view_project"]),
-        "projects.record_repos" => on(UnscopedProfile, &[]),
-        "projects.add_folder" | "projects.remove_folder" | "projects.set_primary" => on(Project, &["edit_project"]),
-        "projects.create" if params["use"] == true => {
-            on(Profile, &["create_project", "select_project"])
-        }
-        "projects.create" => on(Profile, &["create_project"]),
-        "projects.archive" => on(Project, &["archive_project"]),
-        "projects.delete" => on(Project, &["delete_project"]),
-        "projects.update" => on(Project, &["edit_project"]),
-        "projects.set_active" => on(Project, &["select_project"]),
-        "agents.list" => on(BotCollection, &["view_bots"]),
-        "bots.list" => on(BotCollection, &["view_session"]),
-        "bots.open" => on(Bot, &["view_session", "create_session"]),
-        "bots.create" => on(Profile, &["create_bot"]),
-        "bots.update" => on(Bot, &["edit_bot"]),
-        "bots.delete" => on(Bot, &["delete_bot"]),
-        "groups.list" | "groups.list_all" => on(GroupCollection, &["view_session"]),
-        "groups.get" => on(Group, &["view_session"]),
-        "groups.open" => on(Group, &["view_session", "create_session"]),
-        "groups.create" => on(Profile, &["create_group"]),
-        "groups.update" => on(Group, &["edit_group"]),
-        "groups.delete" => on(Group, &["delete_group"]),
-        "groups.capabilities" => on(Admission, &[]),
-        "catalog.bot.delete" => on(Bot, &["delete_bot"]),
-        "approval.pending" | "approval.received" => on(Session, &["view_approvals"]),
-        "approval.respond" => on(Session, &["respond_to_approval"]),
-        "file.attach" => on(Session, &["attach_files"]),
-        "image.attach_bytes" | "image.detach" | "media.attach_bytes" => on(Session, &["attach_files"]),
-        "pdf.attach" => pdf_attach_operation(params),
-        "complete.path" => on(Workspace, &["browse_workspace_paths"]),
-        "shell.exec" => on(Workspace, &["run_shell"]),
-        "process.list" => on(Session, &["list_processes"]),
-        "subagent.list" => on(Session, &["view_session"]),
-        "subagent.tail" => on(Session, &["view_session"]),
-        "subagent.steer" => on(Session, &["steer_turn"]),
-        "subagent.interrupt" => on(Session, &["interrupt_turn"]),
-        "subagent.roster" => on(Profile, &["view_profile"]),
-        "delegation.list" | "delegation.cancel" | "delegation.status" | "delegation.pause" => {
-            on(UnscopedProfile, &[])
-        }
-        "process.stop" => on(Session, &["stop_process"]),
-        "process.kill" => on(Session, &["kill_process"]),
-        "rollback.list" => on(Session, &["view_snapshots"]),
-        "rollback.diff" => on(Session, &["view_diffs"]),
-        "rollback.session_diff" => on(Session, &["view_session"]),
-        "rollback.restore" => on(Session, &["restore_snapshot"]),
-        "model.options" => on(Profile, &["view_model_options"]),
-        "llm.oneshot" => on(Profile, &["invoke_model"]),
-        "config.get" => on(Profile, &["read_configuration"]),
-        "config.set" => on(Profile, &["set_configuration"]),
-        "config.show" => on(Profile, &["read_configuration"]),
-        "provider.get" | "provider.set" | "model.save_key" | "model.disconnect" => {
-            on(ProviderAdministration, &[])
-        }
-        "provider.usage" => on(Profile, &["view_model_options"]),
-        "session.route"
-        | "session.handoff"
-        | "room.handoff"
-        | "peer.submit"
-        | "peer.result"
-        | "catalog.session.move_pin"
-        | "display.install"
-        | "display.lease.acquire"
-        | "display.lease.release"
-        | "display.start"
-        | "display.status"
-        | "display.stop"
-        | "display.thumbnail"
-        | "session.search"
-        | "session.search.rebuild"
-        | "onboarding.state"
-        | "inbox.list"
-        | "inbox.read"
-        | "free_tier.status"
-        | "free_tier.provision"
-        | "free_tier.ack_notice"
-        | "free_tier.challenge_result"
-        | "skill.curator.configure"
-        | "skill.curator.consolidate"
-        | "skill.curator.pause"
-        | "skill.curator.pin"
-        | "skill.curator.restore"
-        | "skill.curator.resume"
-        | "skill.curator.status"
-        | "memory.notes"
-        | "skill.learning.graph"
-        | "skill.protect"
-        | "skill.review.approve"
-        | "skill.review.get"
-        | "skill.review.list"
-        | "skill.review.reject"
-        | "skill.rollback"
-        // Bot-relay doors are Desktop/native plumbing over install-wide and
-        // cross-profile stores with no member resource boundary; members get
-        // neither discovery nor access (bot_delivery.list opens other
-        // profiles' delivery receipts, like upstream's off-reader treatment).
-        | "bot_delivery.list"
-        | "bot_relay.cancel"
-        | "bot_relay.deliver"
-        | "bot_relay.outbox.drain"
-        | "bot_relay.reply"
-        | "bot_relay.roster.sync"
-        | "bot_relay.settle"
-        // `image.attach` and `media.attach` name a file on the gateway
-        // host: local-native only (the handler refuses non-local-native
-        // peers again); the bytes and detach variants above stage
-        // through the session like `file.attach`.
-        | "image.attach"
-        | "media.attach"
-        | "worker.adopt"
-        | "worker.persist"
-        | "worker.register" => on(UnscopedProfile, &[]),
-        "insights.get" | "usage.bars" => on(Profile, &["view_gateway_diagnostics"]),
-        "setup.status" => on(Profile, &["view_setup"]),
-        "verification.status" => on(Profile, &["view_setup"]),
-        // Read-only workspace sniffing for a caller-named cwd, like
-        // verification.status's bare-cwd read: profile discover scope.
-        "project.facts" => on(Profile, &["view_setup"]),
-        "setup.runtime_check" => on(Profile, &["check_runtime"]),
-        "system.battery" | "machine.facts" => on(Profile, &["view_system_status"]),
-        // command.dispatch shares command.resolve's classification, but it
-        // executes: the handler keeps every underlying gate (private access,
-        // session attachment, local-chat scope), and dispatch stays off
-        // member_profile_read, so members neither discover nor call it.
-        "commands.catalog" | "command.resolve" | "command.dispatch" | "command.complete" | "complete.slash" => {
-            on(Profile, &["discover_commands"])
-        }
-        "tools.list" | "tools.show" | "toolsets.list" => on(Profile, &["discover_tools"]),
-        "tools.configure" => on(Profile, &["configure_tools"]),
-        "plugins.list" | "plugins.catalog.lookup" => on(Profile, &["discover_plugins"]),
-        "plugins.manage" => {
-            let action = crate::profile_registry::PluginAction::parse(params).ok_or(UnknownAction)?;
-            if action.writes() {
-                on(Profile, &["manage_plugins"])
-            } else {
-                on(Profile, &["discover_plugins"])
-            }
-        }
-        "mcp.catalog" | "mcp.servers.list" | "mcp.servers.status" | "mcp.servers.test" => {
-            on(Profile, &["discover_mcp_servers"])
-        }
-        "mcp.servers.add" | "mcp.servers.remove" | "mcp.servers.set_api_key"
-        | "mcp.servers.oauth.start" | "mcp.servers.oauth.poll" | "mcp.servers.oauth.callback"
-        | "mcp.servers.oauth.cancel" => on(UnscopedProfile, &[]),
-        "memory.providers" => on(Profile, &["discover_memory_providers"]),
-        "reload.env" => on(Profile, &["reload_env"]),
-        "reload.mcp" => on(Profile, &["reload_mcp"]),
-        "skills.reload" => on(Profile, &["reload_skills"]),
-        "memory.provider.set" => on(Profile, &["set_memory_provider"]),
-        "plugins.memory.sync" => on(Profile, &["sync_memory"]),
-        "plugins.memory.archive_search" | "plugins.memory.source_read" => on(Session, &["view_session"]),
-        "slash.exec" => on(Slash, &[]),
-        "cron.manage" => match params.get("action") {
-            None | Some(Value::Null) => on(Routine, &["view_routines"]),
-            Some(action) => match action.as_str() {
-                Some("list") => on(Routine, &["view_routines"]),
-                Some("activate_import") => on(Routine, &["resume_routine", "view_routines"]),
-                Some("add" | "create") => on(Routine, &["create_routine", "view_routines"]),
-                Some("pause") => on(Routine, &["pause_routine", "view_routines"]),
-                Some("resume") => on(Routine, &["resume_routine", "view_routines"]),
-                Some("remove" | "delete") => on(Routine, &["delete_routine", "view_routines"]),
-                Some("run" | "arm" | "fire") => on(Routine, &["run_routine", "view_routines"]),
-                _ => return Err(UnknownAction),
-            },
-        },
-        "cron.chat" => on(Routine, &["view_routines", "view_session"]),
-        "cron.trigger" => on(Routine, &["run_routine"]),
-        "cron.submit" => {
-            if params.get("request_id").is_some_and(|value| !value.is_null()) {
-                on(Routine, &["run_routine", "view_routines"])
-            } else {
-                on(Routine, &["create_routine", "view_routines"])
-            }
-        }
-        "cron.status" => on(Routine, &["view_routines"]),
-        "cron.cancel" => on(Routine, &["cancel_routine", "view_routines"]),
-        "cron.recover" => {
-            if params.get("job_id").is_some_and(|value| !value.is_null())
-                || params.get("request_id").is_some_and(|value| !value.is_null())
-            {
-                on(Routine, &["view_routines"])
-            } else {
-                on(Routine, &["cancel_routine", "view_routines"])
-            }
-        }
-        "telegram.status" | "messaging.status" => on(Messaging, &["view_connector_state"]),
-        "telegram.connect" => on(Messaging, &["connect_connector"]),
-        "telegram.disconnect" => on(Messaging, &["disconnect_connector"]),
-        "telegram.send" | "messaging.send" => on(Messaging, &["send_message"]),
-        "telegram.resolve_delivery" | "messaging.resolve_delivery" => {
-            on(Messaging, &["resolve_delivery"])
-        }
-        "messaging.restore_route" => on(Messaging, &["restore_route"]),
-        "messaging.bind_conversation" => on(Messaging, &["bind_conversation"]),
-        "messaging.bind_provisioned_destination" => on(Messaging, &["bind_destination"]),
-        "messaging.wake_target" => on(Messaging, &["wake_target"]),
-        "messaging.profile.settings" => on(Messaging, &["view_connector_settings"]),
-        "messaging.profile.enrollment_begin" | "messaging.profile.enrollment_complete" => {
-            on(Messaging, &["enroll_connector"])
-        }
-        "messaging.profile.enable" => on(Messaging, &["enable_connector"]),
-        "messaging.profile.policy" => on(Messaging, &["edit_route_policy"]),
-        "messaging.profile.pair" => on(Messaging, &["pair_connector"]),
-        "messaging.profile.pending_pairings" => on(Messaging, &["view_pairings"]),
-        "messaging.profile.unpair" => on(Messaging, &["unpair_connector"]),
-        // Connector reads stay on Profile with view_connector_state, mirroring
-        // telegram.status's view_connector_state action on the Profile
-        // target. The classification stays for the owner-facing scope,
-        // but the reads stay off member_profile_read (like
-        // mcp.servers.list), so members neither discover nor
-        // call them; the handlers keep private substrates private.
-        "connectors.catalog" | "connectors.list" | "connectors.tools" | "connectors.policy.get" => {
-            on(Profile, &["view_connector_state"])
-        }
-        // The policy write stays off member_profile_read like the reads
-        // and is PRIVATE-gated in dispatch, so members and non-local
-        // peers never reach the handler; the classification names the
-        // effect for the owner-facing scope.
-        "connectors.policy.set" => on(Profile, &["configure_connector_policy"]),
-        _ => return Err(UnknownMethod),
-    };
-    Ok(operation)
+        (Some(pin), None) if pin.is_boolean() => on(Session, &["pin_session"]),
+        (None, Some(archive)) if archive.is_boolean() => on(Session, &["archive_session"]),
+        _ => return Err(ClassificationError::UnknownAction),
+    })
 }
 
 pub fn stock_adapter_operation(operation: &str) -> Result<Operation, ClassificationError> {
-    use Target::Messaging;
-
     match operation {
         "list" => Ok(on(Messaging, &["view_connector_settings"])),
         "create" => Ok(on(Messaging, &["create_connector"])),
@@ -406,12 +185,27 @@ mod tests {
 
     #[test]
     fn plugins_manage_reads_discover_and_writes_manage() {
-        for params in [json!({}), json!({"action":null}), json!({"action":"list"}), json!({"action":"inspect"})] {
+        for params in [
+            json!({}),
+            json!({"action":null}),
+            json!({"action":"list"}),
+            json!({"action":"inspect"}),
+        ] {
             let classified = classify("plugins.manage", &params).unwrap();
             assert_eq!(classified.target, Target::Profile, "{params}");
             assert_eq!(classified.actions, &["discover_plugins"], "{params}");
         }
-        for action in ["toggle", "install", "install_desktop", "remove_desktop", "update", "remove", "settings", "update_all", "auto_update"] {
+        for action in [
+            "toggle",
+            "install",
+            "install_desktop",
+            "remove_desktop",
+            "update",
+            "remove",
+            "settings",
+            "update_all",
+            "auto_update",
+        ] {
             let classified = classify("plugins.manage", &json!({"action":action})).unwrap();
             assert_eq!(classified.target, Target::Profile, "{action}");
             assert_eq!(classified.actions, &["manage_plugins"], "{action}");
@@ -478,20 +272,33 @@ mod tests {
             Err(ClassificationError::UnknownAction)
         );
         assert_eq!(
-            classify("cron.submit", &json!({"job_id":"j","request_id":"r"})).unwrap().actions,
+            classify("cron.submit", &json!({"job_id":"j","request_id":"r"}))
+                .unwrap()
+                .actions,
             &["run_routine", "view_routines"]
         );
         assert_eq!(
-            classify("cron.submit", &json!({"prompt":"p"})).unwrap().actions,
+            classify("cron.submit", &json!({"prompt":"p"}))
+                .unwrap()
+                .actions,
             &["create_routine", "view_routines"]
         );
-        assert_eq!(classify("cron.status", &json!({"job_id":"j"})).unwrap().actions, &["view_routines"]);
         assert_eq!(
-            classify("cron.cancel", &json!({"run_id":"r"})).unwrap().actions,
+            classify("cron.status", &json!({"job_id":"j"}))
+                .unwrap()
+                .actions,
+            &["view_routines"]
+        );
+        assert_eq!(
+            classify("cron.cancel", &json!({"run_id":"r"}))
+                .unwrap()
+                .actions,
             &["cancel_routine", "view_routines"]
         );
         assert_eq!(
-            classify("cron.recover", &json!({"job_id":"j","request_id":"r"})).unwrap().actions,
+            classify("cron.recover", &json!({"job_id":"j","request_id":"r"}))
+                .unwrap()
+                .actions,
             &["view_routines"]
         );
         assert_eq!(
@@ -515,12 +322,20 @@ mod tests {
         for method in ["session.branch", "session.branch_whole"] {
             let branched = classify(method, &json!({"session_id":"session-1"})).unwrap();
             assert_eq!(branched.target, Target::SessionCreate, "{method}");
-            assert_eq!(branched.actions, &["create_session", "view_session"], "{method}");
+            assert_eq!(
+                branched.actions,
+                &["create_session", "view_session"],
+                "{method}"
+            );
         }
         let export = classify("session.export", &json!({"session_id":"session-1"})).unwrap();
         assert_eq!(export.target, Target::Session);
         assert_eq!(export.actions, &["view_session"]);
-        for method in ["session.transcript", "session.stats", "session.events.stats"] {
+        for method in [
+            "session.transcript",
+            "session.stats",
+            "session.events.stats",
+        ] {
             let classified = classify(method, &json!({"session_id":"session-1"})).unwrap();
             assert_eq!(classified.target, Target::Session, "{method}");
             assert_eq!(classified.actions, &["view_session"], "{method}");
@@ -528,13 +343,25 @@ mod tests {
         let control_read = classify("session.control.read", &json!({"session_id":"s"})).unwrap();
         assert_eq!(control_read.target, Target::Session);
         assert_eq!(control_read.actions, &["view_session"]);
-        let control = classify("session.control", &json!({"session_id":"s", "action":"loop.pause"})).unwrap();
+        let control = classify(
+            "session.control",
+            &json!({"session_id":"s", "action":"loop.pause"}),
+        )
+        .unwrap();
         assert_eq!(control.target, Target::Session);
         assert_eq!(control.actions, &["control_session"]);
-        let steer_queued = classify("prompt.steer_queued", &json!({"session_id":"s", "admission_id":"a"})).unwrap();
+        let steer_queued = classify(
+            "prompt.steer_queued",
+            &json!({"session_id":"s", "admission_id":"a"}),
+        )
+        .unwrap();
         assert_eq!(steer_queued.target, Target::Session);
         assert_eq!(steer_queued.actions, &["steer_turn"]);
-        let workspace_move = classify("session.workspace.move", &json!({"session_id":"s","cwd":"/tmp"})).unwrap();
+        let workspace_move = classify(
+            "session.workspace.move",
+            &json!({"session_id":"s","cwd":"/tmp"}),
+        )
+        .unwrap();
         assert_eq!(workspace_move.target, Target::Session);
         assert_eq!(workspace_move.actions, &["set_session_cwd"]);
 
@@ -591,7 +418,11 @@ mod tests {
             assert_eq!(classified.target, Target::Session, "{method}");
             assert_eq!(classified.actions, &["attach_files"], "{method}");
         }
-        let by_path = classify("image.attach", &json!({"session_id": "s", "path": "/tmp/x.png"})).unwrap();
+        let by_path = classify(
+            "image.attach",
+            &json!({"session_id": "s", "path": "/tmp/x.png"}),
+        )
+        .unwrap();
         assert_eq!(by_path.target, Target::UnscopedProfile);
         assert!(by_path.actions.is_empty());
         for params in [
@@ -622,7 +453,6 @@ mod tests {
         let project = classify("project.facts", &json!({"cwd": "/tmp/x"})).unwrap();
         assert_eq!(project.target, Target::Profile);
         assert_eq!(project.actions, &["view_setup"]);
-
     }
 
     #[test]

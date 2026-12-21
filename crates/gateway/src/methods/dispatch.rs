@@ -445,10 +445,8 @@ impl Shared {
         // work, so they stay open to any canonical peer; the boot scan settles runs.
         let changes = (method == "cron.manage" && params["action"].as_str().is_some_and(|action| action != "list"))
             || mutates_plugins(method, params)
-            || (method == "pdf.attach" && teams::actions::host_pdf_path(params))
-            || (method == "cron.recover"
-                && params.get("job_id").is_none_or(|value| value.is_null())
-                && params.get("request_id").is_none_or(|value| value.is_null()));
+            || (method == "pdf.attach" && profile_registry::host_pdf_path(params))
+            || (method == "cron.recover" && !profile_registry::observes_recovery(params));
         if (changes || access(method).is_some_and(Access::restricted)) && !peer.profile_write_allowed(method) {
             return Err(RpcError::new(4403, "permission_denied", "This needs the private profile client"));
         }
