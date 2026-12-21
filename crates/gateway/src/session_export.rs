@@ -392,45 +392,65 @@ fn redact_export_document(document: &mut Value) {
 }
 
 #[cfg(test)]
-#[test]
-fn redact_export_text_covers_compound_quoted_and_whitespace_forms() {
-    let cases = [
-        ("{\"refresh_token\":\"refreshsecretvalue\"}", "refreshsecretvalue"),
-        ("{\"accessToken\":\"tokvalue123456\"}", "tokvalue123456"),
-        ("{\"password_hash\":\"hashvalue123456\"}", "hashvalue123456"),
-        ("password:\nnewlinevalsecret", "newlinevalsecret"),
-        ("password\t=\ttabeqsecret", "tabeqsecret"),
-        ("password\tis\ttabsecretvalue", "tabsecretvalue"),
-        ("{'password':'sqkeydqval'}", "sqkeydqval"),
-        ("{\\\"password\\\":\\\"deepsecretvalue\\\"}", "deepsecretvalue"),
-        ("Authorization: opaqueheadervalue123", "opaqueheadervalue123"),
-        ("custom credential: credvalue123456", "credvalue123456"),
-        ("Bearer  abcdefgh12345678", "abcdefgh12345678"),
-        ("Bearer\tabcdefgh12345678", "abcdefgh12345678"),
-        ("Bearer: abcdefgh12345678", "abcdefgh12345678"),
-        ("{\"password\":\"alpha\\\"bravotail secret\"}", "bravotail secret"),
-        ("password=\"alpha\\\"bravotail secret\"", "bravotail secret"),
-        ("{\\\"password\\\":\\\"alpha\\\"bravotail secret\\\"}", "bravotail secret"),
-    ];
-    for (index, (input, secret)) in cases.iter().enumerate() {
-        let out = redact_export_text(input);
-        assert!(!out.contains(secret), "redaction must hide the secret (case {index})");
-        assert!(out.contains("***"), "redaction must mark the scrub (case {index})");
+mod tests {
+    use super::*;
+
+    #[test]
+    fn property_export_fences_enclose_arbitrary_runs_and_quoted_secrets_stay_hidden() {
+        for count in (0..64).chain([128, 4096, 65536]) {
+            let ticks = "`".repeat(count);
+            let body = format!("🌳{ticks}\n{ticks}xy\n");
+            let result = export_fenced_text(&body);
+            let fence = "`".repeat((count + 1).max(3));
+            assert_eq!(result, format!("{fence}text\n{body}\n{fence}"));
+            for quote in ["\"", "'"] {
+                let secret = format!("private{count}value");
+                let redacted = redact_export_text(&format!("界 password={quote}{secret}{quote} end"));
+                assert!(!redacted.contains(&secret));
+            }
+        }
     }
-    // Text after an escaped-JSON password must survive the scrub.
-    let preserved = redact_export_text("{\\\"password\\\":\\\"hunter2secret\\\"} keep this tail text");
-    assert!(!preserved.contains("hunter2secret"), "escaped-JSON password must be scrubbed");
-    assert!(preserved.contains("keep this tail text"), "following text must survive the scrub");
-    let preserved = redact_export_text("{\"password\":\"alpha\\\"bravotail secret\"} and schema note");
-    assert!(!preserved.contains("bravotail"), "escaped-quote tail must be scrubbed");
-    assert!(preserved.contains("and schema note"), "following text must survive the scrub");
-    let mut document = json!({"token": 123456789012u64, "cookie": "session=cookvalue123",
-        "nested": {"password_hash": "$2b$10$abcdefvalue"}});
-    redact_export_document(&mut document);
-    let rendered = document.to_string();
-    assert!(!rendered.contains("123456789012"), "numeric secret field must be scrubbed");
-    assert!(!rendered.contains("cookvalue123"), "cookie secret must be scrubbed");
-    assert!(!rendered.contains("abcdefvalue"), "nested password hash must be scrubbed");
+
+    #[test]
+    fn redact_export_text_covers_compound_quoted_and_whitespace_forms() {
+        let cases = [
+            ("{\"refresh_token\":\"refreshsecretvalue\"}", "refreshsecretvalue"),
+            ("{\"accessToken\":\"tokvalue123456\"}", "tokvalue123456"),
+            ("{\"password_hash\":\"hashvalue123456\"}", "hashvalue123456"),
+            ("password:\nnewlinevalsecret", "newlinevalsecret"),
+            ("password\t=\ttabeqsecret", "tabeqsecret"),
+            ("password\tis\ttabsecretvalue", "tabsecretvalue"),
+            ("{'password':'sqkeydqval'}", "sqkeydqval"),
+            ("{\\\"password\\\":\\\"deepsecretvalue\\\"}", "deepsecretvalue"),
+            ("Authorization: opaqueheadervalue123", "opaqueheadervalue123"),
+            ("custom credential: credvalue123456", "credvalue123456"),
+            ("Bearer  abcdefgh12345678", "abcdefgh12345678"),
+            ("Bearer\tabcdefgh12345678", "abcdefgh12345678"),
+            ("Bearer: abcdefgh12345678", "abcdefgh12345678"),
+            ("{\"password\":\"alpha\\\"bravotail secret\"}", "bravotail secret"),
+            ("password=\"alpha\\\"bravotail secret\"", "bravotail secret"),
+            ("{\\\"password\\\":\\\"alpha\\\"bravotail secret\\\"}", "bravotail secret"),
+        ];
+        for (index, (input, secret)) in cases.iter().enumerate() {
+            let out = redact_export_text(input);
+            assert!(!out.contains(secret), "redaction must hide the secret (case {index})");
+            assert!(out.contains("***"), "redaction must mark the scrub (case {index})");
+        }
+        // Text after an escaped-JSON password must survive the scrub.
+        let preserved = redact_export_text("{\\\"password\\\":\\\"hunter2secret\\\"} keep this tail text");
+        assert!(!preserved.contains("hunter2secret"), "escaped-JSON password must be scrubbed");
+        assert!(preserved.contains("keep this tail text"), "following text must survive the scrub");
+        let preserved = redact_export_text("{\"password\":\"alpha\\\"bravotail secret\"} and schema note");
+        assert!(!preserved.contains("bravotail"), "escaped-quote tail must be scrubbed");
+        assert!(preserved.contains("and schema note"), "following text must survive the scrub");
+        let mut document = json!({"token": 123456789012u64, "cookie": "session=cookvalue123",
+            "nested": {"password_hash": "$2b$10$abcdefvalue"}});
+        redact_export_document(&mut document);
+        let rendered = document.to_string();
+        assert!(!rendered.contains("123456789012"), "numeric secret field must be scrubbed");
+        assert!(!rendered.contains("cookvalue123"), "cookie secret must be scrubbed");
+        assert!(!rendered.contains("abcdefvalue"), "nested password hash must be scrubbed");
+    }
 }
 
 fn export_heading_text(value: &str) -> String {
@@ -448,10 +468,9 @@ fn export_html_escape(value: &str) -> String {
 }
 
 fn export_fenced_text(text: &str) -> String {
-    let mut fence = "```".to_owned();
-    while text.contains(&fence) {
-        fence.push('`');
-    }
+    // A single pass keeps long backtick runs linear in the input size.
+    let longest = text.as_bytes().split(|byte| *byte != b'`').map(<[u8]>::len).max().unwrap_or(0);
+    let fence = "`".repeat((longest + 1).max(3));
     format!("{fence}text\n{text}\n{fence}")
 }
 

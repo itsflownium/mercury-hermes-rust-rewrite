@@ -590,6 +590,28 @@ mod tests {
     use super::*;
     use mercury_library::webhooks::{CoalesceConfig, SignatureScheme, WebhookFilter, sign_github, sign_linear, sign_standard, sign_v2};
 
+    #[test]
+    fn property_signed_deliveries_bind_the_exact_payload() {
+        let hook = Webhook {
+            secret: "test-delivery-key".into(),
+            ..Default::default()
+        };
+        for len in [0, 1, 2, 31, 127, 128, 1024, 4096] {
+            let mut body: Vec<u8> = (0..len).map(|n| (n * 19) as u8).collect();
+            let headers = v2_headers(&hook.secret, chrono::Utc::now().timestamp(), &body, None);
+            assert!(verify_headers(&hook, &headers, &body).is_ok());
+            if len > 0 {
+                for position in [0, len / 2, len - 1] {
+                    body[position] ^= 1;
+                    assert!(verify_headers(&hook, &headers, &body).is_err());
+                    body[position] ^= 1;
+                }
+            }
+            body.push(0);
+            assert!(verify_headers(&hook, &headers, &body).is_err());
+        }
+    }
+
     fn v2_headers(secret: &str, timestamp: i64, body: &[u8], delivery_id: Option<&str>) -> HeaderMap {
         let mut headers = HeaderMap::new();
         headers.insert("x-webhook-timestamp", timestamp.to_string().parse().unwrap());

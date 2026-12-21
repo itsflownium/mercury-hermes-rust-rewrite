@@ -626,3 +626,18 @@ fn connection_value_end(line: &[u8], start: usize, semicolon: bool) -> usize {
     }
     end
 }
+
+/// Console prefixes such as timestamps or log levels can precede configuration
+/// fields. Preserve separators and any existing masks from structured parsers.
+pub(super) fn inline_assignments(text: &str) -> Cow<'_, str> {
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)([ \t]+(api[_-]?key|access[_-]?token|password|passwd|refresh[_-]?token|auth[_-]?token)(?:[ \t]*:[ \t]*|[ \t]+=[ \t]*|=))(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s,;&'"]+))"#).unwrap()
+    });
+    FIELD.replace_all(text, |groups: &Captures<'_>| {
+        let (quote, value) = capture_assignment_value(groups, 3);
+        if !should_mask_capture_assignment(&groups[2], value) {
+            return groups[0].to_owned();
+        }
+        format!("{}{quote}{}{quote}", &groups[1], mask_capture_token(value))
+    })
+}

@@ -283,6 +283,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn property_generated_unicode_turns_round_trip_through_both_protocols() {
+        for token in ["界", "🦀", "e\u{301}", "\ntext\t", "\"}\\", "a\u{0000}b"] {
+            for len in [1, 2, 7, 128, 1024] {
+                let text = format!("start{}end", token.repeat(len));
+                for (protocol, data) in [
+                    (
+                        Protocol::Chat,
+                        json!({"model":"mercury","messages":[{"role":"user","content":text}]}),
+                    ),
+                    (Protocol::Responses, json!({"input":text})),
+                ] {
+                    let request: Request = serde_json::from_value(data).unwrap();
+                    let turn = request.turn(protocol, None).unwrap();
+                    assert_eq!(turn.prompt, text);
+                    assert!(turn.session.is_none() && turn.previous.is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_continuation_only_adds_the_new_user_input() {
         let request: Request = serde_json::from_value(json!({
             "input":[{"role":"user","content":[{"type":"input_text","text":"next"}]}],

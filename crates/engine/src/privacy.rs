@@ -98,6 +98,7 @@ pub(crate) fn redact_capture(text: &str, protected: &[&str]) -> String {
     let signins = capture_specialized::signin_links(&jwt);
     let urls = redact_capture_urls(&signins);
     let form = capture_specialized::form_body(&urls);
+    let form = capture_specialized::inline_assignments(&form);
     PHONE
         .replace_all(&form, |groups: &fancy_regex::Captures<'_, str>| {
             let phone: Vec<_> = groups[0].chars().collect();
@@ -468,6 +469,26 @@ fn secret_parameter(name: &str) -> bool {
 #[cfg(test)]
 mod capture_tests {
     use super::{redact, redact_capture};
+
+    #[test]
+    fn property_generated_secrets_are_removed_without_losing_unicode_context() {
+        for len in [8, 12, 32, 127, 512, 4096] {
+            for letter in ['a', '2', 'X'] {
+                let value = letter.to_string().repeat(len);
+                for key in ["api_key", "ACCESS_TOKEN", "password"] {
+                    for sep in ["=", ": ", " = "] {
+                        let source = format!("🗝 茶 {key}{sep}{value}\nend");
+                        let mut basic = source.clone();
+                        redact(&mut basic);
+                        for result in [basic, redact_capture(&source, &[])] {
+                            assert!(!result.contains(&value), "{key} {sep:?}, length {len}");
+                            assert!(result.starts_with("🗝 茶 ") && result.ends_with("\nend"));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn masks_slack_refresh_client_and_session_cookie_tokens_like_bot_tokens() {

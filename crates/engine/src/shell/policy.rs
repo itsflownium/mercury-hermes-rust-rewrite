@@ -1144,6 +1144,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn property_forbidden_characters_fail_at_every_character_boundary() {
+        for shell in [Shell::Posix, Shell::Cmd] {
+            for command in ["pwd", "echo café", "dir", "echo 🌳"] {
+                for at in command
+                    .char_indices()
+                    .map(|(at, _)| at)
+                    .chain([command.len()])
+                {
+                    for c in (0u8..32)
+                        .filter(|b| !matches!(*b, 9 | 10))
+                        .map(char::from)
+                        .chain(['\u{200b}', '\u{202e}', '\u{feff}', '\u{2066}'])
+                    {
+                        let mut input = command.to_owned();
+                        input.insert(at, c);
+                        assert!(!allows_for(&input, shell, None), "{input:?}");
+                    }
+                }
+            }
+            assert!(!allows_for(
+                &"x".repeat(MAX_COMMAND_LENGTH + 1),
+                shell,
+                None
+            ));
+        }
+    }
+
+    #[test]
     fn ordinary_read_paths_and_windows_listing_are_classified() {
         for (shell, command) in [
             (Shell::Posix, "cat .gitignore"),
