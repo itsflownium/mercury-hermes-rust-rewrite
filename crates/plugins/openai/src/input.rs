@@ -2,6 +2,7 @@
 //! from the client and must never become profile instructions or approvals.
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Protocol {
@@ -33,7 +34,6 @@ pub(super) fn run_id(id: &str) -> Option<String> {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Request {
     model: Option<String>,
     messages: Option<Vec<Message>>,
@@ -47,23 +47,27 @@ pub(super) struct Request {
     n: Option<u32>,
     tools: Option<Vec<Value>>,
     tool_choice: Option<Value>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Message {
     role: String,
     content: Value,
     #[serde(rename = "type")]
     kind: Option<String>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Text {
     #[serde(rename = "type")]
     kind: String,
     text: String,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 pub(super) struct Turn {
@@ -75,18 +79,45 @@ pub(super) struct Turn {
     pub background: bool,
 }
 
-type Error = &'static str;
+#[derive(Debug)]
+pub(super) enum Error {
+    Invalid(&'static str),
+    Unsupported(String, &'static str),
+}
 
-fn content(value: Value) -> Result<String, Error> {
+impl From<&'static str> for Error {
+    fn from(message: &'static str) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+// SDK serializers may include unset options as null. Reject the first actual
+// option in stable order, without reflecting arbitrary values into errors.
+fn check_extra(extra: &BTreeMap<String, Value>, prefix: &str) -> Result<(), Error> {
+    if let Some((key, _)) = extra.iter().find(|(_, value)| !value.is_null()) {
+        if key.is_empty() || key.len() > 128 || key.chars().any(char::is_control) {
+            return Err(Error::Invalid("Unsupported parameter name"));
+        }
+        return Err(Error::Unsupported(
+            format!("{prefix}{key}"),
+            "Omit this option or set it to null",
+        ));
+    }
+    Ok(())
+}
+
+fn content(value: Value, extra: &BTreeMap<String, Value>, path: &str) -> Result<String, Error> {
+    check_extra(extra, &format!("{path}."))?;
     if let Value::String(text) = value {
         return Ok(text);
     }
     let parts: Vec<Text> =
         serde_json::from_value(value).map_err(|_| "Only text content is supported")?;
     let mut text = String::new();
-    for part in parts {
+    for (index, part) in parts.into_iter().enumerate() {
+        check_extra(&part.extra, &format!("{path}.content[{index}]."))?;
         if !matches!(part.kind.as_str(), "text" | "input_text" | "output_text") {
-            return Err("Only text content is supported");
+            return Err("Only text content is supported".into());
         }
         text.push_str(&part.text);
     }
@@ -95,25 +126,30 @@ fn content(value: Value) -> Result<String, Error> {
 
 fn prompt(
     mut messages: Vec<Message>,
+    field: &str,
     instructions: Option<String>,
     continuing: bool,
 ) -> Result<String, Error> {
     let last = messages.pop().ok_or("Provide at least one user message")?;
     if last.role != "user" || last.kind.as_deref().is_some_and(|kind| kind != "message") {
-        return Err("End the request with a user message");
+        return Err("End the request with a user message".into());
     }
-    let text = content(last.content)?;
+    let text = content(
+        last.content,
+        &last.extra,
+        &format!("{field}[{}]", messages.len()),
+    )?;
     if text.trim().is_empty() {
-        return Err("Provide a non-empty user message");
+        return Err("Provide a non-empty user message".into());
     }
     if continuing && !messages.is_empty() {
-        return Err("Send only the next user message when continuing a saved session");
+        return Err("Send only the next user message when continuing a saved session".into());
     }
     let mut context = Vec::new();
     if let Some(instructions) = instructions {
         context.push(json!({"role":"instructions","content":instructions}));
     }
-    for message in messages {
+    for (index, message) in messages.into_iter().enumerate() {
         if !matches!(
             message.role.as_str(),
             "user" | "assistant" | "system" | "developer"
@@ -122,9 +158,14 @@ fn prompt(
             .as_deref()
             .is_some_and(|kind| kind != "message")
         {
-            return Err("Only text messages are supported");
+            return Err("Only text messages are supported".into());
         }
-        context.push(json!({"role":message.role,"content":content(message.content)?}));
+        let text = content(
+            message.content,
+            &message.extra,
+            &format!("{field}[{index}]"),
+        )?;
+        context.push(json!({"role":message.role,"content":text}));
     }
     if context.is_empty() {
         return Ok(text);
@@ -136,25 +177,27 @@ fn prompt(
 }
 
 impl Request {
-    fn validate(&self, protocol: Protocol) -> Result<(), Error> {
-        if self.store == Some(false) {
-            return Err(
-                "This profile stores native session receipts. Non-persistent requests are unsupported",
-            );
-        }
-        if self.tools.as_ref().is_some_and(|items| !items.is_empty())
-            || self
-                .tool_choice
-                .as_ref()
-                .is_some_and(|choice| choice != "auto")
+    fn options(&self) -> Result<(), Error> {
+        check_extra(&self.extra, "")?;
+        let (param, reason) = if self.store == Some(false) {
+            ("store", "This profile stores native session receipts")
+        } else if self.tools.as_ref().is_some_and(|items| !items.is_empty()) {
+            ("tools", "The profile controls server-side tools")
+        } else if self
+            .tool_choice
+            .as_ref()
+            .is_some_and(|choice| choice != "auto")
         {
-            return Err(
-                "The profile controls server-side tools. Client-defined tools and tool selection are unsupported",
-            );
-        }
-        if self.n.is_some_and(|n| n != 1) {
-            return Err("Only one completion is supported");
-        }
+            ("tool_choice", "Client tool selection is unsupported")
+        } else if self.n.is_some_and(|n| n != 1) {
+            ("n", "Only one completion is supported")
+        } else {
+            return Ok(());
+        };
+        Err(Error::Unsupported(param.into(), reason))
+    }
+
+    fn validate(&self, protocol: Protocol) -> Result<(), &'static str> {
         if self.background == Some(true) && self.stream == Some(true) {
             return Err("Choose either background execution or streaming");
         }
@@ -183,18 +226,19 @@ impl Request {
     }
 
     pub(super) fn turn(self, protocol: Protocol, header: Option<&str>) -> Result<Turn, Error> {
+        self.options()?;
         self.validate(protocol)?;
         if let (Some(id), Some(other)) = (&self.session_id, header)
             && id != other
         {
-            return Err("Conflicting session identifiers");
+            return Err("Conflicting session identifiers".into());
         }
         let session = self.session_id.or_else(|| header.map(str::to_owned));
         if session
             .as_ref()
             .is_some_and(|id| id.is_empty() || id.len() > 256)
         {
-            return Err("Invalid session identifier");
+            return Err("Invalid session identifier".into());
         }
         let previous = self
             .previous_response_id
@@ -207,6 +251,7 @@ impl Request {
                     role: "user".into(),
                     content: value,
                     kind: None,
+                    extra: BTreeMap::new(),
                 }],
                 items => serde_json::from_value(items)
                     .map_err(|_| "Use a string or text message array for input")?,
@@ -214,6 +259,11 @@ impl Request {
         };
         let prompt = prompt(
             messages,
+            if protocol == Protocol::Chat {
+                "messages"
+            } else {
+                "input"
+            },
             self.instructions,
             session.is_some() || previous.is_some(),
         )?;
@@ -260,8 +310,35 @@ mod tests {
             let request: Request = serde_json::from_value(body).unwrap();
             assert!(request.turn(Protocol::Responses, None).is_err());
         }
-        assert!(
-            serde_json::from_value::<Request>(json!({"input":"ignored","unknown":true})).is_err()
+    }
+
+    #[test]
+    fn only_unset_options_are_ignored() {
+        let request: Request = serde_json::from_value(json!({
+            "input":[{"role":"user","name":null,"content":[{"type":"text","text":"ok","detail":null}]}],
+            "temperature":null,"max_tokens":null
+        })).unwrap();
+        assert_eq!(
+            request.turn(Protocol::Responses, None).unwrap().prompt,
+            "ok"
         );
+        for value in [json!(false), json!(0), json!(""), json!([]), json!({})] {
+            let request: Request =
+                serde_json::from_value(json!({"input":"x","unknown":value})).unwrap();
+            assert!(
+                matches!(request.turn(Protocol::Responses,None),Err(Error::Unsupported(param, _)) if param == "unknown")
+            );
+        }
+    }
+
+    #[test]
+    fn errors_bound_untrusted_parameter_names() {
+        for key in ["".to_owned(), "unsafe\nkey".to_owned(), "x".repeat(129)] {
+            let request: Request = serde_json::from_value(json!({"input":"x",(key):true})).unwrap();
+            assert!(matches!(
+                request.turn(Protocol::Responses, None),
+                Err(Error::Invalid(_))
+            ));
+        }
     }
 }

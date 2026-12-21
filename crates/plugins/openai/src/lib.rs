@@ -115,12 +115,15 @@ async fn submit(protocol: Protocol, client: RunClient, headers: HeaderMap, body:
                 "Request exceeds the run input limit",
             )
         } else {
-            invalid("Use a supported JSON text request without extra parameters")
+            invalid("Use a valid JSON text request with supported field types")
         }
     })?;
     let turn = request
         .turn(protocol, session(&headers)?)
-        .map_err(invalid)?;
+        .map_err(|error| match error {
+            input::Error::Invalid(message) => invalid(message),
+            input::Error::Unsupported(param, reason) => wire::unsupported(&param, reason),
+        })?;
     let ticket = client
         .submit(
             protocol.name(),

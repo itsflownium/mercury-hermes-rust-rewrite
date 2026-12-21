@@ -29,6 +29,17 @@ pub(super) fn error(status: StatusCode, code: &str, message: &str) -> Response {
         .into_response()
 }
 
+pub(super) fn unsupported(param: &str, reason: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(
+            json!({"error":{"type":"invalid_request_error","code":"unsupported_request",
+            "param":param,"message":format!("Unsupported parameter '{param}'. {reason}")}}),
+        ),
+    )
+        .into_response()
+}
+
 pub(super) fn metadata(ticket: &RunTicket, state: &Value) -> Value {
     json!({"run_id":ticket.id(),"session_id":ticket.session_id(),"status":state["status"],
         "pending":state["pending"],"tools":state["tools"]})

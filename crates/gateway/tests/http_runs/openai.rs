@@ -74,6 +74,80 @@ async fn opt_in_and_authentication_precede_any_provider_work() {
 }
 
 #[tokio::test]
+async fn sdk_errors_name_the_option_without_echoing_its_value() {
+    let home = profile();
+    let provider = Provider::start().await;
+    let g = launch(home.path(), &provider).await;
+    let client = http();
+    for (path, body, param) in [
+        (
+            "responses",
+            json!({"input":"sdk text","tools":[{"type":"function"}]}),
+            "tools",
+        ),
+        (
+            "responses",
+            json!({"input":"sdk text","tool_choice":"none"}),
+            "tool_choice",
+        ),
+        (
+            "responses",
+            json!({"input":"sdk text","store":false}),
+            "store",
+        ),
+        (
+            "responses",
+            json!({"input":"sdk text","temperature":0.5}),
+            "temperature",
+        ),
+        (
+            "responses",
+            json!({"input":"sdk text","metadata":{"secret":"private-value"}}),
+            "metadata",
+        ),
+        (
+            "responses",
+            json!({"input":[{"role":"user","content":[{"type":"input_text","text":"sdk text","detail":"private-value"}]}]}),
+            "input[0].content[0].detail",
+        ),
+        (
+            "chat/completions",
+            json!({"model":"mercury","messages":[{"role":"system","name":"private-value","content":"hello"},{"role":"user","content":"sdk text"}]}),
+            "messages[0].name",
+        ),
+        (
+            "chat/completions",
+            json!({"model":"mercury","messages":[{"role":"user","content":"sdk text"}],"stream_options":{"include_usage":true}}),
+            "stream_options",
+        ),
+    ] {
+        let response = send(
+            post(&client, &g, &format!("/v1/{path}")).json(&body),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        let error = &response["error"];
+        assert_eq!(error["param"], param);
+        assert_eq!(error["type"], "invalid_request_error");
+        assert!(error["message"].as_str().unwrap().contains(param));
+        assert!(!response.to_string().contains("private-value"));
+    }
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 0);
+    let body = json!({"model":"mercury","messages":[{"role":"user","name":null,"content":"sdk text"}],"temperature":null,"max_tokens":null});
+    let chat = send(
+        post(&client, &g, "/v1/chat/completions").json(&body),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        chat["choices"][0]["message"]["content"],
+        "Hello from Mercury."
+    );
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
+    g.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn duplicate_session_headers_return_a_structured_error_before_admission() {
     let home = profile();
     let provider = Provider::start().await;
@@ -324,6 +398,11 @@ assert done.id == pending.id and done.output_text == "Approved command completed
 assert [item.type for item in done.output] == ["message","function_call","function_call_output"]
 assert done.output[1].call_id == done.output[2].call_id
 assert done.output[1].arguments == "{}" and "http-run-fixture" not in done.output[2].output
+try:
+    client.responses.create(model=model, input="sdk text", temperature=0.5)
+    raise AssertionError("A sampling override was silently accepted")
+except openai.BadRequestError as error:
+    assert error.param == "temperature"
 cancel = client.responses.create(model=model, input="please cancel", background=True)
 assert client.responses.cancel(cancel.id).status == "cancelled"
 assert client.responses.retrieve(cancel.id).status == "cancelled"
