@@ -71,11 +71,11 @@ fn fixture() -> (Mercury, Fake) {
         }],
         status: mercury_engine::Status::Complete,
     }];
-    app.voice.voices = vec![Voice {
+    app.voice.install_voices(vec![Voice {
         id: "test".into(),
         name: "Test".into(),
         locale: String::new(),
-    }];
+    }]);
     app.voice.preferences.auto_read = true;
     let fake = Fake::default();
     app.voice.output = Some(Box::new(fake.clone()));
@@ -498,5 +498,107 @@ fn a_conversation_that_lost_its_speech_output_ends_with_a_reason() {
         app.voice.conversation = true;
         app.voice.end_unspoken_conversation();
         assert!(app.voice.conversation && app.voice.error.is_none(), "a conversation that can speak stays on");
+    });
+}
+
+fn waiting() -> (Mercury, Fake) {
+    let (mut app, fake) = fixture();
+    app.voice.voices.clear();
+    app.voice.discovery = Discovery::Waiting;
+    (app, fake)
+}
+
+fn installed_voice(id: &str) -> Voice {
+    Voice { id: id.into(), name: id.into(), locale: "en-US".into() }
+}
+
+#[test]
+fn main_redraw_starts_one_lookup_and_early_speech_uses_the_latest_selection() {
+    isolated_ui_test(|| {
+        let (mut app, fake) = waiting();
+        let main = app.webview.window.unwrap();
+        assert_eq!(app.voice.first_redraw().units(), 1);
+        assert_eq!(app.voice_update(Action::FirstFrame(iced::window::Id::unique())).units(), 0);
+        assert!(app.voice.discovery == Discovery::Waiting);
+        assert!(app.voice.speech_unavailable().is_none());
+        assert_eq!(app.voice_update(Action::FirstFrame(main)).units(), 1);
+        assert!(app.voice.discovery == Discovery::Loading);
+        assert_eq!(app.voice.first_redraw().units(), 0);
+        assert_eq!(app.voice_update(Action::FirstFrame(main)).units(), 0);
+        let _ = app.voice_update(Action::Speak("manual".into(), "Read this".into()));
+        let _ = app.read_reply("auto".into(), "Background".into());
+        assert!(fake.0.borrow().messages.is_empty());
+        let chosen = installed_voice("chosen");
+        let _ = app.voice_update(Action::SelectVoice(chosen.clone()));
+        let _ = app.voice_update(Action::Discovered(vec![installed_voice("other"), chosen.clone()]));
+        assert_eq!(app.voice.selected_voice, Some(chosen));
+        assert_eq!(fake.0.borrow().messages, ["Read this"]);
+        assert_eq!(fake.0.borrow().speech, Some(("chosen".into(), 1.0)));
+        let _ = app.voice_update(Action::Discovered(vec![]));
+        assert_eq!(app.voice.voices.len(), 2);
+        assert_eq!(fake.0.borrow().messages.len(), 1);
+    });
+}
+
+#[test]
+fn lookup_cannot_resurrect_cancelled_speech_or_read_a_different_chat() {
+    isolated_ui_test(|| {
+        for cancel in [true, false] {
+            let (mut app, fake) = waiting();
+            app.voice.discovery = Discovery::Loading;
+            let _ = app.voice_update(Action::Speak("id".into(), "Private".into()));
+            assert!(app.voice.pending_speech.is_some());
+            if cancel {
+                let _ = app.voice_update(Action::StopSpeaking);
+            } else {
+                app.current = None;
+            }
+            let _ = app.voice_update(Action::Discovered(vec![installed_voice("")]));
+            assert!(app.voice.pending_speech.is_none());
+            assert!(fake.0.borrow().messages.is_empty());
+        }
+    });
+}
+
+#[test]
+fn discovery_preserves_saved_settings_and_finishing_dictation() {
+    isolated_ui_test(|| {
+        let (mut app, fake) = waiting();
+        let chosen = installed_voice("saved");
+        State::save(|p| p.voice_id = chosen.id.clone()).unwrap();
+        app.voice = State::open();
+        assert!(app.voice.discovery == Discovery::Waiting);
+        assert_eq!(app.voice.preferences.voice_id, "saved");
+        assert!(app.voice.error.is_none() && app.voice.voices.is_empty());
+        app.voice.output = Some(Box::new(fake.clone()));
+        app.voice.discovery = Discovery::Loading;
+        app.voice.finishing = true;
+        let _ = app.voice_update(Action::Speak("item".into(), "After input".into()));
+        let _ = app.voice_update(Action::Discovered(vec![chosen.clone()]));
+        assert_eq!(app.voice.selected_voice, Some(chosen));
+        assert!(app.voice.pending_speech.is_some() && fake.0.borrow().messages.is_empty());
+        let _ = app.finish_voice_turn();
+        assert_eq!(fake.0.borrow().messages, ["After input"]);
+    });
+}
+
+#[test]
+fn no_voices_ends_pending_conversation_without_starting_audio() {
+    isolated_ui_test(|| {
+        let (mut app, fake) = waiting();
+        app.voice.discovery = Discovery::Loading;
+        app.voice.conversation = true;
+        let _ = app.read_reply("reply".into(), "Speak".into());
+        let _ = app.voice_update(Action::Discovered(vec![]));
+        assert!(!app.voice.conversation && app.voice.pending_speech.is_none());
+        assert_eq!(app.voice.error.as_deref(), app.voice.speech_unavailable());
+        assert!(app.voice.error.is_some());
+        assert!(fake.0.borrow().messages.is_empty());
+        app.voice.preferences.voice_id = "missing".into();
+        app.voice.error = None;
+        app.voice.install_voices(vec![installed_voice("different")]);
+        assert!(app.voice.selected_voice.is_none());
+        assert!(app.voice.error.unwrap().contains("not installed"));
+        assert_eq!(app.voice.preferences.voice_id, "missing");
     });
 }

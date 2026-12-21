@@ -10,6 +10,7 @@ mod motion;
 mod free_tier;
 mod wayland;
 mod window_frame;
+mod startup;
 mod chat_scroll;
 mod sync;
 mod hud_native;
@@ -256,6 +257,7 @@ fn toggling_a_folder_folds_it_and_toggling_again_unfolds_it() {
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    startup::begin();
     if let Some(code) = mercury_gateway::owner::dispatch_role() { std::process::exit(code); }
     // Owner processes must reach their entry point before Iced creates a window.
     let command = std::env::args_os().nth(1);
@@ -298,8 +300,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     mercury_engine::environment::validate_provider()?;
-    let root = tokio::runtime::Builder::new_current_thread().enable_all().build()?
-        .block_on(mercury_gateway::owner::default_dir())?;
+    let root = mercury_gateway::owner::desktop_dir()?;
+    startup::mark("profile_root");
     let handoff_guard = handoff_ipc::acquire(&root);
     if handoff_guard.is_none() {
         if let Some(uri) = handoff_ipc::argument_link(std::env::args()) {
@@ -397,8 +399,11 @@ impl Preferences {
         mercury_engine::environment::var_os("MERCURY_BASE_URL").is_some()
             || mercury_engine::environment::var_os("MERCURY_PROVIDER_KIND").is_some()
     }
-    fn load() -> Config {
+    fn load() -> (Config, Option<String>) {
         let mut config = Config::from_env();
+        let env_url = config.base_url.clone();
+        let env_kind = config.kind;
+        let mut endpoint = None;
         let explicit_endpoint = Self::endpoint_overridden();
         let explicit = explicit_endpoint || mercury_engine::environment::var_os("MERCURY_API_KEY").is_some()
             || std::env::var_os("OPENROUTER_API_KEY").is_some()
@@ -414,23 +419,17 @@ impl Preferences {
             if !explicit_endpoint {
                 config.base_url = saved.base_url;
                 config.kind = saved.kind;
+                endpoint = saved.endpoint;
             }
             if mercury_engine::environment::var_os("MERCURY_MODEL").is_none() { config.model = saved.model; }
-            let env = Config::from_env();
-            if config.base_url.trim_end_matches('/') != env.base_url.trim_end_matches('/')
-                || config.kind != env.kind
+            if config.base_url.trim_end_matches('/') != env_url.trim_end_matches('/')
+                || config.kind != env_kind
             {
                 config.api_key.clear();
                 config.cliproxyapi = None;
             }
         }
-        config
-    }
-    /// The saved endpoint the last session used, when its URL is still the one being loaded.
-    fn endpoint() -> Option<String> {
-        if Self::endpoint_overridden() { return None; }
-        let saved: Self = serde_json::from_slice(&std::fs::read(Self::path().ok()?).ok()?).ok()?;
-        saved.endpoint
+        (config, endpoint)
     }
     fn save(config: &Config, endpoint: Option<&str>) -> Result<(), String> {
         let path = Self::path()?;
@@ -651,11 +650,13 @@ struct Mercury {
 impl Mercury {
     fn new() -> (Self, Task<Message>) {
         free_tier::reserve_on_first_launch();
+        let (config, endpoint) = Preferences::load();
+        startup::mark("preferences");
         let mut app = Self {
             intro_width: 960.0, backdrop: Session::default_dir().ok().is_some_and(|dir|backdrop::enabled(&dir)), backdrop_image:None, portal_connected:portal::is_available(), draft_revision:0, draft_save_pending:false, draft_epoch:0,
             library: None, sessions: vec![], current: None, project: None, projects: vec![],
             session: None, history: History::default(), mounted_turns: 0..0, rendered: vec![], composer: text_editor::Content::new(),
-            config: Preferences::load(), screen: Screen::Chat, search: String::new(), workspace_path: String::new(),
+            config, screen: Screen::Chat, search: String::new(), workspace_path: String::new(),
             workspace_rename: None,
             archive_results: None,
             banner: None, archive_restore: None, approvals: vec![], chat: chat_view::View::default(), tls_prompt: None, run_id: 0, running: false, stopping: false,
@@ -687,7 +688,8 @@ impl Mercury {
         };
         // Restore private credentials and generation options before any chat
         // connection captures its startup provider configuration.
-        app.models = models::State::open(&mut app.config, Preferences::endpoint().as_deref());
+        app.models = models::State::open(&mut app.config, endpoint.as_deref());
+        startup::mark("provider");
         match Library::open_default() {
             Ok(library) => {
                 app.statusbar = statusbar::State::load(library.root());
@@ -713,6 +715,7 @@ impl Mercury {
             }
             Err(error) => app.error(crate::tr_format!("Could not open your chat library: {error:#}", "无法打开聊天库：{error:#}", "無法開啟聊天資料庫：{error:#}")),
         }
+        startup::mark("catalog");
         app.voice = voice::State::open();
         let mut initial = vec![];
         if app.profile_settings.saved.auto_archive { initial.push(Task::done(Message::ProfileSetting(profile_settings::Action::Maintain))); }
@@ -727,7 +730,10 @@ impl Mercury {
         // Resolve the OS theme before the first window exists, so the first frame
         // already uses the system light/dark choice instead of repainting after
         // the theme query returns.
-        initial.insert(0, iced::system::theme().map(Message::SystemTheme).chain(open.map(|id| Message::WindowId(Some(id)))));
+        initial.insert(0, iced::system::theme().map(|mode| {
+            startup::mark("theme");
+            Message::SystemTheme(mode)
+        }).chain(open.map(|id| Message::WindowId(Some(id)))));
         #[cfg(feature = "ui-test")]
         if std::env::var_os("MERCURY_OPEN_ARTIFACT").is_some() {
             app.onboarding.open = false;
@@ -772,7 +778,7 @@ impl Mercury {
             initial.push(Task::done(Message::PortalStart));
         }
         // The sidebar's machine card lists every agent on this device.
-        let _ = profiles::update(&mut app, profiles::Action::Refresh);
+        initial.push(profiles::startup(app.library.as_ref()));
         initial.append(&mut app.chat.tasks);
         let (free_tier, claim) = free_tier::boot(&app.config);
         app.free_tier = free_tier;
@@ -796,7 +802,7 @@ impl Mercury {
         // The main window's id, for the native preview webview (window::latest can run before it opens).
         let window=iced::window::open_events().map(|id|Message::WindowId(Some(id)));
         let window = if window_frame::INTEGRATED { Subscription::batch([window, window_frame::subscription()]) } else { window };
-        Subscription::batch([if HANDOFF_PRIMARY.load(std::sync::atomic::Ordering::Relaxed) { iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::HandoffTick) } else { Subscription::none() },pin_drag,tab_drag,maintain,memory,clock,preview,goal,window,iced::event::listen_with(notifications::focus),iced::event::listen_with(attachments::drop_event), iced::event::listen_with(paste_image_event), iced::event::listen_with(palette_keyboard_event), iced::window::close_requests().map(Message::WindowClose), self.quick_entry.subscription(), if self.voice.preferences.wake_word && !self.voice.wake_listening { iced::time::every(std::time::Duration::from_secs(5)).map(|_| Message::Voice(voice::Action::WakeArm)) } else { Subscription::none() }, overlays::subscription(self), iced::event::listen_with(quick_entry_window_event), system_theme, iced::system::theme_changes().map(Message::SystemTheme), self.scheduled.subscription().map(Message::Scheduled), sync::subscription(), self.reveal.subscription().map(Message::Motion), self.hud.subscription().map(Message::Hud), self.free_tier.subscription(self.running), if self.usage_stats.sharing() { iced::time::every(std::time::Duration::from_secs(3600)).map(|_| Message::UsageStats(usage_stats::Action::Due)) } else { Subscription::none() }, usage_frames::subscription(self), if self.updates.at_startup && !self.secondary { iced::time::every(updates::RECHECK).map(|_| Message::Updates(updates::Action::Recheck)) } else { Subscription::none() }, bot_screen::subscription(self)])
+        Subscription::batch([self.voice.first_redraw().map(Message::Voice), if HANDOFF_PRIMARY.load(std::sync::atomic::Ordering::Relaxed) { iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::HandoffTick) } else { Subscription::none() },pin_drag,tab_drag,maintain,memory,clock,preview,goal,window,iced::event::listen_with(notifications::focus),iced::event::listen_with(attachments::drop_event), iced::event::listen_with(paste_image_event), iced::event::listen_with(palette_keyboard_event), iced::window::close_requests().map(Message::WindowClose), self.quick_entry.subscription(), if self.voice.preferences.wake_word && !self.voice.wake_listening { iced::time::every(std::time::Duration::from_secs(5)).map(|_| Message::Voice(voice::Action::WakeArm)) } else { Subscription::none() }, overlays::subscription(self), iced::event::listen_with(quick_entry_window_event), system_theme, iced::system::theme_changes().map(Message::SystemTheme), self.scheduled.subscription().map(Message::Scheduled), sync::subscription(), self.reveal.subscription().map(Message::Motion), self.hud.subscription().map(Message::Hud), self.free_tier.subscription(self.running), if self.usage_stats.sharing() { iced::time::every(std::time::Duration::from_secs(3600)).map(|_| Message::UsageStats(usage_stats::Action::Due)) } else { Subscription::none() }, usage_frames::subscription(self), if self.updates.at_startup && !self.secondary { iced::time::every(updates::RECHECK).map(|_| Message::Updates(updates::Action::Recheck)) } else { Subscription::none() }, bot_screen::subscription(self)])
     }
     /// Read the clipboard's image and attach it. `fallback_to_text` pastes the clipboard's text
     /// when it holds no image (the menu); the Ctrl+V listener passes false.
@@ -2322,7 +2328,12 @@ impl Mercury {
                 // exist, so the composer can take focus only once the main window is
                 // open. The theme lookup delays the open, so the focus task cannot
                 // ride along with the rest of the startup batch.
-                let focus = if self.main_window_ready && !was_ready { widget::operation::focus(COMPOSER_ID) } else { Task::none() };
+                let focus = if self.main_window_ready && !was_ready {
+                    startup::mark("window_open");
+                    startup::focus(COMPOSER_ID)
+                } else {
+                    Task::none()
+                };
                 self.notice_recovery(was_ready);
                 // The first window: come forward like any launched app (Electron does), so the window
                 // opens on the Space the user is looking at instead of behind a full-screen app.

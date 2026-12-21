@@ -393,3 +393,27 @@ fn the_soul_editor_is_dirty_only_when_its_text_differs() {
     assert!(!soul_is_dirty(Some("same"), "same"), "text the profile already has is saved");
     assert!(!soul_is_dirty(None, "typed"), "a profile whose SOUL could not be loaded offers no save");
 }
+
+#[tokio::test]
+async fn startup_lists_profiles_without_preloading_instructions_or_overwriting_edits() {
+    if !crate::interaction_tests::in_isolated_profile() {
+        return;
+    }
+    let (mut app, _) = Mercury::new();
+    assert!(app.profiles.list.is_empty());
+    assert_eq!(startup(None).units(), 0);
+    let mut task = iced_runtime::task::into_stream(startup(app.library.as_ref())).unwrap();
+    let Some(iced_runtime::Action::Output(Message::Profile(result))) = task.next().await else {
+        panic!("expected sidebar list");
+    };
+    let _ = update(&mut app, Action::Listed(PathBuf::from("other"), vec![]));
+    assert!(!app.profiles.listed);
+    let _ = update(&mut app, result.clone());
+    assert!(!app.profiles.list.is_empty());
+    assert!(app.profiles.selected.is_none() && app.profiles.soul_saved.is_none());
+    app.library.as_ref().unwrap().create_profile("additional").unwrap();
+    let _ = update(&mut app, Action::Refresh);
+    let _ = update(&mut app, result);
+    assert!(app.profiles.list.iter().any(|p| p.name == "additional"));
+    assert!(app.profiles.selected.is_some());
+}

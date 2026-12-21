@@ -22,6 +22,7 @@ pub(super) struct ContextRefresh {
 
 #[derive(Debug, Clone)]
 pub(super) enum Action {
+    Listed(PathBuf, Vec<Profile>),
     Refresh, Select(String), New, NewName(String), Create, Cancel, Rename, RenameValue(String), RenameSave, Delete, ConfirmDelete,
     Soul(text_editor::Action), SaveSoul, SaveSoulAndRefresh, ContextRefreshed(ContextRefresh, Result<Value, String>), Export, Import, Open(String), Search(String),
     /// The agent page's Settings tab at a section; `None` is its Overview ("Back to agents").
@@ -98,6 +99,7 @@ impl Section {
 
 #[derive(Default)]
 pub(super) struct State {
+    listed: bool,
     list: Vec<Profile>, selected: Option<String>, creating: Option<String>, renaming: Option<String>, deleting: bool,
     soul: text_editor::Content, soul_saved: Option<String>, error: Option<String>, notice: Option<String>, search: String,
     /// The id the selected profile's folder recorded when it was loaded. Saving hands it back, so a
@@ -198,29 +200,88 @@ fn refresh_receipt(session: &str, result: Value) -> Result<Value, String> {
     Ok(result)
 }
 
+/// The sidebar needs the profile summaries. Opening the editor separately
+/// reads its instructions, and any intervening edit supersedes this snapshot.
+pub(super) fn startup(library: Option<&mercury_library::Library>) -> Task<Message> {
+    let Some(library) = library.cloned() else {
+        return Task::none();
+    };
+    let root = library.root().to_owned();
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || library.registry()?.profiles())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default()
+        },
+        move |list| Message::Profile(Action::Listed(root.clone(), list)),
+    )
+}
+
+fn context_refreshed(
+    app: &mut Mercury,
+    target: ContextRefresh,
+    result: Result<Value, String>,
+) -> Task<Message> {
+    if app.profiles.refreshing.as_ref() != Some(&target) {
+        return Task::none();
+    }
+    app.profiles.refreshing = None;
+    if target.epoch != app.run_id
+        || app
+            .library
+            .as_ref()
+            .is_none_or(|library| library.root() != target.root)
+        || app
+            .current
+            .as_ref()
+            .is_none_or(|current| current.id != target.session)
+    {
+        return Task::none();
+    }
+    let failed = result.is_err();
+    let message = match result {
+        Ok(_) => tr("Chat context refreshed. Its next message will use the saved instructions.")
+            .to_owned(),
+        Err(error) => crate::tr_format!(
+            "Instructions saved, but the chat context could not be refreshed: {error}",
+            "已保存指令，但无法刷新聊天上下文：{error}",
+            "已儲存指令，但無法重新整理聊天上下文：{error}"
+        ),
+    };
+    if let Some(registry) = app
+        .library
+        .as_ref()
+        .and_then(|library| library.registry().ok())
+        && app
+            .profiles
+            .selected
+            .as_deref()
+            .and_then(|name| registry.profile_path(name).ok())
+            .as_ref()
+            == Some(&target.profile)
+    {
+        app.profiles.notice = Some(message.clone());
+    }
+    if failed {
+        app.error(message);
+    } else {
+        app.note(message);
+    }
+    Task::none()
+}
+
 pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
     match action {
-        Action::ContextRefreshed(target, result) => {
-            if app.profiles.refreshing.as_ref() != Some(&target) { return Task::none(); }
-            app.profiles.refreshing = None;
-            if target.epoch != app.run_id || app.library.as_ref().is_none_or(|library| library.root() != target.root)
-                || app.current.as_ref().is_none_or(|current| current.id != target.session)
-            {
-                return Task::none();
+        Action::Listed(root, list) => {
+            if !app.profiles.listed && app.library.as_ref().is_some_and(|library| library.root() == root) {
+                app.profiles.list = list;
+                app.profiles.listed = true;
             }
-            let failed = result.is_err();
-            let message = match result {
-                Ok(_) => tr("Chat context refreshed. Its next message will use the saved instructions.").to_owned(),
-                Err(error) => crate::tr_format!("Instructions saved, but the chat context could not be refreshed: {error}", "已保存指令，但无法刷新聊天上下文：{error}", "已儲存指令，但無法重新整理聊天上下文：{error}"),
-            };
-            if let Some(registry) = app.library.as_ref().and_then(|library| library.registry().ok())
-                && app.profiles.selected.as_deref().and_then(|name| registry.profile_path(name).ok()).as_ref() == Some(&target.profile)
-            {
-                app.profiles.notice = Some(message.clone());
-            }
-            if failed { app.error(message); } else { app.note(message); }
             return Task::none();
         }
+        Action::ContextRefreshed(target, result) => return context_refreshed(app, target, result),
         Action::Settings(section) => {
             app.profiles.settings = section;
             let viewed = app.profiles.selected.clone().filter(|name| *name != current_name());
@@ -352,8 +413,9 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
             },
             Err(e) => state.error = Some(format!("{e:#}")),
         },
-        Action::ContextRefreshed(..) => unreachable!("context results are handled before profile edits"),
+        Action::Listed(..) | Action::ContextRefreshed(..) => unreachable!("context results are handled before profile edits"),
     }
+    state.listed = true;
     state.list = library.profiles().unwrap_or_default();
     if state.selected.is_none() && let Some(first) = state.list.first().map(|p| p.name.clone()) { select(state, first); }
     Task::none()

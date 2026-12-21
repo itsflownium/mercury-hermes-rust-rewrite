@@ -8,16 +8,31 @@ $env:ICED_BACKEND = "tiny-skia"
 Expand-Archive (Join-Path (Split-Path $Archive) "Hermes-windows-AMD64.zip") "$work/legacy"
 $legacy = Start-Process "$work/legacy/Hermes/Hermes.exe" -ArgumentList "gateway", "--help" -WindowStyle Hidden -PassThru -Wait
 if ($legacy.ExitCode -ne 0) { throw "Legacy archive launcher failed" }
-$app = Start-Process (Join-Path $work "Mercury/Mercury.exe") -PassThru
+$log = Join-Path $work "launch.log"
+$previousTrace = $env:MERCURY_STARTUP_TRACE
 try {
-    foreach ($attempt in 1..60) {
-        Start-Sleep -Seconds 1
+    $env:MERCURY_STARTUP_TRACE = "1"
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    $app = Start-Process (Join-Path $work "Mercury/Mercury.exe") -PassThru -RedirectStandardError $log
+} finally {
+    $env:MERCURY_STARTUP_TRACE = $previousTrace
+}
+try {
+    while ($timer.Elapsed.TotalSeconds -lt 60) {
+        Start-Sleep -Milliseconds 10
         $app.Refresh()
         if ($app.HasExited) { throw "Mercury exited ($($app.ExitCode))" }
         if ($app.MainWindowHandle -ne 0) { break }
     }
     if ($app.MainWindowHandle -eq 0) { throw "No window appeared" }
+    $timer.Stop()
+    $observed = [long]($timer.Elapsed.TotalMilliseconds * 1000)
+    Write-Host "Time to main window handle in microseconds $observed"
     Start-Sleep -Seconds 8
+    $metrics = [System.IO.Path]::ChangeExtension($Picture, ".startup")
+    @("mercury-startup main_window_handle $observed") + @(
+        Get-Content -LiteralPath $log | Where-Object { $_ -cmatch '^mercury-startup [a-z_]+ [0-9]+$' }
+    ) | Set-Content -LiteralPath $metrics -Encoding utf8
     $app.Refresh()
     if ($app.HasExited) { throw "Mercury exited after showing its window ($($app.ExitCode))" }
     if (!$app.Responding) { throw "The window does not respond" }

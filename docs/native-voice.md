@@ -12,6 +12,10 @@ Windows and Linux use Mercury's Rust recognizer for dictation and conversation i
 
 While the Rust recorder is listening for dictation or a conversation, the composer shows a small level meter beside the microphone, so you can tell whether sound is reaching Mercury. During dictation it also shows the words heard so far. These words are temporary: they come from the same recording and the same local model, appear only once the model is installed, and are replaced by the transcript when you finish. A preview never downloads or repairs the model: if a file is missing or damaged there are no previews, and the final transcript fetches it as usual. When the recording ends, by you or because the microphone stopped, a preview still being recognized is cancelled so the final transcript does not wait for it. A preview is never added to your draft or sent. Stopping, cancelling, changing chats or switching microphones clears it. Silence asks for no preview, one preview runs at a time at most every two seconds, and a recording longer than thirty seconds keeps its level meter and leaves the words to the final transcript.
 
+## When speech becomes available
+
+Mercury checks installed voices in the background after the main window first requests a redraw. If you select **Read aloud** during that check, Mercury holds the request for that chat. Stopping playback or switching chats cancels the pending request. Your saved voice remains selected when it is available. The check does not open the microphone.
+
 ## Get started
 
 1. Review **Settings → Voice** and use the microphone button in chat. On Windows and Linux, Mercury downloads about 77 MiB of model files on first use and verifies them before loading. Subsequent recognition works offline.

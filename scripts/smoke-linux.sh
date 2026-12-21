@@ -7,7 +7,7 @@ tar -C "$work" -xzf "$archive"
 tar -C "$work" -xzf "$(dirname "$archive")/Hermes-linux-$(uname -m).tar.gz"
 MERCURY_DATA_DIR="$work/data" "$work/Hermes/bin/hermes" gateway --help
 # No GPU here; the app's own software renderer.
-MERCURY_DATA_DIR="$work/data" ICED_BACKEND=tiny-skia "$work/Mercury/bin/mercury" > "$work/log" 2>&1 &
+MERCURY_STARTUP_TRACE=1 MERCURY_DATA_DIR="$work/data" ICED_BACKEND=tiny-skia "$work/Mercury/bin/mercury" > "$work/log" 2>&1 &
 app=$!
 trap 'kill $app 2>/dev/null || true' EXIT
 for _ in $(seq 1 60); do
@@ -16,6 +16,7 @@ for _ in $(seq 1 60); do
     if [ -n "$window" ]; then
         sleep 8
         kill -0 $app || { cat "$work/log"; exit 1; }
+        grep -E '^mercury-startup [a-z_]+ [0-9]+$' "$work/log" > "${picture%.png}.startup" || true
         import -window root "$picture"
         colors=$(identify -format '%k' "$picture")
         echo "window $window, $colors colors"

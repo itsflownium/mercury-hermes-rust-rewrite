@@ -1,7 +1,7 @@
 //! Local owner discovery uses the stock one-request-per-connection protocol.
 mod cli;
 mod migration;
-pub use migration::default_dir;
+pub use migration::{default_dir, desktop_dir};
 mod holder;
 #[cfg(unix)]
 #[path = "unix.rs"]

@@ -17,6 +17,8 @@ mod recorder;
 mod wake;
 mod playback;
 mod devices;
+mod discovery;
+use discovery::Discovery;
 use playback::{Origin, PendingSpeech};
 #[cfg(test)]
 mod dictation_tests;
@@ -33,6 +35,8 @@ const fn platform_dictation_unavailable() -> Option<&'static str> {
 
 #[derive(Clone)]
 pub(super) enum Action {
+    FirstFrame(iced::window::Id),
+    Discovered(Vec<Voice>),
     Devices(devices::Change),
     Record,
     StopRecord,
@@ -194,6 +198,7 @@ pub(super) struct State {
     pub preferences: Preferences,
     #[cfg(not(target_os = "macos"))]
     wake_phrase_draft: String,
+    discovery: Discovery,
     pub voices: Vec<Voice>,
     pub selected_voice: Option<Voice>,
     pub recording: bool,
@@ -238,6 +243,7 @@ impl Default for State {
             preferences: Preferences::default(),
             #[cfg(not(target_os = "macos"))]
             wake_phrase_draft: String::new(),
+            discovery: Discovery::Complete,
             voices: Vec::new(),
             selected_voice: None,
             recording: false,
@@ -270,6 +276,33 @@ impl Default for State {
     }
 }
 impl State {
+    pub(super) fn first_redraw(&self) -> iced::Subscription<Action> {
+        self.discovery.first_redraw().map(Action::FirstFrame)
+    }
+
+    pub(super) fn discovering(&self) -> bool {
+        self.discovery != Discovery::Complete
+    }
+
+    pub(super) fn install_voices(&mut self, voices: Vec<Voice>) {
+        self.discovery = Discovery::Complete;
+        self.voices = voices;
+        // Use the current preference, never a snapshot from before the scan.
+        self.selected_voice = self
+            .voices
+            .iter()
+            .find(|voice| voice.id == self.preferences.voice_id)
+            .cloned();
+        if self.selected_voice.is_none()
+            && !self.preferences.voice_id.is_empty()
+            && self.error.is_none()
+        {
+            self.error = Some(tr("Your saved speech voice is not installed. Choose an installed voice to use speech output.").into());
+        }
+    }
+}
+
+impl State {
     pub fn open() -> Self {
         let mut state = Self::default();
         state.devices = devices::Devices::open();
@@ -295,22 +328,7 @@ impl State {
         if !state.preferences.automatic_wake_phrase() {
             state.wake_phrase_draft.clone_from(&state.preferences.wake_phrase);
         }
-        #[cfg(target_os = "macos")]
-        {
-            state.voices = mac::voices();
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            state.voices = system::voices();
-        }
-        state.selected_voice = state
-            .voices
-            .iter()
-            .find(|voice| voice.id == state.preferences.voice_id)
-            .cloned();
-        if state.selected_voice.is_none() && !state.preferences.voice_id.is_empty() {
-            state.error=Some(tr("Your saved speech voice is not installed. Choose an installed voice to use speech output.").into());
-        }
+        state.discovery = Discovery::Waiting;
         state
     }
     fn wake_is_blocked(&self, running: bool, now: std::time::Instant) -> bool {
@@ -320,6 +338,7 @@ impl State {
             || self.conversation
             || self.wake_listening
             || self.speaking.is_some()
+            || self.pending_speech.is_some()
             || running
             || self.wake_retry_after.is_some_and(|retry| now < retry)
     }
@@ -368,7 +387,7 @@ impl State {
         if let Err(reason) = self.devices.output() {
             return Some(reason);
         }
-        if !self.voices.is_empty() {
+        if self.discovering() || !self.voices.is_empty() {
             return None;
         }
         #[cfg(target_os = "windows")]
@@ -405,6 +424,8 @@ impl State {
 impl Mercury {
     pub(super) fn voice_update(&mut self, action: Action) -> Task<Message> {
         match action {
+            Action::FirstFrame(id) => self.discover_voices(id),
+            Action::Discovered(voices) => self.voices_discovered(voices),
             Action::Devices(change) => self.change_device(change),
             Action::Record => {
                 if self.voice.wake_listening && !self.voice.conversation {
@@ -862,7 +883,14 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     body = body
         .push(Space::new().height(18))
         .push(text(tr("Speech output")).size(14));
-    if let Some(reason) = app.voice.speech_unavailable() {
+    if app.voice.discovering() {
+        let status = crate::i18n::language().select(
+            "Looking for installed voices…",
+            "正在查找已安装的语音…",
+            "正在尋找已安裝的語音…",
+        );
+        body = body.push(text(status).size(12).color(p.muted));
+    } else if let Some(reason) = app.voice.speech_unavailable() {
         body = body.push(text(reason).size(12).color(p.muted));
     } else {
         let voice = pick_list(
@@ -895,7 +923,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         .push(checkbox(app.voice.preferences.auto_read).label(tr("Read replies aloud")).on_toggle(|value|Message::Voice(Action::AutoRead(value))).text_size(12))
         .push(text(tr("Installed system voices provide speech output. You can also read an individual reply aloud from its message controls.")).size(12).color(p.muted));
     }
-    if app.voice.speaking.is_some() {
+    if app.voice.speaking.is_some() || app.voice.pending_speech.is_some() {
         body = body.push(
             button(text(tr("Stop speaking")).size(12))
                 .on_press(Message::Voice(Action::StopSpeaking))
@@ -1445,7 +1473,7 @@ mod conversation_tests {
     fn speaking_yields_the_wake_listener_and_keeps_finished_dictation() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _boot) = Mercury::new();
-            app.voice.voices = vec![Voice { id: "v".into(), name: "Fixture".into(), locale: String::new() }];
+            app.voice.install_voices(vec![Voice { id: "v".into(), name: "Fixture".into(), locale: String::new() }]);
             (app.voice.recording, app.voice.wake_listening, app.voice.transcript) = (true, true, "hey her".into());
             let _ = app.voice_update(Action::Speak("0:0".into(), String::new()));
             assert!(!app.voice.wake_listening && !app.voice.recording);
@@ -1566,6 +1594,9 @@ mod conversation_tests {
             assert_eq!(app.voice.wake_phrase_draft, "早安水星");
             assert_eq!(app.voice.preferences.active_wake_phrase(), "早安水星");
             assert_eq!(app.voice.preferences.output_voice_id(&[]), "missing-fixture");
+            assert!(app.voice.discovering());
+            assert!(app.voice.error.is_none());
+            app.voice.install_voices(Vec::new());
             assert!(app.voice.selected_voice.is_none());
             assert_eq!(app.voice.error.as_deref(), Some(tr("Your saved speech voice is not installed. Choose an installed voice to use speech output.")));
 
@@ -1612,7 +1643,7 @@ mod conversation_tests {
     fn native_wake_command_does_not_send_or_replace_an_existing_draft() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _boot) = Mercury::new();
-            app.voice.voices = vec![Voice { id: "v".into(), name: "Fixture".into(), locale: String::new() }];
+            app.voice.install_voices(vec![Voice { id: "v".into(), name: "Fixture".into(), locale: String::new() }]);
             app.voice.preferences.wake_phrase = "Hey Jerry".into();
             app.voice.wake_listening = true;
             app.composer = iced::widget::text_editor::Content::with_text("Keep my draft.");
@@ -1674,7 +1705,7 @@ mod conversation_tests {
     fn wake_without_a_speech_output_explains_and_keeps_dictation() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _boot) = Mercury::new();
-            app.voice.voices.clear();
+            app.voice.install_voices(Vec::new());
             app.voice.dictation_check = || None;
             app.voice.preferences.wake_phrase = "Hey Jerry".into();
             let reason = app.voice.speech_unavailable().expect("no installed voice is a reason");

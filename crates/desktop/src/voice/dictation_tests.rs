@@ -62,11 +62,11 @@ fn read_aloud_waits_for_stopped_dictation_to_reach_its_draft() {
             .create_session(None, Some("Dictation"))
             .unwrap();
         app.current = Some(chat.clone());
-        app.voice.voices = vec![Voice {
+        app.voice.install_voices(vec![Voice {
             id: "v".into(),
             name: "Fixture".into(),
             locale: String::new(),
-        }];
+        }]);
         app.voice.recording = true;
         let epoch = app.voice.epoch;
         let _ = app.voice_update(Action::StopRecord);
@@ -110,11 +110,11 @@ fn changing_chat_or_cancelling_dictation_drops_the_deferred_read_aloud() {
         let first = library.create_session(None, Some("First")).unwrap();
         let second = library.create_session(None, Some("Second")).unwrap();
         app.current = Some(first);
-        app.voice.voices = vec![Voice {
+        app.voice.install_voices(vec![Voice {
             id: "v".into(),
             name: "Fixture".into(),
             locale: String::new(),
-        }];
+        }]);
         for switch_chat in [true, false] {
             app.voice.recording = true;
             let epoch = app.voice.epoch;
@@ -157,11 +157,11 @@ fn a_gateway_scope_change_cannot_receive_a_deferred_dictation_transcript() {
             .create_session(None, Some("Previous scope"))
             .unwrap();
         app.current = Some(chat);
-        app.voice.voices = vec![Voice {
+        app.voice.install_voices(vec![Voice {
             id: "v".into(),
             name: "Fixture".into(),
             locale: String::new(),
-        }];
+        }]);
         app.voice.recording = true;
         let epoch = app.voice.epoch;
         let _ = app.voice_update(Action::StopRecord);
@@ -183,11 +183,11 @@ fn a_gateway_scope_change_cannot_receive_a_deferred_dictation_transcript() {
 fn failed_dictation_keeps_its_error_and_drops_the_deferred_read_aloud() {
     crate::interaction_tests::isolated_ui_test(|| {
         let (mut app, _boot) = Mercury::new();
-        app.voice.voices = vec![Voice {
+        app.voice.install_voices(vec![Voice {
             id: "v".into(),
             name: "Fixture".into(),
             locale: String::new(),
-        }];
+        }]);
         app.voice.recording = true;
         let epoch = app.voice.epoch;
         let _ = app.voice_update(Action::StopRecord);

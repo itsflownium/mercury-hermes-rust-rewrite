@@ -91,7 +91,7 @@ impl GatewayHost {
 pub mod owner {
     pub use mercury_gateway_core::owner::{
         OwnerConnection, ScopedSessionTicket, discover, dispatch_role, ensure_configured,
-        default_dir, ensure_local, profile_id,
+        default_dir, desktop_dir, ensure_local, profile_id,
     };
 
     pub async fn serve(args: impl IntoIterator<Item = String>) -> anyhow::Result<()> {

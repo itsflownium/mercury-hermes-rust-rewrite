@@ -24,8 +24,24 @@ pub(super) fn existing_dir() -> Result<PathBuf> {
     Ok(new)
 }
 
+/// Desktop launch precedes the Iced executor. Only a pending upgrade needs a runtime.
+pub fn desktop_dir() -> Result<PathBuf> {
+    let (new, old) = resolve()?;
+    let Some(old) = old else {
+        return Ok(new);
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(finish_upgrade(new, Some(old)))
+}
+
 pub async fn default_dir() -> Result<PathBuf> {
     let (new, old) = resolve()?;
+    finish_upgrade(new, old).await
+}
+
+async fn finish_upgrade(new: PathBuf, old: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(old) = old {
         migrate(&old, &new).await.with_context(|| {
             format!("Could not migrate {} to {}. Close earlier app instances and retry", old.display(), new.display())

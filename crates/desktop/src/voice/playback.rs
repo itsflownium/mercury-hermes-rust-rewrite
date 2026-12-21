@@ -191,6 +191,12 @@ impl Mercury {
             }
             self.voice.cancel_input();
         }
+        if self.voice.discovering() {
+            if origin == Origin::Message || self.voice.pending_speech.is_none() {
+                self.voice.pending_speech = Some(PendingSpeech { id, body, owner });
+            }
+            return Task::none();
+        }
         self.voice.interrupt_speech();
         self.voice.error = None;
         let output = self
@@ -252,4 +258,49 @@ impl Mercury {
         }
         Task::none()
     }
+}
+
+impl Mercury {
+    pub(super) fn discover_voices(&mut self, id: iced::window::Id) -> Task<Message> {
+        if self.webview.window != Some(id) || self.voice.discovery != Discovery::Waiting {
+            return Task::none();
+        }
+        crate::startup::mark("first_redraw");
+        self.voice.discovery = Discovery::Loading;
+        Task::perform(installed(), |voices| {
+            Message::Voice(Action::Discovered(voices))
+        })
+    }
+
+    pub(super) fn voices_discovered(&mut self, voices: Vec<Voice>) -> Task<Message> {
+        if self.voice.discovery != Discovery::Loading {
+            return Task::none();
+        }
+        crate::startup::mark("voices");
+        self.voice.install_voices(voices);
+        self.voice.end_unspoken_conversation();
+        // Dictation owns its own completion. It may have one last transcript.
+        if self.voice.recording || self.voice.finishing {
+            return Task::none();
+        }
+        let Some(speech) = self.voice.pending_speech.take() else {
+            return Task::none();
+        };
+        if !speech.owner.matches(self) {
+            return Task::none();
+        }
+        self.play_speech(speech.id, speech.body, speech.owner.origin)
+    }
+}
+
+async fn installed() -> Vec<Voice> {
+    #[cfg(target_os = "macos")]
+    let scan = async {
+        tokio::task::spawn_blocking(|| objc2::rc::autoreleasepool(|_| mac::voices()))
+            .await
+            .unwrap_or_default()
+    };
+    #[cfg(not(target_os = "macos"))]
+    let scan = system::voices();
+    discovery::bounded(scan, Duration::from_secs(15)).await
 }

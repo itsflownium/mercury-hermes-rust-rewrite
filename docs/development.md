@@ -10,6 +10,14 @@ Run the smallest useful check for a local change and find the checks a pull requ
 
 The [contributor guide](../CONTRIBUTING.md) starts with a local library test. Use the [maintainer map](maintainer-map.md) to find other focused tests and [Build from source](../README.md#build-from-source) for the platform dependencies and the bundled Python runtime.
 
+## Measure desktop launch
+
+The package smoke jobs save a filtered `smoke-*.startup` trace beside the screenshot. To collect one locally, set `MERCURY_STARTUP_TRACE=1` for the desktop process, capture standard error and keep only lines beginning with `mercury-startup `. Avoid sharing the full log. Each marker contains the stage and elapsed microseconds since desktop startup. The Windows smoke test separately records `main_window_handle` from immediately before process creation, polling every 10 ms.
+
+Run `python3 benchmarks/summarize.py --startup first.startup second.startup` with one file per launch. Compare the same machine, package configuration, rendering backend and profile contents. Separate cold launches from warm launches and record whether the gateway was already running. Use at least 20 launches per condition for the median and nearest-rank p95. The smoke job supplies a single observation.
+
+`first_redraw` is the first main-window redraw request. `composer_focused` verifies focus after the window opens. Onboarding may produce `composer_unfocused`. Check actual visibility and typing separately before publishing a comparison. The `voices` marker can arrive later. No launch trace is sent to a server by the desktop.
+
 ## Publish a group of tested ports
 
 The [port publisher](../.github/workflows/mercury-port-publish.yml) runs on demand on protected `main`. It is disabled until a maintainer sets the repository variable `MERCURY_PORT_BROKER_ID` to the numeric **bot user ID** of the approved GitHub App. Removing that variable blocks new jobs. Keep the App restricted to this repository with Actions write access. Keep its key outside the porting and build environments.

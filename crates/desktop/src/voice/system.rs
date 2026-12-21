@@ -48,17 +48,19 @@ fn powershell(path: PathBuf, script: &str) -> Command {
     command
 }
 
-pub(super) fn voices() -> Vec<Voice> {
+pub(super) async fn voices() -> Vec<Voice> {
     let Some(path) = program() else {
         return Vec::new();
     };
     #[cfg(target_os = "windows")]
     {
         let script = r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new(); Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $v=@($s.GetInstalledVoices() | Where-Object Enabled | ForEach-Object { @{ id=$_.VoiceInfo.Name; name=($_.VoiceInfo.Name+' ('+$_.VoiceInfo.Culture.Name+')'); locale=$_.VoiceInfo.Culture.Name } }); ConvertTo-Json -Compress -InputObject $v; $s.Dispose()"#;
-        let Ok(output) = powershell(path, script)
+        let Ok(output) = tokio::process::Command::from(powershell(path, script))
+            .kill_on_drop(true)
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
+            .await
         else {
             return Vec::new();
         };
@@ -91,11 +93,13 @@ pub(super) fn voices() -> Vec<Voice> {
     }
     #[cfg(target_os = "linux")]
     {
-        let Ok(output) = Command::new(path)
+        let Ok(output) = tokio::process::Command::new(path)
+            .kill_on_drop(true)
             .arg("--voices")
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
+            .await
         else {
             return Vec::new();
         };
@@ -313,10 +317,10 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn espeak_lists_the_system_default_and_installed_voice_locales() {
+    #[tokio::test]
+    async fn espeak_lists_the_system_default_and_installed_voice_locales() {
         activate(Some(Language::Simplified));
-        let installed = voices();
+        let installed = voices().await;
         if program().is_some() {
             assert_eq!(installed[0].to_string(), "系统语音");
             assert!(installed[0].id.is_empty() && installed[0].locale.is_empty());

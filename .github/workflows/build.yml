@@ -470,7 +470,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-${{ runner.os }}
-          path: dist/smoke-*.png
+          path: |
+            dist/smoke-*.png
+            dist/smoke-*.startup
           if-no-files-found: ignore
       - if: runner.os == 'Linux' || github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
