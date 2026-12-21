@@ -1,3 +1,12 @@
+mod skill_receipts;
+use skill_receipts::*;
+mod dedicated_tools;
+mod tool_policy;
+use tool_policy::*;
+mod session_setup;
+mod turn_entry;
+use turn_entry::append_turn_context;
+
 mod attachment;
 pub use attachment::{
     Attachment, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES, MAX_ATTACHMENTS,
@@ -206,24 +215,6 @@ pub struct ChannelTurnPolicy {
     pub attachments: Option<ChannelAttachments>,
 }
 
-fn append_turn_context(messages: &mut [Value], entries: usize, text: &str) -> Result<()> {
-    if text.is_empty() {
-        return Ok(());
-    }
-    let start = messages
-        .len()
-        .checked_sub(entries + 1)
-        .context("Missing current turn input")?;
-    let input = &mut messages[start];
-    ensure!(input["role"] == "user", "Invalid current turn input");
-    match &mut input["content"] {
-        Value::String(content) => content.push_str(text),
-        Value::Array(parts) => parts.push(json!({"type":"text","text":text})),
-        _ => bail!("Invalid current turn content"),
-    }
-    Ok(())
-}
-
 fn needs_saved_native_route(options: &models::GenerationOptions, config: &Config) -> bool {
     options.api_protocol.is_none() && config.kind.uses_catalog_route()
 }
@@ -299,476 +290,6 @@ pub(crate) fn opencode_conversation_session(profile_root: &Path, directory: &Pat
 }
 
 impl Session {
-    /// Grant this gateway-owned conversation its own local process registry.
-    pub fn enable_local_processes(&mut self, conversation: &str) -> Result<ProcessControls> {
-        let registry = self.processes.get_or_insert_with(|| {
-            processes::Registry::new(self.tools.workspace_root(), &self.directory)
-        });
-        registry.bind_terminals(&self.profile_root, conversation)?;
-        Ok(registry.controls())
-    }
-    pub fn allow_terminal_checkpoints(&mut self, conversation: &str) {
-        if let Some(registry) = self.processes.as_mut() {
-            registry.allow_checkpoints(conversation);
-        }
-    }
-    pub fn set_process_rewind_epoch(&mut self, epoch: u64) {
-        if let Some(registry) = self.processes.as_mut() {
-            registry.set_rewind_epoch(epoch);
-        }
-    }
-    pub fn process_controls(&self) -> Option<ProcessControls> {
-        self.processes.as_ref().map(|registry| registry.controls())
-    }
-    /// The workspace root the file tools read. This is the root fixed at open
-    /// unless `set_workspace_root` moved it.
-    pub fn workspace_root(&self) -> &Path {
-        self.tools.workspace_root()
-    }
-    /// Move the file tools (and the default directory for new process
-    /// launches) to a new workspace root. History, memory and checkpoint
-    /// stores are unaffected, so an idle session keeps its conversation.
-    pub fn set_workspace_root(&mut self, workspace: &Path) -> Result<()> {
-        self.adopt_workspace(&tools::Context::new(workspace)?);
-        Ok(())
-    }
-
-    /// Publish a pre-opened workspace to this session without another fallible
-    /// filesystem lookup. The gateway can switch a chat and its members together.
-    pub fn adopt_workspace(&mut self, opened: &tools::Context) {
-        self.tools.adopt_workspace(opened);
-        if let Some(registry) = self.processes.as_mut() {
-            registry.set_cwd(self.tools.workspace_root());
-        }
-    }
-    fn delegates(&self) -> bool {
-        self.input == SessionInput::Native
-            && (!self.child
-                || self
-                    .delegation_grant
-                    .as_ref()
-                    .is_some_and(subagents::ChildGrant::may_delegate))
-    }
-    pub fn delegation_controls(&self) -> subagents::DelegationControls {
-        self.delegation.clone()
-    }
-    /// Mark this session as the bot's canonical Bot Chat (gateway-opened):
-    /// the roster protocol section and the `message_agent` tool exist only here.
-    pub fn set_bot_chat(&mut self, name: String) {
-        self.bot_chat = Some(name);
-    }
-    /// A delegated child of a parent that runs commands gets its own registry: builds and tests are
-    /// most of what delegated coding work needs. Its jobs end with the child.
-    pub(crate) fn enable_child_processes(&mut self, terminals: processes::Terminals) {
-        self.processes = Some(
-            processes::Registry::new(self.tools.workspace_root(), &self.directory)
-                .with_terminals(terminals),
-        );
-    }
-    /// Release jobs launched by an abandoned turn, without touching earlier jobs.
-    pub async fn release_abandoned_turn(&self, turn: usize) -> Result<usize> {
-        match &self.processes {
-            Some(registry) => registry.controls().release_turn(turn).await,
-            None => Ok(0),
-        }
-    }
-    pub fn default_dir() -> Result<PathBuf> {
-        Store::default_dir()
-    }
-    /// Save a turn that ran on another backend (a remote gateway) into this transcript.
-    pub fn record_turn(&mut self, turn: Turn) -> Result<()> {
-        self.history.turns.push(turn);
-        self.store
-            .save(&self.history)
-            .context("Could not save conversation")
-    }
-    pub fn open(dir: &Path) -> Result<Self> {
-        Self::open_for_profile(dir, None, dir)
-    }
-    pub fn open_in(dir: &Path, workspace: &Path) -> Result<Self> {
-        Self::open_for_profile(dir, Some(workspace), dir)
-    }
-    /// Profile storage is selected by the native catalog, independently of the
-    /// user-selected project directory exposed to file tools.
-    pub fn open_for_profile(
-        dir: &Path,
-        workspace: Option<&Path>,
-        profile_root: &Path,
-    ) -> Result<Self> {
-        Self::open_for_profile_with_enrollment(dir, workspace, profile_root, false)
-    }
-    pub fn open_for_profile_with_enrollment(
-        dir: &Path,
-        workspace: Option<&Path>,
-        profile_root: &Path,
-        native_enrolled: bool,
-    ) -> Result<Self> {
-        Self::open_with_memory(
-            dir,
-            workspace,
-            profile_root,
-            false,
-            native_enrolled,
-            SessionInput::Native,
-        )
-    }
-    /// Set the authenticated turn's provider binding. A group or child receives its own profile view.
-    pub fn set_native_memory(
-        &mut self,
-        native_enrolled: bool,
-        query: Option<Arc<dyn native_memory::MemoryQuery>>,
-    ) {
-        self.native_enrolled = native_enrolled;
-        self.native_query = query;
-    }
-    pub fn set_native_ego(&mut self, ego: Option<Arc<dyn native_ego::EgoAccess>>) {
-        self.native_ego = ego;
-    }
-    pub fn set_memory_retention(
-        &mut self,
-        retention: Option<Arc<dyn Fn() -> Result<String> + Send + Sync>>,
-    ) {
-        self.memory_retention = retention;
-    }
-    pub fn clear_native_query(&mut self) {
-        self.native_query = None;
-        self.native_ego = None;
-        self.memory_retention = None;
-    }
-    /// Use the profile gateway's shared plugin activations.
-    pub fn set_plugin_runtime(&mut self, runtime: Arc<plugins::PluginRuntime>) {
-        self.plugin_runtime = Some(runtime);
-    }
-    /// Bind the selected provider instance to the next admitted turn.
-    pub fn set_python_memory(&mut self, memory: Option<plugins::PythonMemory>) {
-        self.python_memory = memory;
-    }
-    pub fn take_reasoning_summaries(&mut self) -> Vec<memory_capture::CapturedReasoningSummary> {
-        std::mem::take(&mut self.reasoning_summaries)
-    }
-    pub fn open_scheduled(dir: &Path, workspace: &Path, profile_root: &Path) -> Result<Self> {
-        Self::open_with_memory(
-            dir,
-            Some(workspace),
-            profile_root,
-            true,
-            false,
-            SessionInput::Native,
-        )
-    }
-    /// A channel is a separate conversation, with literal inbound text and no profile recall.
-    pub fn open_channel(dir: &Path, profile_root: &Path) -> Result<Self> {
-        Self::open_with_memory(dir, None, profile_root, false, false, SessionInput::Channel)
-    }
-
-    /// Open an isolated conversation for a text channel with no tool or memory access.
-    pub fn open_text_only(
-        dir: &Path,
-        workspace: Option<&Path>,
-        profile_root: &Path,
-    ) -> Result<Self> {
-        Self::open_with_memory(
-            dir,
-            workspace,
-            profile_root,
-            false,
-            false,
-            SessionInput::TextOnly,
-        )
-    }
-    fn open_notes(
-        root: &Path,
-        config: memory::MemoryConfig,
-    ) -> Result<Option<memory::MemoryStore>> {
-        if config.memory_enabled || config.user_profile_enabled {
-            return memory::MemoryStore::with_config(&root.join("memories"), config).map(Some);
-        }
-        Ok(None)
-    }
-    fn open_with_memory(
-        dir: &Path,
-        workspace: Option<&Path>,
-        profile_root: &Path,
-        scheduled: bool,
-        native_enrolled: bool,
-        input: SessionInput,
-    ) -> Result<Self> {
-        let settings = settings::ProfileSettings::load(profile_root)?;
-        let config =
-            settings.memory_config(scheduled || input != SessionInput::Native, native_enrolled);
-        let default_workspace = dir.join("workspace");
-        let workspace = match workspace {
-            Some(path) => path,
-            None => {
-                std::fs::create_dir_all(&default_workspace)?;
-                &default_workspace
-            }
-        };
-        let workspace = workspace
-            .canonicalize()
-            .context("Could not open the project folder")?;
-        ensure!(workspace.is_dir(), "Project path must be a folder");
-        let (store, history) = Store::open(dir)?;
-        let delegation = subagents::DelegationControls::open(dir)?;
-        let memory = Self::open_notes(profile_root, config.clone())?;
-        let mut tools = tools::Context::new(&workspace)?.with_checkpoints(
-            profile_root,
-            settings.checkpoints_enabled && input != SessionInput::TextOnly,
-            settings.checkpoint_max_snapshots,
-        )?;
-        tools.configure(&settings);
-        Ok(Self {
-            #[cfg(feature = "warlock")]
-            warlock: None,
-            processes: None,
-            child: false,
-            profile_root: profile_root.into(),
-            scheduled,
-            input,
-            settings,
-            directory: dir.into(),
-            store: Arc::new(store),
-            history,
-            tools,
-            memory,
-            notes_config: config,
-            native_enrolled,
-            native_query: None,
-            native_ego: None,
-            memory_retention: None,
-            plugin_runtime: None,
-            python_memory: None,
-            reasoning_summaries: Vec::new(),
-            effective_route: None,
-            cache_clock: None,
-            optimization_plugin: None,
-            summary_plan: None,
-            delegation,
-            delegation_grant: None,
-            bot_chat: None,
-            dm_chain: Default::default(),
-        })
-    }
-    /// Create an independently configured profile view over this session's
-    /// exclusive writer and transcript. The caller serializes all turns.
-    pub fn profile_variant(&self, profile_root: &Path, conversation: &str) -> Result<Self> {
-        ensure!(profile_root.is_dir(), "Bot profile no longer exists");
-        let settings = settings::ProfileSettings::load(profile_root)?;
-        let notes_config = settings.memory_config(false, false);
-        let memory = Self::open_notes(profile_root, notes_config.clone())?;
-        let mut tools = tools::Context::new(self.tools.workspace_root())?.with_checkpoints(
-            profile_root,
-            settings.checkpoints_enabled,
-            settings.checkpoint_max_snapshots,
-        )?;
-        tools.configure(&settings);
-        let mut session = Self {
-            #[cfg(feature = "warlock")]
-            warlock: None,
-            processes: None,
-            child: false,
-            profile_root: profile_root.into(),
-            scheduled: false,
-            input: SessionInput::Native,
-            settings,
-            directory: self.directory.clone(),
-            store: self.store.clone(),
-            history: self.history.clone(),
-            tools,
-            memory,
-            notes_config,
-            native_enrolled: false,
-            native_query: None,
-            native_ego: None,
-            memory_retention: None,
-            plugin_runtime: None,
-            python_memory: None,
-            reasoning_summaries: Vec::new(),
-            effective_route: None,
-            cache_clock: None,
-            optimization_plugin: None,
-            summary_plan: None,
-            delegation: self.delegation.clone(),
-            delegation_grant: None,
-            bot_chat: None,
-            dm_chain: Default::default(),
-        };
-        // Terminals belong to the gateway's authorized profile while tools and
-        // memory continue to use the member's profile.
-        let mut registry =
-            processes::Registry::new(session.tools.workspace_root(), &session.directory);
-        registry.bind_terminals(&self.profile_root, conversation)?;
-        session.processes = Some(registry);
-        Ok(session)
-    }
-    pub fn history(&self) -> &History {
-        &self.history
-    }
-
-    /// OpenCode Go's `x-opencode-session`, stable for this conversation. It hashes the profile
-    /// root and conversation directory, so compaction cannot change it and delegated children
-    /// inherit the parent's value through `GenerationOptions`.
-    pub fn opencode_session_id(&self) -> String {
-        opencode_conversation_session(&self.profile_root, &self.directory)
-    }
-
-    /// The actual conversational route attempted most recently in this turn.
-    pub fn effective_route(&self) -> Option<&inference::ModelIdentity> {
-        self.effective_route.as_ref()
-    }
-
-    /// Install a snapshot already written through this session's exclusive writer.
-    pub fn accept_committed_history(&mut self, history: History) {
-        if self.cache_clock.is_some() && self.history != history {
-            self.clear_prompt_cache();
-        }
-        self.history = history;
-    }
-
-    pub fn clear_prompt_cache(&mut self) {
-        self.cache_clock = None;
-    }
-    pub fn writer(&self) -> Arc<ConversationWriter> {
-        self.store.clone()
-    }
-
-    fn system_instructions(&self, input: SessionInput, persona: &str) -> String {
-        let base = if input == SessionInput::TextOnly {
-            "You are Mercury, a helpful conversation assistant. Reply with plain text."
-        } else {
-            provider::SYSTEM_PROMPT
-        };
-        let mut system = base.to_owned();
-        system.push_str(" When the user writes in Chinese, reply in the same script (Simplified or Traditional) unless they request another language or script. Preserve code, identifiers, and quoted text.");
-        if let Some(style) = settings::PERSONALITIES.get(&self.settings.personality) {
-            system.push_str("\n\n");
-            system.push_str(style);
-        }
-        if !persona.is_empty() {
-            system.push_str("\n\n");
-            system.push_str(persona);
-        }
-        if self.bot_chat.is_some() && input == SessionInput::Native {
-            system.push_str("\n\n");
-            system.push_str(&bot_relay::roster_section(&self.profile_root));
-        }
-        if let Ok(zone) = self.settings.timezone.parse::<chrono_tz::Tz>() {
-            system.push_str(&format!("\nUser timezone: {zone}."));
-        } else {
-            system.push_str(&format!(
-                "\nSystem local UTC offset: {}.",
-                chrono::Local::now().format("%:z")
-            ));
-        }
-        system
-    }
-
-    fn publish(&self, events: &Sender<Event>, defer_commit: bool) -> Result<()> {
-        if !defer_commit {
-            self.store
-                .save(&self.history)
-                .context("Could not save conversation")?;
-        }
-        events
-            .try_send(Event::Snapshot(self.history.clone()))
-            .context("Conversation window closed")
-    }
-
-    pub async fn turn(
-        &mut self,
-        config: Config,
-        prompt: String,
-        events: Sender<Event>,
-        cancel: CancellationToken,
-    ) -> Result<()> {
-        self.turn_with_attachments(config, prompt, Vec::new(), events, cancel)
-            .await
-    }
-    pub async fn turn_with_attachments(
-        &mut self,
-        config: Config,
-        prompt: String,
-        attachments: Vec<Attachment>,
-        events: Sender<Event>,
-        cancel: CancellationToken,
-    ) -> Result<()> {
-        self.turn_with_options(
-            config,
-            models::GenerationOptions::default(),
-            prompt,
-            attachments,
-            events,
-            cancel,
-        )
-        .await
-    }
-    pub async fn turn_with_options(
-        &mut self,
-        config: Config,
-        options: models::GenerationOptions,
-        prompt: String,
-        attachments: Vec<Attachment>,
-        events: Sender<Event>,
-        cancel: CancellationToken,
-    ) -> Result<()> {
-        self.execute(
-            config,
-            options,
-            prompt,
-            attachments,
-            events,
-            cancel,
-            true,
-            TurnControls::default(),
-        )
-        .await
-    }
-
-    /// The gateway commits the terminal snapshot and admission receipt together.
-    pub async fn run_admitted_turn(
-        &mut self,
-        config: Config,
-        options: models::GenerationOptions,
-        prompt: String,
-        attachments: Vec<Attachment>,
-        events: Sender<Event>,
-        cancel: CancellationToken,
-    ) -> Result<()> {
-        self.run_controlled_turn(
-            config,
-            options,
-            prompt,
-            attachments,
-            events,
-            cancel,
-            TurnControls::default(),
-        )
-        .await
-    }
-
-    pub async fn run_controlled_turn(
-        &mut self,
-        config: Config,
-        options: models::GenerationOptions,
-        prompt: String,
-        attachments: Vec<Attachment>,
-        events: Sender<Event>,
-        cancel: CancellationToken,
-        controls: TurnControls,
-    ) -> Result<()> {
-        self.execute(
-            config,
-            options,
-            prompt,
-            attachments,
-            events,
-            cancel,
-            false,
-            controls,
-        )
-        .await
-    }
-
     async fn execute(
         &mut self,
         config: Config,
@@ -1069,24 +590,7 @@ impl Session {
             && channel_attachments.is_some()
             && self.settings.tool_enabled(channel_attachments::TOOL);
         let allowed_skills = channel_policy.and_then(|policy| policy.skills.as_ref());
-        let selected_skill = channel_policy
-            .and_then(|policy| policy.selected_skill.as_deref())
-            .map(|name| {
-                ensure!(
-                    plan.allow_tools
-                        && self.settings.skill_tools
-                        && allowed_skills.is_some_and(|scope| scope.contains(name)),
-                    "This skill is unavailable for the channel"
-                );
-                channel_skill::read(&self.profile_root, &self.tools, name)
-            })
-            .transpose()?;
-        let channel_instructions = channel_policy
-            .and_then(|policy| policy.prompt.as_deref())
-            .into_iter()
-            .chain(selected_skill.as_deref())
-            .collect::<Vec<_>>()
-            .join("\n\n");
+        let channel_instructions = self.channel_instructions(channel_policy, plan.allow_tools)?;
         let runtime = plan.allow_tools.then(|| {
             self.plugin_runtime
                 .get_or_insert_with(|| {
@@ -1117,22 +621,7 @@ impl Session {
             && references::parse(&turn.prompt).is_empty()
             && plugin_references.is_empty()
             && !provider.config().contains_credential(&turn.prompt);
-        let scoped_tools = if plan.scoped_memory
-            && selected == settings::MemoryProvider::Reliquary
-            && self.settings.memory_tool
-        {
-            let mut tools = self
-                .native_query
-                .as_ref()
-                .map(|query| query.tools())
-                .unwrap_or_default();
-            if tools.contains(&native_memory::MemoryTool::Context) {
-                tools.extend(native_memory::MemoryTool::context_tools(true));
-            }
-            tools
-        } else {
-            Vec::new()
-        };
+        let scoped_tools = self.scoped_memory_tools(plan.scoped_memory, &selected);
         let native = self.native_query.take().filter(|_| {
             memory_eligible
                 && selected == settings::MemoryProvider::Reliquary
@@ -2308,110 +1797,6 @@ impl Session {
         }
         bail!("Tool round limit reached")
     }
-
-    async fn finish_tool(
-        &mut self,
-        index: usize,
-        call: ToolCall,
-        (approved, result, media, skill_read): (
-            bool,
-            String,
-            Option<Value>,
-            Option<managed_skills::SkillUse>,
-        ),
-        mcp: &mut [mcp::Mcp],
-        allowed_skills: Option<&std::collections::BTreeSet<String>>,
-        events: &Sender<Event>,
-        defer_history: bool,
-    ) -> Result<()> {
-        hosted_effects::check()?;
-        let (result, content) = if let Some(raw) = media {
-            let transformed = plugin_hooks::after_tool_value(mcp, &call, raw).await;
-            hosted_effects::check()?;
-            if tool_media::has_media(&transformed) {
-                match ToolContent::capture(&transformed, &self.directory, &self.settings) {
-                    Ok((summary, content)) => (summary, Some(content)),
-                    Err(error) => (
-                        json!({"error":format!("Could not read tool media: {error}")}).to_string(),
-                        None,
-                    ),
-                }
-            } else {
-                (
-                    transformed
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| transformed.to_string()),
-                    None,
-                )
-            }
-        } else if approved {
-            (
-                plugin_hooks::after_tool_call(mcp, &call, result).await,
-                None,
-            )
-        } else {
-            (result, None)
-        };
-        let result = if call.name == "skills_list"
-            && let Some(scope) = allowed_skills
-        {
-            let mut value =
-                serde_json::from_str::<Value>(&result).unwrap_or_else(|_| json!({"skills":[]}));
-            if let Some(skills) = value["skills"].as_array_mut() {
-                skills.retain(|skill| skill["id"].as_str().is_some_and(|id| scope.contains(id)));
-            }
-            value.to_string()
-        } else {
-            result
-        };
-        let page = skill_page::bound_tool(&call.name, result, &self.settings);
-        let mut result = match skill_read {
-            Some(read) => record_delivered_skill_page(&self.profile_root, read, page)?,
-            None => page,
-        };
-        if approved && let Some(hints) = self.tools.project_hints(&call.arguments) {
-            result.push_str(&hints);
-        }
-        self.history.turns[index].entries.push(Entry::Tool {
-            id: call.id,
-            name: call.name,
-            approved,
-            result,
-            content,
-        });
-        self.publish(events, defer_history)
-    }
-
-    fn apply_corrections(
-        &mut self,
-        index: usize,
-        controls: &TurnControls,
-        pending: &mut Vec<TurnCorrection>,
-        events: &Sender<Event>,
-    ) -> Result<bool> {
-        if let Some(receiver) = &controls.corrections {
-            while let Ok(correction) = receiver.try_recv() {
-                pending.push(correction);
-            }
-        }
-        if pending.is_empty() {
-            return Ok(false);
-        }
-        for correction in pending.drain(..) {
-            let text = match correction {
-                TurnCorrection::Steer(text) | TurnCorrection::Redirect(text) => text,
-            };
-            self.history.turns[index]
-                .entries
-                .push(Entry::User { text: text.clone() });
-            events
-                .try_send(Event::Correction { text })
-                .context("Conversation window closed")?;
-        }
-        self.publish(events, controls.defer_history())?;
-        Ok(true)
-    }
 }
 
 struct ToolContract<'a> {
@@ -2424,56 +1809,6 @@ struct ToolContract<'a> {
     native_enrolled: bool,
     session_id: Option<String>,
     skill_read: &'a mut Option<managed_skills::SkillUse>,
-}
-
-fn unavailable_tool() -> Value {
-    json!({"error":"Tool is unavailable for this turn"})
-}
-
-fn current_tool_settings(profile: &Path, name: &str) -> Option<settings::ProfileSettings> {
-    settings::ProfileSettings::load(profile)
-        .ok()
-        .filter(|current| current.tool_enabled(name))
-}
-
-fn pinned_tool_is_current(
-    owner: Option<&str>,
-    spec: Option<&Value>,
-    live_owner: Option<&str>,
-    live_spec: Option<&Value>,
-) -> bool {
-    let Some((owner, spec)) = owner.zip(spec) else {
-        return false;
-    };
-    if live_owner != Some(owner) {
-        return false;
-    }
-    match owner {
-        "notes" => true,
-        "delegate" => live_spec.is_some(),
-        _ => live_spec == Some(spec),
-    }
-}
-
-fn refresh_pinned_terminal(
-    mut snapshot: history::PromptSnapshot,
-    live: &history::PromptSnapshot,
-) -> history::PromptSnapshot {
-    if snapshot.owners.get("terminal").map(String::as_str) == Some("processes")
-        && live.owners.get("terminal").map(String::as_str) == Some("processes")
-        && let Some(live_spec) = live
-            .tools
-            .iter()
-            .find(|spec| spec["function"]["name"] == "terminal")
-        && let Some(pinned) = snapshot
-            .tools
-            .iter_mut()
-            .find(|spec| spec["function"]["name"] == "terminal")
-        && processes::is_recognized_terminal_spec(pinned)
-    {
-        *pinned = live_spec.clone();
-    }
-    snapshot
 }
 
 #[cfg(test)]
@@ -2518,86 +1853,31 @@ async fn handle_tool(
     // only create immutable pending reviews; activation remains an operator
     // action in the gateway.
     if call.name == "skill_manage" {
-        // Proposing is read-like: Manual mode still confirms it, while Smart
-        // and Off only stage the durable review. Publication is always a
-        // distinct private-operator decision.
-        if settings.needs_approval(&call.name, false, false)
-            && !request_approval(call.clone(), events, settings.approval_timeout).await?
-        {
-            return Ok((false, denial_result()));
-        }
-        if current_tool_settings(profile, &call.name).is_none() {
-            return Ok((false, unavailable_tool()));
-        }
-        let value = managed_skill_tool::invoke(profile, &args, contract.session_id)
-            .unwrap_or_else(|error| json!({"error": format!("{error:#}")}));
-        return Ok((true, value));
+        return dedicated_tools::propose_skill(
+            call,
+            &args,
+            settings,
+            profile,
+            events,
+            contract.session_id,
+        )
+        .await;
     }
     if matches!(call.name.as_str(), "terminal" | "process_manage")
         && let Some(registry) = processes
     {
-        let mut request = match processes::Request::parse(&call.name, args.clone()) {
-            Ok(request) => request,
-            Err(error) => return Ok((false, json!({"error":error.to_string()}))),
-        };
-        let checkpoint = match registry.prepare_checkpoint(&mut request, context) {
-            Ok(checkpoint) => checkpoint,
-            Err(error) => return Ok((false, json!({"error":format!("{error:#}")}))),
-        };
-        if settings.needs_approval(&call.name, request.mutates(), false) {
-            let review = match &checkpoint {
-                Some(checkpoint) => ToolCall {
-                    arguments: checkpoint.approval_arguments(args).to_string(),
-                    ..call.clone()
-                },
-                None => call.clone(),
-            };
-            if !request_approval(review, events, settings.approval_timeout).await? {
-                return Ok((false, denial_result()));
-            }
-        }
-        // A pending confirmation can outlive the permission to start a process.
-        let Some(current) = current_tool_settings(profile, &call.name) else {
-            return Ok((false, unavailable_tool()));
-        };
-        let _effect = hosted_effects::enter()?;
-        registry.configure_output(&current);
-        let result = registry
-            .invoke(
-                request,
-                index,
-                &call.id,
-                checkpoint.map(|plan| (plan, context)),
-            )
-            .await
-            .unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
-        return Ok((true, result));
+        return dedicated_tools::process(
+            call, args, registry, index, context, settings, profile, events,
+        )
+        .await;
     }
     if call.name == "memory"
         && let Some(memory) = memory
     {
-        let prepared = match memory.prepare(&args) {
-            Ok(prepared) => prepared,
-            Err(error) => return Ok((false, memory::error_result(&error))),
-        };
-        let review = ToolCall {
-            arguments: serde_json::to_string(prepared.review_payload())?,
-            ..call.clone()
-        };
-        if !request_approval(review, events, settings.approval_timeout).await? {
-            return Ok((false, denial_result()));
-        }
-        if !settings::ProfileSettings::load(profile).is_ok_and(|current| {
-            current.memory_tool
-                && current.memory_config(false, contract.native_enrolled) == *contract.notes_config
-        }) {
-            return Ok((false, unavailable_tool()));
-        }
-        let _effect = hosted_effects::enter()?;
-        let value = memory
-            .apply_approved(prepared)
-            .unwrap_or_else(|error| memory::error_result(&error));
-        return Ok((true, value));
+        return dedicated_tools::change_notes(
+            call, &args, memory, settings, profile, events, &contract,
+        )
+        .await;
     }
     let external = if let Some(owner) = contract.external_owner.as_deref() {
         let Some(server) = mcp
@@ -2691,154 +1971,13 @@ async fn handle_tool(
         }
     }
     .unwrap_or_else(|error| json!({"error":format!("{error:#}")}));
-    if call.name == "get_current_time"
-        && let Some(utc) = value["utc"]
-            .as_str()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-    {
-        let (time, zone) = if let Ok(zone) = settings.timezone.parse::<chrono_tz::Tz>() {
-            (utc.with_timezone(&zone).to_rfc3339(), zone.to_string())
-        } else {
-            let local = utc.with_timezone(&chrono::Local);
-            (local.to_rfc3339(), local.format("%:z").to_string())
-        };
-        value["local"] = json!(time);
-        value["timezone"] = json!(zone);
+    if call.name == "get_current_time" {
+        dedicated_tools::localize_time(&mut value, settings);
     }
     Ok((true, value))
 }
 
 use skill_catalog::merge_skills;
 
-/// Record the original native read once the fitted, transformed page carries content.
-fn record_delivered_skill_page(
-    profile: &Path,
-    read: managed_skills::SkillUse,
-    page: String,
-) -> Result<String> {
-    let delivered = serde_json::from_str::<Value>(&page).is_ok_and(|value| {
-        value.get("error").is_none()
-            && value["lines_returned"].as_u64().map_or_else(
-                || {
-                    value["content"]
-                        .as_str()
-                        .is_some_and(|content| !content.is_empty())
-                },
-                |lines| lines > 0,
-            )
-    });
-    if delivered {
-        let _effect = hosted_effects::enter()?;
-        if let Err(error) = managed_skills::Store::new(profile).record_use(read) {
-            return Ok(json!({"error":format!("{error:#}")}).to_string());
-        }
-    }
-    Ok(page)
-}
-
-// Usage reflects successful content reads, never task outcomes. Do not expose
-// content if its usage record cannot be committed.
-fn record_skill_read(profile: &Path, value: &mut Value) -> Result<()> {
-    if let Some(read) = skill_use(value) {
-        managed_skills::Store::new(profile).record_use(read)?;
-    }
-    Ok(())
-}
-
-/// Take the revision metadata a skill read carries, and the use it would record if the content
-/// reaches the model. Strip the private fields before returning the public page.
-fn skill_use(value: &mut Value) -> Option<managed_skills::SkillUse> {
-    use managed_skills::{SkillSource, SkillUse};
-    let qualified_id = value
-        .as_object_mut()
-        .and_then(|v| v.remove("_skill_id"))
-        .and_then(|v| v.as_str().map(str::to_owned));
-    let scope = value
-        .as_object_mut()
-        .and_then(|v| v.remove("_skill_scope"))
-        .and_then(|v| v.as_str().map(str::to_owned));
-    let fingerprint = value
-        .as_object_mut()
-        .and_then(|v| v.remove("_skill_revision"))
-        .and_then(|v| v.as_str().map(str::to_owned));
-    if value["lines_returned"].as_u64() == Some(0) && value["total_lines"].as_u64().unwrap_or(0) > 0
-    {
-        return None;
-    }
-    let id = qualified_id.as_deref().or_else(|| value["id"].as_str())?;
-    let name = value["name"].as_str().unwrap_or(id);
-    let (source, revision) = if id.starts_with("managed:") {
-        (
-            SkillSource::Managed,
-            value["revision"].as_u64()?.to_string(),
-        )
-    } else if id.starts_with("catalog:") {
-        (SkillSource::Installed, fingerprint?)
-    } else {
-        (SkillSource::External, fingerprint?)
-    };
-    let id = if matches!(source, SkillSource::External) {
-        format!("workspace:{}:{id}", scope.unwrap_or_default())
-    } else if matches!(source, SkillSource::Managed) {
-        id.strip_prefix("managed:").unwrap_or(id).to_owned()
-    } else {
-        id.to_owned()
-    };
-    Some(SkillUse {
-        source,
-        id,
-        name: name.to_owned(),
-        revision,
-    })
-}
-
 #[cfg(test)]
 mod skill_usage_tests;
-
-fn messages_have_images(messages: &[Value]) -> bool {
-    messages.iter().any(|msg| {
-        msg["content"].as_array().is_some_and(|parts| {
-            parts.iter().any(|part| {
-                matches!(
-                    part["type"].as_str(),
-                    Some("image_url" | "input_image" | "image")
-                )
-            })
-        }) || msg["tool_media"]["parts"].as_array().is_some_and(|parts| {
-            parts.iter().any(|part| {
-                part["mime"]
-                    .as_str()
-                    .is_some_and(|m| m.starts_with("image/"))
-            })
-        })
-    })
-}
-
-async fn request_approval(call: ToolCall, events: &Sender<Event>, timeout: u64) -> Result<bool> {
-    let (answer, decision) = async_channel::bounded(1);
-    let duration = Duration::from_secs(timeout);
-    let deadline = tokio::time::Instant::now() + duration;
-    let expires_ms = chrono::Utc::now()
-        .timestamp_millis()
-        .saturating_add(i64::try_from(duration.as_millis()).unwrap_or(i64::MAX));
-    events
-        .send(Event::Approval {
-            call,
-            answer,
-            deadline,
-            expires_ms,
-        })
-        .await
-        .context("Conversation window closed")?;
-    match tokio::time::timeout_at(deadline, decision.recv()).await {
-        Ok(Ok(approved)) => Ok(approved),
-        Ok(Err(_)) if tokio::time::Instant::now() < deadline => bail!("Approval dialog closed"),
-        _ => Ok(false),
-    }
-}
-fn denied() -> (bool, String) {
-    (false, denial_result().to_string())
-}
-fn denial_result() -> Value {
-    json!({"error":"The user denied this tool request, or approval expired"})
-}

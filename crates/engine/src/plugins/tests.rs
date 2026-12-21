@@ -1,3 +1,4 @@
+use super::git_source::{GIT_OUTPUT_BYTES, drain_git_pipe, git_output};
 use super::*;
 
 #[test]
