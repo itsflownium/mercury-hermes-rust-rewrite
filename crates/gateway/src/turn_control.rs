@@ -1047,13 +1047,18 @@ impl Shared {
         }
         let sid = lock(&session.summary).id.clone();
         {
+            // Reusing a channel grant must pass the same current-workspace and
+            // route checks as an explicit answer. Take settings before the view.
+            let settings = reusable.then(|| lock(&session.settings));
             let mut view = lock(&session.view);
             let identity = self.prompt_identity(&view, &sid, stream);
-            if reusable {
+            if let Some(settings) = settings {
                 let current = identity.actor == EffectActor::producer("channel")
                     && identity.actor == stream.actor
                     && identity.workspace == stream.workspace
-                    && self.check_current_prompt(&view, &sid, &identity).is_ok();
+                    && self.check_prompt_identity(
+                        &sid, &view, settings.cwd.as_deref(), &identity, &EffectActor::operator(None),
+                    ).is_ok();
                 let _ = answer.try_send(current && deadline.live() && !cancel.is_cancelled());
                 return;
             }
