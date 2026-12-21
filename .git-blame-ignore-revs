@@ -1,0 +1,6 @@
+# Format the library with rustfmt
+8a004a778a0cc71d47b92c07aab1f0371dc53aef
+# Format the plugin crates with rustfmt
+07e35c6688da6a85e8b0985f7f079c68206dcfab
+# Format the native hosts and launcher with rustfmt
+4f009c48c0e050afdcf09ef3fb8a6a98704dcd2d

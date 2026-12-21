@@ -12,6 +12,20 @@ scratch() {
   trap 'rm -rf -- "$work"' EXIT
 }
 
+formatted_crates() {
+  # During migration, new workspace members start with full formatting checks.
+  local names name
+  local args=()
+  names=$(cargo metadata --format-version 1 --locked --no-deps | jq -er '.packages[].name')
+  while IFS= read -r name; do
+    case "$name" in
+      mercury-desktop|mercury-engine|mercury-gateway|mercury-gateway-core|mercury-cliproxyapi-plugin) continue ;;
+    esac
+    args+=(-p "$name")
+  done <<< "$names"
+  cargo fmt "${args[@]}" -- --check
+}
+
 standards() {
   local bundle="$PWD/.warlock/tools"
   if [[ ! -x "$bundle/bin/scribe" || ! -d "$bundle/adapters" ]]; then
@@ -24,6 +38,7 @@ standards() {
   bash scripts/check-rust-only.sh "$(git merge-base "$base" HEAD)" HEAD "$(git branch --show-current)"
   bash scripts/check-rust-size.sh "$base" HEAD
   bash scripts/check-new-rust-format.sh "$base" HEAD
+  formatted_crates
   "$py" -B scripts/check_crate_boundaries.py
   "$py" -B scripts/test_standards.py
   "$py" -B scripts/check-zh-catalog.py
@@ -43,6 +58,7 @@ standards() {
 
 case "$action" in
   check) standards ;;
+  fmt) formatted_crates ;;
   build) cargo build --locked --profile local "$@" ;;
   test) cargo test --locked "$@" ;;
   bench)
@@ -55,5 +71,5 @@ case "$action" in
     if [[ ! -s "$work/changes.diff" ]]; then echo "No changes under crates since $base"; exit 0; fi
     cargo mutants --workspace --in-diff "$work/changes.diff" --profile mutants "$@"
     ;;
-  *) echo "Usage: scripts/dev.sh {check|build|test|bench|mutants} [cargo arguments]" >&2; exit 2 ;;
+  *) echo "Usage: scripts/dev.sh {check|fmt|build|test|bench|mutants} [cargo arguments]" >&2; exit 2 ;;
 esac

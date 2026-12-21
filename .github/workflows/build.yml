@@ -100,6 +100,7 @@ jobs:
             base=$(git rev-parse --verify HEAD^1 2>/dev/null || git hash-object -t tree /dev/null)
           fi
           scripts/check-new-rust-format.sh "$base" HEAD
+      - run: scripts/dev.sh fmt
       - run: python3 -B scripts/check-zh-catalog.py
       - run: python3 -B -m unittest discover -s benchmarks
       # Pull requests reuse their own compiled dependencies between pushes. A tag or main build never

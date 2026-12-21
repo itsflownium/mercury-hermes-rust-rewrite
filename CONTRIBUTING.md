@@ -88,8 +88,9 @@ Set `MERCURY_BASE_REF=upstream/main` to compare against another fetched branch. 
 | Command | Purpose |
 | --- | --- |
 | `scripts/dev.sh build -p mercury-desktop` | Build incrementally with optimized dependencies in the local profile. |
+| `scripts/dev.sh fmt` | Check all modules in migrated crates. CI also checks new Rust files throughout the workspace. Use `git blame --ignore-revs-file .git-blame-ignore-revs` to skip formatting commits. |
 | `scripts/dev.sh test -p mercury-engine --lib property_` | Pass a package and a test filter through to Cargo. |
-| `scripts/dev.sh bench` | Compare SQLite revision reads on Unix and time composer edits and 128-delta bursts against 100 mounted turns. The UI harness uses a disposable profile and reports ten warmed frames. Compare the same profile, renderer and machine. |
+| `scripts/dev.sh bench` | Compare SQLite revision reads on Unix and time composer edits and 128-delta bursts on the latest page of a 100-turn chat and with all 100 turns mounted. The UI harness uses a disposable profile and reports ten warmed frames. Compare the same profile, renderer and machine. |
 | `scripts/dev.sh mutants` | Run cargo-mutants on Rust changes since the merge base, including tracked local edits. Stage new files first. |
 
 The Build workflow offers an optional nextest run on manual dispatch. It runs each test in its own process and checks doctests separately. The local 46-test storage comparison took 3.26 seconds under nextest and 2.72 seconds under libtest on Apple silicon. Use the same test filters and concurrency when comparing the runners.

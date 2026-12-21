@@ -12,16 +12,29 @@ const TOKEN: &str = "界🚀 ";
 
 #[tokio::test]
 async fn composer_frame_timings() {
-    measure(false).await;
+    measure(Scene::Composer).await;
 }
 
 #[tokio::test]
 #[ignore = "full transcript and streaming benchmark"]
 async fn transcript_frame_timings() {
-    measure(true).await;
+    measure(Scene::All).await;
 }
 
-fn transcript(app: &mut Mercury) {
+#[tokio::test]
+#[ignore = "page the same transcript as the live chat"]
+async fn paged_transcript_frame_timings() {
+    measure(Scene::Paged).await;
+}
+
+#[derive(Clone, Copy)]
+enum Scene {
+    Composer,
+    Paged,
+    All,
+}
+
+fn transcript(app: &mut Mercury, scene: Scene) {
     app.history.turns = (0..100).map(|i| Turn {
         prompt: format!("Explain example {i}"),
         message_times: vec![], attachments: vec![], context: String::new(), model: "fixture".into(),
@@ -31,8 +44,14 @@ fn transcript(app: &mut Mercury) {
         ],
         status: if i == 99 { Status::Running } else { Status::Complete },
     }).collect();
-    app.mount_turns(0..100, None);
-    assert_eq!(app.rendered.len(), 100);
+    if matches!(scene, Scene::All) {
+        app.mount_turns(0..100, None);
+        assert_eq!(app.rendered.len(), 100);
+    } else {
+        app.rebuild_markdown();
+        assert_eq!(app.visible_turns(), chat_scroll::latest(&app.history.turns));
+        assert!(app.rendered.len() < 100);
+    }
 }
 
 async fn stream_burst(app: &mut Mercury) {
@@ -48,7 +67,8 @@ async fn stream_burst(app: &mut Mercury) {
     }
 }
 
-async fn measure(long: bool) {
+async fn measure(scene: Scene) {
+    let long = !matches!(scene, Scene::Composer);
     if !crate::interaction_tests::in_isolated_profile() {
         return;
     }
@@ -61,7 +81,7 @@ async fn measure(long: bool) {
     app.onboarding.open = false;
     app.screen = Screen::Chat;
     if long {
-        transcript(&mut app);
+        transcript(&mut app, scene);
     }
     let mut renderer = <iced::Renderer as Headless>::new(iced::Font::DEFAULT, 16.into(), None)
         .await
@@ -112,10 +132,10 @@ async fn measure(long: bool) {
         };
         assert!(text.ends_with(&TOKEN.repeat(11 * BURST)));
     }
-    let scenario = if long {
-        "100 turns + 128 deltas"
-    } else {
-        "composer edit"
+    let scenario = match scene {
+        Scene::Composer => "composer edit",
+        Scene::All => "100 mounted turns + 128 deltas",
+        Scene::Paged => "100 turns, latest page + 128 deltas",
     };
     report(scenario, "layout + draw preparation", layouts);
     report(scenario, "through 1220x800 raster readback", frames);
