@@ -112,6 +112,33 @@ fn paging_preserves_absolute_turns_and_discarded_pages_can_be_revisited() {
 }
 
 #[test]
+fn mixed_deltas_use_utf16_offsets_and_keep_the_rendered_suffix_in_sync() {
+    isolated_ui_test(|| {
+        let (mut app, _) = Mercury::new();
+        let mut history = conversation(1);
+        history.turns[0].status = Status::Running;
+        history.turns[0].entries.clear();
+        app.accept_snapshot(history);
+        let frames = [
+            json!({"text":"🚀"}),
+            json!({"offset":1,"text":"wrong"}),
+            json!({"offset":2,"text":"界"}),
+            json!({"text":"🌙"}),
+            json!({"offset":5,"text":"!"}),
+        ]
+        .into_iter()
+        .map(|payload| json!({"type":"message.delta","payload":payload}))
+        .collect();
+        let _ = app.gateway_update(remote::Update::Deltas(frames));
+        let Entry::Assistant { text, .. } = &app.history.turns[0].entries[0] else {
+            panic!("expected a reply")
+        };
+        assert_eq!(text, "🚀界🌙!");
+        assert_eq!(first_span(&app, 0, 0), text.as_str());
+    });
+}
+
+#[test]
 fn streaming_while_reading_older_turns_never_writes_into_the_last_visible_reply() {
     isolated_ui_test(|| {
         let (mut app, _) = Mercury::new();

@@ -574,7 +574,7 @@ pub(super) fn blocks_chat_shortcuts(app: &Mercury) -> bool {
     app.onboarding.open || dialog_open(app) || keyboard_overlay(app) || app.vault.has_dialog()
 }
 
-fn dialog_open(app: &Mercury) -> bool {
+pub(super) fn dialog_open(app: &Mercury) -> bool {
     app.tray.open
         || app.usage_stats.dialog
         || app.bot_screen.live_open()

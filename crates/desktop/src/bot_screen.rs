@@ -6,10 +6,11 @@
 //!
 //! Input reaches the screen only while this window holds the lease; the thumbnail is never taken
 //! while a person holds it. Screens run on Linux hosts; elsewhere the card says so.
-use super::{Mercury, Message, Screen, ui};
+use super::{Mercury, Message, Screen};
 use crate::appearance::text;
 use crate::i18n::tr;
 use crate::portal_shell::{mono, roles};
+use crate::ui::{medium, panel};
 use iced::{
     Alignment, Border, Color, Element, Fill, Length, Point, Size, Subscription, Task,
     widget::{Space, button, column, container, image, mouse_area, responsive, row, stack},
@@ -759,7 +760,7 @@ fn action_button<'a>(
     primary: bool,
 ) -> Element<'a, Message> {
     let brand = crate::shell_art::accent().fill();
-    button(text(label).size(13).font(ui::medium()))
+    button(text(label).size(13).font(medium()))
         .padding([7, 14])
         .on_press_maybe(message)
         .style(move |_, status| {
@@ -806,8 +807,8 @@ pub(super) fn hero<'a>(
         roles::ink(dark, 0.35)
     };
     let head = row![
-        text(tr("Screen")).size(15).font(ui::medium()),
-        container(Space::new().width(6).height(6)).style(move |_| ui::panel(dot, 3.0, None)),
+        text(tr("Screen")).size(15).font(medium()),
+        container(Space::new().width(6).height(6)).style(move |_| panel(dot, 3.0, None)),
         text(line(state, snapshot))
             .size(12)
             .font(mono())
@@ -840,7 +841,7 @@ pub(super) fn hero<'a>(
         .width(Fill)
         .height(Length::Fixed(200.0))
         .clip(true)
-        .style(move |_| ui::panel(roles::ink(dark, 0.05), 8.0, Some(roles::ink(dark, 0.08))));
+        .style(move |_| panel(roles::ink(dark, 0.05), 8.0, Some(roles::ink(dark, 0.08))));
     let (name, home) = (name.to_owned(), home.to_path_buf());
     let open = Message::BotScreen(Action::OpenLive(name.clone(), home.clone()));
     let control: Element<'a, Message> = match snapshot {
@@ -861,7 +862,7 @@ pub(super) fn hero<'a>(
     container(body)
         .padding(16)
         .width(Fill)
-        .style(move |_| ui::panel(roles::ink(dark, 0.03), 9.0, Some(roles::ink(dark, 0.07))))
+        .style(move |_| panel(roles::ink(dark, 0.03), 9.0, Some(roles::ink(dark, 0.07))))
         .into()
 }
 
@@ -890,7 +891,7 @@ pub(super) fn pane(app: &Mercury) -> Option<Element<'_, Message>> {
             live.name
         ))
         .size(18)
-        .font(ui::medium()),
+        .font(medium()),
         text(line(state, snapshot))
             .size(12)
             .font(mono())
@@ -964,7 +965,7 @@ pub(super) fn pane(app: &Mercury) -> Option<Element<'_, Message>> {
                 tr("Install TigerVNC (Xvnc) and the Xfce core with this distro's tools.").into()
             });
             note(tr("Screen packages missing"), tr("The gateway host needs TigerVNC and the Xfce core to give this bot a screen. Run on the host:").into(),
-                Some(container(iced::widget::text(command).size(12).font(mono())).padding(10).style(move |_| ui::panel(roles::ink(dark, 0.06), 6.0, None)).into()))
+                Some(container(iced::widget::text(command).size(12).font(mono())).padding(10).style(move |_| panel(roles::ink(dark, 0.06), 6.0, None)).into()))
         }
         Some(s) if !s.status.running => note(
             tr("Screen is off"),

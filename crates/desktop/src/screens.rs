@@ -24,7 +24,27 @@ async fn shoot_at_width(
     width: u32,
 ) {
     let out = PathBuf::from(std::env::var_os("MERCURY_SHOTS").expect("Set MERCURY_SHOTS"));
-    let size = iced::Size::new(width as f32, 800.0);
+    let pixels = raster(element, app, renderer, width, 800, 1);
+    image::save_buffer(
+        out.join(format!("{name}.png")),
+        &pixels,
+        width,
+        800,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+}
+
+fn raster(
+    element: Element<'_, Message>,
+    app: &Mercury,
+    renderer: &mut iced::Renderer,
+    width: u32,
+    height: u32,
+    scale: u32,
+) -> Vec<u8> {
+    appearance::begin_text_frame();
+    let size = iced::Size::new(width as f32, height as f32);
     let theme = ui::theme_for(app.dark);
     let cache = iced_runtime::user_interface::Cache::new();
     let mut tree = iced_runtime::UserInterface::build(element, size, cache, renderer);
@@ -49,41 +69,37 @@ async fn shoot_at_width(
         },
         iced::mouse::Cursor::Unavailable,
     );
-    let pixels = Headless::screenshot(
+    Headless::screenshot(
         renderer,
-        iced::Size::new(width, 800),
-        1.0,
+        iced::Size::new(width * scale, height * scale),
+        scale as f32,
         iced::Color::WHITE,
-    );
-    image::save_buffer(
-        out.join(format!("{name}.png")),
-        &pixels,
-        width,
-        800,
-        image::ColorType::Rgba8,
     )
-    .unwrap();
+}
+
+mod visual_tests;
+
+fn load_fonts() {
+    let mut fonts = iced::advanced::graphics::text::font_system()
+        .write()
+        .unwrap();
+    for bytes in [
+        include_bytes!("../assets/fonts/codicon.ttf").as_slice(),
+        welcome::FONT_BYTES,
+        appearance::MONO_FONT_BYTES,
+        appearance::UI_FONT_FILES[0],
+        appearance::UI_FONT_FILES[1],
+        appearance::UI_FONT_FILES[2],
+        appearance::UI_FONT_FILES[3],
+    ] {
+        fonts.load_font(std::borrow::Cow::Borrowed(bytes));
+    }
 }
 
 #[tokio::test]
 #[ignore = "writes PNG captures of the main screens"]
 async fn capture_screens() {
-    {
-        let mut fonts = iced::advanced::graphics::text::font_system()
-            .write()
-            .unwrap();
-        for bytes in [
-            include_bytes!("../assets/fonts/codicon.ttf").as_slice(),
-            welcome::FONT_BYTES,
-            appearance::MONO_FONT_BYTES,
-            appearance::UI_FONT_FILES[0],
-            appearance::UI_FONT_FILES[1],
-            appearance::UI_FONT_FILES[2],
-            appearance::UI_FONT_FILES[3],
-        ] {
-            fonts.load_font(std::borrow::Cow::Borrowed(bytes));
-        }
-    }
+    load_fonts();
     let (mut app, _) = Mercury::new();
     let mut renderer = <iced::Renderer as Headless>::new(appearance::UI_FONT, 16.into(), None)
         .await

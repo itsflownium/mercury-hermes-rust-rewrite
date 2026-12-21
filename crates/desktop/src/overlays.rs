@@ -5,9 +5,10 @@
 //! - **Desktop pet**: the hatchling egg (components/pet/pet-egg-sheet.png) in
 //!   its own window, reacting to the agent — bouncing while it works, a bubble
 //!   when it needs you or finishes. Drag it anywhere; click to bring Mercury up.
-use super::{Mercury, Message, ui};
+use super::{Mercury, Message};
 use crate::appearance::text;
 use crate::i18n::tr;
+use crate::ui::{palette, panel};
 use iced::{
     Alignment, Color, Element, Fill, Point, Size, Subscription, Task,
     widget::{column, container, image, mouse_area},
@@ -208,7 +209,7 @@ pub(super) fn sync_wake(app: &mut Mercury) -> Task<Message> {
 }
 
 pub(super) fn pet_view(app: &Mercury) -> Element<'_, Message> {
-    let p = ui::palette(app.dark);
+    let p = palette(app.dark);
     let state = &app.overlays;
     let (mood, bubble) = mood(app);
     // Egg sheet: frames 0-5 bounce the intact egg; 6-11 crack it (used for "jump").
@@ -238,7 +239,7 @@ pub(super) fn pet_view(app: &Mercury) -> Element<'_, Message> {
             .padding([5, 9])
             .style(move |_| {
                 if bubble.is_some() {
-                    ui::panel(p.background, 10.0, Some(p.border))
+                    panel(p.background, 10.0, Some(p.border))
                 } else {
                     container::Style::default()
                 }

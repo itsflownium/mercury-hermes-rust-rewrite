@@ -3,9 +3,10 @@
 //! `/learn` and `skill_manage` stage managed-skill changes in the profile database; none is
 //! active until approved. The store settles an exact review revision in one transaction, so a
 //! proposal that changed after it was opened is refused rather than approved unseen.
-use super::{Action as Capability, Mercury, Message, State as Capabilities, pressed, ui};
+use super::{Action as Capability, Mercury, Message, State as Capabilities, pressed};
 use crate::appearance::text;
 use crate::i18n::tr;
+use crate::ui::{Palette, icon, medium, palette, panel, quiet_button};
 use iced::{
     Alignment, Border, Color, Element, Fill, Task,
     widget::{Space, button, column, container, row, rule},
@@ -194,7 +195,7 @@ fn review_button(accent: Color, status: button::Status) -> button::Style {
 }
 
 fn shelf_panel(accent: Color) -> container::Style {
-    ui::panel(
+    panel(
         Color { a: 0.06, ..accent },
         10.0,
         Some(Color { a: 0.3, ..accent }),
@@ -207,12 +208,10 @@ pub(super) fn shelf(app: &Mercury) -> Option<Element<'_, Message>> {
     if pending.is_empty() {
         return None;
     }
-    let p = ui::palette(app.dark);
+    let p = palette(app.dark);
     let mut list = column![
         column![
-            text(tr("Waiting for your review"))
-                .size(16)
-                .font(ui::medium()),
+            text(tr("Waiting for your review")).size(16).font(medium()),
             text(tr(
                 "Skills proposed for this local profile. None is active until you approve it."
             ))
@@ -230,8 +229,8 @@ pub(super) fn shelf(app: &Mercury) -> Option<Element<'_, Message>> {
         list = list.push(
             container(
                 row![
-                    ui::icon("sparkle", 14, p.accent),
-                    text(proposal.skills.join(", ")).size(14).font(ui::medium()),
+                    icon("sparkle", 14, p.accent),
+                    text(proposal.skills.join(", ")).size(14).font(medium()),
                     Space::new().width(Fill),
                     open
                 ]
@@ -259,13 +258,13 @@ fn verb(change: &ReviewChange) -> &'static str {
     }
 }
 
-fn block<'a>(label: &'a str, body: &'a str, p: ui::Palette) -> Element<'a, Message> {
+fn block<'a>(label: &'a str, body: &'a str, p: Palette) -> Element<'a, Message> {
     column![
         text(label).size(11).color(p.muted),
         container(text(body).size(12).font(iced::Font::MONOSPACE))
             .padding(14)
             .width(Fill)
-            .style(move |_| ui::panel(p.secondary, 8.0, Some(p.border)))
+            .style(move |_| panel(p.secondary, 8.0, Some(p.border)))
     ]
     .spacing(4)
     .into()
@@ -273,20 +272,20 @@ fn block<'a>(label: &'a str, body: &'a str, p: ui::Palette) -> Element<'a, Messa
 
 /// The whole proposal, file by file, with the exact revision the buttons settle.
 pub(super) fn detail(app: &Mercury) -> Element<'_, Message> {
-    let p = ui::palette(app.dark);
+    let p = palette(app.dark);
     let Some(open) = current(app).and_then(|state| state.open.as_ref()) else {
         return Space::new().into();
     };
     let back = button(
         row![
-            ui::icon("chevron-left", 12, p.muted),
+            icon("chevron-left", 12, p.muted),
             text(tr("Skills")).size(12).color(p.muted)
         ]
         .spacing(4)
         .align_y(Alignment::Center),
     )
     .on_press(review(Action::Close))
-    .style(ui::quiet_button);
+    .style(quiet_button);
     let settle = |approve: bool| Action::Resolve {
         id: open.id.clone(),
         revision: open.revision.clone(),
@@ -300,7 +299,7 @@ pub(super) fn detail(app: &Mercury) -> Element<'_, Message> {
         button(text(tr("Reject")).size(12))
             .padding([5, 14])
             .on_press(review(settle(false)))
-            .style(ui::quiet_button),
+            .style(quiet_button),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -315,17 +314,14 @@ pub(super) fn detail(app: &Mercury) -> Element<'_, Message> {
         } else {
             open.skills.join(", ")
         };
-    let mut col = column![back, text(title).size(24).font(ui::medium()),
+    let mut col = column![back, text(title).size(24).font(medium()),
         text(tr("Read what Mercury wants to save. Approving makes it available in new messages; rejecting discards it.")).size(13).color(p.muted),
         actions, rule::horizontal(1)].spacing(14);
     for change in &open.changes {
         col = col.push(
             row![
-                text(verb(change))
-                    .size(11)
-                    .font(ui::medium())
-                    .color(p.accent),
-                text(change.name.as_str()).size(15).font(ui::medium())
+                text(verb(change)).size(11).font(medium()).color(p.accent),
+                text(change.name.as_str()).size(15).font(medium())
             ]
             .spacing(8)
             .align_y(Alignment::Center),

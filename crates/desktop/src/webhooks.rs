@@ -1,9 +1,10 @@
 //! Webhooks page (app/webhooks): subscriptions the Rust gateway serves at
 //! `POST /webhooks/<name>`. Create one (the secret is shown once), switch it
 //! on or off, see its recent deliveries, open the chat its runs go to.
-use super::{Mercury, Message, ui};
+use super::{Mercury, Message};
 use crate::appearance::text;
 use crate::i18n::tr;
+use crate::ui::{icon, medium, palette, panel, quiet_button};
 use iced::{
     Alignment, Color, Element, Fill, Task,
     widget::{Space, button, column, container, row, scrollable, text_input, toggler},
@@ -183,7 +184,7 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
 
 pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     let state = &app.webhooks;
-    let p = ui::palette(app.dark);
+    let p = palette(app.dark);
     let base = app.local_gateway.http_url().map(str::to_owned);
     // Only a running gateway has an address. Without one there is nothing real to copy.
     let url = |name: &str| base.as_ref().map(|b| format!("{b}/webhooks/{name}"));
@@ -200,7 +201,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     let mut col = column![
         row![text(crate::tr_format!("{} subscription{}", "{} 个订阅{}", "{} 個訂閱{}", state.list.len(), crate::i18n::plural(state.list.len()))).size(13).color(p.muted), Space::new().width(Fill),
             text_input(tr("Search webhooks…"), &state.search).on_input(move |v| act(Action::Search(v))).size(13).padding([6, 9]).width(240),
-            button(row![ui::icon("add", 12, p.background), text(tr("New webhook")).size(12)].spacing(5).align_y(Alignment::Center)).padding([6, 12]).on_press(act(Action::New))].spacing(10).align_y(Alignment::Center),
+            button(row![icon("add", 12, p.background), text(tr("New webhook")).size(12)].spacing(5).align_y(Alignment::Center)).padding([6, 12]).on_press(act(Action::New))].spacing(10).align_y(Alignment::Center),
         text(tr("Each subscription is an HTTPS-style endpoint on the local gateway. Generic routes verify timestamped HMAC-SHA256 V2 (X-Webhook-Signature-V2 + X-Webhook-Timestamp) or Standard Webhooks; provider routes pin GitHub, GitLab, or Linear.")).size(12).color(p.muted),
     ].spacing(12);
     if base.is_none() {
@@ -223,12 +224,12 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                         "已建立「{name}」"
                     ))
                     .size(14)
-                    .font(ui::medium()),
+                    .font(medium()),
                     row![
                         text("URL").size(12).width(80),
                         text(shown_url(name)).size(12).width(Fill),
                         button(text(tr("Copy")).size(11))
-                            .style(ui::quiet_button)
+                            .style(quiet_button)
                             .on_press_maybe(url(name).map(|u| act(Action::Copy(u))))
                     ]
                     .align_y(Alignment::Center),
@@ -239,7 +240,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                             .font(iced::Font::MONOSPACE)
                             .width(Fill),
                         button(text(tr("Copy")).size(11))
-                            .style(ui::quiet_button)
+                            .style(quiet_button)
                             .on_press(act(Action::Copy(secret.clone())))
                     ]
                     .align_y(Alignment::Center),
@@ -259,7 +260,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                 .spacing(8),
             )
             .padding(14)
-            .style(move |_| ui::panel(p.card, 8.0, Some(Color { a: 0.5, ..p.accent }))),
+            .style(move |_| panel(p.card, 8.0, Some(Color { a: 0.5, ..p.accent }))),
         );
     }
     if let Some(form) = &state.form {
@@ -280,7 +281,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         col = col.push(
             container(
                 column![
-                    text(tr("New webhook")).size(14).font(ui::medium()),
+                    text(tr("New webhook")).size(14).font(medium()),
                     field(
                         tr("Name"),
                         tr("lowercase, - or _"),
@@ -330,7 +331,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                                 r.push(if selected {
                                     btn
                                 } else {
-                                    btn.style(ui::quiet_button)
+                                    btn.style(quiet_button)
                                 })
                             })
                     ]
@@ -354,7 +355,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                         Space::new().width(Fill),
                         button(text(tr("Cancel")).size(12))
                             .padding([6, 12])
-                            .style(ui::quiet_button)
+                            .style(quiet_button)
                             .on_press(act(Action::Cancel)),
                         button(text(tr("Create")).size(12))
                             .padding([6, 14])
@@ -367,7 +368,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                 .spacing(10),
             )
             .padding(14)
-            .style(move |_| ui::panel(p.card, 8.0, Some(p.border))),
+            .style(move |_| panel(p.card, 8.0, Some(p.border))),
         );
     }
     let q = state.search.to_lowercase();
@@ -386,7 +387,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         col = col.push(
             container(
                 column![
-                    ui::icon("plug", 22, p.muted),
+                    icon("plug", 22, p.muted),
                     text(tr("No webhooks yet")).size(14),
                     text(tr(
                         "Create one to let GitHub, Stripe or any service start the agent."
@@ -409,7 +410,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         };
         let mut card = column![
             row![
-                text(hook.name.clone()).size(14).font(ui::medium()),
+                text(hook.name.clone()).size(14).font(medium()),
                 text(hook.signature.label()).size(11).color(p.muted),
                 text(if hook.deliver_only {
                     tr("log only")
@@ -458,7 +459,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                     .fold(row![].spacing(6), |row, scheme| {
                         row.push(
                             button(text(scheme.label()).size(11))
-                                .style(ui::quiet_button)
+                                .style(quiet_button)
                                 .on_press(act(Action::SaveSignature(hook.name.clone(), scheme))),
                         )
                     });
@@ -472,7 +473,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                 container(text(hook.prompt.clone()).size(12))
                     .padding([6, 9])
                     .width(Fill)
-                    .style(move |_| ui::panel(p.secondary, 4.0, None)),
+                    .style(move |_| panel(p.secondary, 4.0, None)),
             );
         }
         for d in hook.deliveries.iter().take(3) {
@@ -489,13 +490,13 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         }
         let mut actions = row![
             button(text(tr("Copy URL")).size(11))
-                .style(ui::quiet_button)
+                .style(quiet_button)
                 .on_press_maybe(url(&hook.name).map(|u| act(Action::Copy(u)))),
             button(text(tr("Rotate secret")).size(11))
-                .style(ui::quiet_button)
+                .style(quiet_button)
                 .on_press(act(Action::RotateSecret(hook.name.clone()))),
             button(text(tr("Edit signature")).size(11))
-                .style(ui::quiet_button)
+                .style(quiet_button)
                 .on_press(act(Action::EditSignature(hook.name.clone()))),
         ]
         .spacing(6)
@@ -503,7 +504,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         if let Some(id) = &hook.session_id {
             actions = actions.push(
                 button(text(tr("Open chat")).size(11))
-                    .style(ui::quiet_button)
+                    .style(quiet_button)
                     .on_press(act(Action::OpenChat(id.clone()))),
             );
         }
@@ -519,7 +520,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         } else {
             actions.push(
                 button(text(tr("Delete")).size(11))
-                    .style(ui::quiet_button)
+                    .style(quiet_button)
                     .on_press(act(Action::Delete(hook.name.clone()))),
             )
         };
@@ -528,7 +529,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
             container(card)
                 .padding(14)
                 .width(Fill)
-                .style(move |_| ui::panel(p.card, 8.0, Some(p.border))),
+                .style(move |_| panel(p.card, 8.0, Some(p.border))),
         );
     }
     scrollable(

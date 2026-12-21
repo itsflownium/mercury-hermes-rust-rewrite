@@ -1,7 +1,8 @@
 //! Manual rollback surface attached to stock Settings → Safety.
-use super::{Mercury, Message, ui};
+use super::{Mercury, Message};
 use crate::appearance::text;
 use crate::i18n::tr;
+use crate::ui::palette;
 use iced::{
     Alignment, Element, Fill, Font, Task,
     widget::{Space, button, column, container, row, scrollable},
@@ -167,7 +168,7 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
     Task::none()
 }
 pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
-    let p = ui::palette(app.dark);
+    let p = palette(app.dark);
     let state = &app.checkpoints;
     let mut body=column![row![text(tr("Filesystem checkpoints")).size(14).width(Fill),button(text(if state.busy{tr("Loading...")}else{tr("Refresh checkpoints")}).size(11)).on_press_maybe((!state.busy).then_some(Message::Checkpoint(Action::Refresh))).style(button::text)].spacing(10).align_y(Alignment::Center),
         text(tr("Snapshots cover approved native file writes when checkpoints are enabled. Restore refuses files changed after the saved write. Your project's Git repository is unchanged.")).size(11).color(p.muted)].spacing(10).width(Fill);

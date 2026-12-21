@@ -263,6 +263,7 @@ fn shell(app: &Mercury, width: f32, importing: bool) -> Element<'_, Message> {
         p.background
     };
     container(row![panel, hairline, main])
+        .id(crate::keyboard_focus::SETTINGS)
         .width(Fill)
         .height(Fill)
         .style(move |_| container::Style {

@@ -17,7 +17,7 @@ use iced::{
 };
 use std::fmt;
 
-const INPUT_ID: &str = "mercury-command-palette-input";
+pub(super) const INPUT_ID: &str = "mercury-command-palette-input";
 const LIST_ID: &str = "mercury-command-palette-list";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -568,6 +568,7 @@ impl Commands {
                 mouse_area(container(Space::new()).width(Fill).height(Fill))
                     .on_press(Message::Close),
                 container(self.card(dark, portal))
+                    .id(crate::keyboard_focus::COMMANDS)
                     .width(Fill)
                     .height(Fill)
                     .align_x(Alignment::Center)

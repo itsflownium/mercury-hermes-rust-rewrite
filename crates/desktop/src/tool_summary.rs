@@ -3,14 +3,16 @@
 //! with a failed or refused call starts open, so a problem is not hidden behind the fold; its
 //! chevron still folds it like any other run. A call the model asked for that has no result yet is
 //! "waiting": it may be queued or awaiting approval, and the history does not say it has started.
-use super::{Element, Message, ui};
+use super::{Element, Message};
 use crate::appearance::text;
+#[cfg(test)]
+use crate::ui::palette;
+use crate::ui::{Palette, icon, tool_failed};
 use iced::{
     Alignment, Border, Color, Fill,
     widget::{button, row},
 };
 use mercury_engine::{Entry, Status, Turn};
-use ui::icon;
 
 /// Whether a run of tool calls starts at `index`: a tool row whose previous entry is not one.
 pub(super) fn starts_run(entries: &[Entry], index: usize) -> bool {
@@ -49,7 +51,7 @@ impl<'a> Run<'a> {
                 ids.push(id.as_str());
                 if !approved {
                     refused += 1
-                } else if ui::tool_failed(name, result) {
+                } else if tool_failed(name, result) {
                     failed_calls += 1
                 }
             }
@@ -139,7 +141,7 @@ pub(super) fn pill<'a>(
     label: String,
     open: bool,
     toggle: Message,
-    p: ui::Palette,
+    p: Palette,
 ) -> Element<'a, Message> {
     button(
         row![
@@ -161,7 +163,7 @@ pub(super) fn pill<'a>(
     .into()
 }
 
-fn tone(run: &Run<'_>, palette: ui::Palette) -> Color {
+fn tone(run: &Run<'_>, palette: Palette) -> Color {
     if run.failed > 0 {
         palette.accent
     } else {
@@ -169,7 +171,7 @@ fn tone(run: &Run<'_>, palette: ui::Palette) -> Color {
     }
 }
 
-fn pill_style(palette: ui::Palette, status: button::Status) -> button::Style {
+fn pill_style(palette: Palette, status: button::Status) -> button::Style {
     let fill = if matches!(status, button::Status::Hovered) {
         0.06
     } else {
@@ -279,12 +281,12 @@ mod tests {
         let mcp_failure =
             r#"{"content":[{"type":"text","text":"denied by server"}],"isError":true}"#;
         assert!(
-            ui::tool_failed("mcp_fixture__read", mcp_failure)
-                && ui::tool_failed("read_file", r#"{"error":"missing"}"#)
+            tool_failed("mcp_fixture__read", mcp_failure)
+                && tool_failed("read_file", r#"{"error":"missing"}"#)
         );
         assert!(
-            !ui::tool_failed("mcp_fixture__read", r#"{"content":[],"isError":false}"#)
-                && !ui::tool_failed("read_file", mcp_failure)
+            !tool_failed("mcp_fixture__read", r#"{"content":[],"isError":false}"#)
+                && !tool_failed("read_file", mcp_failure)
         );
         let done = turn(
             vec![
@@ -352,7 +354,7 @@ mod tests {
 
     #[test]
     fn glyph_and_tone_distinguish_waiting_success_failure_and_refusal() {
-        let p = ui::palette(true);
+        let p = palette(true);
         let make =
             |approved, result| turn(vec![tool("read_file", approved, result)], Status::Complete);
         for (turn, glyph, color, open) in [
@@ -383,7 +385,7 @@ mod tests {
 
     #[test]
     fn the_summary_pill_has_a_visible_boundary_and_hover_feedback() {
-        let p = ui::palette(false);
+        let p = palette(false);
         let idle = pill_style(p, button::Status::Active);
         let hover = pill_style(p, button::Status::Hovered);
         assert_eq!(

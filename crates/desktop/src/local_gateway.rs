@@ -1,7 +1,8 @@
 //! Settings controls for the selected profile’s independent gateway owner.
-use super::{Mercury, Message, ui};
+use super::{Mercury, Message};
 use crate::appearance::text;
 use crate::i18n::tr;
+use crate::ui::{icon, palette};
 use iced::{
     Alignment, Element, Fill, Font, Task,
     widget::{Space, button, column, container, row},
@@ -310,7 +311,7 @@ pub(super) async fn catalog_request(
 }
 
 pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
-    let p = ui::palette(app.dark);
+    let p = palette(app.dark);
     let gateway = &app.local_gateway;
     let state = if gateway.busy {
         if gateway.stopping {
@@ -327,7 +328,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     };
     let mut content = column![
         row![
-            ui::icon("home", 16, p.muted),
+            icon("home", 16, p.muted),
             column![
                 text(tr("Local")).size(14),
                 text(tr("This computer")).size(11).color(p.muted)
@@ -444,7 +445,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     container(content).width(Fill).into()
 }
 fn detail<'a>(label: &'a str, value: &str, dark: bool) -> Element<'a, Message> {
-    let p = ui::palette(dark);
+    let p = palette(dark);
     row![
         text(label).size(12).color(p.muted).width(100),
         text(value.to_owned()).size(12)

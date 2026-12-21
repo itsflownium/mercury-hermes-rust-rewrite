@@ -92,6 +92,7 @@ async fn measure(scene: Scene) {
     let theme = ui::theme_for(false);
     for i in 0..11 {
         let started = Instant::now();
+        appearance::begin_text_frame();
         if long {
             stream_burst(&mut app).await;
         } else {

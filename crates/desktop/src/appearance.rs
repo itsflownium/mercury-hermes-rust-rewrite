@@ -1235,6 +1235,14 @@ fn color(value: &str) -> Option<Color> {
     })
 }
 
+/// Bound the renderer's word cache to one frame. The cache keys include
+/// the original text and font attributes, which can change between views.
+pub(super) fn begin_text_frame() {
+    if let Ok(mut fonts) = iced::advanced::graphics::text::font_system().write() {
+        fonts.raw().shape_run_cache = cosmic_text::ShapeRunCache::default();
+    }
+}
+
 pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     let p = ui::palette(app.dark);
     let prefs = &app.appearance.preferences;

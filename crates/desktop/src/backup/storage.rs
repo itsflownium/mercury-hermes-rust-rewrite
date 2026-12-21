@@ -1,5 +1,6 @@
 //! An explicit background measurement of this profile's local chat storage.
-use super::{Action, Library, Message, heading, semibold, text, ui};
+use super::{Action, Library, Message, heading, semibold, text};
+use crate::ui;
 use iced::{
     Alignment, Element, Fill, Task,
     widget::{Space, button, column, progress_bar, row},

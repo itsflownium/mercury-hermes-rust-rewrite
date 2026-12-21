@@ -8,7 +8,7 @@ the composer's caret until the window was unreadable.
 
 | Crate | Published source | Mercury patch |
 | --- | --- | --- |
-| iced_tiny_skia 0.14.1 | [crates.io](https://crates.io/crates/iced_tiny_skia/0.14.1), from [Iced](https://github.com/iced-rs/iced) under its MIT license | Paint a quad's shadow through the clip mask and compute only the part inside it. Draw the shadow when the clip covers it but not the quad. Include the shadow in the region a changed quad repaints. |
+| iced_tiny_skia 0.14.1 | [crates.io](https://crates.io/crates/iced_tiny_skia/0.14.1), from [Iced](https://github.com/iced-rs/iced) under its MIT license | Paint a quad's shadow through the clip mask and compute only the part inside it. Draw the shadow when the clip covers it but not the quad. Include the shadow in the region a changed quad repaints. Use the same kurbo 0.11 geometry types as the SVG renderer. |
 
 The changes are marked `Mercury:` in `src/engine.rs` and `src/layer.rs`. The
 [partial redraw tests](../crates/desktop/src/partial_redraw_tests.rs) require a

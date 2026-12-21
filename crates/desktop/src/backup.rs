@@ -2,7 +2,8 @@
 //! Native snapshots have an explicit, narrower scope than stock whole-home
 //! backups and Cloud transfer. No cloud login or service request is made here.
 use crate::i18n::tr;
-use crate::{Mercury, Message, appearance::text, ui};
+use crate::ui::{icon as ui_icon, palette};
+use crate::{Mercury, Message, appearance::text};
 use iced::{
     Alignment, Element, Fill, Font, Padding, Task,
     widget::{Space, button, column, container, row, scrollable, text_input},
@@ -338,7 +339,7 @@ impl State {
 
 pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     let state = &app.backup;
-    let p = ui::palette(app.dark);
+    let p = palette(app.dark);
     let running = app.running;
     let mut content=column![
         heading("archive",tr("Back up this agent"),app.dark),
@@ -434,9 +435,9 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     .into()
 }
 fn heading<'a>(icon: &'static str, label: &'a str, dark: bool) -> Element<'a, Message> {
-    let p = ui::palette(dark);
+    let p = palette(dark);
     row![
-        ui::icon(icon, 16, p.muted),
+        ui_icon(icon, 16, p.muted),
         text(label).size(14).font(semibold())
     ]
     .spacing(8)

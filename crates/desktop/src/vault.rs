@@ -1179,6 +1179,7 @@ fn editor(app: &Mercury) -> Element<'_, AppMessage> {
         );
     }
     container(body.push(actions))
+        .id(crate::keyboard_focus::VAULT)
         .padding(16)
         .width(Fill)
         .style(move |_| container::Style {

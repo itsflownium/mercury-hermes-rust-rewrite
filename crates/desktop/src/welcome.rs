@@ -1,8 +1,9 @@
 //! Mercury welcome screen for new conversations.
 
-use super::{Mercury, Message, ui};
+use super::{Mercury, Message};
 use crate::appearance::text;
 use crate::i18n::tr;
+use crate::ui::{medium, palette, static_image};
 use iced::{
     Alignment, Element, Fill,
     widget::{Space, column, container, image, row},
@@ -39,7 +40,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         return Space::new().width(Fill).height(Fill).into();
     }
 
-    let colors = ui::palette(app.dark);
+    let colors = palette(app.dark);
     let wordmark_color = if app.dark {
         iced::Color {
             a: 0.9,
@@ -59,14 +60,14 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     };
     let (size, gap) = wordmark_layout(app.intro_width);
     let wordmark = row![
-        image(ui::static_image(
+        image(static_image(
             include_bytes!("../../../assets/icon.png").as_slice()
         ))
         .width(size)
         .height(size),
         text("Mercury")
             .size(size)
-            .font(ui::medium())
+            .font(medium())
             .color(wordmark_color),
     ]
     .spacing(gap)
