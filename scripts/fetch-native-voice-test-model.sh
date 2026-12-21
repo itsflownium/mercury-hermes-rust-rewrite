@@ -5,11 +5,16 @@ set -euo pipefail
 dir=${1:?destination directory required}
 mkdir -p -- "$dir"
 whisper=https://huggingface.co/openai/whisper-base/resolve/e37978b90ca9030d5170a5c07aadb050351a65bb
+# macOS ships a BSD sha256sum without the GNU stdin verification flags.
+checksum_command=(sha256sum)
+if [[ $(uname -s) == Darwin ]]; then
+  checksum_command=(shasum -a 256)
+fi
 verify_and_get() {
   local name=$1 checksum=$2 url=$3
-  if ! (cd -- "$dir" && printf '%s  %s\n' "$checksum" "$name" | sha256sum --check --status); then
+  if [[ ! -f "$dir/$name" ]] || ! (cd -- "$dir" && printf '%s  %s\n' "$checksum" "$name" | "${checksum_command[@]}" --check --status); then
     curl --fail --silent --show-error --location --retry 3 --max-time 180 -o "$dir/$name.part" "$url"
-    (cd -- "$dir" && printf '%s  %s.part\n' "$checksum" "$name" | sha256sum --check)
+    (cd -- "$dir" && printf '%s  %s.part\n' "$checksum" "$name" | "${checksum_command[@]}" --check)
     mv -- "$dir/$name.part" "$dir/$name"
   fi
 }

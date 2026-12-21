@@ -75,9 +75,14 @@ impl Recognizer {
             token("<|nospeech|>").or_else(|_| token("<|nocaptions|>"))?,
         );
         let vb = VarBuilder::from_gguf(dir.join("model.gguf"), &Device::Cpu)?;
+        // Candle's quantized encoder constructor is private. Drop its temporary
+        // decoder before ours expands the same 51,865 x 512 token embedding.
+        let (encoder, config) = {
+            let model = Whisper::load(&vb, config)?;
+            (model.encoder, model.config)
+        };
         let decoder = Decoder::load(vb.pp("model.decoder"), &config)?;
         let max_target_positions = config.max_target_positions;
-        let encoder = Whisper::load(&vb, config)?.encoder;
         Ok(Self {
             encoder,
             max_target_positions,

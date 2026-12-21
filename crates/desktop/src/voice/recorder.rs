@@ -82,6 +82,7 @@ impl Recording {
             discard: discard.clone(),
         };
         std::thread::spawn(move || {
+            let _warm = (mode == Mode::Wake).then(|| speech.keep_warm());
             let previews = shows_previews(mode, mercury_engine::transcribe::installed(&data))
                 .then(|| {
                     Previews::start(

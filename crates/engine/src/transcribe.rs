@@ -9,7 +9,7 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
@@ -47,9 +47,17 @@ const ASSETS: &[Asset] = &[
     },
 ];
 
-/// Each desktop or gateway speech service loads the recognizer once, on demand.
-#[derive(Clone, Default)]
-pub struct Speech(Arc<Mutex<Option<Recognizer>>>);
+mod idle;
+
+/// Each desktop or gateway speech service shares a lazy, idle-expiring recognizer.
+#[derive(Clone)]
+pub struct Speech(Arc<idle::Cache<Recognizer>>);
+
+impl Default for Speech {
+    fn default() -> Self {
+        Self(Arc::new(idle::Cache::new(Duration::from_secs(10 * 60))))
+    }
+}
 
 /// The local model could not be prepared or loaded.
 #[derive(Debug)]
@@ -62,6 +70,12 @@ impl fmt::Display for ModelUnavailable {
 }
 
 impl Speech {
+    /// Keep a loaded model available while a wake-word listener is armed.
+    /// This never loads or downloads a model by itself.
+    pub fn keep_warm(&self) -> impl Drop + use<> {
+        self.0.keep_warm()
+    }
+
     /// Recognize speech, fetching the pinned model first when it is missing or damaged.
     pub async fn transcribe(
         &self,
@@ -82,7 +96,8 @@ impl Speech {
         locale: String,
         cancelled: CancellationToken,
     ) -> Result<String> {
-        self.recognize(data, samples, locale, cancelled, false).await
+        self.recognize(data, samples, locale, cancelled, false)
+            .await
     }
 
     async fn recognize(
@@ -99,28 +114,29 @@ impl Speech {
         let cache = self.0.clone();
         let runtime = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || {
-            let mut recognizer = cache
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Speech worker stopped"))?;
-            if cancelled.is_cancelled() {
-                return Ok(String::new());
-            }
-            if recognizer.is_none() {
-                let dir = if fetch {
-                    runtime.block_on(prepare_model(&data, &cancelled))
-                } else {
-                    installed_model(&model_dir(&data), &cancelled)
-                }
-                .context(ModelUnavailable)?;
-                if cancelled.is_cancelled() {
-                    return Ok(String::new());
-                }
-                *recognizer = Some(Recognizer::load(&dir).context(ModelUnavailable)?);
-            }
-            recognizer
-                .as_mut()
-                .expect("speech model initialized")
-                .transcribe(&samples, &locale, || cancelled.is_cancelled())
+            cache
+                .with(|recognizer| {
+                    if cancelled.is_cancelled() {
+                        return Ok(String::new());
+                    }
+                    if recognizer.is_none() {
+                        let dir = if fetch {
+                            runtime.block_on(prepare_model(&data, &cancelled))
+                        } else {
+                            installed_model(&model_dir(&data), &cancelled)
+                        }
+                        .context(ModelUnavailable)?;
+                        if cancelled.is_cancelled() {
+                            return Ok(String::new());
+                        }
+                        *recognizer = Some(Recognizer::load(&dir).context(ModelUnavailable)?);
+                    }
+                    recognizer
+                        .as_mut()
+                        .expect("speech model initialized")
+                        .transcribe(&samples, &locale, || cancelled.is_cancelled())
+                })
+                .context("Speech worker stopped")?
         })
         .await?
     }
@@ -340,7 +356,7 @@ mod tests {
         assert!(error.downcast_ref::<ModelUnavailable>().is_some(), "{error:#}");
         assert!(format!("{error:#}").contains("Invalid or missing config.json"), "{error:#}");
         assert_eq!(listing(&dir), before, "no lock, download or replacement appeared");
-        assert!(speech.0.lock().unwrap().is_none());
+        assert_eq!(speech.0.with(|model| model.is_none()), Some(true));
 
         // The model is removed during a take: still no preview and no download.
         fs::remove_dir_all(&dir).unwrap();
@@ -438,7 +454,9 @@ mod tests {
             Speech::default()
         } else {
             let model = Recognizer::load(Path::new(&dir))?;
-            Speech(Arc::new(Mutex::new(Some(model))))
+            let speech = Speech::default();
+            speech.0.with(|slot| *slot = Some(model)).unwrap();
+            speech
         };
         let samples = include_bytes!("../../native-speech/tests/fixtures/1.pcm")
             .chunks_exact(2)
