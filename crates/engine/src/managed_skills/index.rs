@@ -148,7 +148,9 @@ mod tests {
         let store = Store::new(root);
         let skill_md = |description: &str| FileEdit::Put {
             path: "SKILL.md".into(),
-            content: format!("---\nname: example\ndescription: {description}\n---\nRead the notes."),
+            content: format!(
+                "---\nname: example\ndescription: {description}\n---\nRead the notes."
+            ),
         };
         let long = "a".repeat(70);
         std::fs::write(root.join("config.yaml"), "skills:\n  index_desc_limit: 80").unwrap();
@@ -175,7 +177,13 @@ mod tests {
             path: "references/notes.md".into(),
             content: "More notes.".into(),
         };
-        assert!(edit(vec![notes]).is_ok(), "an untouched description is grandfathered");
-        assert!(edit(vec![skill_md(&"b".repeat(70))]).is_err(), "a new description meets the limit");
+        assert!(
+            edit(vec![notes]).is_ok(),
+            "an untouched description is grandfathered"
+        );
+        assert!(
+            edit(vec![skill_md(&"b".repeat(70))]).is_err(),
+            "a new description meets the limit"
+        );
     }
 }

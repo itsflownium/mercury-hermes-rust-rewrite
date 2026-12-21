@@ -135,7 +135,11 @@ fn a_stopped_reply_keeps_the_stop_notice_without_an_empty_frame() {
         let replies: Vec<_> = sent.iter().filter(|m| m["role"] == "assistant").collect();
         assert_eq!(replies.len(), 1);
         let note = "[The user stopped this reply before it finished.]";
-        let expected = if text.trim().is_empty() { note.into() } else { format!("{text}\n\n{note}") };
+        let expected = if text.trim().is_empty() {
+            note.into()
+        } else {
+            format!("{text}\n\n{note}")
+        };
         assert_eq!(replies[0]["content"], expected);
         assert!(replies[0].get("tool_calls").is_none());
     }

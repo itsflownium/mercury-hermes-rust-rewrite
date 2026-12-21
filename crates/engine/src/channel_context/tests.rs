@@ -10,7 +10,11 @@ fn message(id: &str, author: &str, verified: bool) -> ChannelHistoryMessage {
 }
 
 fn quote(verified: bool) -> ChannelQuote {
-    ChannelQuote { message_id: "q1".into(), text: Some("quoted".into()), verified }
+    ChannelQuote {
+        message_id: "q1".into(),
+        text: Some("quoted".into()),
+        verified,
+    }
 }
 
 #[test]
@@ -58,9 +62,19 @@ fn an_unverified_quote_is_marked_without_changing_verified_scrollback() {
 
 #[test]
 fn an_unavailable_quote_keeps_the_reference_framing() {
-    let quote = ChannelQuote { message_id: "q1".into(), text: None, verified: false };
-    let context = ChannelContext { quote: Some(quote), scrollback: Vec::new() };
-    assert_eq!(context.render().unwrap(), format!("\n\n{QUOTE_HEADER}\n{{\"message_id\":\"q1\",\"text\":null}}"));
+    let quote = ChannelQuote {
+        message_id: "q1".into(),
+        text: None,
+        verified: false,
+    };
+    let context = ChannelContext {
+        quote: Some(quote),
+        scrollback: Vec::new(),
+    };
+    assert_eq!(
+        context.render().unwrap(),
+        format!("\n\n{QUOTE_HEADER}\n{{\"message_id\":\"q1\",\"text\":null}}")
+    );
 }
 
 #[test]
@@ -75,7 +89,10 @@ fn a_stored_message_without_the_mark_reads_as_unverified() {
 
 #[test]
 fn context_is_appended_to_the_latest_user_input() {
-    let context = ChannelContext { quote: Some(quote(false)), scrollback: Vec::new() };
+    let context = ChannelContext {
+        quote: Some(quote(false)),
+        scrollback: Vec::new(),
+    };
     let mut messages = vec![
         json!({"role":"user","content":"first"}),
         json!({"role":"assistant","content":"reply"}),
@@ -86,5 +103,8 @@ fn context_is_appended_to_the_latest_user_input() {
     assert_eq!(messages[2]["content"][1]["text"], context.render().unwrap());
     let mut text = vec![json!({"role":"user","content":"only"})];
     context.append_to_request(&mut text).unwrap();
-    assert_eq!(text[0]["content"], format!("only{}", context.render().unwrap()));
+    assert_eq!(
+        text[0]["content"],
+        format!("only{}", context.render().unwrap())
+    );
 }

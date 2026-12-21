@@ -148,7 +148,11 @@ impl TurnMemory {
             }
         };
         let prompt_block = if recall_enabled {
-            bounded_text(get("system_prompt_block", json!([]), json!({})).await, protected, MAX_CONTEXT_BYTES)
+            bounded_text(
+                get("system_prompt_block", json!([]), json!({})).await,
+                protected,
+                MAX_CONTEXT_BYTES,
+            )
         } else {
             String::new()
         };
@@ -197,7 +201,9 @@ impl TurnMemory {
     }
 
     pub(crate) fn tool_owner(&self) -> String {
-        self.provider.plugin.memory_tool_owner(self.provider.selection_revision)
+        self.provider
+            .plugin
+            .memory_tool_owner(self.provider.selection_revision)
     }
 
     /// Add this turn's recall to its user message, which is followed by `entries` messages.
@@ -205,7 +211,10 @@ impl TurnMemory {
         if self.recalled_context.is_empty() {
             return;
         }
-        let user = messages.len().checked_sub(entries + 1).and_then(|index| messages.get_mut(index));
+        let user = messages
+            .len()
+            .checked_sub(entries + 1)
+            .and_then(|index| messages.get_mut(index));
         if let Some(message) = user.filter(|message| message["role"] == "user")
             && let Some(text) = message["content"].as_str()
         {

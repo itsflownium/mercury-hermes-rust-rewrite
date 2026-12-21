@@ -244,11 +244,22 @@ mod tests {
     fn only_get_prompt_takes_prompt_arguments() {
         let definitions = super::definitions(&json!({"resources":{},"prompts":{}}));
         let schema = |name: &str| {
-            definitions.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"].clone()
+            definitions
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap()["inputSchema"]
+                .clone()
         };
-        assert_eq!(schema("get_prompt")["properties"]["arguments"]["type"], "object");
+        assert_eq!(
+            schema("get_prompt")["properties"]["arguments"]["type"],
+            "object"
+        );
         assert_eq!(schema("get_prompt")["required"], json!(["name"]));
-        assert!(schema("read_resource")["properties"].get("arguments").is_none());
+        assert!(
+            schema("read_resource")["properties"]
+                .get("arguments")
+                .is_none()
+        );
         assert_eq!(schema("read_resource")["required"], json!(["uri"]));
     }
 

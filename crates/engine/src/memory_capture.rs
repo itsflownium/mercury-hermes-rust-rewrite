@@ -43,7 +43,10 @@ pub struct MemoryRetentionBinding {
 pub fn retention_turn_key(session: &str, admission: &str, generation: u64) -> [u8; 32] {
     let bytes = serde_json::to_vec(&("reliquary-create-memory", session, admission, generation))
         .expect("turn identity is serializable");
-    digest(&SHA256, &bytes).as_ref().try_into().expect("SHA-256 width")
+    digest(&SHA256, &bytes)
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 width")
 }
 
 pub(crate) fn retention_tool() -> serde_json::Value {
@@ -501,7 +504,8 @@ mod tests {
             rel_id: "rel".into(),
             phy_id: "phy".into(),
         };
-        let mut turn = Turn { message_times: vec![],
+        let mut turn = Turn {
+            message_times: vec![],
             attachments: vec![],
             prompt: "password=example".into(),
             context: "private file content".into(),

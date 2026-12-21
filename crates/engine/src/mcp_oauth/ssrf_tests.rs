@@ -7,7 +7,9 @@
 use super::*;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr { IpAddr::V4(Ipv4Addr::new(a, b, c, d)) }
+fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
+    IpAddr::V4(Ipv4Addr::new(a, b, c, d))
+}
 
 // ---------------------------------------------------------------------------
 // 1. embedded_ipv4 — non-symmetric octets catch `>>`/`<<`, `&`/`|`, `&`/`^`.
@@ -19,8 +21,16 @@ fn embedded_ipv4_mapped_and_compatible_non_symmetric() {
     assert_eq!(embedded_ipv4(&v6), Some(Ipv4Addr::new(192, 168, 1, 2)));
     // ::10.20.30.40 (IPv4-compatible) -> segments [0,0,0,0,0,0, 0x0A14, 0x1E28]
     let v6: Ipv6Addr = "::10.20.30.40".parse().unwrap();
-    assert_eq!(v6.segments()[6], 0x0A14, "precondition: 10.20 packs to 0x0A14");
-    assert_eq!(v6.segments()[7], 0x1E28, "precondition: 30.40 packs to 0x1E28");
+    assert_eq!(
+        v6.segments()[6],
+        0x0A14,
+        "precondition: 10.20 packs to 0x0A14"
+    );
+    assert_eq!(
+        v6.segments()[7],
+        0x1E28,
+        "precondition: 30.40 packs to 0x1E28"
+    );
     assert_eq!(embedded_ipv4(&v6), Some(Ipv4Addr::new(10, 20, 30, 40)));
     // A `>>`-vs-`<<` or `&`-vs-`|`/`^` mutant in either byte extraction
     // changes at least one octet above (192/168/1/2 and 10/20/30/40 are
@@ -40,16 +50,29 @@ fn embedded_ipv4_6to4_non_symmetric() {
 #[test]
 fn embedded_ipv4_negative_cases() {
     // Documentation range has no embedded IPv4.
-    assert_eq!(embedded_ipv4(&"2001:0db8::1".parse::<Ipv6Addr>().unwrap()), None);
+    assert_eq!(
+        embedded_ipv4(&"2001:0db8::1".parse::<Ipv6Addr>().unwrap()),
+        None
+    );
     // [0,0,0,0,1,0xffff,...]: s[5] == 0xffff but s[0..5] != [0;5] -> None.
     let v6 = Ipv6Addr::new(0, 0, 0, 0, 1, 0xffff, 0x0A14, 0x1E28);
     assert_eq!(embedded_ipv4(&v6), None);
     // Plain loopback / ULA / link-local / public have no embedded form
     // (unless 6to4/mapped/compatible).
-    assert_eq!(embedded_ipv4(&"::1".parse::<Ipv6Addr>().unwrap()), Some(Ipv4Addr::new(0, 0, 0, 1)));
+    assert_eq!(
+        embedded_ipv4(&"::1".parse::<Ipv6Addr>().unwrap()),
+        Some(Ipv4Addr::new(0, 0, 0, 1))
+    );
     assert_eq!(embedded_ipv4(&"fd00::1".parse::<Ipv6Addr>().unwrap()), None);
     assert_eq!(embedded_ipv4(&"fe80::1".parse::<Ipv6Addr>().unwrap()), None);
-    assert_eq!(embedded_ipv4(&"2606:2800:220:1:248:1893:25c8:1946".parse::<Ipv6Addr>().unwrap()), None);
+    assert_eq!(
+        embedded_ipv4(
+            &"2606:2800:220:1:248:1893:25c8:1946"
+                .parse::<Ipv6Addr>()
+                .unwrap()
+        ),
+        None
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -90,7 +113,11 @@ fn ip_is_non_public_v4_branch_boundaries() {
         // 240.0.0.0/4 reserved: a >= 240.
         (v4(240, 0, 0, 1), true, "reserved 240"),
         (v4(255, 0, 0, 1), true, "reserved 255"),
-        (v4(239, 255, 255, 255), true, "239 multicast (224/4 includes 239)"),
+        (
+            v4(239, 255, 255, 255),
+            true,
+            "239 multicast (224/4 includes 239)",
+        ),
         (v4(199, 0, 0, 1), false, "199 public"),
         // Plain public.
         (v4(8, 8, 8, 8), false, "8.8.8.8 public"),
@@ -112,28 +139,84 @@ fn ip_is_non_public_v6_branch_boundaries() {
         ("fd00::1".parse().unwrap(), true, "ULA fd12 edge (fc00/7)"),
         ("fdff::1".parse().unwrap(), true, "ULA high edge"),
         ("fe80::1".parse().unwrap(), true, "link-local fe80"),
-        ("febf::1".parse().unwrap(), true, "link-local high edge fe80/10"),
-        ("2001:0db8::1".parse().unwrap(), true, "documentation 2001:db8"),
-        ("2001:0db8:ffff::1".parse().unwrap(), true, "documentation /32 interior"),
-        ("2001:0db9::1".parse().unwrap(), false, "2001:db9 public neighbor"),
-        ("2001:db8::1".parse().unwrap(), true, "documentation short form"),
+        (
+            "febf::1".parse().unwrap(),
+            true,
+            "link-local high edge fe80/10",
+        ),
+        (
+            "2001:0db8::1".parse().unwrap(),
+            true,
+            "documentation 2001:db8",
+        ),
+        (
+            "2001:0db8:ffff::1".parse().unwrap(),
+            true,
+            "documentation /32 interior",
+        ),
+        (
+            "2001:0db9::1".parse().unwrap(),
+            false,
+            "2001:db9 public neighbor",
+        ),
+        (
+            "2001:db8::1".parse().unwrap(),
+            true,
+            "documentation short form",
+        ),
         // IPv4-mapped forms classify by the embedded IPv4.
         ("::ffff:127.0.0.1".parse().unwrap(), true, "mapped loopback"),
         ("::ffff:10.0.0.1".parse().unwrap(), true, "mapped private"),
         ("::ffff:8.8.8.8".parse().unwrap(), false, "mapped public"),
         ("::ffff:100.64.0.1".parse().unwrap(), true, "mapped CGNAT"),
         // 6to4 forms classify by the embedded IPv4.
-        ("2002:7f00:0001::1".parse().unwrap(), true, "6to4 loopback 127.0.0.1"),
-        ("2002:0808:0808::1".parse().unwrap(), false, "6to4 public 8.8.8.8"),
-        ("64:ff9b::a00:1".parse().unwrap(), true, "translated private v4"),
+        (
+            "2002:7f00:0001::1".parse().unwrap(),
+            true,
+            "6to4 loopback 127.0.0.1",
+        ),
+        (
+            "2002:0808:0808::1".parse().unwrap(),
+            false,
+            "6to4 public 8.8.8.8",
+        ),
+        (
+            "64:ff9b::a00:1".parse().unwrap(),
+            true,
+            "translated private v4",
+        ),
         ("2001:0::1".parse().unwrap(), true, "Teredo"),
-        ("2001:01ff::1".parse().unwrap(), true, "IETF special-range upper edge"),
-        ("2001:0200::1".parse().unwrap(), false, "IETF special-range public neighbor"),
-        ("3fff:0fff::1".parse().unwrap(), true, "documentation 3fff::/20 upper edge"),
-        ("3fff:1000::1".parse().unwrap(), false, "documentation 3fff::/20 public neighbor"),
+        (
+            "2001:01ff::1".parse().unwrap(),
+            true,
+            "IETF special-range upper edge",
+        ),
+        (
+            "2001:0200::1".parse().unwrap(),
+            false,
+            "IETF special-range public neighbor",
+        ),
+        (
+            "3fff:0fff::1".parse().unwrap(),
+            true,
+            "documentation 3fff::/20 upper edge",
+        ),
+        (
+            "3fff:1000::1".parse().unwrap(),
+            false,
+            "documentation 3fff::/20 public neighbor",
+        ),
         // Plain public v6.
-        ("2606:2800:220:1:248:1893:25c8:1946".parse().unwrap(), false, "public v6"),
-        ("2001:4860:4860::8888".parse().unwrap(), false, "public v6 dns"),
+        (
+            "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap(),
+            false,
+            "public v6",
+        ),
+        (
+            "2001:4860:4860::8888".parse().unwrap(),
+            false,
+            "public v6 dns",
+        ),
     ];
     for (ip, expected, label) in cases {
         assert_eq!(ip_is_non_public(*ip), *expected, "{label}: {ip}");
@@ -172,7 +255,11 @@ fn host_is_non_public_suffixes_and_forms() {
         // public here and is caught (if at all) by DNS resolution. Pin the
         // actual behavior so a suffix mutant cannot hide.
         let expected = url != "https://internal/token";
-        assert_eq!(host_is_non_public(&Url::parse(url).unwrap()), expected, "{url}");
+        assert_eq!(
+            host_is_non_public(&Url::parse(url).unwrap()),
+            expected,
+            "{url}"
+        );
     }
     for url in [
         "https://api.example.com/token",
@@ -183,7 +270,10 @@ fn host_is_non_public_suffixes_and_forms() {
         "https://192.0.1.1/token",
         "https://198.20.0.1/token",
     ] {
-        assert!(!host_is_non_public(&Url::parse(url).unwrap()), "{url} must be public");
+        assert!(
+            !host_is_non_public(&Url::parse(url).unwrap()),
+            "{url} must be public"
+        );
     }
     // Missing host: the genuinely host-less `mailto:` form has
     // `host_str() == None` and fails closed (`host_is_non_public` returns
@@ -192,7 +282,10 @@ fn host_is_non_public_suffixes_and_forms() {
     // so it is not a host-less case at all.)
     let no_host = Url::parse("mailto:someone@example.com").unwrap();
     assert_eq!(no_host.host_str(), None);
-    assert!(host_is_non_public(&no_host), "host-less URL must be non-public (fail closed)");
+    assert!(
+        host_is_non_public(&no_host),
+        "host-less URL must be non-public (fail closed)"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -204,14 +297,18 @@ async fn validate_dns_targets_loopback_configured_allows_loopback() {
     let targets = vec![Url::parse("http://127.0.0.1:9999/token").unwrap()];
     // Explicit loopback destinations do not use the system resolver.
     validate_dns_targets(&targets, &local, |_host: String, _port: u16| async move {
-        std::result::Result::<Vec<IpAddr>, anyhow::Error>::Err(anyhow::anyhow!("must not be called"))
+        std::result::Result::<Vec<IpAddr>, anyhow::Error>::Err(anyhow::anyhow!(
+            "must not be called"
+        ))
     })
     .await
     .unwrap();
     // Reserved localhost names are pinned to loopback by the HTTP client.
     let targets = vec![Url::parse("http://localhost:9999/token").unwrap()];
     validate_dns_targets(&targets, &local, |_host: String, _port: u16| async move {
-        std::result::Result::<Vec<IpAddr>, anyhow::Error>::Err(anyhow::anyhow!("must not be called"))
+        std::result::Result::<Vec<IpAddr>, anyhow::Error>::Err(anyhow::anyhow!(
+            "must not be called"
+        ))
     })
     .await
     .unwrap();
@@ -236,7 +333,9 @@ async fn discovery_resolves_each_domain_once_and_skips_ip_literals() {
         }
         calls.set(calls.get() + 1);
         async { Ok(vec![v4(93, 184, 216, 34)]) }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     assert_eq!(calls.get(), 2);
 }
 
@@ -248,22 +347,32 @@ async fn validate_dns_targets_public_configured_refuses_non_public() {
         (vec![v4(127, 0, 0, 1)], "loopback"),
         (vec![v4(10, 0, 0, 1)], "private"),
         (vec![v4(169, 254, 169, 254)], "metadata link-local"),
-        (vec![v4(8, 8, 8, 8), v4(127, 0, 0, 1)], "mixed public+loopback"),
-        (vec![v4(127, 0, 0, 1), v4(8, 8, 8, 8)], "mixed loopback+public"),
+        (
+            vec![v4(8, 8, 8, 8), v4(127, 0, 0, 1)],
+            "mixed public+loopback",
+        ),
+        (
+            vec![v4(127, 0, 0, 1), v4(8, 8, 8, 8)],
+            "mixed loopback+public",
+        ),
         (vec!["::ffff:127.0.0.1".parse().unwrap()], "mapped loopback"),
         (vec![v4(100, 64, 0, 1)], "CGNAT"),
         (Vec::<IpAddr>::new(), "empty resolution"),
     ] {
         let owned = addrs.clone();
-        let refused = validate_dns_targets(&targets, &configured, move |_host: String, _port: u16| {
-            let owned = owned.clone();
-            async move { Ok(owned) }
-        })
-        .await;
+        let refused =
+            validate_dns_targets(&targets, &configured, move |_host: String, _port: u16| {
+                let owned = owned.clone();
+                async move { Ok(owned) }
+            })
+            .await;
         assert!(refused.is_err(), "{label} must be refused");
     }
     // All-public resolution succeeds.
-    let public = vec![v4(93, 184, 216, 34), "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()];
+    let public = vec![
+        v4(93, 184, 216, 34),
+        "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap(),
+    ];
     validate_dns_targets(&targets, &configured, move |_host: String, _port: u16| {
         let public = public.clone();
         async move { Ok(public) }
@@ -271,9 +380,13 @@ async fn validate_dns_targets_public_configured_refuses_non_public() {
     .await
     .unwrap();
     // Resolver failure is refused (with context), never allowed through.
-    let refused = validate_dns_targets(&targets, &configured, |_host: String, _port: u16| async move {
-        std::result::Result::<Vec<IpAddr>, anyhow::Error>::Err(anyhow::anyhow!("nxdomain"))
-    })
+    let refused = validate_dns_targets(
+        &targets,
+        &configured,
+        |_host: String, _port: u16| async move {
+            std::result::Result::<Vec<IpAddr>, anyhow::Error>::Err(anyhow::anyhow!("nxdomain"))
+        },
+    )
     .await;
     assert!(refused.is_err(), "resolution failure must be refused");
 }
@@ -299,7 +412,10 @@ async fn validate_dns_real_localhost_refused_for_public_configured() {
     let configured = Url::parse("https://mcp.example.com/mcp").unwrap();
     let targets = vec![Url::parse("https://localhost/token").unwrap()];
     let refused = validate_dns_real(&targets, &configured).await;
-    assert!(refused.is_err(), "localhost must be refused for a public configured server: {refused:?}");
+    assert!(
+        refused.is_err(),
+        "localhost must be refused for a public configured server: {refused:?}"
+    );
     // A loopback deployment uses the pinned local addresses.
     let local = Url::parse("http://127.0.0.1:1234/mcp").unwrap();
     validate_dns_real(&targets, &local).await.unwrap();
@@ -333,7 +449,10 @@ fn endpoint_allowed_public_configured_refuses_non_public() {
         "https://user:pass@auth.example.com/token",
     ] {
         let endpoint = Url::parse(bad).unwrap();
-        assert!(!endpoint_allowed(&endpoint, &issuer, &configured), "{bad} must be refused");
+        assert!(
+            !endpoint_allowed(&endpoint, &issuer, &configured),
+            "{bad} must be refused"
+        );
     }
     for good in [
         "https://auth.example.com/token",      // same-origin HTTPS
@@ -341,7 +460,10 @@ fn endpoint_allowed_public_configured_refuses_non_public() {
         "https://auth.example.com:8443/token", // same host, explicit port (origin differs, still public HTTPS)
     ] {
         let endpoint = Url::parse(good).unwrap();
-        assert!(endpoint_allowed(&endpoint, &issuer, &configured), "{good} must be allowed");
+        assert!(
+            endpoint_allowed(&endpoint, &issuer, &configured),
+            "{good} must be allowed"
+        );
     }
 }
 
@@ -356,13 +478,20 @@ fn endpoint_allowed_loopback_configured_allows_loopback() {
         "http://[::1]:9999/token",
     ] {
         let endpoint = Url::parse(good).unwrap();
-        assert!(endpoint_allowed(&endpoint, &local_issuer, &local), "{good} must be allowed for loopback server");
+        assert!(
+            endpoint_allowed(&endpoint, &local_issuer, &local),
+            "{good} must be allowed for loopback server"
+        );
     }
     let secure = Url::parse("https://localhost:1234/mcp").unwrap();
     let token = secure.join("/token").unwrap();
     assert!(endpoint_allowed(&token, &secure, &secure));
     for other in ["https://localhost:1235/token", "ftp://localhost:1234/token"] {
-        assert!(!endpoint_allowed(&Url::parse(other).unwrap(), &secure, &secure));
+        assert!(!endpoint_allowed(
+            &Url::parse(other).unwrap(),
+            &secure,
+            &secure
+        ));
     }
     // Plain HTTP to a public host is still refused even for loopback servers
     // (only loopback HTTP is excepted).
@@ -377,16 +506,31 @@ fn endpoint_allowed_loopback_configured_allows_loopback() {
 fn authorization_binds_the_pkce_challenge_and_only_advertised_scopes() {
     let issuer = Url::parse("https://auth.example.com").unwrap();
     let configured = Url::parse("https://mcp.example.com/mcp").unwrap();
-    for (scopes, expected) in [(json!(["read","write"]), Some("read write")), (json!([]), None)] {
+    for (scopes, expected) in [
+        (json!(["read", "write"]), Some("read write")),
+        (json!([]), None),
+    ] {
         let meta = json!({
             "authorization_endpoint":"https://auth.example.com/authorize",
             "scopes_supported":scopes
         });
-        let url = authorization_url(&meta, &issuer, &configured, "client", "http://127.0.0.1:9000/",
-            &"A".repeat(43), "state", configured.as_str()).unwrap();
+        let url = authorization_url(
+            &meta,
+            &issuer,
+            &configured,
+            "client",
+            "http://127.0.0.1:9000/",
+            &"A".repeat(43),
+            "state",
+            configured.as_str(),
+        )
+        .unwrap();
         let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
         assert_eq!(query["code_challenge_method"], "S256");
-        assert_eq!(query["code_challenge"], "DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo");
+        assert_eq!(
+            query["code_challenge"],
+            "DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo"
+        );
         assert_eq!(query.get("scope").map(String::as_str), expected);
         assert_eq!(query["resource"], configured.as_str());
     }
@@ -398,19 +542,41 @@ async fn registration_distinguishes_omitted_secrets_and_rejects_redirect_respons
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
     let app = Router::new()
-        .route("/issued", post(|| async { Json(json!({"client_id":"app","client_secret":"issued"})) }))
-        .route("/empty", post(|| async { Json(json!({"client_id":"app","client_secret":""})) }))
-        .route("/redirect", post(|| async { (StatusCode::FOUND, Json(json!({"client_id":"ignored"}))) }));
+        .route(
+            "/issued",
+            post(|| async { Json(json!({"client_id":"app","client_secret":"issued"})) }),
+        )
+        .route(
+            "/empty",
+            post(|| async { Json(json!({"client_id":"app","client_secret":""})) }),
+        )
+        .route(
+            "/redirect",
+            post(|| async { (StatusCode::FOUND, Json(json!({"client_id":"ignored"}))) }),
+        );
     let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let http = client().unwrap();
     for path in ["issued", "empty", "redirect"] {
         let meta = json!({"registration_endpoint":base.join(path).unwrap().as_str()});
-        let result = register_client(&http, &meta, &base, &base, "http://127.0.0.1:9000/",
-            std::time::Instant::now() + DISCOVERY_BUDGET).await;
+        let result = register_client(
+            &http,
+            &meta,
+            &base,
+            &base,
+            "http://127.0.0.1:9000/",
+            std::time::Instant::now() + DISCOVERY_BUDGET,
+        )
+        .await;
         if path == "redirect" {
             assert!(result.is_err());
         } else {
-            assert_eq!(result.unwrap(), ("app".to_owned(), (path == "issued").then(|| "issued".to_owned())));
+            assert_eq!(
+                result.unwrap(),
+                (
+                    "app".to_owned(),
+                    (path == "issued").then(|| "issued".to_owned())
+                )
+            );
         }
     }
     task.abort();
@@ -451,16 +617,28 @@ fn oauth_discovery_metadata_steering_is_refused_for_public_servers() {
         "registration_endpoint": "http://127.0.0.1:9999/register",
     });
     assert!(validate_metadata_endpoints(&meta, &issuer, &configured).is_err());
-    for good in ["https://auth.example.com/token", "https://other.example.net/token"] {
+    for good in [
+        "https://auth.example.com/token",
+        "https://other.example.net/token",
+    ] {
         let meta = json!({"token_endpoint": good});
         assert!(
             validate_metadata_endpoints(&meta, &issuer, &configured).is_ok(),
             "token endpoint {good} must be accepted"
         );
     }
-    assert!(!issuer_allowed(&Url::parse("http://127.0.0.1:9999").unwrap(), &configured));
-    assert!(!issuer_allowed(&Url::parse("https://127.0.0.1").unwrap(), &configured));
-    assert!(issuer_allowed(&Url::parse("https://auth.example.com").unwrap(), &configured));
+    assert!(!issuer_allowed(
+        &Url::parse("http://127.0.0.1:9999").unwrap(),
+        &configured
+    ));
+    assert!(!issuer_allowed(
+        &Url::parse("https://127.0.0.1").unwrap(),
+        &configured
+    ));
+    assert!(issuer_allowed(
+        &Url::parse("https://auth.example.com").unwrap(),
+        &configured
+    ));
     let local = Url::parse("http://127.0.0.1:1234/mcp").unwrap();
     let local_issuer = Url::parse("http://127.0.0.1:1234").unwrap();
     for good in ["http://127.0.0.1:1234/token", "http://127.0.0.1:9999/token"] {
@@ -522,28 +700,55 @@ async fn json_capped_accepts_2048_bytes_and_refuses_over_cap() {
         let skeleton = r#"{"ok":true,"data":""}"#;
         let pad = total - skeleton.len();
         let body = format!(r#"{{"ok":true,"data":"{}"}}"#, "x".repeat(pad));
-        assert_eq!(body.len(), total, "precondition: body is exactly {total} bytes");
+        assert_eq!(
+            body.len(),
+            total,
+            "precondition: body is exactly {total} bytes"
+        );
         body
     };
     let body_2048 = mk_body(2048);
     let body_at_cap = mk_body(MAX_OAUTH_JSON_BYTES);
-    let body_over_cap = format!(r#"{{"ok":true,"data":"{}"}}"#, "x".repeat(MAX_OAUTH_JSON_BYTES + 1 - r#"{"ok":true,"data":""}"#.len()));
+    let body_over_cap = format!(
+        r#"{{"ok":true,"data":"{}"}}"#,
+        "x".repeat(MAX_OAUTH_JSON_BYTES + 1 - r#"{"ok":true,"data":""}"#.len())
+    );
     assert_eq!(body_over_cap.len(), MAX_OAUTH_JSON_BYTES + 1);
     let app = Router::new()
-        .route("/b2048", get({
-            let b = body_2048.clone();
-            move || { let b = b.clone(); async move { b } }
-        }))
-        .route("/atcap", get({
-            let b = body_at_cap.clone();
-            move || { let b = b.clone(); async move { b } }
-        }))
-        .route("/overcap", get({
-            let b = body_over_cap.clone();
-            move || { let b = b.clone(); async move { b } }
-        }))
+        .route(
+            "/b2048",
+            get({
+                let b = body_2048.clone();
+                move || {
+                    let b = b.clone();
+                    async move { b }
+                }
+            }),
+        )
+        .route(
+            "/atcap",
+            get({
+                let b = body_at_cap.clone();
+                move || {
+                    let b = b.clone();
+                    async move { b }
+                }
+            }),
+        )
+        .route(
+            "/overcap",
+            get({
+                let b = body_over_cap.clone();
+                move || {
+                    let b = b.clone();
+                    async move { b }
+                }
+            }),
+        )
         .route("/small", get(|| async { axum::Json(json!({"ok": true})) }));
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
 
     let http = client().unwrap();
     // 2048-byte valid JSON succeeds — kills the `128 * 1024 -> 128 + 1024`
@@ -551,7 +756,10 @@ async fn json_capped_accepts_2048_bytes_and_refuses_over_cap() {
     let response = http.get(format!("{base}/b2048")).send().await.unwrap();
     let value = json_capped(response).await.unwrap();
     assert_eq!(value["ok"], true);
-    assert_eq!(value["data"].as_str().unwrap().len(), 2048 - r#"{"ok":true,"data":""}"#.len());
+    assert_eq!(
+        value["data"].as_str().unwrap().len(),
+        2048 - r#"{"ok":true,"data":""}"#.len()
+    );
     // Exactly at cap succeeds.
     let response = http.get(format!("{base}/atcap")).send().await.unwrap();
     assert_eq!(json_capped(response).await.unwrap()["ok"], true);
@@ -582,10 +790,22 @@ async fn oauth_discovery_deadline_is_enforced_between_candidates() {
 
 #[test]
 fn normalized_issuer_strips_trailing_slashes_only() {
-    assert_eq!(normalized_issuer(&Url::parse("https://auth.example.com/").unwrap()), "https://auth.example.com");
-    assert_eq!(normalized_issuer(&Url::parse("https://auth.example.com").unwrap()), "https://auth.example.com");
-    assert_eq!(normalized_issuer(&Url::parse("https://auth.example.com/tenant/").unwrap()), "https://auth.example.com/tenant");
-    assert_eq!(normalized_issuer(&Url::parse("https://auth.example.com/tenant").unwrap()), "https://auth.example.com/tenant");
+    assert_eq!(
+        normalized_issuer(&Url::parse("https://auth.example.com/").unwrap()),
+        "https://auth.example.com"
+    );
+    assert_eq!(
+        normalized_issuer(&Url::parse("https://auth.example.com").unwrap()),
+        "https://auth.example.com"
+    );
+    assert_eq!(
+        normalized_issuer(&Url::parse("https://auth.example.com/tenant/").unwrap()),
+        "https://auth.example.com/tenant"
+    );
+    assert_eq!(
+        normalized_issuer(&Url::parse("https://auth.example.com/tenant").unwrap()),
+        "https://auth.example.com/tenant"
+    );
     assert_ne!(
         normalized_issuer(&Url::parse("https://auth.example.com/tenant").unwrap()),
         normalized_issuer(&Url::parse("https://auth.example.com/other").unwrap())

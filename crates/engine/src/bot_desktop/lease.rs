@@ -9,7 +9,10 @@
 //! cannot be read fails closed: the human holds it, so an unreadable lease never lets the agent act.
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
-use std::{io::Write, path::{Path, PathBuf}};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 pub const AGENT: &str = "agent";
 pub const HUMAN: &str = "human";
@@ -28,18 +31,36 @@ pub struct Lease {
 }
 
 impl Default for Lease {
-    fn default() -> Self { Self { holder: AGENT.into(), viewer_id: None, since: now(), reason: String::new(), epoch: 0 } }
+    fn default() -> Self {
+        Self {
+            holder: AGENT.into(),
+            viewer_id: None,
+            since: now(),
+            reason: String::new(),
+            epoch: 0,
+        }
+    }
 }
 
 impl Lease {
-    pub fn human(&self) -> bool { self.holder == HUMAN }
+    pub fn human(&self) -> bool {
+        self.holder == HUMAN
+    }
     /// Whether this viewer is the one in control.
-    pub fn held_by(&self, viewer: &str) -> bool { self.human() && self.viewer_id.as_deref() == Some(viewer) }
+    pub fn held_by(&self, viewer: &str) -> bool {
+        self.human() && self.viewer_id.as_deref() == Some(viewer)
+    }
 }
 
-fn now() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()) }
+fn now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
 
-fn path(home: &Path) -> PathBuf { home.join("bot-desktop").join("lease.json") }
+fn path(home: &Path) -> PathBuf {
+    home.join("bot-desktop").join("lease.json")
+}
 
 /// The lease as anyone outside may see it: the holder's viewer id is a capability (whoever
 /// presents it can release the lease), so it is replaced by a short hash its holder can match.
@@ -51,11 +72,18 @@ pub fn public_view(lease: &Lease) -> serde_json::Value {
 }
 
 pub fn viewer_hash(viewer: &str) -> String {
-    ring::digest::digest(&ring::digest::SHA256, viewer.as_bytes()).as_ref()[..6].iter().map(|b| format!("{b:02x}")).collect()
+    ring::digest::digest(&ring::digest::SHA256, viewer.as_bytes()).as_ref()[..6]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn read(path: &Path) -> Lease {
-    let corrupt = |reason: &str| Lease { holder: HUMAN.into(), reason: reason.into(), ..Lease::default() };
+    let corrupt = |reason: &str| Lease {
+        holder: HUMAN.into(),
+        reason: reason.into(),
+        ..Lease::default()
+    };
     match std::fs::read(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Lease::default(),
         Err(_) => corrupt("lease file unreadable"),
@@ -76,7 +104,9 @@ fn write(path: &Path, lease: &Lease) -> Result<()> {
     for _ in 0..40 {
         match file.persist(path) {
             Ok(_) => return Ok(()),
-            Err(error) if error.error.kind() == std::io::ErrorKind::PermissionDenied && cfg!(windows) => {
+            Err(error)
+                if error.error.kind() == std::io::ErrorKind::PermissionDenied && cfg!(windows) =>
+            {
                 file = error.file;
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
@@ -93,17 +123,29 @@ fn change(home: &Path, change: impl FnOnce(Lease) -> Result<Option<Lease>>) -> R
     let lock = super::lock_file(&path.with_extension("lock"))?;
     let current = read(&path);
     let next = match change(current.clone())? {
-        Some(mut next) => { next.epoch = current.epoch + 1; next.since = now(); write(&path, &next)?; next }
+        Some(mut next) => {
+            next.epoch = current.epoch + 1;
+            next.since = now();
+            write(&path, &next)?;
+            next
+        }
         None => current,
     };
     drop(lock);
     Ok(next)
 }
 
-pub fn get(home: &Path) -> Lease { read(&path(home)) }
+pub fn get(home: &Path) -> Lease {
+    read(&path(home))
+}
 
 /// Write input only while this exact acquisition still owns the lease.
-pub fn while_held(home: &Path, viewer: &str, epoch: u64, write: impl FnOnce() -> Result<()>) -> Result<()> {
+pub fn while_held(
+    home: &Path,
+    viewer: &str,
+    epoch: u64,
+    write: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let path = path(home);
     let _lock = super::lock_file(&path.with_extension("lock"))?;
     let lease = read(&path);
@@ -115,11 +157,22 @@ pub fn while_held(home: &Path, viewer: &str, epoch: u64, write: impl FnOnce() ->
 
 /// Take over: this viewer gets control. Refused while another viewer holds it.
 pub fn acquire(home: &Path, viewer: &str, reason: &str) -> Result<Lease> {
-    if viewer.trim().is_empty() { bail!("a viewer id is required"); }
+    if viewer.trim().is_empty() {
+        bail!("a viewer id is required");
+    }
     change(home, |lease| {
-        if lease.held_by(viewer) { return Ok(None); }
-        if lease.human() { bail!("Another viewer is in control"); }
-        Ok(Some(Lease { holder: HUMAN.into(), viewer_id: Some(viewer.into()), reason: reason.into(), ..Lease::default() }))
+        if lease.held_by(viewer) {
+            return Ok(None);
+        }
+        if lease.human() {
+            bail!("Another viewer is in control");
+        }
+        Ok(Some(Lease {
+            holder: HUMAN.into(),
+            viewer_id: Some(viewer.into()),
+            reason: reason.into(),
+            ..Lease::default()
+        }))
     })
 }
 
@@ -127,8 +180,12 @@ pub fn acquire(home: &Path, viewer: &str, reason: &str) -> Result<Lease> {
 /// that is gone, or a corrupt file).
 pub fn release(home: &Path, viewer: &str, force: bool) -> Result<Lease> {
     change(home, |lease| {
-        if !lease.human() { return Ok(None); }
-        if !force && !lease.held_by(viewer) { bail!("Only the viewer in control can hand back"); }
+        if !lease.human() {
+            return Ok(None);
+        }
+        if !force && !lease.held_by(viewer) {
+            bail!("Only the viewer in control can hand back");
+        }
         Ok(Some(Lease::default()))
     })
 }

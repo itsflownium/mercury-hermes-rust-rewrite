@@ -1,5 +1,7 @@
-use super::{ModelResponse, Protocol, Provider, ProviderFailure, RequestFormat, Url, Value,
-    anthropic_body, json, provider_error, responses_body_aliased, retry_after, transient};
+use super::{
+    ModelResponse, Protocol, Provider, ProviderFailure, RequestFormat, Url, Value, anthropic_body,
+    json, provider_error, responses_body_aliased, retry_after, transient,
+};
 use anyhow::{Context, Result, ensure};
 use reqwest::Response;
 use std::time::Duration;
@@ -9,14 +11,17 @@ pub(super) const INFERENCE_TIMEOUT: Duration = Duration::from_secs(60);
 
 impl Provider {
     pub(crate) async fn resolve_for_inference(&self) -> Result<Option<Self>> {
-        if !self.config.kind.is_auto() || !self.config.api_key.trim().is_empty()
+        if !self.config.kind.is_auto()
+            || !self.config.api_key.trim().is_empty()
             || !(crate::portal::is_portal(&self.config.base_url)
                 || crate::accounts::for_base_url(&self.config.base_url).is_some())
         {
             return Ok(None);
         }
         let config = Self::resolve_config(self.config.clone()).await?;
-        Ok(Some(Self::new_with_options(config, self.options.clone())?.renewing(&self.config)))
+        Ok(Some(
+            Self::new_with_options(config, self.options.clone())?.renewing(&self.config),
+        ))
     }
 
     pub(crate) fn validate_structured_options(&self) -> Result<()> {
@@ -44,7 +49,9 @@ impl Provider {
                     }}
                 });
                 self.apply_generation_options(&mut body)?;
-                let (reply, _) = self.request_json(&self.endpoint, &mut body, None, RESPONSE_BYTES).await?;
+                let (reply, _) = self
+                    .request_json(&self.endpoint, &mut body, None, RESPONSE_BYTES)
+                    .await?;
                 let choice = &reply["choices"][0];
                 ensure!(
                     choice["finish_reason"]
@@ -62,7 +69,9 @@ impl Provider {
                 body["stream"] = json!(false);
                 body["output_config"] = json!({"format":{"type":"json_schema","schema":schema}});
                 self.apply_generation_options(&mut body)?;
-                let (reply, _) = self.request_json(&self.endpoint, &mut body, None, RESPONSE_BYTES).await?;
+                let (reply, _) = self
+                    .request_json(&self.endpoint, &mut body, None, RESPONSE_BYTES)
+                    .await?;
                 ensure!(
                     reply["stop_reason"] == "end_turn",
                     "Provider did not complete the structured response"
@@ -76,15 +85,25 @@ impl Provider {
                     .collect::<String>()
             }
             Protocol::Responses => {
-                let mut body = responses_body_aliased(model, messages, &[], self.aliases_reserved_tools());
+                let mut body =
+                    responses_body_aliased(model, messages, &[], self.aliases_reserved_tools());
                 self.apply_generation_options(&mut body)?;
                 body["text"] = json!({"format":{"type":"json_schema", "name":name,
                     "strict":true, "schema":schema}});
                 let mut content = String::new();
-                let (output, _) = self.request_stream(&mut body, None, false, Some(INFERENCE_TIMEOUT), false, |delta| {
-                    content.push_str(delta);
-                    Ok(())
-                }).await?;
+                let (output, _) = self
+                    .request_stream(
+                        &mut body,
+                        None,
+                        false,
+                        Some(INFERENCE_TIMEOUT),
+                        false,
+                        |delta| {
+                            content.push_str(delta);
+                            Ok(())
+                        },
+                    )
+                    .await?;
                 ensure!(
                     output.calls.is_empty(),
                     "Unexpected structured completion tool call"
@@ -133,7 +152,12 @@ impl Provider {
                 body
             }
             Protocol::Responses => {
-                let mut body = responses_body_aliased(model, messages, &[local], self.aliases_reserved_tools());
+                let mut body = responses_body_aliased(
+                    model,
+                    messages,
+                    &[local],
+                    self.aliases_reserved_tools(),
+                );
                 body["parallel_tool_calls"] = json!(false);
                 body["include"] = json!(["reasoning.encrypted_content"]);
                 body["text"] = json!({"format":{"type":"json_schema","name":name,"strict":true,"schema":schema}});
@@ -150,7 +174,9 @@ impl Provider {
             );
             let step = match self.protocol {
                 Protocol::OpenAi => {
-                    let (reply, scope) = self.request_json(&self.endpoint, &mut body, replay.as_deref(), RESPONSE_BYTES).await?;
+                    let (reply, scope) = self
+                        .request_json(&self.endpoint, &mut body, replay.as_deref(), RESPONSE_BYTES)
+                        .await?;
                     replay = Some(scope);
                     let choice = &reply["choices"][0];
                     let message = &choice["message"];
@@ -189,7 +215,9 @@ impl Provider {
                     )
                 }
                 Protocol::Anthropic => {
-                    let (reply, scope) = self.request_json(&self.endpoint, &mut body, replay.as_deref(), RESPONSE_BYTES).await?;
+                    let (reply, scope) = self
+                        .request_json(&self.endpoint, &mut body, replay.as_deref(), RESPONSE_BYTES)
+                        .await?;
                     replay = Some(scope);
                     let blocks = reply["content"]
                         .as_array()
@@ -221,10 +249,19 @@ impl Provider {
                 }
                 Protocol::Responses => {
                     let mut text = String::new();
-                    let (output, scope) = self.request_stream(&mut body, replay.as_deref(), true, Some(INFERENCE_TIMEOUT), false, |delta| {
-                        text.push_str(delta);
-                        Ok(())
-                    }).await?;
+                    let (output, scope) = self
+                        .request_stream(
+                            &mut body,
+                            replay.as_deref(),
+                            true,
+                            Some(INFERENCE_TIMEOUT),
+                            false,
+                            |delta| {
+                                text.push_str(delta);
+                                Ok(())
+                            },
+                        )
+                        .await?;
                     replay = Some(scope);
                     let mut calls = output
                         .response_items
@@ -318,7 +355,9 @@ impl Provider {
         let mut body = json!({
             "model":model, "input":inputs, "dimensions":dimensions, "encoding_format":"float"
         });
-        let (reply, _) = self.request_json(endpoint, &mut body, None, max_response_bytes).await?;
+        let (reply, _) = self
+            .request_json(endpoint, &mut body, None, max_response_bytes)
+            .await?;
         ensure!(
             reply["model"].as_str().is_none_or(|value| value == model),
             "Embedding model differs from the selected route"
@@ -349,11 +388,27 @@ impl Provider {
             .collect()
     }
 
-    async fn request_json(&self, endpoint: &Url, body: &mut Value, replay: Option<&str>, max: usize) -> Result<(Value, String)> {
+    async fn request_json(
+        &self,
+        endpoint: &Url,
+        body: &mut Value,
+        replay: Option<&str>,
+        max: usize,
+    ) -> Result<(Value, String)> {
         let limit = max.min(RESPONSE_BYTES);
         ensure!(limit > 0, "No provider response budget");
-        let (response, scope) = self.model_request(endpoint, body, replay, RequestFormat::Json { limit }, |_| Ok(())).await?;
-        let ModelResponse::Json(reply) = response else { unreachable!("expected model JSON response") };
+        let (response, scope) = self
+            .model_request(
+                endpoint,
+                body,
+                replay,
+                RequestFormat::Json { limit },
+                |_| Ok(()),
+            )
+            .await?;
+        let ModelResponse::Json(reply) = response else {
+            unreachable!("expected model JSON response")
+        };
         Ok((reply, scope))
     }
 
@@ -374,7 +429,8 @@ impl Provider {
             );
             bytes.extend_from_slice(&chunk);
         }
-        let reply: Value = serde_json::from_slice(&bytes).context("Invalid provider response JSON")?;
+        let reply: Value =
+            serde_json::from_slice(&bytes).context("Invalid provider response JSON")?;
         if let Some(error) = reply.get("error").filter(|error| !error.is_null()) {
             let mut error = provider_error(error);
             if let Some(failure) = error.downcast_mut::<ProviderFailure>() {

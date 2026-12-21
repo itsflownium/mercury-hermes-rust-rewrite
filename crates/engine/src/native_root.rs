@@ -14,10 +14,12 @@ pub(crate) fn application_dir() -> Result<PathBuf> {
 }
 
 pub(crate) fn legacy_dir() -> Result<PathBuf> {
-    Ok(ProjectDirs::from("org", "HermesRust", "Hermes Rust Desktop")
-        .context("Could not locate earlier native data")?
-        .data_local_dir()
-        .to_owned())
+    Ok(
+        ProjectDirs::from("org", "HermesRust", "Hermes Rust Desktop")
+            .context("Could not locate earlier native data")?
+            .data_local_dir()
+            .to_owned(),
+    )
 }
 
 pub fn backup(legacy: &Path) -> PathBuf {
@@ -30,7 +32,11 @@ pub fn pending(legacy: &Path) -> PathBuf {
 
 pub fn populated(root: &Path) -> Result<bool> {
     match fs::symlink_metadata(root) {
-        Ok(meta) => ensure!(meta.is_dir(), "Expected a regular profile directory at {}", root.display()),
+        Ok(meta) => ensure!(
+            meta.is_dir(),
+            "Expected a regular profile directory at {}",
+            root.display()
+        ),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e.into()),
     }
@@ -46,7 +52,10 @@ pub fn populated(root: &Path) -> Result<bool> {
 /// Return the active data directory only after any native profile migration has finished.
 pub fn default_dir() -> Result<PathBuf> {
     let (root, pending) = resolve()?;
-    ensure!(pending.is_none(), "Start Mercury or its gateway to finish migrating native profiles");
+    ensure!(
+        pending.is_none(),
+        "Start Mercury or its gateway to finish migrating native profiles"
+    );
     Ok(root)
 }
 
@@ -106,7 +115,10 @@ mod tests {
         }
         let root = tempfile::tempdir()?;
         let result = std::process::Command::new(std::env::current_exe()?)
-            .args(["--exact", "native_root::tests::pending_alone_requires_recovery"])
+            .args([
+                "--exact",
+                "native_root::tests::pending_alone_requires_recovery",
+            ])
             .env(CHILD, root.path())
             .env("XDG_DATA_HOME", root.path())
             .env_remove("MERCURY_DATA_DIR")

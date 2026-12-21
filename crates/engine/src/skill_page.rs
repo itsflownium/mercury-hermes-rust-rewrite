@@ -236,11 +236,15 @@ mod tests {
             "next_offset":null,"truncated":false})
         );
         let read = json!({"content":format!("1|{}\n2|beta\n", "alpha".repeat(18)),
-            "offset":1,"next_offset":3}).to_string();
+            "offset":1,"next_offset":3})
+        .to_string();
         assert_eq!(bound_tool("read_file", read.clone(), &settings), read);
         let other: Value = serde_json::from_str(&bound_tool("other", read, &settings)).unwrap();
         let text = other["content"].as_str().unwrap();
-        assert!(text.contains("omitted") && text.ends_with("2|beta\n"), "{text}");
+        assert!(
+            text.contains("omitted") && text.ends_with("2|beta\n"),
+            "{text}"
+        );
         assert!(!text.contains("alpha"));
         assert_eq!(other["next_offset"], 3);
     }

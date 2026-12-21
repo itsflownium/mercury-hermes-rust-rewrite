@@ -7,12 +7,18 @@
 //! directory, so a half-finished attempt does not lose what the CLI already wrote.
 use super::{Login, Provider, Status, provider};
 use anyhow::{Result, bail};
-use std::{path::{Path, PathBuf}, process::Stdio, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 
 /// Where a CLI keeps one login for this profile: the same directory on every attempt and retry.
-fn login_dir(root: &Path, id: &str) -> PathBuf { root.join("cli-logins").join(id) }
+fn login_dir(root: &Path, id: &str) -> PathBuf {
+    root.join("cli-logins").join(id)
+}
 
 // A restored profile must not redirect sign-in or sign-out to another profile.
 fn checked_dir(root: &Path, id: &str, create: bool) -> std::io::Result<PathBuf> {
@@ -31,7 +37,10 @@ fn checked_dir(root: &Path, id: &str, create: bool) -> std::io::Result<PathBuf> 
             builder.recursive(true).create(&expected)?;
         }
         if expected.canonicalize()? != expected {
-            return Err(Error::new(ErrorKind::InvalidInput, "Sign-in directory points outside this profile"));
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Sign-in directory points outside this profile",
+            ));
         }
     }
     Ok(dir)
@@ -40,21 +49,47 @@ fn checked_dir(root: &Path, id: &str, create: bool) -> std::io::Result<PathBuf> 
 /// The environment a sign-in keeps: enough to find and run the CLI, and nothing that carries a
 /// credential. `HOME`/`USERPROFILE` are replaced by the login directory in [`SignIn::start`].
 const INHERITED: &[&str] = &[
-    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC",
-    "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "USERNAME", "USERDOMAIN",
-    "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "WINDIR",
+    "SYSTEMDRIVE",
+    "COMSPEC",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "USERNAME",
+    "USERDOMAIN",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
 ];
 
 fn command(login: Login, args: &[&str], dir: &Path) -> Command {
     let mut command = Command::new(login.program);
-    command.args(args).current_dir(dir).kill_on_drop(true).env_clear();
+    command
+        .args(args)
+        .current_dir(dir)
+        .kill_on_drop(true)
+        .env_clear();
     for key in INHERITED {
-        if let Some(value) = std::env::var_os(key) { command.env(key, value); }
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
     }
-    command.env("HOME", dir).env("USERPROFILE", dir)
-        .env("APPDATA", dir.join("config")).env("LOCALAPPDATA", dir.join("data"))
-        .env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_DATA_HOME", dir.join("data"))
-        .env("XDG_STATE_HOME", dir.join("state")).env("TERM", "dumb")
+    command
+        .env("HOME", dir)
+        .env("USERPROFILE", dir)
+        .env("APPDATA", dir.join("config"))
+        .env("LOCALAPPDATA", dir.join("data"))
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_STATE_HOME", dir.join("state"))
+        .env("TERM", "dumb")
         .env(login.dir_env, dir);
     #[cfg(windows)]
     command.creation_flags(0x08000000);
@@ -65,19 +100,30 @@ fn command(login: Login, args: &[&str], dir: &Path) -> Command {
 // Keep status and logout output (which can identify the account) out of the app entirely.
 async fn succeeds(login: Login, args: &[&str], dir: &Path) -> bool {
     let mut command = command(login, args, dir);
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     matches!(tokio::time::timeout(Duration::from_secs(15), command.status()).await, Ok(Ok(status)) if status.success())
 }
 
 pub async fn cli_connected(root: &Path, account: &Provider) -> bool {
-    let Some(login) = account.login else { return false };
-    let Ok(dir) = checked_dir(root, account.id, false) else { return false };
+    let Some(login) = account.login else {
+        return false;
+    };
+    let Ok(dir) = checked_dir(root, account.id, false) else {
+        return false;
+    };
     succeeds(login, login.status, &dir).await
 }
 
 pub async fn cli_disconnect(root: &Path, account: &Provider) -> bool {
-    let Some(login) = account.login else { return false };
-    let Ok(dir) = checked_dir(root, account.id, false) else { return false };
+    let Some(login) = account.login else {
+        return false;
+    };
+    let Ok(dir) = checked_dir(root, account.id, false) else {
+        return false;
+    };
     succeeds(login, login.logout, &dir).await
 }
 
@@ -104,7 +150,9 @@ impl std::fmt::Display for Start {
 
 /// CLI output can include pasted codes and tokens. Only expose the provider's sign-in link.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Event { pub url: String }
+pub struct Event {
+    pub url: String,
+}
 
 impl std::fmt::Debug for Event {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -148,7 +196,10 @@ pub struct SignIn {
 
 impl std::fmt::Debug for SignIn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SignIn").field("provider", &self.provider).field("dir", &self.dir).finish_non_exhaustive()
+        f.debug_struct("SignIn")
+            .field("provider", &self.provider)
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
     }
 }
 
@@ -163,24 +214,45 @@ impl SignIn {
     async fn start_spec(root: &Path, id: &'static str, login: Login) -> Result<Self, Start> {
         let dir = checked_dir(root, id, true).map_err(|error| Start::Failed(error.to_string()))?;
         let mut command = command(login, login.args, &dir);
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         let mut child = match command.spawn() {
             Ok(child) => child,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(Start::Missing),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(Start::Missing);
+            }
             Err(error) => return Err(Start::Failed(error.to_string())),
         };
         let stdin = child.stdin.take();
         let (sender, pages) = async_channel::bounded(2);
-        tokio::spawn(read_pages(child.stdout.take().expect("piped stdout"), sender.clone()));
-        tokio::spawn(read_pages(child.stderr.take().expect("piped stderr"), sender));
+        tokio::spawn(read_pages(
+            child.stdout.take().expect("piped stdout"),
+            sender.clone(),
+        ));
+        tokio::spawn(read_pages(
+            child.stderr.take().expect("piped stderr"),
+            sender,
+        ));
         Ok(Self {
-            provider: id, login, dir, child, stdin, pages, exit: None, cancelled: false, finished: None,
+            provider: id,
+            login,
+            dir,
+            child,
+            stdin,
+            pages,
+            exit: None,
+            cancelled: false,
+            finished: None,
         })
     }
 
     /// Drain both output pipes, even when the provider exits immediately after printing a link.
     pub async fn next(&mut self) -> Step {
-        if let Some(outcome) = self.finished.clone() { return Step::Exited(outcome); }
+        if let Some(outcome) = self.finished.clone() {
+            return Step::Exited(outcome);
+        }
         if self.exit.is_none() {
             tokio::select! {
                 page = self.pages.recv(), if !self.cancelled => match page {
@@ -190,7 +262,10 @@ impl SignIn {
                 status = self.child.wait() => self.exit = Some(status),
             }
         }
-        if !self.cancelled && let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(1), self.pages.recv()).await {
+        if !self.cancelled
+            && let Ok(Ok(event)) =
+                tokio::time::timeout(Duration::from_secs(1), self.pages.recv()).await
+        {
             return Step::Event(event);
         }
         let outcome = if self.cancelled {
@@ -199,7 +274,10 @@ impl SignIn {
             match &self.exit {
                 Some(Ok(status)) if status.success() => {
                     if succeeds(self.login, self.login.status, &self.dir).await {
-                        Outcome::SignedIn(Status { logged_in: true, source: "CLI sign-in".into() })
+                        Outcome::SignedIn(Status {
+                            logged_in: true,
+                            source: "CLI sign-in".into(),
+                        })
                     } else {
                         Outcome::Unconfirmed
                     }
@@ -214,9 +292,13 @@ impl SignIn {
 
     /// Type a code into the waiting CLI.
     pub async fn submit(&mut self, code: &str) -> Result<()> {
-        let Some(stdin) = self.stdin.as_mut() else { bail!("The sign-in is no longer waiting for a code") };
+        let Some(stdin) = self.stdin.as_mut() else {
+            bail!("The sign-in is no longer waiting for a code")
+        };
         let code = code.trim();
-        if code.is_empty() || code.len() > 1024 || code.contains(char::is_control) { bail!("Enter the code the sign-in page shows") }
+        if code.is_empty() || code.len() > 1024 || code.contains(char::is_control) {
+            bail!("Enter the code the sign-in page shows")
+        }
         stdin.write_all(code.as_bytes()).await?;
         stdin.write_all(b"\n").await?;
         stdin.flush().await?;
@@ -237,8 +319,12 @@ async fn read_pages(pipe: impl AsyncRead + Unpin, pages: async_channel::Sender<E
     let mut skipping = false;
     loop {
         line.clear();
-        let Ok(n) = (&mut reader).take(8193).read_until(b'\n', &mut line).await else { break };
-        if n == 0 { break; }
+        let Ok(n) = (&mut reader).take(8193).read_until(b'\n', &mut line).await else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
         if skipping || n == 8193 {
             skipping = !line.ends_with(b"\n");
             continue;
@@ -255,11 +341,21 @@ async fn read_pages(pipe: impl AsyncRead + Unpin, pages: async_channel::Sender<E
 fn sign_in_url(line: &str) -> Option<String> {
     let start = line.find("https://")?;
     let rest = &line[start..];
-    let end = rest.find(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '`')).unwrap_or(rest.len());
-    let url = reqwest::Url::parse(rest[..end].trim_end_matches(['.', ',', ';', ':', ')', ']', '}'])).ok()?;
-    if !matches!(url.host_str(), Some("claude.ai" | "console.anthropic.com" | "platform.claude.com"))
-        || url.path() != "/oauth/authorize" || url.port().is_some()
-        || !url.username().is_empty() || url.password().is_some()
+    let end = rest
+        .find(|c: char| {
+            c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '`')
+        })
+        .unwrap_or(rest.len());
+    let url =
+        reqwest::Url::parse(rest[..end].trim_end_matches(['.', ',', ';', ':', ')', ']', '}']))
+            .ok()?;
+    if !matches!(
+        url.host_str(),
+        Some("claude.ai" | "console.anthropic.com" | "platform.claude.com")
+    ) || url.path() != "/oauth/authorize"
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
     {
         return None;
     }

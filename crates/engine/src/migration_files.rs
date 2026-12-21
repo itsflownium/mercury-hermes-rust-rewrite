@@ -73,7 +73,11 @@ fn relative_to_home<'a>(path: &'a Path, home: &Path) -> Option<&'a Path> {
     }
     let mut remaining = path.components();
     for expected in home.components() {
-        if !remaining.next()?.as_os_str().eq_ignore_ascii_case(expected.as_os_str()) {
+        if !remaining
+            .next()?
+            .as_os_str()
+            .eq_ignore_ascii_case(expected.as_os_str())
+        {
             return None;
         }
     }
@@ -109,9 +113,20 @@ mod tests {
         let old = crate::native_root::legacy_dir().unwrap();
         let stock = std::env::var_os("HERMES_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| directories::BaseDirs::new().unwrap().home_dir().join(".hermes"));
+            .unwrap_or_else(|| {
+                directories::BaseDirs::new()
+                    .unwrap()
+                    .home_dir()
+                    .join(".hermes")
+            });
 
-        for home in [native, stock, crate::native_root::backup(&old), crate::native_root::pending(&old), old] {
+        for home in [
+            native,
+            stock,
+            crate::native_root::backup(&old),
+            crate::native_root::pending(&old),
+            old,
+        ] {
             let home = home.canonicalize().unwrap_or(home);
             assert!(homes.contains_migration_file(&home.join("backend_migration.json")));
         }
@@ -137,7 +152,10 @@ mod tests {
             (&profiles, home.join("Profiles"), "work/backend_migration"),
         ] {
             let aliases_existing = path.exists();
-            assert_eq!(homes.contains_migration_file(&path.join(suffix)), aliases_existing);
+            assert_eq!(
+                homes.contains_migration_file(&path.join(suffix)),
+                aliases_existing
+            );
             if !aliases_existing {
                 #[cfg(unix)]
                 {

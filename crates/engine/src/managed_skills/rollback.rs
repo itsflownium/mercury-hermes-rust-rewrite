@@ -26,7 +26,12 @@ fn revision_digest(name: &str, revision: &str, files: &str) -> String {
         digest.update(&(part.len() as u64).to_le_bytes());
         digest.update(part.as_bytes());
     }
-    digest.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+    digest
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Keep a copy of the files `name` holds at `revision`, with the digest that proves it is that

@@ -51,11 +51,11 @@ pub struct Context {
     hinted: Arc<Mutex<std::collections::HashSet<PathBuf>>>,
     write_approved: bool,
     checkpoints: Option<crate::checkpoint::Store>,
-    redact_secrets:bool,
-    read_chars:usize,
-    output_bytes:usize,
-    output_lines:usize,
-    line_chars:usize,
+    redact_secrets: bool,
+    read_chars: usize,
+    output_bytes: usize,
+    output_lines: usize,
+    line_chars: usize,
 }
 
 impl Context {
@@ -84,7 +84,10 @@ impl Context {
                 .share_mode(0x0000_0007) // READ | WRITE | DELETE
                 .open(&root)?;
             let identity = Dir::from_std_file(identity);
-            ensure!(same_directory(&dir, &identity)?, "Workspace changed while opening");
+            ensure!(
+                same_directory(&dir, &identity)?,
+                "Workspace changed while opening"
+            );
             identity
         };
         Ok(Self {
@@ -95,7 +98,12 @@ impl Context {
             observations: Arc::new(Mutex::new(VecDeque::new())),
             hinted: Arc::default(),
             write_approved: false,
-            checkpoints: None, redact_secrets:false, read_chars:100_000,output_bytes:MAX_OUTPUT_BYTES, output_lines:2000, line_chars:MAX_LINE_BYTES,
+            checkpoints: None,
+            redact_secrets: false,
+            read_chars: 100_000,
+            output_bytes: MAX_OUTPUT_BYTES,
+            output_lines: 2000,
+            line_chars: MAX_LINE_BYTES,
         })
     }
 
@@ -107,29 +115,45 @@ impl Context {
     fn scoped_dir(&self) -> Result<Self> {
         let dir = Dir::open_ambient_dir(&self.root, ambient_authority())
             .context("Workspace is unavailable")?;
-        ensure!(same_directory(&self.dir, &dir)?, "The original workspace was replaced");
+        ensure!(
+            same_directory(&self.dir, &dir)?,
+            "The original workspace was replaced"
+        );
         let mut scoped = self.clone();
         scoped.dir = Arc::new(dir);
         Ok(scoped)
     }
 
-    pub(crate) fn configure(&mut self,settings:&crate::settings::ProfileSettings){
-        self.redact_secrets=settings.redact_secrets;
-        self.read_chars=settings.file_read_max_chars;
-        self.output_bytes=settings.tool_output_bytes.min(MAX_OUTPUT_BYTES);
-        self.output_lines=settings.tool_output_lines;
-        self.line_chars=settings.tool_output_line_length;
+    pub(crate) fn configure(&mut self, settings: &crate::settings::ProfileSettings) {
+        self.redact_secrets = settings.redact_secrets;
+        self.read_chars = settings.file_read_max_chars;
+        self.output_bytes = settings.tool_output_bytes.min(MAX_OUTPUT_BYTES);
+        self.output_lines = settings.tool_output_lines;
+        self.line_chars = settings.tool_output_line_length;
     }
-    pub fn with_checkpoints(&self, profile_root: &Path, enabled: bool, max_snapshots: usize) -> Result<Self> {
+    pub fn with_checkpoints(
+        &self,
+        profile_root: &Path,
+        enabled: bool,
+        max_snapshots: usize,
+    ) -> Result<Self> {
         let mut next = self.clone();
         next.profile_homes.include(profile_root);
-        next.checkpoints = if enabled { Some(crate::checkpoint::Store::open(profile_root, max_snapshots)?) } else { None };
+        next.checkpoints = if enabled {
+            Some(crate::checkpoint::Store::open(profile_root, max_snapshots)?)
+        } else {
+            None
+        };
         Ok(next)
     }
     #[cfg(feature = "warlock")]
     pub(crate) fn verify_workspace(&self) -> Result<()> {
-        let current = Dir::open_ambient_dir(&self.root, ambient_authority()).context("Workspace is unavailable")?;
-        ensure!(same_directory(&self.dir, &current)?, "The original workspace was replaced");
+        let current = Dir::open_ambient_dir(&self.root, ambient_authority())
+            .context("Workspace is unavailable")?;
+        ensure!(
+            same_directory(&self.dir, &current)?,
+            "The original workspace was replaced"
+        );
         Ok(())
     }
 
@@ -158,15 +182,24 @@ impl Context {
 
     /// Instruction files from the subfolders this tool call reaches, the first time each is reached.
     pub(crate) fn project_hints(&self, arguments: &str) -> Option<String> {
-        let mut hinted = self.hinted.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut hinted = self
+            .hinted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         crate::project_instructions::hints(&self.root, arguments, &mut hinted)
     }
 
     pub(crate) fn terminal_checkpoint_store(&self) -> Result<&crate::checkpoint::Store> {
-        let store = self.checkpoints.as_ref().context("Workspace checkpoints are disabled")?;
+        let store = self
+            .checkpoints
+            .as_ref()
+            .context("Workspace checkpoints are disabled")?;
         let current = Dir::open_ambient_dir(&self.root, ambient_authority())
             .context("Workspace is unavailable")?;
-        ensure!(same_directory(&self.dir, &current)?, "The original workspace was replaced");
+        ensure!(
+            same_directory(&self.dir, &current)?,
+            "The original workspace was replaced"
+        );
         Ok(store)
     }
 
@@ -286,7 +319,11 @@ fn spec(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 /// This reads metadata only; it never executes a tool or reads file content.
 pub fn validate(name: &str, args: &Value, context: &Context) -> Result<Approval> {
     #[cfg(windows)]
-    let scoped = if name == "get_current_time" { None } else { Some(context.scoped_dir()?) };
+    let scoped = if name == "get_current_time" {
+        None
+    } else {
+        Some(context.scoped_dir()?)
+    };
     #[cfg(windows)]
     let context = scoped.as_ref().unwrap_or(context);
     let operation = parse(name, args, context)?;
@@ -347,8 +384,14 @@ pub fn validate(name: &str, args: &Value, context: &Context) -> Result<Approval>
             )
         }
         Operation::Patch(targets) => {
-            let paths = targets.iter().map(|(path, _)| display(path)).collect::<Vec<_>>();
-            (format!("Patch existing workspace files with individual saves: {paths:?}."), true)
+            let paths = targets
+                .iter()
+                .map(|(path, _)| display(path))
+                .collect::<Vec<_>>();
+            (
+                format!("Patch existing workspace files with individual saves: {paths:?}."),
+                true,
+            )
         }
         Operation::Skills { category } => (
             match category {
@@ -383,7 +426,11 @@ pub fn validate(name: &str, args: &Value, context: &Context) -> Result<Approval>
 /// Successful values never contain an `error` property.
 pub fn invoke(name: &str, args: &Value, context: &Context) -> Result<Value> {
     #[cfg(windows)]
-    let scoped = if name == "get_current_time" { None } else { Some(context.scoped_dir()?) };
+    let scoped = if name == "get_current_time" {
+        None
+    } else {
+        Some(context.scoped_dir()?)
+    };
     #[cfg(windows)]
     let context = scoped.as_ref().unwrap_or(context);
     // Repeat validation after the approval wait: filesystem paths may change.
@@ -726,7 +773,12 @@ fn display(path: &Path) -> String {
 }
 
 fn check_path(context: &Context, path: &Path, allow_missing: bool) -> Result<()> {
-    ensure!(!context.profile_homes.contains_migration_file(&context.root.join(path)), "This file holds private backend migration data");
+    ensure!(
+        !context
+            .profile_homes
+            .contains_migration_file(&context.root.join(path)),
+        "This file holds private backend migration data"
+    );
     let mut prefix = PathBuf::new();
     let mut components = path.components().peekable();
     while let Some(component) = components.next() {
@@ -865,7 +917,13 @@ fn read_file(context: &Context, path: &Path, offset: usize, limit: usize) -> Res
     read_file_inner(context, path, offset, limit, false)
 }
 
-fn read_file_inner(context: &Context, path: &Path, offset: usize, limit: usize, fingerprint: bool) -> Result<Value> {
+fn read_file_inner(
+    context: &Context,
+    path: &Path,
+    offset: usize,
+    limit: usize,
+    fingerprint: bool,
+) -> Result<Value> {
     let text = read_text(context, path)?;
     let total_lines = text.split_inclusive('\n').count();
     let mut output = String::new();
@@ -873,7 +931,7 @@ fn read_file_inner(context: &Context, path: &Path, offset: usize, limit: usize, 
     let mut start = text.len();
     let mut end = text.len();
     let mut returned = 0;
-    let mut characters=0;
+    let mut characters = 0;
     for (index, line) in text.split_inclusive('\n').enumerate() {
         if index + 1 < offset {
             cursor += line.len();
@@ -889,9 +947,15 @@ fn read_file_inner(context: &Context, path: &Path, offset: usize, limit: usize, 
         let plain = line.strip_suffix('\n').unwrap_or(line);
         let plain = plain.strip_suffix('\r').unwrap_or(plain);
         let numbered = format!("{}|{}\n", index + 1, plain);
-        let count=numbered.chars().count();
-        ensure!(count<=context.line_chars,"Line {} exceeds the configured tool output line length",index+1);
-        if output.len() + numbered.len() > context.output_bytes || characters+count>context.read_chars {
+        let count = numbered.chars().count();
+        ensure!(
+            count <= context.line_chars,
+            "Line {} exceeds the configured tool output line length",
+            index + 1
+        );
+        if output.len() + numbered.len() > context.output_bytes
+            || characters + count > context.read_chars
+        {
             ensure!(
                 returned > 0,
                 "One line exceeds the bounded response size; split this file into shorter lines"
@@ -899,7 +963,7 @@ fn read_file_inner(context: &Context, path: &Path, offset: usize, limit: usize, 
             break;
         }
         output.push_str(&numbered);
-        characters+=count;
+        characters += count;
         cursor += line.len();
         end = cursor;
         returned += 1;
@@ -921,7 +985,9 @@ fn read_file_inner(context: &Context, path: &Path, offset: usize, limit: usize, 
         "path":display(path),"content":output,"offset":offset,"lines_returned":returned,
         "total_lines":total_lines,"next_offset":next_offset,"truncated":next_offset.is_some(),"bytes":text.len()
     });
-    if fingerprint { result["_skill_revision"] = json!(crate::skill_catalog::fingerprint(text.as_bytes())); }
+    if fingerprint {
+        result["_skill_revision"] = json!(crate::skill_catalog::fingerprint(text.as_bytes()));
+    }
     Ok(result)
 }
 
@@ -956,7 +1022,10 @@ fn entries(context: &Context, path: &Path, budget: usize) -> Result<DirectoryEnt
             result.skipped += 1;
             continue;
         };
-        if context.profile_homes.contains_migration_file(&context.root.join(path).join(name)) {
+        if context
+            .profile_homes
+            .contains_migration_file(&context.root.join(path).join(name))
+        {
             result.skipped += 1;
             continue;
         }
@@ -1474,7 +1543,9 @@ fn save_file(
             .hard_link(&temporary.name, &directory, destination)
             .context("Destination appeared while creating the file; it was left untouched")?;
     }
-    if let Some(token) = &checkpoint { token.mark_applied(); }
+    if let Some(token) = &checkpoint {
+        token.mark_applied();
+    }
     drop(temporary);
     let actual = read_text(context, path)?;
     ensure!(
@@ -1619,7 +1690,9 @@ pub(crate) struct WorkspaceSkillNotFound;
 
 impl std::fmt::Display for WorkspaceSkillNotFound {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Skill not found in the workspace. Use skills_list to discover available skill IDs")
+        f.write_str(
+            "Skill not found in the workspace. Use skills_list to discover available skill IDs",
+        )
     }
 }
 
@@ -1655,7 +1728,9 @@ fn skill_view(
     let mut result = read_file_inner(context, &path, offset, limit, true)?;
     result["name"] = json!(skill.name);
     result["id"] = json!(skill.id);
-    result["_skill_scope"] = json!(crate::skill_catalog::fingerprint(context.root.to_string_lossy().as_bytes()));
+    result["_skill_scope"] = json!(crate::skill_catalog::fingerprint(
+        context.root.to_string_lossy().as_bytes()
+    ));
     if file_path.is_none() {
         let linked = walk(context, parent)?;
         let files: Vec<_> = linked

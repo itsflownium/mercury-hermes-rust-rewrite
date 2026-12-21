@@ -1,7 +1,10 @@
 //! Attach checked native memory packages to the actual provider request.
 
 use super::{MemoryQuery, MemoryTool, safe_query};
-use crate::{context, inference::ProviderRoute, memory_capture, privacy, provider::Provider, settings::ProfileSettings};
+use crate::{
+    context, inference::ProviderRoute, memory_capture, privacy, provider::Provider,
+    settings::ProfileSettings,
+};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -25,7 +28,8 @@ pub(crate) async fn memory_notice(
     let prompt = safe_query(prompt, &route.config).ok()?;
     let backend = Arc::clone(backend);
     let route = route.clone();
-    let task = tokio::task::spawn_blocking(move || backend.context_notice_on_route(&prompt, &route));
+    let task =
+        tokio::task::spawn_blocking(move || backend.context_notice_on_route(&prompt, &route));
     tokio::time::timeout(Duration::from_secs(7), task)
         .await
         .ok()?

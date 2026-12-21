@@ -13,9 +13,13 @@ pub(super) fn check_deadline(event: &Value) -> anyhow::Result<()> {
     const EXPIRED: &str = "reasoning_deadline_exceeded";
     let expired = [&event["response"], event].iter().any(|item| {
         item["incomplete_details"]["reason"] == EXPIRED
-            || item["error"]["code"] == EXPIRED || item["code"] == EXPIRED
+            || item["error"]["code"] == EXPIRED
+            || item["code"] == EXPIRED
     });
-    anyhow::ensure!(!expired, "The reasoning deadline expired. Start a new turn to continue ({EXPIRED}).");
+    anyhow::ensure!(
+        !expired,
+        "The reasoning deadline expired. Start a new turn to continue ({EXPIRED})."
+    );
     Ok(())
 }
 
@@ -23,7 +27,10 @@ pub(crate) fn clear_replay(messages: &mut [Value]) {
     for message in messages {
         if let Some(fields) = message.as_object_mut() {
             fields.remove("reasoning_content");
-            if let Some(order) = fields.get_mut(REASONING_ORDER).and_then(Value::as_array_mut) {
+            if let Some(order) = fields
+                .get_mut(REASONING_ORDER)
+                .and_then(Value::as_array_mut)
+            {
                 order.retain(|part| part["kind"] != "reasoning" && part["kind"] != "checkpoint");
             }
         }
@@ -35,7 +42,10 @@ pub(super) fn clear_for_other_protocols(messages: &mut [Value]) {
         if message.get(REASONING_ORDER).is_some()
             && let Some(parts) = message["content"].as_array()
         {
-            let text: String = parts.iter().filter_map(|part| part["text"].as_str()).collect();
+            let text: String = parts
+                .iter()
+                .filter_map(|part| part["text"].as_str())
+                .collect();
             message["content"] = json!(text);
         }
         if let Some(fields) = message.as_object_mut() {
@@ -54,9 +64,15 @@ pub(crate) enum Part {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         phase: Option<String>,
     },
-    Call { id: String },
-    Reasoning { item: Value },
-    Checkpoint { item: Value },
+    Call {
+        id: String,
+    },
+    Reasoning {
+        item: Value,
+    },
+    Checkpoint {
+        item: Value,
+    },
 }
 
 pub(super) fn capture(scope: &str, output: Vec<Value>) -> Option<ProviderContinuation> {
@@ -84,8 +100,13 @@ pub(super) fn capture(scope: &str, output: Vec<Value>) -> Option<ProviderContinu
                 }
             }
             Some("message") => {
-                let bytes = item["content"].as_array().into_iter().flatten()
-                    .filter_map(response_text).map(str::len).sum();
+                let bytes = item["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(response_text)
+                    .map(str::len)
+                    .sum();
                 if bytes > 0 {
                     let phase = message_phase(&item).map(str::to_owned);
                     has_phase |= phase.is_some();
@@ -108,7 +129,12 @@ pub(super) fn capture(scope: &str, output: Vec<Value>) -> Option<ProviderContinu
 }
 
 pub(super) fn attach(message: &mut Value, parts: &[Part], include_reasoning: bool) {
-    let parts: Vec<_> = parts.iter().filter(|part| include_reasoning || !matches!(part, Part::Reasoning { .. } | Part::Checkpoint { .. })).collect();
+    let parts: Vec<_> = parts
+        .iter()
+        .filter(|part| {
+            include_reasoning || !matches!(part, Part::Reasoning { .. } | Part::Checkpoint { .. })
+        })
+        .collect();
     if !parts.is_empty() {
         // Split before request redaction so each message's text can change length
         // without invalidating the saved phase boundaries.
@@ -121,7 +147,9 @@ pub(super) fn attach(message: &mut Value, parts: &[Part], include_reasoning: boo
                         let end = start.checked_add(*bytes)?;
                         let text = text.get(start..end)?;
                         let mut part = json!({"type":"text","text":text});
-                        if let Some(phase) = phase { part["phase"] = json!(phase); }
+                        if let Some(phase) = phase {
+                            part["phase"] = json!(phase);
+                        }
                         content.push(part);
                         start = end;
                     }
@@ -131,7 +159,9 @@ pub(super) fn attach(message: &mut Value, parts: &[Part], include_reasoning: boo
                 }
                 (!content.is_empty()).then_some(content)
             };
-            if let Some(content) = split() { message["content"] = json!(content); }
+            if let Some(content) = split() {
+                message["content"] = json!(content);
+            }
         }
         message[REASONING_ORDER] = json!(parts);
     }
@@ -171,7 +201,9 @@ fn reasoning_bytes(item: &Value) -> Option<usize> {
 }
 
 fn message_phase(item: &Value) -> Option<&str> {
-    item["phase"].as_str().filter(|phase| matches!(*phase, "commentary" | "final_answer"))
+    item["phase"]
+        .as_str()
+        .filter(|phase| matches!(*phase, "commentary" | "final_answer"))
 }
 
 pub(super) fn append_assistant(input: &mut Vec<Value>, message: &Value) {
@@ -291,31 +323,51 @@ mod tests {
             attach(&mut message, &saved.parts, true);
             let mut replay = Vec::new();
             append_assistant(&mut replay, &message);
-            assert_eq!(replay, [
-                output_message("commentary", "Checking. "),
-                output_message("final_answer", "Done."),
-            ]);
+            assert_eq!(
+                replay,
+                [
+                    output_message("commentary", "Checking. "),
+                    output_message("final_answer", "Done."),
+                ]
+            );
         }
     }
 
     #[test]
     fn message_phases_keep_reasoning_and_calls_in_their_original_order() {
         let reasoning = json!({"type":"reasoning","encrypted_content":"sealed-state"});
-        let call = json!({"type":"function_call","call_id":"c1","name":"read_file","arguments":"{}"});
-        let saved = capture("route", vec![
-            reasoning.clone(), output_message("commentary", "Checking."), call.clone(),
-        ]).unwrap();
+        let call =
+            json!({"type":"function_call","call_id":"c1","name":"read_file","arguments":"{}"});
+        let saved = capture(
+            "route",
+            vec![
+                reasoning.clone(),
+                output_message("commentary", "Checking."),
+                call.clone(),
+            ],
+        )
+        .unwrap();
         let mut message = json!({"role":"assistant","content":"Checking.","tool_calls":[{
             "id":"c1","function":{"name":"read_file","arguments":"{}"}
         }]});
         attach(&mut message, &saved.parts, true);
         let mut replay = Vec::new();
         append_assistant(&mut replay, &message);
-        assert_eq!(replay, [reasoning, output_message("commentary", "Checking."), call.clone()]);
+        assert_eq!(
+            replay,
+            [
+                reasoning,
+                output_message("commentary", "Checking."),
+                call.clone()
+            ]
+        );
         clear_replay(std::slice::from_mut(&mut message));
         let mut public_replay = Vec::new();
         append_assistant(&mut public_replay, &message);
-        assert_eq!(public_replay, [output_message("commentary", "Checking."), call]);
+        assert_eq!(
+            public_replay,
+            [output_message("commentary", "Checking."), call]
+        );
     }
 
     #[test]
@@ -328,19 +380,31 @@ mod tests {
                         {"kind":"text"}
                     ]}}]}]
         })).unwrap();
-        let messages = crate::provider::conversation_messages(&history, std::path::Path::new("."), Some("route")).unwrap();
+        let messages = crate::provider::conversation_messages(
+            &history,
+            std::path::Path::new("."),
+            Some("route"),
+        )
+        .unwrap();
         let body = crate::provider::responses_body_aliased("model", messages, &[], false);
-        assert_eq!(body["input"][1], json!({"type":"reasoning","encrypted_content":"older-state"}));
+        assert_eq!(
+            body["input"][1],
+            json!({"type":"reasoning","encrypted_content":"older-state"})
+        );
         assert_eq!(body["input"][2]["content"][0]["text"], "Earlier answer");
         assert!(body["input"][2].get("phase").is_none());
     }
 
     #[test]
     fn public_message_phases_survive_route_changes_and_rewind() {
-        let saved = capture("old-route", vec![
-            json!({"type":"reasoning","encrypted_content":"private-state"}),
-            output_message("final_answer", "Earlier answer"),
-        ]).unwrap();
+        let saved = capture(
+            "old-route",
+            vec![
+                json!({"type":"reasoning","encrypted_content":"private-state"}),
+                output_message("final_answer", "Earlier answer"),
+            ],
+        )
+        .unwrap();
         let mut history: crate::History = serde_json::from_value(json!({
             "version":1,"turns":[
                 {"prompt":"Question","model":"model","status":{"state":"complete"},
@@ -349,34 +413,68 @@ mod tests {
             ]
         })).unwrap();
         let replay = |history: &crate::History| {
-            let messages = crate::provider::conversation_messages(history, std::path::Path::new("."), Some("new-route")).unwrap();
+            let messages = crate::provider::conversation_messages(
+                history,
+                std::path::Path::new("."),
+                Some("new-route"),
+            )
+            .unwrap();
             crate::provider::responses_body_aliased("model", messages, &[], false)
         };
-        assert_eq!(replay(&history)["input"][1], output_message("final_answer", "Earlier answer"));
+        assert_eq!(
+            replay(&history)["input"][1],
+            output_message("final_answer", "Earlier answer")
+        );
         history.rewind(1);
         let body = replay(&history);
         assert_eq!(body["input"].as_array().unwrap().len(), 2);
-        assert_eq!(body["input"][1], output_message("final_answer", "Earlier answer"));
-        if let crate::Entry::Assistant { continuation: Some(saved), .. } = &history.turns[0].entries[0] {
-            assert!(saved.parts.iter().all(|part| !matches!(part, Part::Reasoning { .. })));
-        } else { panic!("message phase was cleared with private reasoning"); }
+        assert_eq!(
+            body["input"][1],
+            output_message("final_answer", "Earlier answer")
+        );
+        if let crate::Entry::Assistant {
+            continuation: Some(saved),
+            ..
+        } = &history.turns[0].entries[0]
+        {
+            assert!(
+                saved
+                    .parts
+                    .iter()
+                    .all(|part| !matches!(part, Part::Reasoning { .. }))
+            );
+        } else {
+            panic!("message phase was cleared with private reasoning");
+        }
     }
 
     #[test]
     fn redaction_and_replay_removal_keep_all_message_text() {
-        let saved = capture("route", vec![
-            output_message("commentary", "private-value "),
-            output_message("final_answer", "完成"),
-        ]).unwrap();
+        let saved = capture(
+            "route",
+            vec![
+                output_message("commentary", "private-value "),
+                output_message("final_answer", "完成"),
+            ],
+        )
+        .unwrap();
         let mut messages = vec![json!({"role":"assistant","content":"private-value 完成"})];
         attach(&mut messages[0], &saved.parts, true);
         crate::privacy::redact_known_credentials(&mut messages, &["private-value"]);
         let mut replay = Vec::new();
         append_assistant(&mut replay, &messages[0]);
         assert_eq!(replay[0]["phase"], "commentary");
-        assert!(!replay[0]["content"][0]["text"].as_str().unwrap().contains("private-value"));
+        assert!(
+            !replay[0]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("private-value")
+        );
         assert_eq!(replay[1], output_message("final_answer", "完成"));
-        let visible: String = replay.iter().map(|item| item["content"][0]["text"].as_str().unwrap()).collect();
+        let visible: String = replay
+            .iter()
+            .map(|item| item["content"][0]["text"].as_str().unwrap())
+            .collect();
         clear_replay(&mut messages);
         let mut public_replay = Vec::new();
         append_assistant(&mut public_replay, &messages[0]);

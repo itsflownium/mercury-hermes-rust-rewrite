@@ -4,16 +4,24 @@ mod capture_specialized;
 
 use regex::Regex;
 use serde_json::Value;
-use std::{borrow::Cow,sync::LazyLock};
+use std::{borrow::Cow, sync::LazyLock};
 
-const HIDDEN:&str="[REDACTED]";
-static BLOCK:LazyLock<Regex>=LazyLock::new(||Regex::new(r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----").unwrap());
-static TOKEN:LazyLock<Regex>=LazyLock::new(||Regex::new(r"\b(?:sk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{26,}|AKIA[A-Z0-9]{16}|xox[a-ceprs]-[A-Za-z0-9-]{12,}|AIza[A-Za-z0-9_-]{30,})\b|\bxoxd-[A-Za-z0-9%+/=-]{12,}").unwrap());
-static BEARER:LazyLock<Regex>=LazyLock::new(||Regex::new(r"(?i)(\b(?:Bearer|Basic)[ \t]+)[A-Za-z0-9._~+/=-]{8,}").unwrap());
-static ASSIGN:LazyLock<Regex>=LazyLock::new(||Regex::new(r#"(?im)(\b[A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?token|secret|password|passwd|refresh[_-]?token|auth[_-]?token|private[_-]?key)["']?\s*[:=]\s*)(?:"[^"\r\n]+"|'[^'\r\n]+'|[^,;\s}\]]+)"#).unwrap());
+const HIDDEN: &str = "[REDACTED]";
+static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----")
+        .unwrap()
+});
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:sk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{26,}|AKIA[A-Z0-9]{16}|xox[a-ceprs]-[A-Za-z0-9-]{12,}|AIza[A-Za-z0-9_-]{30,})\b|\bxoxd-[A-Za-z0-9%+/=-]{12,}").unwrap()
+});
+static BEARER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(\b(?:Bearer|Basic)[ \t]+)[A-Za-z0-9._~+/=-]{8,}").unwrap());
+static ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?im)(\b[A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?token|secret|password|passwd|refresh[_-]?token|auth[_-]?token|private[_-]?key)["']?\s*[:=]\s*)(?:"[^"\r\n]+"|'[^'\r\n]+'|[^,;\s}\]]+)"#).unwrap()
+});
 
-pub(crate) fn contains_secret(text:&str)->bool{
-    BLOCK.is_match(text)||TOKEN.is_match(text)||BEARER.is_match(text)||ASSIGN.is_match(text)
+pub(crate) fn contains_secret(text: &str) -> bool {
+    BLOCK.is_match(text) || TOKEN.is_match(text) || BEARER.is_match(text) || ASSIGN.is_match(text)
 }
 pub(crate) fn redacted_request_error(
     context: &str,
@@ -22,12 +30,18 @@ pub(crate) fn redacted_request_error(
 ) -> anyhow::Error {
     anyhow::anyhow!("{context}: {}", redact_capture(&error.to_string(), secrets))
 }
-pub(crate) fn redact(text:&mut String){
-    let block=BLOCK.replace_all(text,HIDDEN);
-    let token=TOKEN.replace_all(&block,HIDDEN);
-    let bearer=BEARER.replace_all(&token,"${1}[REDACTED]");
-    let result=ASSIGN.replace_all(&bearer,"${1}[REDACTED]");
-    if matches!(result,Cow::Owned(_))||matches!(bearer,Cow::Owned(_))||matches!(token,Cow::Owned(_))||matches!(block,Cow::Owned(_)){*text=result.to_string();}
+pub(crate) fn redact(text: &mut String) {
+    let block = BLOCK.replace_all(text, HIDDEN);
+    let token = TOKEN.replace_all(&block, HIDDEN);
+    let bearer = BEARER.replace_all(&token, "${1}[REDACTED]");
+    let result = ASSIGN.replace_all(&bearer, "${1}[REDACTED]");
+    if matches!(result, Cow::Owned(_))
+        || matches!(bearer, Cow::Owned(_))
+        || matches!(token, Cow::Owned(_))
+        || matches!(block, Cow::Owned(_))
+    {
+        *text = result.to_string();
+    }
 }
 /// Redact the complete captured stream before the caller takes its tail.
 pub(crate) fn redact_capture(text: &str, protected: &[&str]) -> String {
@@ -496,29 +510,51 @@ mod capture_tests {
             format!("xoxb-{}-{}", "0".repeat(12), "a".repeat(14)),
             format!("xoxe-1-{}", "My0xLTEyMzQ1Njc4".repeat(4)),
             format!("xoxe.xoxp-1-{}", "Mi0yLTEyMzQ1Njc4".repeat(4)),
-            format!("xoxc-1234567890-1234567890-{}", "0123456789abcdef".repeat(4)),
+            format!(
+                "xoxc-1234567890-1234567890-{}",
+                "0123456789abcdef".repeat(4)
+            ),
             format!("xoxd-%2F{}", "ABCDEFghijkl%2FMNOPqrst%2Bwx%3D".repeat(2)),
         ];
         for token in &tokens {
-            for input in [format!("leaked {token} here"), format!("SLACK_TOKEN={token}")] {
+            for input in [
+                format!("leaked {token} here"),
+                format!("SLACK_TOKEN={token}"),
+            ] {
                 let captured = redact_capture(&input, &[]);
-                assert!(!(6..token.len().saturating_sub(4))
-                    .any(|i| i + 8 <= token.len() && captured.contains(&token[i..i + 8])),
-                    "capture leaked {token}: {captured}");
-                assert!(captured.contains("...") || captured.contains("***"),
-                    "capture did not mask {token}: {captured}");
+                assert!(
+                    !(6..token.len().saturating_sub(4))
+                        .any(|i| i + 8 <= token.len() && captured.contains(&token[i..i + 8])),
+                    "capture leaked {token}: {captured}"
+                );
+                assert!(
+                    captured.contains("...") || captured.contains("***"),
+                    "capture did not mask {token}: {captured}"
+                );
                 let mut redacted = format!("leaked {token} here");
                 redact(&mut redacted);
-                assert!(!redacted.contains(token.as_str()), "redact leaked {token}: {redacted}");
-                assert!(redacted.contains("[REDACTED]"), "redact did not mask {token}: {redacted}");
+                assert!(
+                    !redacted.contains(token.as_str()),
+                    "redact leaked {token}: {redacted}"
+                );
+                assert!(
+                    redacted.contains("[REDACTED]"),
+                    "redact did not mask {token}: {redacted}"
+                );
             }
         }
         let cookie = format!("xoxd-{}{}", "ABCDEFGHIJKL", "%2Fcontinued%2Btail%3Dvalue");
         let mut redacted = format!("leaked {cookie} here");
         redact(&mut redacted);
-        assert_eq!(redacted, "leaked [REDACTED] here", "cookie was not masked in full");
+        assert_eq!(
+            redacted, "leaked [REDACTED] here",
+            "cookie was not masked in full"
+        );
         let captured = redact_capture(&format!("leaked {cookie} here"), &[]);
-        assert!(!captured.contains("%2Fcontinued"), "capture leaked cookie tail: {captured}");
+        assert!(
+            !captured.contains("%2Fcontinued"),
+            "capture leaked cookie tail: {captured}"
+        );
     }
 
     #[test]
@@ -705,7 +741,9 @@ mod capture_tests {
         for (name, input, expected) in fixtures {
             let actual = redact_capture(input, &[]);
             if actual != expected {
-                differences.push(format!("{name}:\n  actual:   {actual:?}\n  expected: {expected:?}"));
+                differences.push(format!(
+                    "{name}:\n  actual:   {actual:?}\n  expected: {expected:?}"
+                ));
             }
         }
         assert!(differences.is_empty(), "{}", differences.join("\n"));
@@ -717,24 +755,45 @@ mod capture_tests {
         let opaque = "native-gateway-auth-test-0123456789";
         let text = format!("key={provider}\nembedded:{provider}/{opaque}\nexact-protected-long");
         assert_eq!(
-            redact_capture(&text, &[provider, opaque, "exact-protected", "exact-protected-long"]),
+            redact_capture(
+                &text,
+                &[provider, opaque, "exact-protected", "exact-protected-long"]
+            ),
             "key=sk-or-...ffff\nembedded:sk-or-...ffff/[REDACTED]\n[REDACTED]"
         );
     }
 }
 
-fn sensitive_name(key:&str)->bool{
-    let key=key.to_ascii_lowercase().replace(['-','.'],"_");
-    ["api_key","apikey","password","passwd","client_secret","access_token","refresh_token","private_key","auth_token"].iter().any(|field|key==*field||key.ends_with(&format!("_{field}")))
+fn sensitive_name(key: &str) -> bool {
+    let key = key.to_ascii_lowercase().replace(['-', '.'], "_");
+    [
+        "api_key",
+        "apikey",
+        "password",
+        "passwd",
+        "client_secret",
+        "access_token",
+        "refresh_token",
+        "private_key",
+        "auth_token",
+    ]
+    .iter()
+    .any(|field| key == *field || key.ends_with(&format!("_{field}")))
 }
-fn redact_value(value:&mut Value){
+fn redact_value(value: &mut Value) {
     match value {
-        Value::String(s)=>redact(s),
-        Value::Array(a)=>a.iter_mut().for_each(redact_value),
-        Value::Object(obj)=>for (key,v) in obj{
-            if sensitive_name(key)&&!v.is_null(){*v=Value::String(HIDDEN.into());}else{redact_value(v);}
-        },
-        _=>{}
+        Value::String(s) => redact(s),
+        Value::Array(a) => a.iter_mut().for_each(redact_value),
+        Value::Object(obj) => {
+            for (key, v) in obj {
+                if sensitive_name(key) && !v.is_null() {
+                    *v = Value::String(HIDDEN.into());
+                } else {
+                    redact_value(v);
+                }
+            }
+        }
+        _ => {}
     }
 }
 pub(crate) fn redact_known_credentials(messages: &mut [Value], keys: &[&str]) {
@@ -766,26 +825,45 @@ pub(crate) fn redact_known_credentials(messages: &mut [Value], keys: &[&str]) {
     }
 }
 
-pub(crate) fn redact_messages(messages:&mut [Value]){
+pub(crate) fn redact_messages(messages: &mut [Value]) {
     for message in messages {
-        let tool=message["role"]=="tool";
+        let tool = message["role"] == "tool";
         match &mut message["content"] {
-            Value::String(s) if tool=>if let Ok(mut data)=serde_json::from_str::<Value>(s){
-                redact_value(&mut data);*s=data.to_string();
-            }else{redact(s)},
-            Value::String(s)=>redact(s),
-            Value::Array(parts)=>for p in parts {if let Some(Value::String(s))=p.get_mut("text"){redact(s)}},
-            _=>{}
+            Value::String(s) if tool => {
+                if let Ok(mut data) = serde_json::from_str::<Value>(s) {
+                    redact_value(&mut data);
+                    *s = data.to_string();
+                } else {
+                    redact(s)
+                }
+            }
+            Value::String(s) => redact(s),
+            Value::Array(parts) => {
+                for p in parts {
+                    if let Some(Value::String(s)) = p.get_mut("text") {
+                        redact(s)
+                    }
+                }
+            }
+            _ => {}
         }
-        if let Some(parts) = message.pointer_mut("/tool_media/parts").and_then(Value::as_array_mut) {
+        if let Some(parts) = message
+            .pointer_mut("/tool_media/parts")
+            .and_then(Value::as_array_mut)
+        {
             for part in parts {
-                if let Some(Value::String(text)) = part.get_mut("text") { redact(text); }
+                if let Some(Value::String(text)) = part.get_mut("text") {
+                    redact(text);
+                }
             }
         }
-        if let Some(calls)=message.get_mut("tool_calls").and_then(Value::as_array_mut){
+        if let Some(calls) = message.get_mut("tool_calls").and_then(Value::as_array_mut) {
             for call in calls {
-                if let Some(Value::String(args))=call["function"].get_mut("arguments") && let Ok(mut data)=serde_json::from_str::<Value>(args){
-                    redact_value(&mut data);*args=data.to_string();
+                if let Some(Value::String(args)) = call["function"].get_mut("arguments")
+                    && let Ok(mut data) = serde_json::from_str::<Value>(args)
+                {
+                    redact_value(&mut data);
+                    *args = data.to_string();
                 }
             }
         }

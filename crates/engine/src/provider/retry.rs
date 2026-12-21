@@ -218,12 +218,18 @@ mod tests {
         let body = json!({"reset_after":42});
         let next = time.now + Duration::from_secs(42);
         for deadline in [time.now - Duration::from_nanos(1), time.now] {
-            let hints = Hints { reset: Some(deadline), ..Default::default() };
+            let hints = Hints {
+                reset: Some(deadline),
+                ..Default::default()
+            };
             assert_eq!(hints.with_body_at(&body, time).reset, Some(next));
             assert_eq!(hints.with_body_at(&json!({}), time).reset, None);
         }
         let future = time.now + Duration::from_nanos(1);
-        let hints = Hints { reset: Some(future), ..Default::default() };
+        let hints = Hints {
+            reset: Some(future),
+            ..Default::default()
+        };
         assert_eq!(hints.with_body_at(&body, time).reset, Some(future));
     }
 
@@ -232,19 +238,34 @@ mod tests {
         let now = Instant::now();
         let future = now + Duration::from_secs(42);
         for stale in [now - Duration::from_nanos(1), now] {
-            let hints = Hints { retry: Some(stale), reset: Some(future) };
+            let hints = Hints {
+                retry: Some(stale),
+                reset: Some(future),
+            };
             let mut limited = ProviderFailure::new(FailureKind::RateLimit, "limit");
             limited.retry_until = Some(stale);
             limited.set_retry_after_at(hints, now);
             assert_eq!(limited.retry_until, Some(future));
-            limited.set_retry_after_at(Hints { retry: Some(stale), reset: Some(stale) }, now);
+            limited.set_retry_after_at(
+                Hints {
+                    retry: Some(stale),
+                    reset: Some(stale),
+                },
+                now,
+            );
             assert_eq!(limited.retry_until, Some(future));
 
             let mut transient = ProviderFailure::new(FailureKind::Transient, "retry");
             transient.set_retry_after_at(hints, now);
             assert_eq!(transient.retry_until, None);
             let mut quota = ProviderFailure::new(FailureKind::Quota, "quota");
-            quota.set_retry_after_at(Hints { retry: None, reset: Some(stale) }, now);
+            quota.set_retry_after_at(
+                Hints {
+                    retry: None,
+                    reset: Some(stale),
+                },
+                now,
+            );
             assert_eq!(quota.retry_until, None);
         }
     }

@@ -89,7 +89,10 @@ impl ChannelContext {
         if self.quote.is_none() && self.scrollback.is_empty() {
             return Ok(());
         }
-        let input = messages.iter_mut().rev().find(|message| message["role"] == "user")
+        let input = messages
+            .iter_mut()
+            .rev()
+            .find(|message| message["role"] == "user")
             .context("Missing channel input")?;
         let context = self.render()?;
         match &mut input["content"] {
@@ -103,7 +106,11 @@ impl ChannelContext {
     fn render(&self) -> Result<String> {
         let mut context = String::new();
         if let Some(quote) = &self.quote {
-            let header = if quote.unverified() { UNVERIFIED_QUOTE_HEADER } else { QUOTE_HEADER };
+            let header = if quote.unverified() {
+                UNVERIFIED_QUOTE_HEADER
+            } else {
+                QUOTE_HEADER
+            };
             context.push_str(&format!("\n\n{header}\n"));
             context.push_str(&serde_json::to_string(&quote.reference())?);
         }
@@ -113,7 +120,11 @@ impl ChannelContext {
             } else {
                 UNVERIFIED_SCROLLBACK_HEADER
             };
-            let rows = self.scrollback.iter().map(ChannelHistoryMessage::reference).collect::<Vec<_>>();
+            let rows = self
+                .scrollback
+                .iter()
+                .map(ChannelHistoryMessage::reference)
+                .collect::<Vec<_>>();
             context.push_str(&format!("\n\n{header}\n"));
             context.push_str(&serde_json::to_string(&rows)?);
         }

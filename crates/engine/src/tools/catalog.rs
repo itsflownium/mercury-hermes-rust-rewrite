@@ -39,7 +39,11 @@ mod tests {
     fn tool_spec_looks_up_one_registered_tool() {
         let spec = tool_spec("read_file").unwrap();
         assert_eq!(spec["name"], "read_file");
-        assert!(spec["description"].as_str().is_some_and(|d| d.contains("UTF-8")));
+        assert!(
+            spec["description"]
+                .as_str()
+                .is_some_and(|d| d.contains("UTF-8"))
+        );
         assert_eq!(spec["parameters"]["properties"]["path"]["type"], "string");
         assert_eq!(spec["parameters"]["required"], json!(["path"]));
         assert!(tool_spec("no_such_tool").is_none());
@@ -52,15 +56,31 @@ mod tests {
             .iter()
             .filter_map(|spec| spec["function"]["name"].as_str())
             .collect();
-        for expected in ["terminal", "process_manage", "memory", "delegate_task", "read_channel_attachment"] {
-            assert!(names.contains(&expected), "builtin specs must include {expected}");
+        for expected in [
+            "terminal",
+            "process_manage",
+            "memory",
+            "delegate_task",
+            "read_channel_attachment",
+        ] {
+            assert!(
+                names.contains(&expected),
+                "builtin specs must include {expected}"
+            );
         }
         let unique: std::collections::BTreeSet<&&str> = names.iter().collect();
-        assert_eq!(unique.len(), names.len(), "builtin specs must not repeat a tool");
+        assert_eq!(
+            unique.len(),
+            names.len(),
+            "builtin specs must not repeat a tool"
+        );
         let terminal = builtin_tool_spec("terminal").expect("terminal spec");
         assert_eq!(terminal["name"], "terminal");
         let memory = builtin_tool_spec("memory").expect("memory spec");
-        assert_eq!(memory["parameters"]["properties"]["target"]["enum"], json!(["memory", "user"]));
+        assert_eq!(
+            memory["parameters"]["properties"]["target"]["enum"],
+            json!(["memory", "user"])
+        );
         assert!(builtin_tool_spec("definitely_not_a_tool_xyz").is_none());
     }
 }

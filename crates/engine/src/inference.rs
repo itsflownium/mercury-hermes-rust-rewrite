@@ -11,7 +11,10 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use std::{collections::HashSet, path::{Path, PathBuf}};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ModelIdentity {
@@ -47,9 +50,18 @@ impl ProviderRoute {
             session_id: String::new(),
         }
     }
-    pub fn with_wire(mut self, wire: Option<crate::cliproxyapi::Wire>) -> Self { self.wire = wire; self }
-    pub fn with_native(mut self, native: NativeRoute) -> Self { self.native = native; self }
-    pub fn with_session(mut self, session_id: String) -> Self { self.session_id = session_id; self }
+    pub fn with_wire(mut self, wire: Option<crate::cliproxyapi::Wire>) -> Self {
+        self.wire = wire;
+        self
+    }
+    pub fn with_native(mut self, native: NativeRoute) -> Self {
+        self.native = native;
+        self
+    }
+    pub fn with_session(mut self, session_id: String) -> Self {
+        self.session_id = session_id;
+        self
+    }
 }
 
 /// Fingerprint the actual effective destination without exposing routing or credential material.
@@ -57,27 +69,45 @@ pub(crate) fn effective_identity(provider: &Provider) -> ModelIdentity {
     let config = provider.config();
     let group = provider.options().provider_group.clone();
     let wire = provider.wire();
-    let selected = config.cliproxyapi.as_deref()
+    let selected = config
+        .cliproxyapi
+        .as_deref()
         .and_then(|settings| settings.selected_route(&config.model, group.as_deref()))
         .and_then(|selection| selection.base_url.as_deref());
-    let mut scope = scope_for(&config.base_url, config.kind).unwrap_or_else(|_| "unavailable".into());
+    let mut scope =
+        scope_for(&config.base_url, config.kind).unwrap_or_else(|_| "unavailable".into());
     if group.is_some() || selected.is_some() {
         let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
         digest.update(provider.endpoint().as_str().as_bytes());
         digest.update(&[0]);
         digest.update(group.as_deref().unwrap_or("").as_bytes());
         digest.update(&[0]);
-        if let Some(wire) = wire { digest.update(wire.as_str().as_bytes()); }
-        let suffix: String = digest.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        if let Some(wire) = wire {
+            digest.update(wire.as_str().as_bytes());
+        }
+        let suffix: String = digest
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         scope = format!("{scope}#{suffix}");
     }
     if let Some(member) = &provider.pool_member {
         // Attribute to a saved account without storing its display name or key.
         let digest = ring::digest::digest(&ring::digest::SHA256, member.id.as_bytes());
-        let suffix: String = digest.as_ref()[..12].iter().map(|b| format!("{b:02x}")).collect();
+        let suffix: String = digest.as_ref()[..12]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         scope.push_str(&format!("#pool-{suffix}"));
     }
-    ModelIdentity { provider: scope, model: config.model.trim().to_owned(), group, wire }
+    ModelIdentity {
+        provider: scope,
+        model: config.model.trim().to_owned(),
+        group,
+        wire,
+    }
 }
 
 /// A Mercury-owned provider and authentication selection for one inference route.
@@ -111,13 +141,20 @@ impl InferenceTarget {
     pub fn key(&self) -> String {
         match self {
             Self::Chat => "chat".into(),
-            Self::Endpoint(id) if id.starts_with("endpoint:") || id.starts_with("cpa-") => id.clone(),
+            Self::Endpoint(id) if id.starts_with("endpoint:") || id.starts_with("cpa-") => {
+                id.clone()
+            }
             Self::Endpoint(id) => format!("endpoint:{id}"),
             Self::Account(id) => format!("account:{id}"),
         }
     }
 
-    pub fn resolve(&self, home: &Path, chat: Option<&ProviderRoute>, model: Option<&str>) -> Result<ProviderRoute> {
+    pub fn resolve(
+        &self,
+        home: &Path,
+        chat: Option<&ProviderRoute>,
+        model: Option<&str>,
+    ) -> Result<ProviderRoute> {
         let route = self.resolve_selection(home, chat, model)?;
         route.config.validate()?;
         Ok(route)
@@ -125,17 +162,33 @@ impl InferenceTarget {
 
     /// Resolve an endpoint and group for model discovery before a model is selected.
     /// The returned route must still be fully validated before inference.
-    pub fn resolve_catalog(&self, home: &Path, chat: Option<&ProviderRoute>) -> Result<ProviderRoute> {
+    pub fn resolve_catalog(
+        &self,
+        home: &Path,
+        chat: Option<&ProviderRoute>,
+    ) -> Result<ProviderRoute> {
         self.resolve_selection(home, chat, None)
     }
 
-    fn resolve_selection(&self, home: &Path, chat: Option<&ProviderRoute>, model: Option<&str>) -> Result<ProviderRoute> {
+    fn resolve_selection(
+        &self,
+        home: &Path,
+        chat: Option<&ProviderRoute>,
+        model: Option<&str>,
+    ) -> Result<ProviderRoute> {
         let mut route = match self {
-            Self::Chat => chat.cloned().context("Select an explicit embedding endpoint")?,
+            Self::Chat => chat
+                .cloned()
+                .context("Select an explicit embedding endpoint")?,
             Self::Endpoint(id) => {
                 validate_endpoint_id(id)?;
-                let name = if id.starts_with("endpoint:") { id.clone() }
-                    else if id.contains(':') { format!("endpoint:{id}") } else { id.clone() };
+                let name = if id.starts_with("endpoint:") {
+                    id.clone()
+                } else if id.contains(':') {
+                    format!("endpoint:{id}")
+                } else {
+                    id.clone()
+                };
                 let store = EndpointStore::open(&home.join("providers"))?;
                 let (id, config, group) = store.model_route(&name)?;
                 let mut route = ProviderRoute::new(config, group)
@@ -145,8 +198,17 @@ impl InferenceTarget {
             }
             Self::Account(id) => {
                 let (base_url, default_model) = account_endpoint(id)?;
-                ProviderRoute::new(Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None,
-                    base_url: base_url.into(), model: default_model.into(), api_key: String::new() }, None)
+                ProviderRoute::new(
+                    Config {
+                        kind: Default::default(),
+                        commandcode_env_zdr: None,
+                        cliproxyapi: None,
+                        base_url: base_url.into(),
+                        model: default_model.into(),
+                        api_key: String::new(),
+                    },
+                    None,
+                )
             }
         };
         route.config.base_url = scope_for(&route.config.base_url, route.config.kind)?;
@@ -156,8 +218,6 @@ impl InferenceTarget {
         route.config.model = model.unwrap_or(&route.config.model).trim().to_owned();
         Ok(route)
     }
-
-
 }
 
 fn validate_endpoint_id(id: &str) -> Result<()> {
@@ -257,44 +317,49 @@ pub struct CompletionInference {
 }
 
 macro_rules! run_structured {
-    ($self:expr, $tools:expr, $may_fallback:expr, |$provider:ident| $call:expr) => { async {
-        let (active_identity, first_error) = match $self.task.refreshed_checked().await {
-            Ok(refreshed) => {
-                let active = refreshed.as_ref().unwrap_or(&$self.task.provider);
-                let first = {
-                    let $provider = active;
+    ($self:expr, $tools:expr, $may_fallback:expr, |$provider:ident| $call:expr) => {
+        async {
+            let (active_identity, first_error) = match $self.task.refreshed_checked().await {
+                Ok(refreshed) => {
+                    let active = refreshed.as_ref().unwrap_or(&$self.task.provider);
+                    let first = {
+                        let $provider = active;
+                        $call
+                    };
+                    match first {
+                        Ok(value) => return Ok((value, effective_identity(active))),
+                        Err(error) if !$may_fallback || !provider::can_fallback(&error) => {
+                            return Err(error);
+                        }
+                        Err(error) => (active.route_identity(), error),
+                    }
+                }
+                Err(RefreshError::RouteChanged(error)) => return Err(error),
+                Err(RefreshError::Auth(error)) => ($self.task.provider.route_identity(), error),
+            };
+            let Some(mut chain) = $self.fallback_chain($tools) else {
+                return Err(first_error);
+            };
+            let mut tried = HashSet::from([active_identity]);
+            let mut last_error = first_error;
+            while let Some(next) = chain.next(&$self.home, &mut tried).await {
+                if next.validate_structured_options().is_err() {
+                    continue;
+                }
+                let attempt = {
+                    let $provider = &next;
                     $call
                 };
-                match first {
-                    Ok(value) => return Ok((value, effective_identity(active))),
-                    Err(error) if !$may_fallback || !provider::can_fallback(&error) => return Err(error),
-                    Err(error) => (active.route_identity(), error),
+                match attempt {
+                    Ok(value) => return Ok((value, effective_identity(&next))),
+                    Err(err) if $may_fallback && provider::can_fallback(&err) => last_error = err,
+                    Err(err) => return Err(err),
                 }
             }
-            Err(RefreshError::RouteChanged(error)) => return Err(error),
-            Err(RefreshError::Auth(error)) => ($self.task.provider.route_identity(), error),
-        };
-        let Some(mut chain) = $self.fallback_chain($tools) else {
-            return Err(first_error);
-        };
-        let mut tried = HashSet::from([active_identity]);
-        let mut last_error = first_error;
-        while let Some(next) = chain.next(&$self.home, &mut tried).await {
-            if next.validate_structured_options().is_err() {
-                continue;
-            }
-            let attempt = {
-                let $provider = &next;
-                $call
-            };
-            match attempt {
-                Ok(value) => return Ok((value, effective_identity(&next))),
-                Err(err) if $may_fallback && provider::can_fallback(&err) => last_error = err,
-                Err(err) => return Err(err),
-            }
+            Err(chain.exhaustion_error(last_error))
         }
-        Err(chain.exhaustion_error(last_error))
-    }.await };
+        .await
+    };
 }
 
 impl CompletionInference {
@@ -305,19 +370,35 @@ impl CompletionInference {
         model: Option<&str>,
         reasoning_effort: Option<&str>,
     ) -> Result<Self> {
-        Self::open_route(home, &ProviderRoute::new(chat.clone(), None), target, model, reasoning_effort).await
+        Self::open_route(
+            home,
+            &ProviderRoute::new(chat.clone(), None),
+            target,
+            model,
+            reasoning_effort,
+        )
+        .await
     }
 
     pub async fn open_route(
-        home: &Path, chat: &ProviderRoute, target: &InferenceTarget,
-        model: Option<&str>, reasoning_effort: Option<&str>,
+        home: &Path,
+        chat: &ProviderRoute,
+        target: &InferenceTarget,
+        model: Option<&str>,
+        reasoning_effort: Option<&str>,
     ) -> Result<Self> {
-        let options = GenerationOptions { reasoning_effort: reasoning_effort.map(str::to_owned), ..Default::default() };
+        let options = GenerationOptions {
+            reasoning_effort: reasoning_effort.map(str::to_owned),
+            ..Default::default()
+        };
         Self::with_route_options(home, chat, target, model, options).await
     }
 
     pub(crate) async fn with_route_options(
-        home: &Path, chat: &ProviderRoute, target: &InferenceTarget, model: Option<&str>,
+        home: &Path,
+        chat: &ProviderRoute,
+        target: &InferenceTarget,
+        model: Option<&str>,
         mut options: GenerationOptions,
     ) -> Result<Self> {
         let route = target.resolve(home, Some(chat), model)?;
@@ -337,7 +418,11 @@ impl CompletionInference {
         let primary = config.clone();
         let saved_options = options.clone();
         let mut task = TaskProvider::open(config, options).await?;
-        task.provider = task.provider.with_model_route().await?.override_wire(wire)?;
+        task.provider = task
+            .provider
+            .with_model_route()
+            .await?
+            .override_wire(wire)?;
         if task.provider.config().kind == crate::ProviderKind::CliProxyApi {
             task.identity = effective_identity(&task.provider);
         }
@@ -373,7 +458,8 @@ impl CompletionInference {
         model: Option<&str>,
     ) -> Result<bool> {
         let current = InferenceTarget::Endpoint(id.to_owned()).resolve(home, None, model)?;
-        Ok(&current.config == self.task.provider.config() && current.group == self.task.provider.options().provider_group)
+        Ok(&current.config == self.task.provider.config()
+            && current.group == self.task.provider.options().provider_group)
     }
 
     fn fallback_chain(&self, tools: bool) -> Option<Chain> {
@@ -385,7 +471,9 @@ impl CompletionInference {
         if routes.is_empty() {
             return None;
         }
-        let routing = settings.provider_routing.unwrap_or_else(|| self.routing.clone());
+        let routing = settings
+            .provider_routing
+            .unwrap_or_else(|| self.routing.clone());
         let required = RequiredCapabilities {
             tools,
             images: false,
@@ -408,7 +496,9 @@ impl CompletionInference {
         name: &str,
         schema: &Value,
     ) -> Result<Value> {
-        self.complete_json_with_route(system, input, name, schema).await.map(|(value, _)| value)
+        self.complete_json_with_route(system, input, name, schema)
+            .await
+            .map(|(value, _)| value)
     }
 
     pub(crate) async fn complete_json_with_route(
@@ -437,11 +527,24 @@ impl CompletionInference {
             tool_invoked.store(true, std::sync::atomic::Ordering::Relaxed);
             run(args)
         };
-        run_structured!(self, true, !tool_invoked.load(std::sync::atomic::Ordering::Relaxed), |provider| {
-            provider
-                .complete_json_with_tool(system, input, name, schema, StructuredTool { ..tool }, &mut tracked)
-                .await
-        }).map(|(value, _)| value)
+        run_structured!(
+            self,
+            true,
+            !tool_invoked.load(std::sync::atomic::Ordering::Relaxed),
+            |provider| {
+                provider
+                    .complete_json_with_tool(
+                        system,
+                        input,
+                        name,
+                        schema,
+                        StructuredTool { ..tool },
+                        &mut tracked,
+                    )
+                    .await
+            }
+        )
+        .map(|(value, _)| value)
     }
 }
 
@@ -465,13 +568,20 @@ impl EmbeddingInference {
             !portal::is_portal(&config.base_url) || config.model != portal::AUTO_MODEL,
             "Select an explicit Nous embedding model"
         );
-        let options = GenerationOptions { provider_group: route.group, ..Default::default() };
+        let options = GenerationOptions {
+            provider_group: route.group,
+            ..Default::default()
+        };
         let mut task = TaskProvider::open(config, options).await?;
         let embedding_url = task.provider.embedding_url()?;
         // Preserve the legacy identity for unchanged routes while separating selected
         // groups and per-model destinations. Only a digest of the route is persisted.
         let group = task.provider.options().provider_group.as_deref();
-        let selected = task.provider.config().cliproxyapi.as_deref()
+        let selected = task
+            .provider
+            .config()
+            .cliproxyapi
+            .as_deref()
             .and_then(|settings| settings.selected_route(&task.provider.config().model, group))
             .and_then(|route| route.base_url.as_deref());
         if group.is_some() || selected.is_some() {
@@ -479,7 +589,12 @@ impl EmbeddingInference {
             digest.update(embedding_url.as_str().as_bytes());
             digest.update(&[0]);
             digest.update(group.unwrap_or("").as_bytes());
-            let suffix: String = digest.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+            let suffix: String = digest
+                .finish()
+                .as_ref()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
             task.identity.provider = format!("{}#{}", task.identity.provider, suffix);
         }
         Ok(Self {

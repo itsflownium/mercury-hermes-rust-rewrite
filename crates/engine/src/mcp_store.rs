@@ -25,12 +25,7 @@
 //! resumes. Any other name is refused and leaves the empty file intact.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::Write,
-    path::Path,
-};
+use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
 pub const STORE_FILE: &str = "mcp-servers.json";
 pub const LOCK_FILE: &str = "mcp-servers.lock";
@@ -75,10 +70,7 @@ fn is_whole_template(value: &str) -> bool {
     else {
         return false;
     };
-    !inner.is_empty()
-        && inner
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    !inner.is_empty() && inner.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// One configured HTTP MCP server. `token` is stored sealed (or plain where
@@ -224,7 +216,10 @@ impl std::fmt::Debug for CredentialSnapshot {
 
 impl CredentialSnapshot {
     pub fn of(server: &Server) -> Self {
-        let mut binding = vec![server.name.as_str(), server.entry_id.as_deref().unwrap_or_default()];
+        let mut binding = vec![
+            server.name.as_str(),
+            server.entry_id.as_deref().unwrap_or_default(),
+        ];
         for (name, value) in &server.headers {
             binding.extend([name.as_str(), value.as_str()]);
         }
@@ -254,7 +249,10 @@ impl CredentialSnapshot {
 /// is restricted to a short tool-safe token.
 pub fn validate_name(name: &str) -> Result<String> {
     let name = name.trim();
-    ensure!(!name.contains("__") && !name.ends_with('_'), "MCP server name conflicts with the '__' tool separator");
+    ensure!(
+        !name.contains("__") && !name.ends_with('_'),
+        "MCP server name conflicts with the '__' tool separator"
+    );
     ensure!(
         !name.is_empty()
             && name.len() <= 48
@@ -295,9 +293,7 @@ pub fn validate_env_var(name: &str) -> Result<String> {
                 .chars()
                 .next()
                 .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
         "env_var must be a valid environment variable name"
     );
     Ok(name.to_owned())
@@ -350,8 +346,8 @@ pub fn validate_headers(headers: &BTreeMap<String, String>) -> Result<()> {
     for (name, value) in headers {
         // A sealed value is longer than the plaintext it protects; the
         // wider bound applies to the sealed form only.
-        let length_ok = value.len() < 8192
-            || (crate::secret::is_sealed(value) && value.len() < 16_384);
+        let length_ok =
+            value.len() < 8192 || (crate::secret::is_sealed(value) && value.len() < 16_384);
         ensure!(
             !name.is_empty() && name.len() <= 128 && length_ok,
             "Invalid MCP server header"
@@ -417,7 +413,10 @@ fn check_missing_store_root(root: &Path) -> Result<()> {
     for parent in root.ancestors() {
         match fs::metadata(parent) {
             Ok(metadata) => {
-                ensure!(metadata.is_dir(), "MCP profile path crosses a non-directory");
+                ensure!(
+                    metadata.is_dir(),
+                    "MCP profile path crosses a non-directory"
+                );
                 break;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -513,8 +512,8 @@ pub fn read(root: &Path) -> Result<Vec<Server>> {
             );
         }
         if let Some(token) = &server.token {
-            let length_ok = token.len() < 8192
-                || (crate::secret::is_sealed(token) && token.len() < 16_384);
+            let length_ok =
+                token.len() < 8192 || (crate::secret::is_sealed(token) && token.len() < 16_384);
             ensure!(
                 length_ok && !token.chars().any(char::is_control),
                 "MCP server '{}' in store has an invalid credential",
@@ -641,9 +640,7 @@ pub(crate) fn mutate_locked(
     base: impl FnOnce() -> Result<Vec<Server>>,
     change: impl FnOnce(&mut Vec<Server>) -> Result<()>,
 ) -> Result<Vec<Server>> {
-    mutate_locked_conditional(root, _lock, base, |servers| {
-        change(servers).map(|()| true)
-    })
+    mutate_locked_conditional(root, _lock, base, |servers| change(servers).map(|()| true))
 }
 
 /// Like [`mutate_locked`], but the change closure reports whether the
@@ -661,10 +658,7 @@ pub(crate) fn mutate_locked_conditional(
     // case, which by construction has no store file another writer could
     // own — except a racing first migration, whose entry the re-read wins.
     let mut servers = if exists(root) { read(root)? } else { base()? };
-    let before_names: Vec<String> = servers
-        .iter()
-        .map(|server| server.name.clone())
-        .collect();
+    let before_names: Vec<String> = servers.iter().map(|server| server.name.clone()).collect();
     let persist = change(&mut servers)?;
     if !persist {
         return Ok(servers);
@@ -871,15 +865,17 @@ mod tests {
 
         let mut server = entry("files", "http://127.0.0.1:9/mcp");
         server.token = Some("fixture-secret".into());
-        server
-            .headers
-            .insert("X-Trace".into(), "on".into());
-        let written = mutate(root, move || Ok(vec![server]), |servers| {
-            for entry in servers {
-                entry.url = crate::connector::validated(&entry.url)?.to_string();
-            }
-            Ok(())
-        })
+        server.headers.insert("X-Trace".into(), "on".into());
+        let written = mutate(
+            root,
+            move || Ok(vec![server]),
+            |servers| {
+                for entry in servers {
+                    entry.url = crate::connector::validated(&entry.url)?.to_string();
+                }
+                Ok(())
+            },
+        )
         .unwrap();
         assert!(exists(root));
         let text = fs::read_to_string(store_path(root)).unwrap();
@@ -893,18 +889,28 @@ mod tests {
         assert_eq!(read(root).unwrap(), written);
 
         // A later mutation keeps the sealed token byte-identical.
-        let again = mutate(root, || Ok(Vec::new()), |servers| {
-            servers[0].enabled = false;
-            Ok(())
-        }).unwrap();
+        let again = mutate(
+            root,
+            || Ok(Vec::new()),
+            |servers| {
+                servers[0].enabled = false;
+                Ok(())
+            },
+        )
+        .unwrap();
         assert_eq!(again[0].token, written[0].token);
         assert!(!again[0].enabled);
         assert_eq!(again[0].auth(), "bearer");
 
-        let emptied = mutate(root, || Ok(Vec::new()), |servers| {
-            servers.retain(|server| server.name != "files");
-            Ok(())
-        }).unwrap();
+        let emptied = mutate(
+            root,
+            || Ok(Vec::new()),
+            |servers| {
+                servers.retain(|server| server.name != "files");
+                Ok(())
+            },
+        )
+        .unwrap();
         assert!(emptied.is_empty());
         assert!(
             exists(root),
@@ -934,12 +940,16 @@ mod tests {
         std::os::unix::fs::symlink(&target, store_path(root)).unwrap();
         assert!(read(root).is_err());
         assert!(
-            mutate(root, || Ok(vec![entry("files", "http://127.0.0.1:9/mcp")]), |servers| {
-                for entry in servers {
-                    entry.url = crate::connector::validated(&entry.url)?.to_string();
+            mutate(
+                root,
+                || Ok(vec![entry("files", "http://127.0.0.1:9/mcp")]),
+                |servers| {
+                    for entry in servers {
+                        entry.url = crate::connector::validated(&entry.url)?.to_string();
+                    }
+                    Ok(())
                 }
-                Ok(())
-            })
+            )
             .is_err()
         );
         assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"servers":[]}"#);
@@ -951,12 +961,16 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        mutate(root, || Ok(vec![entry("files", "http://127.0.0.1:9/mcp")]), |servers| {
-            for entry in servers {
-                entry.url = crate::connector::validated(&entry.url)?.to_string();
-            }
-            Ok(())
-        })
+        mutate(
+            root,
+            || Ok(vec![entry("files", "http://127.0.0.1:9/mcp")]),
+            |servers| {
+                for entry in servers {
+                    entry.url = crate::connector::validated(&entry.url)?.to_string();
+                }
+                Ok(())
+            },
+        )
         .unwrap();
         assert_eq!(
             fs::metadata(store_path(root)).unwrap().permissions().mode() & 0o777,
@@ -991,10 +1005,7 @@ mod tests {
         let mut server = entry("files", "http://127.0.0.1:9/mcp");
         server.headers = [
             ("X-Api-Key".to_owned(), "api-key-secret".to_owned()),
-            (
-                "Authorization".to_owned(),
-                "Basic basic-secret".to_owned(),
-            ),
+            ("Authorization".to_owned(), "Basic basic-secret".to_owned()),
             ("Cookie".to_owned(), "session=cookie-secret".to_owned()),
             ("X-Auth-Token".to_owned(), "${MY_TOKEN}".to_owned()),
             (
@@ -1005,12 +1016,16 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        mutate(root, move || Ok(vec![server]), |servers| {
-            for entry in servers {
-                entry.url = crate::connector::validated(&entry.url)?.to_string();
-            }
-            Ok(())
-        })
+        mutate(
+            root,
+            move || Ok(vec![server]),
+            |servers| {
+                for entry in servers {
+                    entry.url = crate::connector::validated(&entry.url)?.to_string();
+                }
+                Ok(())
+            },
+        )
         .unwrap();
         let text = fs::read_to_string(store_path(root)).unwrap();
         for secret in ["api-key-secret", "basic-secret", "cookie-secret"] {
@@ -1063,12 +1078,16 @@ mod tests {
         .into_iter()
         .collect();
         assert!(
-            mutate(root, move || Ok(vec![server]), |servers| {
-                for entry in servers {
-                    entry.url = crate::connector::validated(&entry.url)?.to_string();
+            mutate(
+                root,
+                move || Ok(vec![server]),
+                |servers| {
+                    for entry in servers {
+                        entry.url = crate::connector::validated(&entry.url)?.to_string();
+                    }
+                    Ok(())
                 }
-                Ok(())
-            })
+            )
             .is_err()
         );
         assert!(!exists(root), "a refused mutation must not write a store");
@@ -1079,10 +1098,7 @@ mod tests {
         assert!(normalize_credential("mercury-sealed:1:AAAA").is_err());
         assert!(normalize_credential("hermes-sealed:1:AAAA").is_err());
         assert!(normalize_credential("Bearer mercury-sealed:1:AAAA").is_err());
-        let secret = BTreeMap::from([(
-            "x-api-key".to_owned(),
-            "mercury-sealed:1:AAAA".to_owned(),
-        )]);
+        let secret = BTreeMap::from([("x-api-key".to_owned(), "mercury-sealed:1:AAAA".to_owned())]);
         assert!(validate_new_headers(&secret).is_err());
         let plain = BTreeMap::from([("x-trace".to_owned(), "mercury-sealed:1:AAAA".to_owned())]);
         assert!(validate_new_headers(&plain).is_ok());
@@ -1113,12 +1129,16 @@ mod tests {
         assert!(read(root).is_err());
         // Add-style mutations refuse a corrupt store and leave it in place.
         assert!(
-            mutate(root, || Ok(vec![entry("files", "http://127.0.0.1:9/mcp")]), |servers| {
-                for entry in servers {
-                    entry.url = crate::connector::validated(&entry.url)?.to_string();
+            mutate(
+                root,
+                || Ok(vec![entry("files", "http://127.0.0.1:9/mcp")]),
+                |servers| {
+                    for entry in servers {
+                        entry.url = crate::connector::validated(&entry.url)?.to_string();
+                    }
+                    Ok(())
                 }
-                Ok(())
-            })
+            )
             .is_err()
         );
         assert!(exists(root));
@@ -1127,12 +1147,16 @@ mod tests {
         assert!(!exists(root));
         assert!(!remove_corrupt(root).unwrap());
         // A healthy store is never cleared by the repair path.
-        mutate(root, || Ok(vec![entry("files", "http://127.0.0.1:9/mcp")]), |servers| {
-            for entry in servers {
-                entry.url = crate::connector::validated(&entry.url)?.to_string();
-            }
-            Ok(())
-        })
+        mutate(
+            root,
+            || Ok(vec![entry("files", "http://127.0.0.1:9/mcp")]),
+            |servers| {
+                for entry in servers {
+                    entry.url = crate::connector::validated(&entry.url)?.to_string();
+                }
+                Ok(())
+            },
+        )
         .unwrap();
         assert!(!remove_corrupt(root).unwrap());
         assert!(exists(root));
@@ -1147,12 +1171,16 @@ mod tests {
         fs::write(&target, "untouched").unwrap();
         std::os::unix::fs::symlink(&target, root.join(LOCK_FILE)).unwrap();
         assert!(
-            mutate(root, || Ok(vec![entry("files", "http://127.0.0.1:9/mcp")]), |servers| {
-                for entry in servers {
-                    entry.url = crate::connector::validated(&entry.url)?.to_string();
+            mutate(
+                root,
+                || Ok(vec![entry("files", "http://127.0.0.1:9/mcp")]),
+                |servers| {
+                    for entry in servers {
+                        entry.url = crate::connector::validated(&entry.url)?.to_string();
+                    }
+                    Ok(())
                 }
-                Ok(())
-            })
+            )
             .is_err()
         );
         assert_eq!(fs::read_to_string(&target).unwrap(), "untouched");
@@ -1266,18 +1294,32 @@ mod tests {
         assert!(validate_headers(&BTreeMap::from([("a".repeat(128), "v".to_owned())])).is_ok());
         assert!(validate_headers(&BTreeMap::from([("a".repeat(129), "v".to_owned())])).is_err());
         // Plain values: 8191 passes, 8192 fails.
-        assert!(validate_headers(&BTreeMap::from([("x-long".to_owned(), "a".repeat(8191))])).is_ok());
-        assert!(validate_headers(&BTreeMap::from([("x-long".to_owned(), "a".repeat(8192))])).is_err());
+        assert!(
+            validate_headers(&BTreeMap::from([("x-long".to_owned(), "a".repeat(8191))])).is_ok()
+        );
+        assert!(
+            validate_headers(&BTreeMap::from([("x-long".to_owned(), "a".repeat(8192))])).is_err()
+        );
         // Sealed values get the wider bound: 16383 passes, 16384 fails.
-        let sealed_at = format!("mercury-sealed:1:{}", "A".repeat(16_383 - "mercury-sealed:1:".len()));
+        let sealed_at = format!(
+            "mercury-sealed:1:{}",
+            "A".repeat(16_383 - "mercury-sealed:1:".len())
+        );
         assert_eq!(sealed_at.len(), 16_383);
         assert!(validate_headers(&BTreeMap::from([("x-long".to_owned(), sealed_at)])).is_ok());
-        let sealed_over = format!("mercury-sealed:1:{}", "A".repeat(16_384 - "mercury-sealed:1:".len()));
+        let sealed_over = format!(
+            "mercury-sealed:1:{}",
+            "A".repeat(16_384 - "mercury-sealed:1:".len())
+        );
         assert_eq!(sealed_over.len(), 16_384);
         assert!(validate_headers(&BTreeMap::from([("x-long".to_owned(), sealed_over)])).is_err());
         // Illegal header name / value shapes fail via reqwest validation.
-        assert!(validate_headers(&BTreeMap::from([("bad name".to_owned(), "v".to_owned())])).is_err());
-        assert!(validate_headers(&BTreeMap::from([("x-trace".to_owned(), "a\nb".to_owned())])).is_err());
+        assert!(
+            validate_headers(&BTreeMap::from([("bad name".to_owned(), "v".to_owned())])).is_err()
+        );
+        assert!(
+            validate_headers(&BTreeMap::from([("x-trace".to_owned(), "a\nb".to_owned())])).is_err()
+        );
     }
 
     #[test]
@@ -1303,10 +1345,16 @@ mod tests {
         write_token(&"a".repeat(16_384));
         assert!(read(root).is_err());
         // Sealed tokens get the wider bound: 16383 passes, 16384 fails.
-        let sealed_at = format!("mercury-sealed:1:{}", "A".repeat(16_383 - "mercury-sealed:1:".len()));
+        let sealed_at = format!(
+            "mercury-sealed:1:{}",
+            "A".repeat(16_383 - "mercury-sealed:1:".len())
+        );
         write_token(&sealed_at);
         assert!(read(root).is_ok());
-        let sealed_over = format!("mercury-sealed:1:{}", "A".repeat(16_384 - "mercury-sealed:1:".len()));
+        let sealed_over = format!(
+            "mercury-sealed:1:{}",
+            "A".repeat(16_384 - "mercury-sealed:1:".len())
+        );
         write_token(&sealed_over);
         assert!(read(root).is_err());
         // Control-bearing tokens are refused even when short (the \u0001
@@ -1401,7 +1449,8 @@ mod tests {
     fn omitted_activation_defaults_enabled_and_token_presence_is_exact() {
         let mut server: Server = serde_json::from_value(serde_json::json!({
             "name": "files", "url": "https://files.example/mcp"
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(server.enabled);
         assert!(!server.has_token());
         server.token = Some(String::new());
@@ -1486,7 +1535,10 @@ mod tests {
         }
         let output = command.output().unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success() && stdout.contains("fixture reached token normalization"), "{stdout}");
+        assert!(
+            output.status.success() && stdout.contains("fixture reached token normalization"),
+            "{stdout}"
+        );
     }
 
     #[test]
@@ -1501,5 +1553,4 @@ mod tests {
         let lock = lock_store(root).unwrap();
         assert!(lock.metadata().unwrap().is_file());
     }
-
 }

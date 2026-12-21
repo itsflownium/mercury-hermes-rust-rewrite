@@ -533,21 +533,39 @@ fn related_guidance_matches_exact_selected_names() {
     let dir = tempfile::tempdir().unwrap();
     let builtin = store(dir.path()).tool_spec().unwrap();
     let base = builtin["function"]["description"].as_str().unwrap();
-    let names = ["skills_list", "skill_view", "skill_manage", "session_search"];
+    let names = [
+        "skills_list",
+        "skill_view",
+        "skill_manage",
+        "session_search",
+    ];
     for name in names {
         assert!(!base.contains(name));
         let mut specs = vec![builtin.clone(), json!({"function": {"name": name}})];
         add_tool_guidance(&mut specs, Some(&builtin));
         let description = specs[0]["function"]["description"].as_str().unwrap();
         for expected in names {
-            assert_eq!(description.contains(expected), expected == name, "{name}: {expected}");
+            assert_eq!(
+                description.contains(expected),
+                expected == name,
+                "{name}: {expected}"
+            );
         }
-        assert_eq!(specs[0]["function"]["parameters"], builtin["function"]["parameters"]);
+        assert_eq!(
+            specs[0]["function"]["parameters"],
+            builtin["function"]["parameters"]
+        );
     }
-    let mut specs = vec![builtin.clone(), json!({"function": {"name": "skills_list_extra"}})];
+    let mut specs = vec![
+        builtin.clone(),
+        json!({"function": {"name": "skills_list_extra"}}),
+    ];
     add_tool_guidance(&mut specs, Some(&builtin));
     assert_eq!(specs[0], builtin);
-    let mut unrelated = vec![json!({"function": {"name": "memory", "description": "external"}}), json!({"function": {"name": "skill_view"}})];
+    let mut unrelated = vec![
+        json!({"function": {"name": "memory", "description": "external"}}),
+        json!({"function": {"name": "skill_view"}}),
+    ];
     let before = unrelated.clone();
     add_tool_guidance(&mut unrelated, Some(&builtin));
     assert_eq!(unrelated, before);

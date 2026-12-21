@@ -313,7 +313,12 @@ fn nested_delegation_intersects_live_tools_and_pins_approval() {
     let allowed = ChildGrant::child("research", role.clone(), &enabled, None, false).unwrap();
     assert!(allowed.may_delegate());
     assert!(allowed.may_fallback());
-    assert!(DelegationSettings::default().role("default").unwrap().allow_profile_fallbacks);
+    assert!(
+        DelegationSettings::default()
+            .role("default")
+            .unwrap()
+            .allow_profile_fallbacks
+    );
 
     let denied_role = DelegationRole {
         allow_profile_fallbacks: false,
@@ -328,7 +333,12 @@ fn nested_delegation_intersects_live_tools_and_pins_approval() {
     let mut options = GenerationOptions::default();
     nested.apply(&mut live, &mut options);
     assert_eq!(
-        [live.file_tools, live.terminal_tools, live.mcp_tools, live.memory_tool],
+        [
+            live.file_tools,
+            live.terminal_tools,
+            live.mcp_tools,
+            live.memory_tool
+        ],
         [false; 4]
     );
     assert_eq!(live.approval_mode, "smart");

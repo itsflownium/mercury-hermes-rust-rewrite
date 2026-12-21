@@ -225,7 +225,9 @@ mod linux_fs {
 fn linux_case_capability(kind: u64, inode_flags: impl FnOnce() -> Option<i32>) -> Option<bool> {
     match kind {
         linux_fs::TMPFS | linux_fs::RAMFS => Some(true),
-        linux_fs::EXT4 | linux_fs::F2FS => inode_flags().map(|flags| flags & linux_fs::CASEFOLD == 0),
+        linux_fs::EXT4 | linux_fs::F2FS => {
+            inode_flags().map(|flags| flags & linux_fs::CASEFOLD == 0)
+        }
         _ => None,
     }
 }
@@ -495,13 +497,18 @@ impl Store {
             let parent = dir.open_dir(parent)?;
             let key = TerminalPathKey {
                 parent: workspace_identity(&parent)?,
-                name: p.file_name().context("Invalid checkpoint path")?.to_str()
-                    .context("Checkpoint paths must be UTF-8")?.to_owned(),
+                name: p
+                    .file_name()
+                    .context("Invalid checkpoint path")?
+                    .to_str()
+                    .context("Checkpoint paths must be UTF-8")?
+                    .to_owned(),
                 file: path_identity(&dir, &p)?,
             };
             for previous in &seen {
                 let conflict = key.conflicts_with(previous, || {
-                    directory_case_capability(&parent).or_else(|| observed_case_sensitivity(&parent))
+                    directory_case_capability(&parent)
+                        .or_else(|| observed_case_sensitivity(&parent))
                 });
                 ensure!(!conflict, "Duplicate checkpoint path");
             }
@@ -605,7 +612,10 @@ impl Store {
         ensure!(g.state == "pending", "Checkpoint is not pending");
         self.validate_terminal_paths(
             &g.workspace,
-            &g.items.iter().map(|item| item.path.clone()).collect::<Vec<_>>(),
+            &g.items
+                .iter()
+                .map(|item| item.path.clone())
+                .collect::<Vec<_>>(),
         )?;
         let dir = open_identified(&g.workspace, &g.identity)?;
         let mut total = 0;
@@ -1003,11 +1013,22 @@ mod tests {
         assert_eq!(linux_case_capability(RAMFS, unreachable), Some(true));
         for kind in [EXT4, F2FS] {
             assert_eq!(linux_case_capability(kind, || Some(0)), Some(true));
-            assert_eq!(linux_case_capability(kind, || Some(CASEFOLD | 1)), Some(false));
+            assert_eq!(
+                linux_case_capability(kind, || Some(CASEFOLD | 1)),
+                Some(false)
+            );
             assert_eq!(linux_case_capability(kind, || Some(!CASEFOLD)), Some(true));
-            assert_eq!(linux_case_capability(kind, || None), None, "unreadable flags stay unknown");
+            assert_eq!(
+                linux_case_capability(kind, || None),
+                None,
+                "unreadable flags stay unknown"
+            );
         }
-        assert_eq!(linux_case_capability(0x9123_683e, || Some(0)), None, "btrfs is not assumed");
+        assert_eq!(
+            linux_case_capability(0x9123_683e, || Some(0)),
+            None,
+            "btrfs is not assumed"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -1026,7 +1047,10 @@ mod tests {
             if base == Path::new("/dev/shm") {
                 assert_eq!(kind, Some(linux_fs::TMPFS), "/dev/shm is tmpfs");
             }
-            if matches!(kind, Some(linux_fs::TMPFS | linux_fs::RAMFS | linux_fs::EXT4 | linux_fs::F2FS)) {
+            if matches!(
+                kind,
+                Some(linux_fs::TMPFS | linux_fs::RAMFS | linux_fs::EXT4 | linux_fs::F2FS)
+            ) {
                 assert_eq!(reported, Some(distinct), "{base:?} kind {kind:x?}");
             }
         }
@@ -1039,7 +1063,11 @@ mod tests {
         let upper = workspace.join("Case.txt");
         let lower = workspace.join("case.txt");
         fs::write(&upper, "upper before")?;
-        let distinct = match fs::OpenOptions::new().write(true).create_new(true).open(&lower) {
+        let distinct = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lower)
+        {
             Ok(mut file) => {
                 file.write_all(b"lower before")?;
                 true
@@ -1049,7 +1077,11 @@ mod tests {
         };
         let paths = vec![PathBuf::from("Case.txt"), PathBuf::from("case.txt")];
         if !distinct {
-            assert!(store.begin_terminal(&workspace, "session", 0, "call", &paths).is_err());
+            assert!(
+                store
+                    .begin_terminal(&workspace, "session", 0, "call", &paths)
+                    .is_err()
+            );
             assert_eq!(fs::read_to_string(&upper)?, "upper before");
             return Ok(());
         }
@@ -1057,13 +1089,17 @@ mod tests {
         let token = store.begin_terminal(&workspace, "session", 0, "call", &paths)?;
         fs::write(&upper, "upper after")?;
         fs::write(&lower, "lower after")?;
-        let saved = store.finish_terminal(&token)?.context("Missing changed files")?;
+        let saved = store
+            .finish_terminal(&token)?
+            .context("Missing changed files")?;
         let plan = store.prepare_terminal_restore(&workspace, "session", &saved.id)?;
         let restored = store.restore_terminal(
             &workspace,
             "session",
             &saved.id,
-            plan.confirmation.as_deref().context("Missing confirmation")?,
+            plan.confirmation
+                .as_deref()
+                .context("Missing confirmation")?,
         )?;
         assert!(restored.error.is_none());
         assert_eq!(restored.restored_files.len(), 2);
@@ -1090,19 +1126,26 @@ mod tests {
         let token = store.begin_terminal(&workspace, "session", 0, "call", &paths)?;
         fs::write(workspace.join("New.txt"), "upper")?;
         fs::write(workspace.join("new.txt"), "lower")?;
-        let saved = store.finish_terminal(&token)?.context("Missing new files")?;
+        let saved = store
+            .finish_terminal(&token)?
+            .context("Missing new files")?;
         let plan = store.prepare_terminal_restore(&workspace, "session", &saved.id)?;
         let restored = store.restore_terminal(
             &workspace,
             "session",
             &saved.id,
-            plan.confirmation.as_deref().context("Missing confirmation")?,
+            plan.confirmation
+                .as_deref()
+                .context("Missing confirmation")?,
         )?;
         assert!(restored.error.is_none());
         assert_eq!(restored.restored_files.len(), 2);
         assert!(!workspace.join("New.txt").exists());
         assert!(!workspace.join("new.txt").exists());
-        assert_eq!(fs::read_to_string(workspace.join("CaseWitness"))?, "unchanged");
+        assert_eq!(
+            fs::read_to_string(workspace.join("CaseWitness"))?,
+            "unchanged"
+        );
         Ok(())
     }
 
@@ -1112,9 +1155,15 @@ mod tests {
         fs::write(workspace.join("Existing.txt"), "before")?;
         let distinct = !workspace.join("existing.txt").exists();
         let paths = vec![PathBuf::from("Existing.txt"), PathBuf::from("existing.txt")];
-        assert_eq!(store.validate_terminal_paths(&workspace, &paths).is_ok(), distinct);
+        assert_eq!(
+            store.validate_terminal_paths(&workspace, &paths).is_ok(),
+            distinct
+        );
         assert_eq!(fs::read_dir(&workspace)?.count(), 1);
-        assert_eq!(fs::read_to_string(workspace.join("Existing.txt"))?, "before");
+        assert_eq!(
+            fs::read_to_string(workspace.join("Existing.txt"))?,
+            "before"
+        );
         Ok(())
     }
 
@@ -1127,8 +1176,14 @@ mod tests {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
             Err(error) => return Err(error.into()),
         };
-        let paths = vec![PathBuf::from("Parts/new.txt"), PathBuf::from("parts/new.txt")];
-        assert_eq!(store.validate_terminal_paths(&workspace, &paths).is_ok(), distinct);
+        let paths = vec![
+            PathBuf::from("Parts/new.txt"),
+            PathBuf::from("parts/new.txt"),
+        ];
+        assert_eq!(
+            store.validate_terminal_paths(&workspace, &paths).is_ok(),
+            distinct
+        );
         assert_eq!(fs::read_dir(workspace.join("Parts"))?.count(), 0);
         Ok(())
     }
@@ -1139,17 +1194,26 @@ mod tests {
         let aliases = vec![PathBuf::from("New.txt"), PathBuf::from("new.txt")];
         let accepted = store.validate_terminal_paths(&workspace, &aliases).is_ok();
         let duplicates = vec![PathBuf::from("new.txt"), PathBuf::from("./new.txt")];
-        assert!(store.validate_terminal_paths(&workspace, &duplicates).is_err());
+        assert!(
+            store
+                .validate_terminal_paths(&workspace, &duplicates)
+                .is_err()
+        );
         assert_eq!(fs::read_dir(&workspace)?.count(), 0);
         fs::write(workspace.join("New.txt"), "upper")?;
-        let distinct = match fs::OpenOptions::new().write(true).create_new(true)
+        let distinct = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
             .open(workspace.join("new.txt"))
         {
             Ok(_) => true,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
             Err(error) => return Err(error.into()),
         };
-        assert!(!accepted || distinct, "Validation must not admit two names for one new file");
+        assert!(
+            !accepted || distinct,
+            "Validation must not admit two names for one new file"
+        );
         Ok(())
     }
 
@@ -1159,13 +1223,21 @@ mod tests {
         let upper = workspace.join("Case.txt");
         let lower = workspace.join("case.txt");
         fs::write(&upper, "upper before")?;
-        match fs::OpenOptions::new().write(true).create_new(true).open(&lower) {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lower)
+        {
             Ok(mut file) => file.write_all(b"lower before")?,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                assert!(store.validate_terminal_paths(
-                    &workspace,
-                    &[PathBuf::from("Case.txt"), PathBuf::from("case.txt")],
-                ).is_err());
+                assert!(
+                    store
+                        .validate_terminal_paths(
+                            &workspace,
+                            &[PathBuf::from("Case.txt"), PathBuf::from("case.txt")],
+                        )
+                        .is_err()
+                );
                 return Ok(());
             }
             Err(error) => return Err(error.into()),
@@ -1185,13 +1257,17 @@ mod tests {
         fs::remove_file(&upper)?;
         fs::remove_file(&lower)?;
         assert_eq!(fs::read_dir(&workspace)?.count(), 0);
-        let saved = store.finish_terminal(&token)?.context("Missing deleted files")?;
+        let saved = store
+            .finish_terminal(&token)?
+            .context("Missing deleted files")?;
         let plan = store.prepare_terminal_restore(&workspace, "session", &saved.id)?;
         let result = store.restore_terminal(
             &workspace,
             "session",
             &saved.id,
-            plan.confirmation.as_deref().context("Missing confirmation")?,
+            plan.confirmation
+                .as_deref()
+                .context("Missing confirmation")?,
         )?;
         assert!(result.error.is_none());
         assert_eq!(result.restored_files.len(), 2);
@@ -1216,26 +1292,34 @@ mod tests {
             &[PathBuf::from("script.sh")],
         )?;
         fs::write(&path, "after")?;
-        let saved = store.finish_terminal(&token)?.context("Missing changed file")?;
+        let saved = store
+            .finish_terminal(&token)?
+            .context("Missing changed file")?;
         let plan = store.prepare_terminal_restore(&workspace, "session", &saved.id)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
         let result = store.restore_terminal(
             &workspace,
             "session",
             &saved.id,
-            plan.confirmation.as_deref().context("Missing confirmation")?,
+            plan.confirmation
+                .as_deref()
+                .context("Missing confirmation")?,
         )?;
         assert!(result.error.is_none());
         assert_eq!(fs::read_to_string(&path)?, "before");
         assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o755);
-        let undo = result.undo_checkpoint_id.context("Missing undo checkpoint")?;
+        let undo = result
+            .undo_checkpoint_id
+            .context("Missing undo checkpoint")?;
         let plan = store.prepare_terminal_restore(&workspace, "session", &undo)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
         let result = store.restore_terminal(
             &workspace,
             "session",
             &undo,
-            plan.confirmation.as_deref().context("Missing confirmation")?,
+            plan.confirmation
+                .as_deref()
+                .context("Missing confirmation")?,
         )?;
         assert!(result.error.is_none());
         assert_eq!(fs::read_to_string(&path)?, "after");

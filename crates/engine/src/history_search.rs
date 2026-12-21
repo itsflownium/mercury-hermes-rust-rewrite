@@ -139,7 +139,12 @@ fn is_han(c: char) -> bool {
 
 const SNIPPET_LIMIT: usize = 240;
 
-fn bounded_snippet(db: &Connection, rowid: i64, query: &str, snippet: String) -> rusqlite::Result<String> {
+fn bounded_snippet(
+    db: &Connection,
+    rowid: i64,
+    query: &str,
+    snippet: String,
+) -> rusqlite::Result<String> {
     if snippet.chars().count() <= SNIPPET_LIMIT {
         return Ok(snippet);
     }
@@ -157,15 +162,29 @@ fn bounded_snippet(db: &Connection, rowid: i64, query: &str, snippet: String) ->
         |row| row.get(0),
     )?;
     drop(snippet);
-    let (before, rest) = marked.split_once(&marker).ok_or(rusqlite::Error::InvalidQuery)?;
-    let (matched, rest) = rest.split_once(&marker).ok_or(rusqlite::Error::InvalidQuery)?;
-    let characters = before.chars().chain(matched.chars()).chain(rest.split(&marker).flat_map(str::chars));
-    Ok(excerpt(characters, before.chars().count(), matched.chars().take(SNIPPET_LIMIT).count()))
+    let (before, rest) = marked
+        .split_once(&marker)
+        .ok_or(rusqlite::Error::InvalidQuery)?;
+    let (matched, rest) = rest
+        .split_once(&marker)
+        .ok_or(rusqlite::Error::InvalidQuery)?;
+    let characters = before
+        .chars()
+        .chain(matched.chars())
+        .chain(rest.split(&marker).flat_map(str::chars));
+    Ok(excerpt(
+        characters,
+        before.chars().count(),
+        matched.chars().take(SNIPPET_LIMIT).count(),
+    ))
 }
 
 fn excerpt(characters: impl Iterator<Item = char>, match_start: usize, match_len: usize) -> String {
     if match_len > SNIPPET_LIMIT - 2 {
-        return characters.skip(match_start).take(match_len.min(SNIPPET_LIMIT)).collect();
+        return characters
+            .skip(match_start)
+            .take(match_len.min(SNIPPET_LIMIT))
+            .collect();
     }
     let padding = (SNIPPET_LIMIT - 2 - match_len) / 2;
     let start = match_start.saturating_sub(padding);
@@ -219,7 +238,9 @@ pub fn search(root: &Path, session_ids: &[String], query: &Query) -> Result<Page
     let han = words.iter().position(|word| word.chars().any(is_han));
     let (text, columns, source, predicate) = if let Some(anchor) = han {
         words.swap(0, anchor);
-        let (literal, folded): (Vec<&str>, Vec<&str>) = words.iter().copied()
+        let (literal, folded): (Vec<&str>, Vec<&str>) = words
+            .iter()
+            .copied()
             .partition(|word| word.contains('_') || word.chars().any(is_han));
         (
             serde_json::json!({"literal": literal, "folded": folded}).to_string().to_ascii_lowercase(),
@@ -235,7 +256,11 @@ pub fn search(root: &Path, session_ids: &[String], query: &Query) -> Result<Page
         )
     } else {
         (
-            words.iter().map(|word| format!("\"{word}\"")).collect::<Vec<_>>().join(" AND "),
+            words
+                .iter()
+                .map(|word| format!("\"{word}\""))
+                .collect::<Vec<_>>()
+                .join(" AND "),
             "snippet(search_fts, 0, '', '', '…', 16), m.id",
             "search_fts JOIN search_messages m ON m.id = search_fts.rowid",
             "search_fts MATCH ?1",
@@ -348,7 +373,10 @@ mod tests {
         let ids = vec!["example".to_owned()];
         let expected = search(root.path(), &ids, &query("beacon")).unwrap();
         assert_eq!(expected.hits.len(), 1);
-        assert_eq!(search(root.path(), &ids, &query("beacon")).unwrap(), expected);
+        assert_eq!(
+            search(root.path(), &ids, &query("beacon")).unwrap(),
+            expected
+        );
     }
     fn query(text: &str) -> Query {
         Query {
@@ -363,30 +391,49 @@ mod tests {
         let dir = root.join("sessions").join("a");
         std::fs::create_dir_all(&dir).unwrap();
         let mut history = History::default();
-        history.turns = prompts.into_iter().map(|prompt| Turn { message_times: vec![],
-            prompt,
-            context: String::new(),
-            model: "m".into(),
-            attachments: vec![],
-            entries: vec![],
-            status: Status::Complete,
-        }).collect();
+        history.turns = prompts
+            .into_iter()
+            .map(|prompt| Turn {
+                message_times: vec![],
+                prompt,
+                context: String::new(),
+                model: "m".into(),
+                attachments: vec![],
+                entries: vec![],
+                status: Status::Complete,
+            })
+            .collect();
         crate::create_conversation(&dir, &history).unwrap();
     }
 
     #[test]
     fn han_substrings_and_mixed_terms_are_literal() {
         let root = tempfile::tempdir().unwrap();
-        save_prompts(root.path(), [
-            "我住在北京，开发API_v2工具。",
-            "這是臺灣的繁體中文，開發APIxv2工具。",
-            "请查看北京API文档。",
-        ].map(str::to_owned).to_vec());
+        save_prompts(
+            root.path(),
+            [
+                "我住在北京，开发API_v2工具。",
+                "這是臺灣的繁體中文，開發APIxv2工具。",
+                "请查看北京API文档。",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        );
         let ids = vec!["a".into()];
         for (text, count) in [
-            ("京", 2), ("北京", 2), ("灣", 1), ("繁體", 1), ("臺灣，中文！", 1),
-            ("api 北京", 2), ("北京api", 1), ("API_v2，开发", 1), ("API_v2，開發", 0),
-            ("北京 OR 臺灣", 0), ("北京，繁體", 0), ("北京 _", 1), ("AP", 0),
+            ("京", 2),
+            ("北京", 2),
+            ("灣", 1),
+            ("繁體", 1),
+            ("臺灣，中文！", 1),
+            ("api 北京", 2),
+            ("北京api", 1),
+            ("API_v2，开发", 1),
+            ("API_v2，開發", 0),
+            ("北京 OR 臺灣", 0),
+            ("北京，繁體", 0),
+            ("北京 _", 1),
+            ("AP", 0),
         ] {
             let page = search(root.path(), &ids, &query(text)).unwrap();
             assert_eq!(page.hits.len(), count, "{text}");
@@ -397,15 +444,31 @@ mod tests {
     #[test]
     fn mixed_han_terms_retain_unicode_word_matching_and_literal_underscores() {
         let root = tempfile::tempdir().unwrap();
-        save_prompts(root.path(), [
-            "北京 CAFÉ API v2", "我住在北京，CAFe\u{301}。", "臺北 café", "北京 臺北CAFÉ",
-        ].map(str::to_owned).to_vec());
+        save_prompts(
+            root.path(),
+            [
+                "北京 CAFÉ API v2",
+                "我住在北京，CAFe\u{301}。",
+                "臺北 café",
+                "北京 臺北CAFÉ",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        );
         let ids = vec!["a".into()];
         for text in ["北京 café", "cafe 北京", "北京 cafe\u{301}"] {
-            assert_eq!(search(root.path(), &ids, &query(text)).unwrap().hits.len(), 2);
+            assert_eq!(
+                search(root.path(), &ids, &query(text)).unwrap().hits.len(),
+                2
+            );
         }
         for text in ["北京 api_v2", "北京 臺北café", "臺北café 北京"] {
-            assert!(search(root.path(), &ids, &query(text)).unwrap().hits.is_empty());
+            assert!(
+                search(root.path(), &ids, &query(text))
+                    .unwrap()
+                    .hits
+                    .is_empty()
+            );
         }
     }
 
@@ -432,48 +495,98 @@ mod tests {
             INSERT INTO turns VALUES ('sessions/a', 0, '{"prompt":"去北京"}');
             INSERT INTO turns VALUES ('sessions/a', 2, '{"prompt":"其他","context":"北京","entries":[{"role":"assistant","text":"在北京"}]}');
         "#).unwrap();
-        let prompt = format!("{}🙂\u{1f}北京\u{1e}𠮷{}", "前".repeat(300), "後".repeat(300));
+        let prompt = format!(
+            "{}🙂\u{1f}北京\u{1e}𠮷{}",
+            "前".repeat(300),
+            "後".repeat(300)
+        );
         db.execute(
             "INSERT INTO turns VALUES ('sessions/a', 1, ?1)",
             [serde_json::json!({"prompt": prompt}).to_string()],
-        ).unwrap();
+        )
+        .unwrap();
         drop(db);
         let ids = vec!["a".into()];
-        let mut q = Query { roles: vec![Role::User], limit: 1, ..query("北京") };
+        let mut q = Query {
+            roles: vec![Role::User],
+            limit: 1,
+            ..query("北京")
+        };
         let page = search(root.path(), &ids, &q).unwrap();
         assert_eq!(page.hits.len(), 1);
         let hit = &page.hits[0];
         assert_eq!((hit.session_id.as_str(), hit.turn_index), ("a", 1));
-        assert_eq!(hit.snippet, format!("…{}🙂\u{1f}北京\u{1e}𠮷{}…", "前".repeat(116), "後".repeat(116)));
+        assert_eq!(
+            hit.snippet,
+            format!(
+                "…{}🙂\u{1f}北京\u{1e}𠮷{}…",
+                "前".repeat(116),
+                "後".repeat(116)
+            )
+        );
         assert_eq!(page.next_offset, Some(1));
         q.offset = 1;
         let page = search(root.path(), &ids, &q).unwrap();
         assert_eq!(page.hits[0].snippet, "去北京");
         assert_eq!(page.next_offset, None);
-        assert!(search(root.path(), &[], &query("北京")).unwrap().hits.is_empty());
+        assert!(
+            search(root.path(), &[], &query("北京"))
+                .unwrap()
+                .hits
+                .is_empty()
+        );
     }
 
     #[test]
     fn combining_marks_match_saved_words_without_changing_literal_and_queries() {
         let root = tempfile::tempdir().unwrap();
-        save_prompts(root.path(), [
-            "résumé checklist",
-            "re\u{301}sume\u{301} checklist",
-            "हिन्दी checklist",
-            "Ελλα\u{301}δα checklist",
-        ].map(str::to_owned).to_vec());
+        save_prompts(
+            root.path(),
+            [
+                "résumé checklist",
+                "re\u{301}sume\u{301} checklist",
+                "हिन्दी checklist",
+                "Ελλα\u{301}δα checklist",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        );
         let ids = vec!["a".into()];
-        for (text, count) in [("résumé", 2), ("re\u{301}sume\u{301}", 2), ("हिन्दी", 1), ("Ελλα\u{301}δα", 1)] {
+        for (text, count) in [
+            ("résumé", 2),
+            ("re\u{301}sume\u{301}", 2),
+            ("हिन्दी", 1),
+            ("Ελλα\u{301}δα", 1),
+        ] {
             let page = search(root.path(), &ids, &query(&format!("{text}, checklist!"))).unwrap();
             assert_eq!(page.hits.len(), count, "{text}");
-            assert!(search(root.path(), &ids, &query(&format!("{text} absent"))).unwrap().hits.is_empty());
+            assert!(
+                search(root.path(), &ids, &query(&format!("{text} absent")))
+                    .unwrap()
+                    .hits
+                    .is_empty()
+            );
         }
         assert!(query("\u{301}!").validate().is_err());
-        assert_eq!(search(root.path(), &ids, &query("résumé \u{301}")).unwrap().hits.len(), 2);
-        assert!(search(root.path(), &ids, &query("résumé OR checklist")).unwrap().hits.is_empty());
+        assert_eq!(
+            search(root.path(), &ids, &query("résumé \u{301}"))
+                .unwrap()
+                .hits
+                .len(),
+            2
+        );
+        assert!(
+            search(root.path(), &ids, &query("résumé OR checklist"))
+                .unwrap()
+                .hits
+                .is_empty()
+        );
         let before = search(root.path(), &ids, &query("re\u{301}sume\u{301} checklist")).unwrap();
         rebuild(root.path(), &ids).unwrap();
-        assert_eq!(search(root.path(), &ids, &query("checklist re\u{301}sume\u{301}")).unwrap(), before);
+        assert_eq!(
+            search(root.path(), &ids, &query("checklist re\u{301}sume\u{301}")).unwrap(),
+            before
+        );
     }
 
     #[test]
@@ -483,8 +596,14 @@ mod tests {
             format!("{} hiddenneedle punctuation", "a".repeat(300)),
             format!("{} hiddenneedle punctuation", "🙂".repeat(300)),
             format!("{} hiddenneedle punctuation", "界".repeat(300)),
-            format!("{}\u{1f}\u{1f}\u{1f}\u{1f}hiddenneedle punctuation", "b".repeat(300)),
-            format!("{}\u{1f}\u{1e}\u{1f}\u{1f}\u{1e}\u{1f}\u{1f}\u{1f}\u{1f}\u{1e}hiddenneedle punctuation", "c".repeat(300)),
+            format!(
+                "{}\u{1f}\u{1f}\u{1f}\u{1f}hiddenneedle punctuation",
+                "b".repeat(300)
+            ),
+            format!(
+                "{}\u{1f}\u{1e}\u{1f}\u{1f}\u{1e}\u{1f}\u{1f}\u{1f}\u{1f}\u{1e}hiddenneedle punctuation",
+                "c".repeat(300)
+            ),
             format!("hiddenneedle punctuation {}", "d".repeat(300)),
         ];
         save_prompts(root.path(), prompts);
@@ -494,11 +613,24 @@ mod tests {
         for hit in &page.hits {
             assert!(hit.snippet.contains("hiddenneedle"), "{}", hit.snippet);
             assert!(hit.snippet.chars().count() <= 240);
-            assert_eq!(hit.snippet.matches('\u{1f}').count(), match hit.turn_index { 3 => 4, 4 => 7, _ => 0 });
-            assert_eq!(hit.snippet.matches('\u{1e}').count(), if hit.turn_index == 4 { 3 } else { 0 });
+            assert_eq!(
+                hit.snippet.matches('\u{1f}').count(),
+                match hit.turn_index {
+                    3 => 4,
+                    4 => 7,
+                    _ => 0,
+                }
+            );
+            assert_eq!(
+                hit.snippet.matches('\u{1e}').count(),
+                if hit.turn_index == 4 { 3 } else { 0 }
+            );
         }
         rebuild(root.path(), &ids).unwrap();
-        assert_eq!(search(root.path(), &ids, &query("hiddenneedle punctuation")).unwrap(), page);
+        assert_eq!(
+            search(root.path(), &ids, &query("hiddenneedle punctuation")).unwrap(),
+            page
+        );
     }
 
     #[test]
@@ -531,7 +663,13 @@ mod tests {
     fn an_excerpt_keeps_a_word_that_uses_the_entire_character_budget() {
         let root = tempfile::tempdir().unwrap();
         let words = ["x".repeat(239), "y".repeat(240)];
-        save_prompts(root.path(), words.iter().map(|word| format!("before {word} after")).collect());
+        save_prompts(
+            root.path(),
+            words
+                .iter()
+                .map(|word| format!("before {word} after"))
+                .collect(),
+        );
         for word in &words {
             let page = search(root.path(), &["a".into()], &query(word)).unwrap();
             assert_eq!(page.hits[0].snippet, *word);
@@ -544,7 +682,8 @@ mod tests {
         let dir = root.path().join("sessions").join("a");
         std::fs::create_dir_all(&dir).unwrap();
         let (store, mut history) = crate::history::Store::open(&dir).unwrap();
-        history.turns.push(Turn { message_times: vec![],
+        history.turns.push(Turn {
+            message_times: vec![],
             prompt: "alpha beacon".into(),
             context: "secret-context".into(),
             model: "m".into(),
@@ -583,7 +722,8 @@ mod tests {
         );
         rebuild(root.path(), &ids).unwrap();
         assert_eq!(before, search(root.path(), &ids, &query("alpha")).unwrap());
-        history.turns.push(Turn { message_times: vec![],
+        history.turns.push(Turn {
+            message_times: vec![],
             prompt: "removedmarker".into(),
             context: String::new(),
             model: "m".into(),
@@ -642,7 +782,8 @@ mod tests {
         let dir = root.path().join("sessions").join("legacy");
         std::fs::create_dir_all(&dir).unwrap();
         let mut history = History::default();
-        history.turns.push(Turn { message_times: vec![],
+        history.turns.push(Turn {
+            message_times: vec![],
             prompt: format!("{} hiddenneedle punctuation", "prefix ".repeat(100)),
             context: String::new(),
             model: "m".into(),
@@ -716,7 +857,8 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             let mut history = History::default();
             for text in ["common older", "common newer"] {
-                history.turns.push(Turn { message_times: vec![],
+                history.turns.push(Turn {
+                    message_times: vec![],
                     prompt: text.into(),
                     context: String::new(),
                     model: "m".into(),
@@ -746,7 +888,8 @@ mod tests {
         let dir = root.path().join("sessions").join("legacy");
         std::fs::create_dir_all(&dir).unwrap();
         let mut history = History::default();
-        history.turns.push(Turn { message_times: vec![],
+        history.turns.push(Turn {
+            message_times: vec![],
             prompt: "running message".into(),
             context: String::new(),
             model: "m".into(),

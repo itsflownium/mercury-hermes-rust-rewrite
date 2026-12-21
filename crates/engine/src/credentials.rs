@@ -86,9 +86,14 @@ impl EndpointSnapshot {
         for entry in &self.configured {
             if !endpoints.iter().any(|profile| profile.id == entry.id) {
                 endpoints.push(EndpointProfile {
-                    id: entry.id.clone(), name: entry.name.clone(), base_url: entry.config.base_url.clone(),
-                    model: entry.config.model.clone(), has_key: !entry.config.api_key.is_empty(),
-                    kind: entry.config.kind, protocol: None, native: None,
+                    id: entry.id.clone(),
+                    name: entry.name.clone(),
+                    base_url: entry.config.base_url.clone(),
+                    model: entry.config.model.clone(),
+                    has_key: !entry.config.api_key.is_empty(),
+                    kind: entry.config.kind,
+                    protocol: None,
+                    native: None,
                 });
             }
         }
@@ -101,8 +106,11 @@ impl EndpointSnapshot {
         if let Some(record) = self.saved.endpoints.iter().find(|record| record.id == id) {
             return record.config();
         }
-        self.configured.iter().find(|entry| entry.id == id)
-            .map(|entry| entry.config.clone()).context("Saved endpoint no longer exists")
+        self.configured
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.config.clone())
+            .context("Saved endpoint no longer exists")
     }
 }
 
@@ -122,8 +130,10 @@ impl Record {
                 None
             } else {
                 let json = crate::secret::unseal(&self.cliproxyapi)?;
-                Some(std::sync::Arc::new(serde_json::from_str(&json)
-                    .context("Saved CLIProxyAPI settings could not be read")?))
+                Some(std::sync::Arc::new(
+                    serde_json::from_str(&json)
+                        .context("Saved CLIProxyAPI settings could not be read")?,
+                ))
             },
         })
     }
@@ -134,7 +144,12 @@ pub fn scope(base: &str) -> Result<String> {
 }
 
 pub fn scope_for(base: &str, kind: ProviderKind) -> Result<String> {
-    let mut url = Config { base_url: base.into(), kind, ..Default::default() }.validated_base_url()?;
+    let mut url = Config {
+        base_url: base.into(),
+        kind,
+        ..Default::default()
+    }
+    .validated_base_url()?;
     let path = url.path().trim_end_matches('/').to_owned();
     url.set_path(&path);
     Ok(url.to_string().trim_end_matches('/').to_owned())
@@ -154,9 +169,15 @@ impl EndpointStore {
         // Canonicalization would turn a bare "providers" path into an
         // implicit profile binding to the process working directory.
         let canonical = dir.canonicalize()?;
-        let profile = dir.parent().filter(|home| !home.as_os_str().is_empty())
-            .and_then(|_| canonical.parent()).map(Path::to_owned);
-        Ok(Self { dir: canonical, profile })
+        let profile = dir
+            .parent()
+            .filter(|home| !home.as_os_str().is_empty())
+            .and_then(|_| canonical.parent())
+            .map(Path::to_owned);
+        Ok(Self {
+            dir: canonical,
+            profile,
+        })
     }
     pub fn list(&self) -> Result<Vec<EndpointProfile>> {
         Ok(self.snapshot()?.profiles())
@@ -167,7 +188,11 @@ impl EndpointStore {
         let mut doc = self.read()?;
         // Protect keys saved by versions that stored them as text.
         let mut changed = false;
-        for record in doc.endpoints.iter_mut().filter(|record| !crate::secret::is_sealed(&record.api_key)) {
+        for record in doc
+            .endpoints
+            .iter_mut()
+            .filter(|record| !crate::secret::is_sealed(&record.api_key))
+        {
             let sealed = crate::secret::seal(&self.dir, &record.api_key)?;
             changed |= sealed != record.api_key;
             record.api_key = sealed;
@@ -178,11 +203,16 @@ impl EndpointStore {
         // Provider modules run outside the native file lock and only for the
         // directory bound to this store. Never consult a default profile here.
         drop(_guard);
-        Ok(EndpointSnapshot { saved: doc, configured: self.configured() })
+        Ok(EndpointSnapshot {
+            saved: doc,
+            configured: self.configured(),
+        })
     }
 
     fn configured(&self) -> Vec<crate::models::ConfiguredEndpoint> {
-        self.profile.as_deref().map_or_else(Vec::new, crate::models::configured_cliproxyapi)
+        self.profile
+            .as_deref()
+            .map_or_else(Vec::new, crate::models::configured_cliproxyapi)
     }
 
     pub fn config(&self, id: &str) -> Result<Config> {
@@ -192,16 +222,26 @@ impl EndpointStore {
             return record.config();
         }
         drop(guard);
-        self.configured().into_iter().find(|entry| entry.id == id)
-            .map(|entry| entry.config).context("Saved endpoint no longer exists")
+        self.configured()
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.config)
+            .context("Saved endpoint no longer exists")
     }
     pub(crate) fn pool_config(&self, id: &str) -> Result<Config> {
         let _guard = self.lock()?;
         let doc = self.read()?;
-        let record = doc.endpoints.iter().find(|record| record.id == id)
+        let record = doc
+            .endpoints
+            .iter()
+            .find(|record| record.id == id)
             .context("Saved endpoint no longer exists")?;
-        ensure!(!record.pool_rejected && record.kind == ProviderKind::Auto
-            && scope_for(&record.base_url, record.kind)? == record.scope, "Saved pool credential is unavailable");
+        ensure!(
+            !record.pool_rejected
+                && record.kind == ProviderKind::Auto
+                && scope_for(&record.base_url, record.kind)? == record.scope,
+            "Saved pool credential is unavailable"
+        );
         Ok(Config {
             base_url: record.scope.clone(),
             model: record.model.clone(),
@@ -217,7 +257,8 @@ impl EndpointStore {
         let mut doc = self.read()?;
         let mut changed = false;
         for record in &mut doc.endpoints {
-            if record.scope == failed.base_url && record.kind == failed.kind
+            if record.scope == failed.base_url
+                && record.kind == failed.kind
                 && crate::secret::unseal(&record.api_key)? == failed.api_key
             {
                 // Two saved names can refer to the same revoked account.
@@ -234,11 +275,18 @@ impl EndpointStore {
     /// Resolve a saved endpoint, a legacy pool/group profile name, or an explicit endpoint/group.
     pub fn model_route(&self, name: &str) -> Result<(String, Config, Option<String>)> {
         if let Some(explicit) = name.strip_prefix("endpoint:") {
-            let (id, group) = explicit.split_once(':')
+            let (id, group) = explicit
+                .split_once(':')
                 .map_or((explicit, None), |(id, group)| (id, Some(group)));
-            ensure!(group.is_none_or(crate::cliproxyapi::valid_group), "Invalid CLIProxyAPI group");
+            ensure!(
+                group.is_none_or(crate::cliproxyapi::valid_group),
+                "Invalid CLIProxyAPI group"
+            );
             let config = self.config(id)?;
-            ensure!(group.is_none() || config.kind == ProviderKind::CliProxyApi, "The endpoint has no provider groups");
+            ensure!(
+                group.is_none() || config.kind == ProviderKind::CliProxyApi,
+                "The endpoint has no provider groups"
+            );
             return Ok((id.to_owned(), config, group.map(str::to_owned)));
         }
 
@@ -251,24 +299,35 @@ impl EndpointStore {
             let group = if profile.id == name {
                 None
             } else if profile.kind == ProviderKind::CliProxyApi {
-                let Some(group) = name.strip_prefix(&profile.id).and_then(|tail| tail.strip_prefix('-'))
+                let Some(group) = name
+                    .strip_prefix(&profile.id)
+                    .and_then(|tail| tail.strip_prefix('-'))
                     .filter(|group| crate::cliproxyapi::valid_group(group))
-                else { continue; };
+                else {
+                    continue;
+                };
                 Some(group)
             } else {
                 continue;
             };
             let config = snapshot.config(&profile.id)?;
             let recognized = group.is_none_or(|group| {
-                config.cliproxyapi.as_deref().is_some_and(|settings| settings.groups.contains_key(group))
+                config
+                    .cliproxyapi
+                    .as_deref()
+                    .is_some_and(|settings| settings.groups.contains_key(group))
                     || crate::models::cached_catalog(&config).is_some_and(|models| {
-                        models.iter().any(|model| model.provider_groups.iter().any(|id| id == group))
+                        models
+                            .iter()
+                            .any(|model| model.provider_groups.iter().any(|id| id == group))
                     })
             });
             let route = (profile.id, config, group.map(str::to_owned));
             if recognized {
-                ensure!(known.is_none(),
-                    "That CLIProxyAPI provider name is ambiguous. Select the endpoint and group separately.");
+                ensure!(
+                    known.is_none(),
+                    "That CLIProxyAPI provider name is ambiguous. Select the endpoint and group separately."
+                );
                 known = Some(route);
             } else if dynamic.is_none() {
                 dynamic = Some(route);
@@ -295,12 +354,24 @@ impl EndpointStore {
 
     /// Replace a provider and its native route in the same file commit.
     /// An empty route explicitly clears the previous model's protocol.
-    pub fn save_with_route(&self, id: &str, name: &str, config: &Config, route: &NativeRoute) -> Result<EndpointProfile> {
+    pub fn save_with_route(
+        &self,
+        id: &str,
+        name: &str,
+        config: &Config,
+        route: &NativeRoute,
+    ) -> Result<EndpointProfile> {
         route.validate()?;
         self.save_inner(Some(id), name, config, Some(route))
     }
 
-    fn save_inner(&self, id: Option<&str>, name: &str, config: &Config, route: Option<&NativeRoute>) -> Result<EndpointProfile> {
+    fn save_inner(
+        &self,
+        id: Option<&str>,
+        name: &str,
+        config: &Config,
+        route: Option<&NativeRoute>,
+    ) -> Result<EndpointProfile> {
         config.validate()?;
         ensure!(
             !crate::portal::is_portal(&config.base_url),
@@ -333,9 +404,14 @@ impl EndpointStore {
                 "Edit this CLIProxyAPI instance in config.yaml",
             );
             return Ok(EndpointProfile {
-                id, name: entry.name, base_url: scope, model: config.model.trim().into(),
-                has_key: !entry.config.api_key.is_empty(), kind: entry.config.kind,
-                protocol: None, native: None,
+                id,
+                name: entry.name,
+                base_url: scope,
+                model: config.model.trim().into(),
+                has_key: !entry.config.api_key.is_empty(),
+                kind: entry.config.kind,
+                protocol: None,
+                native: None,
             });
         }
         let record = Record {
@@ -343,20 +419,29 @@ impl EndpointStore {
             name: name.trim().into(),
             base_url: scope.clone(),
             model: config.model.trim().into(),
-            pool_rejected: doc.endpoints.iter().any(|old| old.pool_rejected && old.scope == scope
-                && old.kind == config.kind && crate::secret::unseal(&old.api_key).is_ok_and(|key| key == config.api_key.trim())),
+            pool_rejected: doc.endpoints.iter().any(|old| {
+                old.pool_rejected
+                    && old.scope == scope
+                    && old.kind == config.kind
+                    && crate::secret::unseal(&old.api_key)
+                        .is_ok_and(|key| key == config.api_key.trim())
+            }),
             scope,
             api_key: crate::secret::seal(&self.dir, config.api_key.trim())?,
             kind: config.kind,
             cliproxyapi: match (config.kind, &config.cliproxyapi) {
-                (ProviderKind::CliProxyApi, Some(settings)) =>
-                    crate::secret::seal(&self.dir, &serde_json::to_string(settings.as_ref())?)?,
+                (ProviderKind::CliProxyApi, Some(settings)) => {
+                    crate::secret::seal(&self.dir, &serde_json::to_string(settings.as_ref())?)?
+                }
                 _ => String::new(),
             },
             protocol: None,
             native: match route {
                 Some(route) => (!route.is_empty()).then(|| route.clone()),
-                None => doc.endpoints.iter().find(|record| record.id == id)
+                None => doc
+                    .endpoints
+                    .iter()
+                    .find(|record| record.id == id)
                     .and_then(Record::native_route),
             },
         };
@@ -395,7 +480,11 @@ impl EndpointStore {
     /// The native route saved with this endpoint, if any.
     pub fn native_route(&self, id: &str) -> Result<Option<NativeRoute>> {
         let _guard = self.lock()?;
-        Ok(self.read()?.endpoints.iter().find(|record| record.id == id)
+        Ok(self
+            .read()?
+            .endpoints
+            .iter()
+            .find(|record| record.id == id)
             .and_then(Record::native_route))
     }
 
@@ -411,9 +500,13 @@ impl EndpointStore {
             config.model.trim()
         };
         let _guard = self.lock()?;
-        Ok(self.read()?.endpoints.iter()
-            .find(|record| record.kind == config.kind && record.model == model
-                && record.scope == scope)
+        Ok(self
+            .read()?
+            .endpoints
+            .iter()
+            .find(|record| {
+                record.kind == config.kind && record.model == model && record.scope == scope
+            })
             .and_then(Record::native_route))
     }
     /// Clear one endpoint's saved key, keeping its route fields. Returns
@@ -474,8 +567,9 @@ impl EndpointStore {
             pool_rejected: false,
             kind: config.kind,
             cliproxyapi: match (config.kind, &config.cliproxyapi) {
-                (ProviderKind::CliProxyApi, Some(settings)) =>
-                    crate::secret::seal(&self.dir, &serde_json::to_string(settings.as_ref())?)?,
+                (ProviderKind::CliProxyApi, Some(settings)) => {
+                    crate::secret::seal(&self.dir, &serde_json::to_string(settings.as_ref())?)?
+                }
                 _ => String::new(),
             },
             protocol: None,
@@ -596,12 +690,15 @@ mod tests {
             base_url: "https://billing.example/v1".into(),
             api_key: "billing-default-fixture".into(),
         });
-        settings.groups.insert("xai".into(), GroupOverride {
-            display_name: "Grok".into(),
-            api_mode: Some(Wire::CodexResponses),
-            billing_api_key: "billing-group-fixture".into(),
-            ..Default::default()
-        });
+        settings.groups.insert(
+            "xai".into(),
+            GroupOverride {
+                display_name: "Grok".into(),
+                api_mode: Some(Wire::CodexResponses),
+                billing_api_key: "billing-group-fixture".into(),
+                ..Default::default()
+            },
+        );
         let config = Config {
             base_url: "http://127.0.0.1:8317/v1".into(),
             model: "sample".into(),
@@ -611,13 +708,20 @@ mod tests {
             cliproxyapi: Some(std::sync::Arc::new(settings)),
         };
         let public = store.save(Some("proxy"), "CLIProxyAPI", &config).unwrap();
-        store.save_cleared("empty-proxy", "Disconnected proxy", &config).unwrap();
+        store
+            .save_cleared("empty-proxy", "Disconnected proxy", &config)
+            .unwrap();
         let cleared = store.config("empty-proxy").unwrap();
         assert!(cleared.api_key.is_empty());
         assert!(cleared.cliproxyapi == config.cliproxyapi);
         let public = serde_json::to_string(&public).unwrap();
         let document = fs::read_to_string(dir.path().join("endpoints.json")).unwrap();
-        for key in ["management-fixture", "billing-default-fixture", "billing-group-fixture", "proxy-client-fixture"] {
+        for key in [
+            "management-fixture",
+            "billing-default-fixture",
+            "billing-group-fixture",
+            "proxy-client-fixture",
+        ] {
             assert!(!public.contains(key) && !document.contains(key));
         }
         let restored = store.config("proxy").unwrap();
@@ -642,33 +746,72 @@ mod tests {
     fn a_legacy_protocol_only_record_reads_as_a_native_route() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(".sealed-in-tests"), []).unwrap();
-        fs::write(dir.path().join("endpoints.json"), serde_json::json!({
-            "endpoints": [{
-                "id": "legacy",
-                "name": "Legacy Go",
-                "base_url": crate::OPENCODE_GO,
-                "model": "kimi-k3",
-                "scope": crate::OPENCODE_GO,
-                "api_key": "legacy-fixture-key",
-                "kind": "opencode_go",
-                "protocol": "responses"
-            }]
-        }).to_string()).unwrap();
+        fs::write(
+            dir.path().join("endpoints.json"),
+            serde_json::json!({
+                "endpoints": [{
+                    "id": "legacy",
+                    "name": "Legacy Go",
+                    "base_url": crate::OPENCODE_GO,
+                    "model": "kimi-k3",
+                    "scope": crate::OPENCODE_GO,
+                    "api_key": "legacy-fixture-key",
+                    "kind": "opencode_go",
+                    "protocol": "responses"
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
         let store = EndpointStore::open(dir.path()).unwrap();
-        let profile = store.list().unwrap().into_iter().find(|profile| profile.id == "legacy").unwrap();
+        let profile = store
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|profile| profile.id == "legacy")
+            .unwrap();
         assert_eq!(profile.protocol.as_deref(), Some("responses"));
-        assert_eq!(profile.native.unwrap().protocol.as_deref(), Some("responses"));
-        assert_eq!(store.native_route("legacy").unwrap().unwrap().protocol.as_deref(), Some("responses"));
+        assert_eq!(
+            profile.native.unwrap().protocol.as_deref(),
+            Some("responses")
+        );
+        assert_eq!(
+            store
+                .native_route("legacy")
+                .unwrap()
+                .unwrap()
+                .protocol
+                .as_deref(),
+            Some("responses")
+        );
 
-        store.set_route("legacy", Some(&NativeRoute {
-            protocol: Some("messages".into()),
-            reasoning_field: Some("reasoning_content".into()),
-            ..Default::default()
-        })).unwrap();
-        let document: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.path().join("endpoints.json")).unwrap()).unwrap();
-        assert!(document["endpoints"][0].get("protocol").is_none(), "the legacy field is rewritten as native");
+        store
+            .set_route(
+                "legacy",
+                Some(&NativeRoute {
+                    protocol: Some("messages".into()),
+                    reasoning_field: Some("reasoning_content".into()),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        let document: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.path().join("endpoints.json")).unwrap())
+                .unwrap();
+        assert!(
+            document["endpoints"][0].get("protocol").is_none(),
+            "the legacy field is rewritten as native"
+        );
         assert_eq!(document["endpoints"][0]["native"]["protocol"], "messages");
-        assert_eq!(store.native_route("legacy").unwrap().unwrap().reasoning_field.as_deref(), Some("reasoning_content"));
+        assert_eq!(
+            store
+                .native_route("legacy")
+                .unwrap()
+                .unwrap()
+                .reasoning_field
+                .as_deref(),
+            Some("reasoning_content")
+        );
     }
     #[test]
     fn set_protocol_writes_a_native_route() {
@@ -684,8 +827,18 @@ mod tests {
         };
         let saved = store.save(None, "Go", &config).unwrap();
         store.set_protocol(&saved.id, Some("responses")).unwrap();
-        assert_eq!(store.native_route(&saved.id).unwrap().unwrap().protocol.as_deref(), Some("responses"));
-        let document: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.path().join("endpoints.json")).unwrap()).unwrap();
+        assert_eq!(
+            store
+                .native_route(&saved.id)
+                .unwrap()
+                .unwrap()
+                .protocol
+                .as_deref(),
+            Some("responses")
+        );
+        let document: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.path().join("endpoints.json")).unwrap())
+                .unwrap();
         assert!(document["endpoints"][0].get("protocol").is_none());
         assert_eq!(document["endpoints"][0]["native"]["protocol"], "responses");
     }
@@ -702,14 +855,28 @@ mod tests {
             kind: ProviderKind::OpenCodeGo,
             ..Default::default()
         };
-        let route = NativeRoute { protocol: Some("responses".into()), ..Default::default() };
-        store.save_with_route("active", "First", &config, &route).unwrap();
+        let route = NativeRoute {
+            protocol: Some("responses".into()),
+            ..Default::default()
+        };
+        store
+            .save_with_route("active", "First", &config, &route)
+            .unwrap();
         let first = store.snapshot().unwrap();
         config.api_key = "second-fixture".into();
-        let invalid = NativeRoute { protocol: Some("invalid protocol".into()), ..Default::default() };
-        assert!(store.save_with_route("active", "Invalid", &config, &invalid).is_err());
+        let invalid = NativeRoute {
+            protocol: Some("invalid protocol".into()),
+            ..Default::default()
+        };
+        assert!(
+            store
+                .save_with_route("active", "Invalid", &config, &invalid)
+                .is_err()
+        );
         assert!(store.config("active").unwrap().api_key == "first-fixture");
-        store.save_with_route("active", "Second", &config, &NativeRoute::default()).unwrap();
+        store
+            .save_with_route("active", "Second", &config, &NativeRoute::default())
+            .unwrap();
         let second = store.snapshot().unwrap();
         let (id, selected, group) = store.model_route("active").unwrap();
         assert_eq!(id, "active");
@@ -725,7 +892,11 @@ mod tests {
         assert_eq!(second.profiles()[0].name, "Second");
         assert!(second.profiles()[0].native.is_none());
         assert!(second.config("active").unwrap().api_key == "second-fixture");
-        assert!(!serde_json::to_string(&second.profiles()).unwrap().contains("second-fixture"));
+        assert!(
+            !serde_json::to_string(&second.profiles())
+                .unwrap()
+                .contains("second-fixture")
+        );
         assert!(store.snapshot().unwrap().config("active").is_err());
     }
 
@@ -743,8 +914,11 @@ mod tests {
         let mut snapshot = store.snapshot().unwrap();
         for id in ["active", "second"] {
             snapshot.configured.push(crate::models::ConfiguredEndpoint {
-                id: id.into(), name: "Module".into(), config: config.clone(),
-                preferred: false, default_group: None,
+                id: id.into(),
+                name: "Module".into(),
+                config: config.clone(),
+                preferred: false,
+                default_group: None,
             });
         }
         let profiles = snapshot.profiles();
@@ -772,11 +946,16 @@ mod tests {
             ..Default::default()
         };
         let saved = store.save(Some("kept"), "Go", &config).unwrap();
-        store.set_route(&saved.id, Some(&NativeRoute {
-            protocol: Some("responses".into()),
-            reasoning_field: Some("reasoning_content".into()),
-            ..Default::default()
-        })).unwrap();
+        store
+            .set_route(
+                &saved.id,
+                Some(&NativeRoute {
+                    protocol: Some("responses".into()),
+                    reasoning_field: Some("reasoning_content".into()),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
         let again = store.save(Some(&saved.id), "Go again", &config).unwrap();
         assert_eq!(again.id, saved.id);
         let route = store.native_route(&saved.id).unwrap().unwrap();
@@ -797,13 +976,35 @@ mod tests {
             ..Default::default()
         };
         let other = store.save(None, "Other", &config("other")).unwrap();
-        store.set_route(&other.id, Some(&NativeRoute { protocol: Some("messages".into()), ..Default::default() })).unwrap();
+        store
+            .set_route(
+                &other.id,
+                Some(&NativeRoute {
+                    protocol: Some("messages".into()),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
         let wanted = store.save(None, "Kimi", &config("kimi-k3")).unwrap();
-        store.set_route(&wanted.id, Some(&NativeRoute { protocol: Some("responses".into()), ..Default::default() })).unwrap();
+        store
+            .set_route(
+                &wanted.id,
+                Some(&NativeRoute {
+                    protocol: Some("responses".into()),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
 
-        let found = store.native_route_for_config(&config("opencode-go/kimi-k3")).unwrap().unwrap();
+        let found = store
+            .native_route_for_config(&config("opencode-go/kimi-k3"))
+            .unwrap()
+            .unwrap();
         assert_eq!(found.protocol.as_deref(), Some("responses"));
-        let other_found = store.native_route_for_config(&config("other")).unwrap().unwrap();
+        let other_found = store
+            .native_route_for_config(&config("other"))
+            .unwrap()
+            .unwrap();
         assert_eq!(other_found.protocol.as_deref(), Some("messages"));
 
         let mut kind = config("kimi-k3");
@@ -825,7 +1026,9 @@ mod tests {
             ..Default::default()
         };
         let other = store.save(None, "Other", &config).unwrap();
-        let cleared = store.save_cleared("active", "Remote provider", &config).unwrap();
+        let cleared = store
+            .save_cleared("active", "Remote provider", &config)
+            .unwrap();
         assert_eq!(cleared.id, "active");
         assert!(!cleared.has_key);
         let loaded = store.config("active").unwrap();
@@ -833,14 +1036,22 @@ mod tests {
         assert_eq!(loaded.model, "fixture-model");
         assert_eq!(loaded.base_url, cleared.base_url);
         let listed = store.list().unwrap();
-        assert!(listed.iter().any(|profile| profile.id == "active" && !profile.has_key));
+        assert!(
+            listed
+                .iter()
+                .any(|profile| profile.id == "active" && !profile.has_key)
+        );
         // Clearing again stays cleared, and an explicit save resurrects it.
         assert!(!store.clear_credential("active").unwrap());
-        store.save(Some("active"), "Remote provider", &config).unwrap();
+        store
+            .save(Some("active"), "Remote provider", &config)
+            .unwrap();
         assert_eq!(store.config("active").unwrap().api_key, "env-fixture-key");
 
         // Replacing an existing key must leave the other endpoint untouched.
-        store.save_cleared("active", "Remote provider", &config).unwrap();
+        store
+            .save_cleared("active", "Remote provider", &config)
+            .unwrap();
         assert!(store.config("active").unwrap().api_key.is_empty());
         assert!(store.config(&other.id).unwrap().api_key == config.api_key);
         assert!(store.clear_credential(&other.id).unwrap());
@@ -859,8 +1070,17 @@ mod tests {
             api_key: "oauth-fixture".into(),
             ..Default::default()
         };
-        assert!(store.save_cleared("active", "Remote provider", &config).is_err());
-        assert!(store.list().unwrap().iter().all(|profile| profile.id != "active"));
+        assert!(
+            store
+                .save_cleared("active", "Remote provider", &config)
+                .is_err()
+        );
+        assert!(
+            store
+                .list()
+                .unwrap()
+                .iter()
+                .all(|profile| profile.id != "active")
+        );
     }
-
 }

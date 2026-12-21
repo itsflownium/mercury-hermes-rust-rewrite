@@ -2,7 +2,10 @@
 use anyhow::{Result, ensure};
 use std::{
     future::{Future, pending},
-    sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 use tokio::time::{Instant, sleep_until};
@@ -78,11 +81,13 @@ impl Drop for Dispatched {
 
 /// Take the guard only at the dispatch boundary, after any approval or validation.
 pub(crate) fn enter() -> Result<Option<Dispatched>> {
-    HOSTED.try_with(|lease| {
-        lease.check()?;
-        lease.active.fetch_add(1, Ordering::Relaxed);
-        Ok(Some(Dispatched(lease.clone())))
-    }).unwrap_or(Ok(None))
+    HOSTED
+        .try_with(|lease| {
+            lease.check()?;
+            lease.active.fetch_add(1, Ordering::Relaxed);
+            Ok(Some(Dispatched(lease.clone())))
+        })
+        .unwrap_or(Ok(None))
 }
 
 /// Recheck at the start of work queued on the blocking pool.
@@ -164,13 +169,18 @@ mod tests {
         let worker = tokio::spawn({
             let cancel = cancel.clone();
             async move {
-                drive(Some(chrono::Utc::now().timestamp_millis() + 30_000), &cancel, async {
-                    let effect = enter().unwrap();
-                    started.send(()).unwrap();
-                    blocked.await.unwrap();
-                    drop(effect);
-                    refused.send(enter().is_err()).unwrap();
-                }).await
+                drive(
+                    Some(chrono::Utc::now().timestamp_millis() + 30_000),
+                    &cancel,
+                    async {
+                        let effect = enter().unwrap();
+                        started.send(()).unwrap();
+                        blocked.await.unwrap();
+                        drop(effect);
+                        refused.send(enter().is_err()).unwrap();
+                    },
+                )
+                .await
             }
         });
         entered.await.unwrap();

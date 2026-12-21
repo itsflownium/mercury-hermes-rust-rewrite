@@ -316,9 +316,16 @@ fn launch_keys() -> HashSet<String> {
         .into_iter()
         .flatten()
         .flat_map(|home| {
-            let mut keys: Vec<_> = fs::read_to_string(home.join(".env")).ok()
-                .into_iter().flat_map(|text| dotenv_keys(&text).collect::<Vec<_>>()).collect();
-            keys.extend(crate::models::cliproxyapi_credential_variables(&home).into_iter().map(|name| name.to_ascii_uppercase()));
+            let mut keys: Vec<_> = fs::read_to_string(home.join(".env"))
+                .ok()
+                .into_iter()
+                .flat_map(|text| dotenv_keys(&text).collect::<Vec<_>>())
+                .collect();
+            keys.extend(
+                crate::models::cliproxyapi_credential_variables(&home)
+                    .into_iter()
+                    .map(|name| name.to_ascii_uppercase()),
+            );
             keys
         })
         .collect()
@@ -391,9 +398,10 @@ mod tests {
         assert!(dotenv_variable(&format!("_{}", "x".repeat(127))));
         assert!(!dotenv_variable(&"x".repeat(129)));
         assert!(!dotenv_variable("A-1"));
-        assert_eq!(dotenv_parse("A=x#y\nB=one # comment\nC='open"), BTreeMap::from([
-            ("A".into(), "x#y".into()), ("B".into(), "one".into()),
-        ]));
+        assert_eq!(
+            dotenv_parse("A=x#y\nB=one # comment\nC='open"),
+            BTreeMap::from([("A".into(), "x#y".into()), ("B".into(), "one".into()),])
+        );
     }
 
     #[test]

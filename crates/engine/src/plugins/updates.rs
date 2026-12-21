@@ -11,7 +11,10 @@ use anyhow::{Context, Result, ensure};
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs, path::{Path, PathBuf}};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// The plugin catalog the upstream agent publishes, regenerated whenever an entry changes.
 pub const CATALOG_URL: &str = "https://hermes-agent.nousresearch.com/docs/api/plugin-catalog.json";
@@ -27,17 +30,25 @@ pub const INTERVAL_SECS: i64 = 24 * 60 * 60;
 /// One catalog row: what the plugin page shows plus the pin `install` reads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
-    pub name: String, pub description: String, pub category: String, pub url: String, pub entry: CatalogEntry,
+    pub name: String,
+    pub description: String,
+    pub category: String,
+    pub url: String,
+    pub entry: CatalogEntry,
     /// The systems the plugin supports, as the catalog's `platforms` lists them; empty runs anywhere.
     pub platforms: Vec<String>,
 }
 
 impl Row {
     /// Whether the plugin supports this system. Only such rows are offered or installed.
-    pub fn runs_here(&self) -> bool { runs_here(&self.platforms) }
+    pub fn runs_here(&self) -> bool {
+        runs_here(&self.platforms)
+    }
 }
 
-fn runs_here(platforms: &[String]) -> bool { platforms.is_empty() || platforms.iter().any(|p| p == host_platform()) }
+fn runs_here(platforms: &[String]) -> bool {
+    platforms.is_empty() || platforms.iter().any(|p| p == host_platform())
+}
 
 /// A declaration no system matches. A nonempty `platforms` with no usable name is a restriction
 /// the catalog meant to make, so it must not read as "runs anywhere".
@@ -48,7 +59,10 @@ const UNRECOGNIZED: &str = "unrecognized";
 fn platforms(value: Option<&Value>) -> Vec<String> {
     match value {
         None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(systems)) => systems.iter().map(|system| system.as_str().unwrap_or(UNRECOGNIZED).to_owned()).collect(),
+        Some(Value::Array(systems)) => systems
+            .iter()
+            .map(|system| system.as_str().unwrap_or(UNRECOGNIZED).to_owned())
+            .collect(),
         Some(_) => vec![UNRECOGNIZED.to_owned()],
     }
 }
@@ -56,10 +70,20 @@ fn platforms(value: Option<&Value>) -> Vec<String> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
-    Updated { name: String, from: String, to: String },
-    Failed { name: String, error: String },
+    Updated {
+        name: String,
+        from: String,
+        to: String,
+    },
+    Failed {
+        name: String,
+        error: String,
+    },
     /// Installed, but the catalog withdrew it; `reason` is the catalog's own note.
-    Withdrawn { name: String, reason: String },
+    Withdrawn {
+        name: String,
+        reason: String,
+    },
 }
 
 /// A plugin the catalog no longer offers, with the catalog's reason.
@@ -88,56 +112,116 @@ pub struct Status {
     pub withdrawn: Vec<Withdrawn>,
 }
 
-fn cache(root: &Path) -> PathBuf { dir(root).join("catalog.json.gz") }
-fn status_path(root: &Path) -> PathBuf { dir(root).join("auto-update.json") }
+fn cache(root: &Path) -> PathBuf {
+    dir(root).join("catalog.json.gz")
+}
+fn status_path(root: &Path) -> PathBuf {
+    dir(root).join("auto-update.json")
+}
 
-fn text(row: &[Value], i: usize) -> String { row.get(i).and_then(Value::as_str).unwrap_or_default().to_owned() }
+fn text(row: &[Value], i: usize) -> String {
+    row.get(i)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
 
 /// Parse a gzipped catalog, keeping only rows `install` would accept. Rows for every system stay in;
 /// [`catalog`] leaves out the ones that do not run here.
-pub fn parse(gz: &[u8]) -> Result<Vec<Row>> { parse_table(gz).map(|(rows, _)| rows) }
+pub fn parse(gz: &[u8]) -> Result<Vec<Row>> {
+    parse_table(gz).map(|(rows, _)| rows)
+}
 
 /// The rows, and whether every row records its platforms (the ninth column). A cache written
 /// before that column existed cannot say which systems its rows run on.
 fn parse_table(gz: &[u8]) -> Result<(Vec<Row>, bool)> {
     let mut json = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(GzDecoder::new(gz), MAX_CATALOG_BYTES as u64 + 1), &mut json).context("The plugin catalog is not gzip")?;
-    ensure!(json.len() <= MAX_CATALOG_BYTES, "The plugin catalog is too large");
-    let rows: Vec<Vec<Value>> = serde_json::from_slice(&json).context("The plugin catalog is not a list of rows")?;
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(GzDecoder::new(gz), MAX_CATALOG_BYTES as u64 + 1),
+        &mut json,
+    )
+    .context("The plugin catalog is not gzip")?;
+    ensure!(
+        json.len() <= MAX_CATALOG_BYTES,
+        "The plugin catalog is too large"
+    );
+    let rows: Vec<Vec<Value>> =
+        serde_json::from_slice(&json).context("The plugin catalog is not a list of rows")?;
     let complete = rows.iter().all(|row| row.len() > 8);
-    let rows: Vec<Row> = rows.iter().map(|r| Row {
-        name: text(r, 0), description: text(r, 1), category: text(r, 2), url: text(r, 3),
-        entry: CatalogEntry { name: text(r, 0), title: text(r, 4), repo: text(r, 5), sha: text(r, 6), subdir: text(r, 7) },
-        platforms: platforms(r.get(8)),
-    }).filter(|row| valid_name(&row.name) && PluginSource::from_catalog(&row.entry).is_ok()).collect();
+    let rows: Vec<Row> = rows
+        .iter()
+        .map(|r| Row {
+            name: text(r, 0),
+            description: text(r, 1),
+            category: text(r, 2),
+            url: text(r, 3),
+            entry: CatalogEntry {
+                name: text(r, 0),
+                title: text(r, 4),
+                repo: text(r, 5),
+                sha: text(r, 6),
+                subdir: text(r, 7),
+            },
+            platforms: platforms(r.get(8)),
+        })
+        .filter(|row| valid_name(&row.name) && PluginSource::from_catalog(&row.entry).is_ok())
+        .collect();
     ensure!(!rows.is_empty(), "The plugin catalog has no plugins");
     Ok((rows, complete))
 }
 
 /// The operating system names the catalog's `platforms` lists use.
 fn host_platform() -> &'static str {
-    match std::env::consts::OS { "macos" => "macos", "windows" => "windows", _ => "linux" }
+    match std::env::consts::OS {
+        "macos" => "macos",
+        "windows" => "windows",
+        _ => "linux",
+    }
 }
 
 /// Rows from the catalog the upstream agent publishes, leaving out hidden and withdrawn plugins. Rows for
 /// every system stay in, so a cache carried to another system in a profile export still offers
 /// that system's plugins. One malformed entry drops that entry only.
 pub fn parse_live(json: &[u8]) -> Result<(Vec<Row>, Vec<Withdrawn>)> {
-    ensure!(json.len() <= MAX_LIVE_BYTES, "The plugin catalog is too large");
+    ensure!(
+        json.len() <= MAX_LIVE_BYTES,
+        "The plugin catalog is too large"
+    );
     let live: Value = serde_json::from_slice(json).context("The plugin catalog is not JSON")?;
-    let withdrawn: Vec<Withdrawn> = live["removed"].as_array().into_iter().flatten()
-        .filter_map(|row| serde_json::from_value(row.clone()).ok()).collect();
+    let withdrawn: Vec<Withdrawn> = live["removed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| serde_json::from_value(row.clone()).ok())
+        .collect();
     let field = |entry: &Value, key: &str| entry[key].as_str().unwrap_or_default().to_owned();
-    let rows: Vec<Row> = live["entries"].as_array().context("The plugin catalog has no entries")?.iter()
+    let rows: Vec<Row> = live["entries"]
+        .as_array()
+        .context("The plugin catalog has no entries")?
+        .iter()
         .filter(|entry| entry["hidden"].as_bool() != Some(true))
         .map(|entry| {
             let name = field(entry, "name");
             let repo = field(entry, "repo");
-            let url = entry["docs_url"].as_str().filter(|url| url.starts_with("https://")).map_or_else(|| repo.clone(), str::to_owned);
-            let title = entry["title"].as_str().filter(|title| !title.is_empty()).map_or_else(|| name.clone(), str::to_owned);
+            let url = entry["docs_url"]
+                .as_str()
+                .filter(|url| url.starts_with("https://"))
+                .map_or_else(|| repo.clone(), str::to_owned);
+            let title = entry["title"]
+                .as_str()
+                .filter(|title| !title.is_empty())
+                .map_or_else(|| name.clone(), str::to_owned);
             Row {
-                description: field(entry, "description"), category: field(entry, "category"), url,
-                entry: CatalogEntry { name: name.clone(), title, repo, sha: field(entry, "sha"), subdir: field(entry, "subdir") },
+                description: field(entry, "description"),
+                category: field(entry, "category"),
+                url,
+                entry: CatalogEntry {
+                    name: name.clone(),
+                    title,
+                    repo,
+                    sha: field(entry, "sha"),
+                    subdir: field(entry, "subdir"),
+                },
                 platforms: platforms(entry.get("platforms")),
                 name,
             }
@@ -151,10 +235,22 @@ pub fn parse_live(json: &[u8]) -> Result<(Vec<Row>, Vec<Withdrawn>)> {
 
 /// The cached form of a catalog: gzipped `[name, description, category, url, title, repo, sha, subdir, platforms]` rows.
 fn encode(rows: &[Row]) -> Result<Vec<u8>> {
-    let table: Vec<Value> = rows.iter().map(|row| serde_json::json!([
-        row.name, row.description, row.category, row.url,
-        row.entry.title, row.entry.repo, row.entry.sha, row.entry.subdir, row.platforms,
-    ])).collect();
+    let table: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            serde_json::json!([
+                row.name,
+                row.description,
+                row.category,
+                row.url,
+                row.entry.title,
+                row.entry.repo,
+                row.entry.sha,
+                row.entry.subdir,
+                row.platforms,
+            ])
+        })
+        .collect();
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     std::io::Write::write_all(&mut encoder, &serde_json::to_vec(&table)?)?;
     Ok(encoder.finish()?)
@@ -164,17 +260,24 @@ fn encode(rows: &[Row]) -> Result<Vec<u8>> {
 /// release, or on another system and carried here in a profile export) is not used: the bundled
 /// catalog stands in and the next refresh downloads the whole catalog again.
 fn cached(root: &Path) -> Option<Vec<Row>> {
-    fs::read(cache(root)).ok().and_then(|bytes| parse_table(&bytes).ok()).and_then(|(rows, complete)| complete.then_some(rows))
+    fs::read(cache(root))
+        .ok()
+        .and_then(|bytes| parse_table(&bytes).ok())
+        .and_then(|(rows, complete)| complete.then_some(rows))
 }
 
-fn bundled() -> Vec<Row> { parse(include_bytes!("../../assets/catalog/plugins.json.gz")).unwrap_or_default() }
+fn bundled() -> Vec<Row> {
+    parse(include_bytes!("../../assets/catalog/plugins.json.gz")).unwrap_or_default()
+}
 
 /// The newest catalog this profile has: the last fetched copy, else the bundled one, without
 /// the plugins the catalog has since withdrawn or that do not run on this system.
 pub fn catalog(root: &Path) -> Vec<Row> {
     let withdrawn = status(root).withdrawn;
     let rows = cached(root).unwrap_or_else(bundled);
-    rows.into_iter().filter(|row| row.runs_here() && !withdrawn.iter().any(|gone| gone.name == row.name)).collect()
+    rows.into_iter()
+        .filter(|row| row.runs_here() && !withdrawn.iter().any(|gone| gone.name == row.name))
+        .collect()
 }
 
 /// Keep a fetched catalog for `catalog`. Only a catalog that parses replaces the cached copy.
@@ -183,12 +286,17 @@ fn store_catalog(root: &Path, gz: &[u8]) -> Result<Vec<Row>> {
     fs::create_dir_all(dir(root))?;
     let staged = tempfile::NamedTempFile::new_in(dir(root))?;
     fs::write(staged.path(), gz)?;
-    staged.persist(cache(root)).context("Could not save the plugin catalog")?;
+    staged
+        .persist(cache(root))
+        .context("Could not save the plugin catalog")?;
     Ok(rows)
 }
 
 pub fn status(root: &Path) -> Status {
-    fs::read(status_path(root)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    fs::read(status_path(root))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 pub fn save_status(profile: &(impl ProfileTarget + ?Sized), status: &Status) -> Result<()> {
@@ -197,25 +305,38 @@ pub fn save_status(profile: &(impl ProfileTarget + ?Sized), status: &Status) -> 
     fs::create_dir_all(dir(root))?;
     let staged = tempfile::NamedTempFile::new_in(dir(root))?;
     fs::write(staged.path(), serde_json::to_vec_pretty(status)?)?;
-    staged.persist(status_path(root)).context("Could not save the plugin update status")?;
+    staged
+        .persist(status_path(root))
+        .context("Could not save the plugin update status")?;
     Ok(())
 }
 
 /// Whether a daily run is due at `now` (Unix seconds). A clock moved backwards counts as due.
 pub fn due(status: &Status, now: i64) -> bool {
-    status.checked_at.is_none_or(|at| now < at || now - at >= INTERVAL_SECS)
+    status
+        .checked_at
+        .is_none_or(|at| now < at || now - at >= INTERVAL_SECS)
 }
 
 /// Match the catalog against the recorded source of an existing installation.
-fn pending<'a, 'b>(list: &'a [Installed], catalog: &'b [Row]) -> impl Iterator<Item = (&'a PluginSource, &'b CatalogEntry)> {
+fn pending<'a, 'b>(
+    list: &'a [Installed],
+    catalog: &'b [Row],
+) -> impl Iterator<Item = (&'a PluginSource, &'b CatalogEntry)> {
     list.iter().filter_map(move |plugin| {
-        let proof = plugin.provenance.as_ref().filter(|proof| proof.version == 1 && proof.source.commit == plugin.sha)?;
+        let proof = plugin
+            .provenance
+            .as_ref()
+            .filter(|proof| proof.version == 1 && proof.source.commit == plugin.sha)?;
         catalog.iter().find_map(|row| {
             if row.name != plugin.name || !super::update_available(plugin, &row.entry.sha) {
                 return None;
             }
             let pin = PluginSource::from_catalog(&row.entry).ok()?;
-            proof.source.same_location(&pin).then_some((&proof.source, &row.entry))
+            proof
+                .source
+                .same_location(&pin)
+                .then_some((&proof.source, &row.entry))
         })
     })
 }
@@ -229,7 +350,10 @@ fn pending<'a, 'b>(list: &'a [Installed], catalog: &'b [Row]) -> impl Iterator<I
 /// routing the daily automatic run uses; callers that apply pins outside
 /// that run (the gateway's `update_all`) go through here instead of
 /// installing catalog entries directly.
-pub fn apply_pending_updates(profile: &(impl ProfileTarget + ?Sized), catalog: &[Row]) -> Result<Vec<Outcome>> {
+pub fn apply_pending_updates(
+    profile: &(impl ProfileTarget + ?Sized),
+    catalog: &[Row],
+) -> Result<Vec<Outcome>> {
     update_all(profile, catalog, |target, entry, previous| {
         super::install_checked(target, entry, Some(previous))
     })
@@ -242,28 +366,52 @@ fn update_all<P: ProfileTarget + ?Sized>(
     install: impl Fn(&P, &CatalogEntry, &PluginSource) -> Result<Installed>,
 ) -> Result<Vec<Outcome>> {
     let list = installed(profile.lock_for_write()?.root)?;
-    Ok(pending(&list, catalog).map(|(previous, entry)| match install(profile, entry, previous) {
-        Ok(record) => Outcome::Updated { name: entry.name.clone(), from: previous.commit.clone(), to: record.sha },
-        Err(error) => Outcome::Failed { name: entry.name.clone(), error: format!("{error:#}") },
-    }).collect())
+    Ok(pending(&list, catalog)
+        .map(
+            |(previous, entry)| match install(profile, entry, previous) {
+                Ok(record) => Outcome::Updated {
+                    name: entry.name.clone(),
+                    from: previous.commit.clone(),
+                    to: record.sha,
+                },
+                Err(error) => Outcome::Failed {
+                    name: entry.name.clone(),
+                    error: format!("{error:#}"),
+                },
+            },
+        )
+        .collect())
 }
 
 /// What the catalog address returned.
 enum Fetched {
-    Changed { body: Vec<u8>, etag: Option<String> },
+    Changed {
+        body: Vec<u8>,
+        etag: Option<String>,
+    },
     /// The validator matched: the cached catalog is current.
     Unchanged,
 }
 
 fn catalog_host(url: &reqwest::Url) -> bool {
-    url.scheme() == "https" && url.host_str().is_some_and(|host| CATALOG_HOSTS.contains(&host))
+    url.scheme() == "https"
+        && url
+            .host_str()
+            .is_some_and(|host| CATALOG_HOSTS.contains(&host))
 }
 
 async fn fetch(etag: Option<&str>) -> Result<Fetched> {
     let redirects = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() < 5 && catalog_host(attempt.url()) { attempt.follow() } else { attempt.stop() }
+        if attempt.previous().len() < 5 && catalog_host(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
     });
-    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(60)).redirect(redirects).build()?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .redirect(redirects)
+        .build()?;
     let mut request = client.get(CATALOG_URL);
     if let Some(etag) = etag {
         request = request.header(reqwest::header::IF_NONE_MATCH, etag);
@@ -272,13 +420,29 @@ async fn fetch(etag: Option<&str>) -> Result<Fetched> {
     if response.status() == reqwest::StatusCode::NOT_MODIFIED {
         return Ok(Fetched::Unchanged);
     }
-    ensure!(response.status().is_success() && catalog_host(response.url()),
-        "The plugin catalog answered {} from {}", response.status(), response.url());
-    ensure!(response.content_length().is_none_or(|n| n <= MAX_LIVE_BYTES as u64), "The plugin catalog is too large");
-    let etag = response.headers().get(reqwest::header::ETAG).and_then(|value| value.to_str().ok()).map(str::to_owned);
+    ensure!(
+        response.status().is_success() && catalog_host(response.url()),
+        "The plugin catalog answered {} from {}",
+        response.status(),
+        response.url()
+    );
+    ensure!(
+        response
+            .content_length()
+            .is_none_or(|n| n <= MAX_LIVE_BYTES as u64),
+        "The plugin catalog is too large"
+    );
+    let etag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
-        ensure!(chunk.len() <= MAX_LIVE_BYTES - body.len(), "The plugin catalog is too large");
+        ensure!(
+            chunk.len() <= MAX_LIVE_BYTES - body.len(),
+            "The plugin catalog is too large"
+        );
         body.extend_from_slice(&chunk);
     }
     Ok(Fetched::Changed { body, etag })
@@ -297,11 +461,16 @@ fn refreshed(root: &Path, fetched: Result<Fetched>, status: &mut Status) -> Resu
     }
 }
 
-fn apply_catalog(profile: &(impl ProfileTarget + ?Sized), fetched: Result<Fetched>) -> Result<Status> {
+fn apply_catalog(
+    profile: &(impl ProfileTarget + ?Sized),
+    fetched: Result<Fetched>,
+) -> Result<Status> {
     let write = profile.lock_for_write()?;
     let previous = status(write.root);
     let mut status = Status {
-        checked_at: Some(chrono::Utc::now().timestamp()), etag: previous.etag, withdrawn: previous.withdrawn,
+        checked_at: Some(chrono::Utc::now().timestamp()),
+        etag: previous.etag,
+        withdrawn: previous.withdrawn,
         ..Status::default()
     };
     let result = refreshed(write.root, fetched, &mut status);
@@ -311,9 +480,16 @@ fn apply_catalog(profile: &(impl ProfileTarget + ?Sized), fetched: Result<Fetche
         Ok(rows) => {
             status.outcomes = apply_pending_updates(profile, &rows)?;
             let list = installed(profile.lock_for_write()?.root)?;
-            status.outcomes.extend(status.withdrawn.iter()
-                .filter(|gone| list.iter().any(|plugin| plugin.name == gone.name))
-                .map(|gone| Outcome::Withdrawn { name: gone.name.clone(), reason: gone.reason.clone() }));
+            status.outcomes.extend(
+                status
+                    .withdrawn
+                    .iter()
+                    .filter(|gone| list.iter().any(|plugin| plugin.name == gone.name))
+                    .map(|gone| Outcome::Withdrawn {
+                        name: gone.name.clone(),
+                        reason: gone.reason.clone(),
+                    }),
+            );
         }
         Err(error) => status.catalog_error = Some(format!("{error:#}")),
     }
@@ -361,8 +537,13 @@ async fn run_with_fetch(
     let target = profile.clone();
     let etag = tokio::task::spawn_blocking(move || -> Result<_> {
         let write = target.lock_for_write()?;
-        Ok(if cached(write.root).is_some() { status(write.root).etag } else { None })
-    }).await??;
+        Ok(if cached(write.root).is_some() {
+            status(write.root).etag
+        } else {
+            None
+        })
+    })
+    .await??;
     let fetched = fetch_catalog(etag).await;
     tokio::task::spawn_blocking(move || {
         // The lease stays with the writer if its caller cancels during installation.
@@ -374,18 +555,43 @@ async fn run_with_fetch(
 
 /// One plain sentence for a notification, or `None` when nothing changed.
 pub fn summary(outcomes: &[Outcome]) -> Option<String> {
-    let updated: Vec<&str> = outcomes.iter().filter_map(|o| match o { Outcome::Updated { name, .. } => Some(name.as_str()), _ => None }).collect();
-    let failed: Vec<&str> = outcomes.iter().filter_map(|o| match o { Outcome::Failed { name, .. } => Some(name.as_str()), _ => None }).collect();
+    let updated: Vec<&str> = outcomes
+        .iter()
+        .filter_map(|o| match o {
+            Outcome::Updated { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let failed: Vec<&str> = outcomes
+        .iter()
+        .filter_map(|o| match o {
+            Outcome::Failed { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
     let plural = |n: usize| if n == 1 { "" } else { "s" };
     let changes = match (updated.is_empty(), failed.is_empty()) {
         (true, true) => None,
-        (false, true) => Some(format!("Updated {} plugin{}: {}", updated.len(), plural(updated.len()), updated.join(", "))),
+        (false, true) => Some(format!(
+            "Updated {} plugin{}: {}",
+            updated.len(),
+            plural(updated.len()),
+            updated.join(", ")
+        )),
         (true, false) => Some(format!("Could not update {}", failed.join(", "))),
-        (false, false) => Some(format!("Updated {}; could not update {}", updated.join(", "), failed.join(", "))),
+        (false, false) => Some(format!(
+            "Updated {}; could not update {}",
+            updated.join(", "),
+            failed.join(", ")
+        )),
     };
     let withdrawn = outcomes.iter().filter_map(|o| match o {
-        Outcome::Withdrawn { name, reason } if reason.is_empty() => Some(format!("{name} was withdrawn from the plugin catalog")),
-        Outcome::Withdrawn { name, reason } => Some(format!("{name} was withdrawn from the plugin catalog: {reason}")),
+        Outcome::Withdrawn { name, reason } if reason.is_empty() => {
+            Some(format!("{name} was withdrawn from the plugin catalog"))
+        }
+        Outcome::Withdrawn { name, reason } => Some(format!(
+            "{name} was withdrawn from the plugin catalog: {reason}"
+        )),
         _ => None,
     });
     let lines: Vec<String> = changes.into_iter().chain(withdrawn).collect();
@@ -412,13 +618,30 @@ mod tests {
         encoder.write_all(rows.to_string().as_bytes()).unwrap();
         encoder.finish().unwrap()
     }
-    fn sha(c: char) -> String { std::iter::repeat_n(c, 40).collect() }
+    fn sha(c: char) -> String {
+        std::iter::repeat_n(c, 40).collect()
+    }
     fn record(name: &str, sha: &str, enabled: bool) -> Installed {
-        let source = PluginSource { repository: "https://github.com/a/b".into(), commit: sha.into(), subdir: String::new() };
-        let provenance = super::super::PluginProvenance {
-            version: 1, source, checkout_sha256: String::new(), python_requirements: Vec::new(), python_packages_sha256: None,
+        let source = PluginSource {
+            repository: "https://github.com/a/b".into(),
+            commit: sha.into(),
+            subdir: String::new(),
         };
-        Installed { name: name.into(), title: name.into(), sha: sha.into(), enabled, provenance: Some(provenance), ..Default::default() }
+        let provenance = super::super::PluginProvenance {
+            version: 1,
+            source,
+            checkout_sha256: String::new(),
+            python_requirements: Vec::new(),
+            python_packages_sha256: None,
+        };
+        Installed {
+            name: name.into(),
+            title: name.into(),
+            sha: sha.into(),
+            enabled,
+            provenance: Some(provenance),
+            ..Default::default()
+        }
     }
     fn write_installed(root: &Path, list: &[Installed]) {
         fs::create_dir_all(dir(root)).unwrap();
@@ -426,7 +649,9 @@ mod tests {
     }
 
     /// The bundled rows a profile on this system is offered.
-    fn offered_here() -> Vec<Row> { bundled().into_iter().filter(Row::runs_here).collect() }
+    fn offered_here() -> Vec<Row> {
+        bundled().into_iter().filter(Row::runs_here).collect()
+    }
 
     #[test]
     fn the_bundled_catalog_parses() {
@@ -436,14 +661,57 @@ mod tests {
     #[test]
     fn rows_without_an_exact_pin_or_https_repository_are_dropped() {
         let rows = parse(&gz(serde_json::json!([
-            ["good", "", "", "", "Good", "https://github.com/a/b", sha('a'), ""],
-            ["branch", "", "", "", "", "https://github.com/a/b", "main", ""],
-            ["plain", "", "", "", "", "http://github.com/a/b", sha('b'), ""],
-            ["../escape", "", "", "", "", "https://github.com/a/b", sha('c'), ""],
-        ]))).unwrap();
-        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["good"]);
+            [
+                "good",
+                "",
+                "",
+                "",
+                "Good",
+                "https://github.com/a/b",
+                sha('a'),
+                ""
+            ],
+            [
+                "branch",
+                "",
+                "",
+                "",
+                "",
+                "https://github.com/a/b",
+                "main",
+                ""
+            ],
+            [
+                "plain",
+                "",
+                "",
+                "",
+                "",
+                "http://github.com/a/b",
+                sha('b'),
+                ""
+            ],
+            [
+                "../escape",
+                "",
+                "",
+                "",
+                "",
+                "https://github.com/a/b",
+                sha('c'),
+                ""
+            ],
+        ])))
+        .unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["good"]
+        );
         assert!(parse(b"not gzip").is_err());
-        assert!(parse(&gz(serde_json::json!([]))).is_err(), "an empty catalog never replaces the cached one");
+        assert!(
+            parse(&gz(serde_json::json!([]))).is_err(),
+            "an empty catalog never replaces the cached one"
+        );
     }
 
     #[test]
@@ -451,7 +719,17 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert!(store_catalog(home.path(), b"broken").is_err());
         assert_eq!(catalog(home.path()), offered_here());
-        let fetched = gz(serde_json::json!([["notes", "", "", "", "Notes", "https://github.com/a/b", sha('d'), "", []]]));
+        let fetched = gz(serde_json::json!([[
+            "notes",
+            "",
+            "",
+            "",
+            "Notes",
+            "https://github.com/a/b",
+            sha('d'),
+            "",
+            []
+        ]]));
         store_catalog(home.path(), &fetched).unwrap();
         assert_eq!(catalog(home.path())[0].entry.sha, sha('d'));
     }
@@ -459,31 +737,118 @@ mod tests {
     #[test]
     fn only_installed_plugins_whose_pin_moved_are_updated_and_one_failure_does_not_stop_the_rest() {
         let home = tempfile::tempdir().unwrap();
-        let legacy = Installed { provenance: None, ..record("legacy", &sha('1'), true) };
-        write_installed(home.path(), &[
-            record("same", &sha('1'), true), record("moved", &sha('1'), false),
-            record("broken", &sha('1'), true), record("different-repo", &sha('1'), true),
-            record("different-folder", &sha('1'), true), legacy,
-        ]);
+        let legacy = Installed {
+            provenance: None,
+            ..record("legacy", &sha('1'), true)
+        };
+        write_installed(
+            home.path(),
+            &[
+                record("same", &sha('1'), true),
+                record("moved", &sha('1'), false),
+                record("broken", &sha('1'), true),
+                record("different-repo", &sha('1'), true),
+                record("different-folder", &sha('1'), true),
+                legacy,
+            ],
+        );
         let rows = parse(&gz(serde_json::json!([
-            ["same", "", "", "", "", "https://github.com/a/b", sha('1'), ""],
-            ["moved", "", "", "", "", "https://github.com/a/b", sha('2'), ""],
-            ["broken", "", "", "", "", "https://github.com/a/b", sha('3'), ""],
-            ["not-installed", "", "", "", "", "https://github.com/a/b", sha('4'), ""],
-            ["different-repo", "", "", "", "", "https://github.com/b/a", sha('4'), ""],
-            ["different-folder", "", "", "", "", "https://github.com/a/b", sha('4'), "other"],
-            ["legacy", "", "", "", "", "https://github.com/a/b", sha('4'), ""],
-        ]))).unwrap();
+            [
+                "same",
+                "",
+                "",
+                "",
+                "",
+                "https://github.com/a/b",
+                sha('1'),
+                ""
+            ],
+            [
+                "moved",
+                "",
+                "",
+                "",
+                "",
+                "https://github.com/a/b",
+                sha('2'),
+                ""
+            ],
+            [
+                "broken",
+                "",
+                "",
+                "",
+                "",
+                "https://github.com/a/b",
+                sha('3'),
+                ""
+            ],
+            [
+                "not-installed",
+                "",
+                "",
+                "",
+                "",
+                "https://github.com/a/b",
+                sha('4'),
+                ""
+            ],
+            [
+                "different-repo",
+                "",
+                "",
+                "",
+                "",
+                "https://github.com/b/a",
+                sha('4'),
+                ""
+            ],
+            [
+                "different-folder",
+                "",
+                "",
+                "",
+                "",
+                "https://github.com/a/b",
+                sha('4'),
+                "other"
+            ],
+            [
+                "legacy",
+                "",
+                "",
+                "",
+                "",
+                "https://github.com/a/b",
+                sha('4'),
+                ""
+            ],
+        ])))
+        .unwrap();
         let outcomes = update_all(home.path(), &rows, |_, entry, previous| {
             assert_eq!(previous.commit, sha('1'));
             ensure!(entry.name != "broken", "clone failed");
             Ok(record(&entry.name, &entry.sha, false))
-        }).unwrap();
-        assert_eq!(outcomes, [
-            Outcome::Updated { name: "moved".into(), from: sha('1'), to: sha('2') },
-            Outcome::Failed { name: "broken".into(), error: "clone failed".into() },
-        ]);
-        assert_eq!(summary(&outcomes).unwrap(), "Updated moved; could not update broken");
+        })
+        .unwrap();
+        assert_eq!(
+            outcomes,
+            [
+                Outcome::Updated {
+                    name: "moved".into(),
+                    from: sha('1'),
+                    to: sha('2')
+                },
+                Outcome::Failed {
+                    name: "broken".into(),
+                    error: "clone failed".into()
+                },
+            ]
+        );
+        assert_eq!(
+            summary(&outcomes).unwrap(),
+            "Updated moved; could not update broken"
+        );
         assert_eq!(summary(&[]), None);
     }
 
@@ -492,10 +857,27 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let installed = record("notes", &sha('2'), true);
         write_installed(home.path(), std::slice::from_ref(&installed));
-        let stale = gz(serde_json::json!([["notes", "", "", "", "Notes", "https://github.com/a/b", sha('1'), "", []]]));
+        let stale = gz(serde_json::json!([[
+            "notes",
+            "",
+            "",
+            "",
+            "Notes",
+            "https://github.com/a/b",
+            sha('1'),
+            "",
+            []
+        ]]));
         store_catalog(home.path(), &stale).unwrap();
 
-        let status = apply_catalog(home.path(), Ok(Fetched::Changed { body: b"invalid latest catalog".to_vec(), etag: None })).unwrap();
+        let status = apply_catalog(
+            home.path(),
+            Ok(Fetched::Changed {
+                body: b"invalid latest catalog".to_vec(),
+                etag: None,
+            }),
+        )
+        .unwrap();
 
         assert!(status.catalog_error.is_some());
         assert!(status.outcomes.is_empty());
@@ -509,28 +891,83 @@ mod tests {
 
     #[test]
     fn catalog_ids_with_underscores_are_offered_and_updated_exactly() {
-        let (live_rows, _) = parse_live(&live(serde_json::json!([
-            {"name": "hermes_otel", "repo": "https://github.com/a/b", "sha": sha('a')},
-            {"name": "hermes-otel", "repo": "https://github.com/a/c", "sha": sha('b')},
-            {"name": "_hidden", "repo": "https://github.com/a/d", "sha": sha('c')},
-        ]), serde_json::json!([]))).unwrap();
-        assert_eq!(live_rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["hermes_otel", "hermes-otel"]);
+        let (live_rows, _) = parse_live(&live(
+            serde_json::json!([
+                {"name": "hermes_otel", "repo": "https://github.com/a/b", "sha": sha('a')},
+                {"name": "hermes-otel", "repo": "https://github.com/a/c", "sha": sha('b')},
+                {"name": "_hidden", "repo": "https://github.com/a/d", "sha": sha('c')},
+            ]),
+            serde_json::json!([]),
+        ))
+        .unwrap();
+        assert_eq!(
+            live_rows
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            ["hermes_otel", "hermes-otel"]
+        );
         let bundled_rows = parse(&gz(serde_json::json!([
-            ["hermes_otel", "", "", "", "", "https://github.com/a/b", sha('2'), ""],
-            ["hermes-otel", "", "", "", "", "https://github.com/a/b", sha('1'), ""],
-        ]))).unwrap();
-        assert_eq!(bundled_rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["hermes_otel", "hermes-otel"]);
+            [
+                "hermes_otel",
+                "",
+                "",
+                "",
+                "",
+                "https://github.com/a/b",
+                sha('2'),
+                ""
+            ],
+            [
+                "hermes-otel",
+                "",
+                "",
+                "",
+                "",
+                "https://github.com/a/b",
+                sha('1'),
+                ""
+            ],
+        ])))
+        .unwrap();
+        assert_eq!(
+            bundled_rows
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            ["hermes_otel", "hermes-otel"]
+        );
 
         let home = tempfile::tempdir().unwrap();
-        write_installed(home.path(), &[record("hermes_otel", &sha('1'), true), record("hermes-otel", &sha('1'), true)]);
-        let outcomes = update_all(home.path(), &bundled_rows, |_, entry, _| Ok(record(&entry.name, &entry.sha, true))).unwrap();
-        assert_eq!(outcomes, [Outcome::Updated { name: "hermes_otel".into(), from: sha('1'), to: sha('2') }],
-            "only the ID whose pin moved is updated; its hyphenated twin is a different plugin");
+        write_installed(
+            home.path(),
+            &[
+                record("hermes_otel", &sha('1'), true),
+                record("hermes-otel", &sha('1'), true),
+            ],
+        );
+        let outcomes = update_all(home.path(), &bundled_rows, |_, entry, _| {
+            Ok(record(&entry.name, &entry.sha, true))
+        })
+        .unwrap();
+        assert_eq!(
+            outcomes,
+            [Outcome::Updated {
+                name: "hermes_otel".into(),
+                from: sha('1'),
+                to: sha('2')
+            }],
+            "only the ID whose pin moved is updated; its hyphenated twin is a different plugin"
+        );
     }
 
     #[test]
     fn the_published_catalog_keeps_every_system_and_drops_hidden_and_withdrawn_plugins() {
-        let elsewhere = if host_platform() == "windows" { "linux" } else { "windows" };
+        let elsewhere = if host_platform() == "windows" {
+            "linux"
+        } else {
+            "windows"
+        };
         let (rows, withdrawn) = parse_live(&live(serde_json::json!([
             {"name": "notes", "repo": "https://github.com/a/b", "sha": sha('a'), "description": "Notes", "category": "tools",
              "docs_url": "https://github.com/a/b/tree/main/notes", "subdir": "notes", "platforms": [host_platform()]},
@@ -543,27 +980,75 @@ mod tests {
             {"name": "malformed", "repo": "https://github.com/a/i", "sha": sha('f'), "platforms": [7]},
             {"name": "unlisted", "repo": "https://github.com/a/j", "sha": sha('0'), "platforms": []},
         ]), serde_json::json!([{"name": "renamed", "reason": "Install notes instead.", "date": "2026-11-19"}]))).unwrap();
-        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["notes", "untitled", "elsewhere", "malformed", "unlisted"],
-            "rows for other systems are kept, so a cache moved to another system still has its plugins");
-        let here: Vec<&str> = rows.iter().filter(|row| row.runs_here()).map(|row| row.name.as_str()).collect();
-        assert_eq!(here, ["notes", "untitled", "unlisted"], "a malformed restriction is still a restriction; an empty list is none");
-        assert_eq!((rows[0].url.as_str(), rows[0].entry.subdir.as_str()), ("https://github.com/a/b/tree/main/notes", "notes"));
-        assert_eq!((rows[1].entry.title.as_str(), rows[1].url.as_str()), ("untitled", "https://github.com/a/c"));
-        assert_eq!(withdrawn, [Withdrawn { name: "renamed".into(), reason: "Install notes instead.".into() }]);
+        assert_eq!(
+            rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["notes", "untitled", "elsewhere", "malformed", "unlisted"],
+            "rows for other systems are kept, so a cache moved to another system still has its plugins"
+        );
+        let here: Vec<&str> = rows
+            .iter()
+            .filter(|row| row.runs_here())
+            .map(|row| row.name.as_str())
+            .collect();
+        assert_eq!(
+            here,
+            ["notes", "untitled", "unlisted"],
+            "a malformed restriction is still a restriction; an empty list is none"
+        );
+        assert_eq!(
+            (rows[0].url.as_str(), rows[0].entry.subdir.as_str()),
+            ("https://github.com/a/b/tree/main/notes", "notes")
+        );
+        assert_eq!(
+            (rows[1].entry.title.as_str(), rows[1].url.as_str()),
+            ("untitled", "https://github.com/a/c")
+        );
+        assert_eq!(
+            withdrawn,
+            [Withdrawn {
+                name: "renamed".into(),
+                reason: "Install notes instead.".into()
+            }]
+        );
         assert!(parse_live(b"<html>").is_err());
-        assert!(parse_live(&live(serde_json::json!([]), serde_json::json!([]))).is_err(), "an empty catalog never replaces the cached one");
+        assert!(
+            parse_live(&live(serde_json::json!([]), serde_json::json!([]))).is_err(),
+            "an empty catalog never replaces the cached one"
+        );
     }
 
     #[test]
     fn a_published_catalog_adds_new_plugins_and_an_unchanged_one_keeps_the_cache() {
         let home = tempfile::tempdir().unwrap();
-        let body = live(serde_json::json!([{"name": "brand-new", "repo": "https://github.com/a/b", "sha": sha('a'), "title": "Brand new"}]), serde_json::json!([]));
-        let status = apply_catalog(home.path(), Ok(Fetched::Changed { body, etag: Some("\"v1\"".into()) })).unwrap();
-        assert_eq!((status.catalog_error, status.etag.as_deref()), (None, Some("\"v1\"")));
-        assert_eq!(catalog(home.path()).iter().map(|r| r.entry.title.as_str()).collect::<Vec<_>>(), ["Brand new"]);
+        let body = live(
+            serde_json::json!([{"name": "brand-new", "repo": "https://github.com/a/b", "sha": sha('a'), "title": "Brand new"}]),
+            serde_json::json!([]),
+        );
+        let status = apply_catalog(
+            home.path(),
+            Ok(Fetched::Changed {
+                body,
+                etag: Some("\"v1\"".into()),
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            (status.catalog_error, status.etag.as_deref()),
+            (None, Some("\"v1\""))
+        );
+        assert_eq!(
+            catalog(home.path())
+                .iter()
+                .map(|r| r.entry.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Brand new"]
+        );
 
         let status = apply_catalog(home.path(), Ok(Fetched::Unchanged)).unwrap();
-        assert_eq!((status.catalog_error, status.etag.as_deref()), (None, Some("\"v1\"")));
+        assert_eq!(
+            (status.catalog_error, status.etag.as_deref()),
+            (None, Some("\"v1\""))
+        );
         assert_eq!(catalog(home.path())[0].name, "brand-new");
     }
 
@@ -619,7 +1104,9 @@ mod tests {
             .unwrap()
         });
         tokio::time::timeout(Duration::from_secs(10), first_is_fetching)
-            .await.unwrap().unwrap();
+            .await
+            .unwrap()
+            .unwrap();
 
         let mut second = Box::pin(run_with_fetch(home.path().to_owned(), async |etag| {
             assert_eq!(etag.as_deref(), Some("\"v1\""));
@@ -627,14 +1114,25 @@ mod tests {
                 serde_json::json!([{"name":"notes","repo":"https://github.com/a/b","sha":sha('b')}]),
                 serde_json::json!([]),
             );
-            Ok(Fetched::Changed { body, etag: Some("\"v2\"".into()) })
+            Ok(Fetched::Changed {
+                body,
+                etag: Some("\"v2\"".into()),
+            })
         }));
-        assert!(tokio::time::timeout(Duration::from_millis(200), &mut second).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), &mut second)
+                .await
+                .is_err()
+        );
         release.send(()).unwrap();
         let first = tokio::time::timeout(Duration::from_secs(10), first)
-            .await.unwrap().unwrap();
+            .await
+            .unwrap()
+            .unwrap();
         let second = tokio::time::timeout(Duration::from_secs(10), second)
-            .await.unwrap().unwrap();
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(first.etag.as_deref(), Some("\"v1\""));
         assert_eq!(second.etag.as_deref(), Some("\"v2\""));
         assert_eq!(catalog(home.path())[0].entry.sha, sha('b'));
@@ -646,25 +1144,51 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let bundled_name = bundled()[0].name.clone();
         write_installed(home.path(), &[record(&bundled_name, &sha('1'), true)]);
-        let body = live(serde_json::json!([{"name": "kept", "repo": "https://github.com/a/b", "sha": sha('a')}]),
-            serde_json::json!([{"name": bundled_name, "reason": "Folded into kept."}]));
+        let body = live(
+            serde_json::json!([{"name": "kept", "repo": "https://github.com/a/b", "sha": sha('a')}]),
+            serde_json::json!([{"name": bundled_name, "reason": "Folded into kept."}]),
+        );
         let status = apply_catalog(home.path(), Ok(Fetched::Changed { body, etag: None })).unwrap();
-        assert_eq!(status.outcomes, [Outcome::Withdrawn { name: bundled_name.clone(), reason: "Folded into kept.".into() }]);
-        assert_eq!(summary(&status.outcomes).unwrap(), format!("{bundled_name} was withdrawn from the plugin catalog: Folded into kept."));
-        assert_eq!(super::installed(home.path()).unwrap().len(), 1, "a withdrawn plugin is reported, not removed");
+        assert_eq!(
+            status.outcomes,
+            [Outcome::Withdrawn {
+                name: bundled_name.clone(),
+                reason: "Folded into kept.".into()
+            }]
+        );
+        assert_eq!(
+            summary(&status.outcomes).unwrap(),
+            format!("{bundled_name} was withdrawn from the plugin catalog: Folded into kept.")
+        );
+        assert_eq!(
+            super::installed(home.path()).unwrap().len(),
+            1,
+            "a withdrawn plugin is reported, not removed"
+        );
 
         fs::remove_file(cache(home.path())).unwrap();
-        assert!(catalog(home.path()).iter().all(|row| row.name != bundled_name), "the bundled copy is filtered too");
+        assert!(
+            catalog(home.path())
+                .iter()
+                .all(|row| row.name != bundled_name),
+            "the bundled copy is filtered too"
+        );
     }
 
     #[test]
     fn a_run_is_due_once_a_day() {
         let now = 1_800_000_000;
         assert!(due(&Status::default(), now));
-        let ran = Status { checked_at: Some(now), ..Default::default() };
+        let ran = Status {
+            checked_at: Some(now),
+            ..Default::default()
+        };
         assert!(!due(&ran, now + INTERVAL_SECS - 1));
         assert!(due(&ran, now + INTERVAL_SECS));
-        assert!(due(&ran, now - 60), "a clock set back does not stall updates");
+        assert!(
+            due(&ran, now - 60),
+            "a clock set back does not stall updates"
+        );
     }
 
     /// Maintenance: rebuild the bundled snapshot from a downloaded catalog. Every system's plugins
@@ -677,7 +1201,12 @@ mod tests {
         let (rows, _) = parse_live(&body).unwrap();
         let gz = encode(&rows).unwrap();
         fs::write(&out, &gz).unwrap();
-        println!("rows={} bytes={} generated_at={}", rows.len(), gz.len(), serde_json::from_slice::<Value>(&body).unwrap()["generated_at"]);
+        println!(
+            "rows={} bytes={} generated_at={}",
+            rows.len(),
+            gz.len(),
+            serde_json::from_slice::<Value>(&body).unwrap()["generated_at"]
+        );
     }
 
     /// The bundled snapshot records each plugin's systems, so a fresh profile is offered only the
@@ -685,17 +1214,44 @@ mod tests {
     #[test]
     fn a_fresh_profile_is_offered_only_the_bundled_plugins_that_run_here() {
         let home = tempfile::tempdir().unwrap();
-        let offered: Vec<String> = catalog(home.path()).into_iter().map(|row| row.name).collect();
+        let offered: Vec<String> = catalog(home.path())
+            .into_iter()
+            .map(|row| row.name)
+            .collect();
         let has = |name: &str| offered.iter().any(|n| n == name);
         let snapshot = bundled();
-        let systems = |name: &str| snapshot.iter().find(|row| row.name == name).unwrap_or_else(|| panic!("{name} is bundled")).platforms.clone();
+        let systems = |name: &str| {
+            snapshot
+                .iter()
+                .find(|row| row.name == name)
+                .unwrap_or_else(|| panic!("{name} is bundled"))
+                .platforms
+                .clone()
+        };
         assert_eq!(systems("ds4"), ["macos"]);
         assert_eq!(systems("ctrlall"), ["macos"]);
         assert_eq!(systems("frame"), ["linux", "macos"]);
-        let (ds4, ctrlall, frame) = match host_platform() { "macos" => (true, true, true), "linux" => (false, false, true), _ => (false, false, false) };
-        assert_eq!((has("ds4"), has("ctrlall"), has("frame")), (ds4, ctrlall, frame), "on {}", host_platform());
-        assert!(has("hermes-memory-wiki"), "an unrestricted plugin is offered everywhere");
-        assert!(snapshot.iter().filter(|row| !row.runs_here()).all(|row| !has(&row.name)));
+        let (ds4, ctrlall, frame) = match host_platform() {
+            "macos" => (true, true, true),
+            "linux" => (false, false, true),
+            _ => (false, false, false),
+        };
+        assert_eq!(
+            (has("ds4"), has("ctrlall"), has("frame")),
+            (ds4, ctrlall, frame),
+            "on {}",
+            host_platform()
+        );
+        assert!(
+            has("hermes-memory-wiki"),
+            "an unrestricted plugin is offered everywhere"
+        );
+        assert!(
+            snapshot
+                .iter()
+                .filter(|row| !row.runs_here())
+                .all(|row| !has(&row.name))
+        );
     }
 
     /// A cached catalog keeps its platforms and takes precedence over the snapshot; a malformed
@@ -703,26 +1259,85 @@ mod tests {
     #[test]
     fn a_cached_catalog_keeps_its_platforms() {
         let home = tempfile::tempdir().unwrap();
-        let elsewhere = if host_platform() == "windows" { "linux" } else { "windows" };
+        let elsewhere = if host_platform() == "windows" {
+            "linux"
+        } else {
+            "windows"
+        };
         let row = |name: &str, systems: &[&str]| Row {
-            name: name.into(), url: "https://github.com/a/b".into(), platforms: systems.iter().map(|s| (*s).to_owned()).collect(),
-            entry: CatalogEntry { name: name.into(), title: name.into(), repo: "https://github.com/a/b".into(), sha: sha('a'), subdir: String::new() },
+            name: name.into(),
+            url: "https://github.com/a/b".into(),
+            platforms: systems.iter().map(|s| (*s).to_owned()).collect(),
+            entry: CatalogEntry {
+                name: name.into(),
+                title: name.into(),
+                repo: "https://github.com/a/b".into(),
+                sha: sha('a'),
+                subdir: String::new(),
+            },
             ..Default::default()
         };
-        let rows = vec![row("here", &[host_platform()]), row("away", &[elsewhere]), row("anywhere", &[])];
+        let rows = vec![
+            row("here", &[host_platform()]),
+            row("away", &[elsewhere]),
+            row("anywhere", &[]),
+        ];
         let packed = encode(&rows).unwrap();
-        assert_eq!(parse(&packed).unwrap(), rows, "the cache round-trips each row's systems");
+        assert_eq!(
+            parse(&packed).unwrap(),
+            rows,
+            "the cache round-trips each row's systems"
+        );
         store_catalog(home.path(), &packed).unwrap();
-        let offered: Vec<String> = catalog(home.path()).into_iter().map(|row| row.name).collect();
+        let offered: Vec<String> = catalog(home.path())
+            .into_iter()
+            .map(|row| row.name)
+            .collect();
         assert_eq!(offered, ["here", "anywhere"]);
 
         let malformed = gz(serde_json::json!([
-            ["number", "", "", "", "N", "https://github.com/a/b", sha('b'), "", [7]],
-            ["text", "", "", "", "T", "https://github.com/a/b", sha('c'), "", host_platform()],
-            ["unlisted", "", "", "", "U", "https://github.com/a/b", sha('d'), "", []],
+            [
+                "number",
+                "",
+                "",
+                "",
+                "N",
+                "https://github.com/a/b",
+                sha('b'),
+                "",
+                [7]
+            ],
+            [
+                "text",
+                "",
+                "",
+                "",
+                "T",
+                "https://github.com/a/b",
+                sha('c'),
+                "",
+                host_platform()
+            ],
+            [
+                "unlisted",
+                "",
+                "",
+                "",
+                "U",
+                "https://github.com/a/b",
+                sha('d'),
+                "",
+                []
+            ],
         ]));
         store_catalog(home.path(), &malformed).unwrap();
-        assert_eq!(catalog(home.path()).into_iter().map(|row| row.name).collect::<Vec<_>>(), ["unlisted"]);
+        assert_eq!(
+            catalog(home.path())
+                .into_iter()
+                .map(|row| row.name)
+                .collect::<Vec<_>>(),
+            ["unlisted"]
+        );
     }
 
     /// A cache written before platforms were recorded (by an older release, or on another system
@@ -731,18 +1346,55 @@ mod tests {
     #[tokio::test]
     async fn a_cache_without_platforms_is_replaced_by_a_full_download() {
         let home = tempfile::tempdir().unwrap();
-        let older = gz(serde_json::json!([["macos-only", "", "", "", "Old", "https://github.com/a/b", sha('b'), ""]]));
+        let older = gz(serde_json::json!([[
+            "macos-only",
+            "",
+            "",
+            "",
+            "Old",
+            "https://github.com/a/b",
+            sha('b'),
+            ""
+        ]]));
         store_catalog(home.path(), &older).unwrap();
-        save_status(home.path(), &Status { etag: Some("\"old\"".into()), ..Status::default() }).unwrap();
-        assert_eq!(catalog(home.path()), offered_here(), "the bundled catalog stands in");
+        save_status(
+            home.path(),
+            &Status {
+                etag: Some("\"old\"".into()),
+                ..Status::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            catalog(home.path()),
+            offered_here(),
+            "the bundled catalog stands in"
+        );
 
-        let body = live(serde_json::json!([{"name": "notes", "repo": "https://github.com/a/b", "sha": sha('a')}]), serde_json::json!([]));
+        let body = live(
+            serde_json::json!([{"name": "notes", "repo": "https://github.com/a/b", "sha": sha('a')}]),
+            serde_json::json!([]),
+        );
         let status = run_with_fetch(home.path().to_owned(), async move |etag| {
-            assert_eq!(etag, None, "an unusable cache never asks for an unchanged answer");
-            Ok(Fetched::Changed { body, etag: Some("\"new\"".into()) })
-        }).await.unwrap();
+            assert_eq!(
+                etag, None,
+                "an unusable cache never asks for an unchanged answer"
+            );
+            Ok(Fetched::Changed {
+                body,
+                etag: Some("\"new\"".into()),
+            })
+        })
+        .await
+        .unwrap();
         assert_eq!(status.etag.as_deref(), Some("\"new\""));
-        assert_eq!(catalog(home.path()).into_iter().map(|row| row.name).collect::<Vec<_>>(), ["notes"]);
+        assert_eq!(
+            catalog(home.path())
+                .into_iter()
+                .map(|row| row.name)
+                .collect::<Vec<_>>(),
+            ["notes"]
+        );
     }
 
     /// A profile that has never fetched still sees the snapshot's pins, and a fetch that works
@@ -753,21 +1405,51 @@ mod tests {
         assert!(!cache(home.path()).exists());
 
         let status = apply_catalog(home.path(), Err(anyhow::anyhow!("no network"))).unwrap();
-        assert!(status.catalog_error.is_some(), "a failed refresh is reported, not hidden");
+        assert!(
+            status.catalog_error.is_some(),
+            "a failed refresh is reported, not hidden"
+        );
         let rows = catalog(home.path());
-        assert_eq!(rows.len(), offered_here().len(), "the bundled catalog is the fallback");
-        let memory = rows.iter().find(|row| row.name == "hermes-memory-wiki").expect("the refreshed pin is readable");
+        assert_eq!(
+            rows.len(),
+            offered_here().len(),
+            "the bundled catalog is the fallback"
+        );
+        let memory = rows
+            .iter()
+            .find(|row| row.name == "hermes-memory-wiki")
+            .expect("the refreshed pin is readable");
         assert_eq!(memory.entry.sha, "a2cd37a61a887b9f82125be046bb7e096e349610");
-        let apify = rows.iter().find(|row| row.name == "apify").expect("a pin that moved with the refresh is readable");
+        let apify = rows
+            .iter()
+            .find(|row| row.name == "apify")
+            .expect("a pin that moved with the refresh is readable");
         assert_eq!(apify.entry.sha, APIFY_COMMIT);
-        assert!(rows.iter().any(|row| row.name == "cube-memory"), "an entry published with the refresh is readable");
+        assert!(
+            rows.iter().any(|row| row.name == "cube-memory"),
+            "an entry published with the refresh is readable"
+        );
 
-        let body = live(serde_json::json!([
-            {"name": "hermes-memory-wiki", "repo": "https://github.com/NousResearch/hermes-official-plugins", "sha": sha('a'), "subdir": "memory-wiki"},
-        ]), serde_json::json!([]));
-        let status = apply_catalog(home.path(), Ok(Fetched::Changed { body, etag: Some("\"v1\"".into()) })).unwrap();
+        let body = live(
+            serde_json::json!([
+                {"name": "hermes-memory-wiki", "repo": "https://github.com/NousResearch/hermes-official-plugins", "sha": sha('a'), "subdir": "memory-wiki"},
+            ]),
+            serde_json::json!([]),
+        );
+        let status = apply_catalog(
+            home.path(),
+            Ok(Fetched::Changed {
+                body,
+                etag: Some("\"v1\"".into()),
+            }),
+        )
+        .unwrap();
         assert_eq!(status.catalog_error, None);
-        assert_eq!(catalog(home.path())[0].entry.sha, sha('a'), "a later fetch outranks the snapshot");
+        assert_eq!(
+            catalog(home.path())[0].entry.sha,
+            sha('a'),
+            "a later fetch outranks the snapshot"
+        );
     }
 
     /// The refreshed pins go through the same provenance door as before: an installation that
@@ -776,11 +1458,25 @@ mod tests {
     fn an_installed_plugin_follows_the_refreshed_bundled_pin_through_provenance() {
         let home = tempfile::tempdir().unwrap();
         let old_pin = sha('0');
-        let row = bundled().into_iter().find(|row| row.name == "hermes-memory-wiki").expect("memory wiki is bundled");
-        let source = PluginSource::from_catalog(&CatalogEntry { sha: old_pin.clone(), ..row.entry }).unwrap();
-        assert!(source.repository.ends_with("hermes-official-plugins"), "the recorded source is the catalog's own");
+        let row = bundled()
+            .into_iter()
+            .find(|row| row.name == "hermes-memory-wiki")
+            .expect("memory wiki is bundled");
+        let source = PluginSource::from_catalog(&CatalogEntry {
+            sha: old_pin.clone(),
+            ..row.entry
+        })
+        .unwrap();
+        assert!(
+            source.repository.ends_with("hermes-official-plugins"),
+            "the recorded source is the catalog's own"
+        );
         let provenance = super::super::PluginProvenance {
-            version: 1, source, checkout_sha256: String::new(), python_requirements: Vec::new(), python_packages_sha256: None,
+            version: 1,
+            source,
+            checkout_sha256: String::new(),
+            python_requirements: Vec::new(),
+            python_packages_sha256: None,
         };
         let mut installed_memory = record("hermes-memory-wiki", &old_pin, false);
         installed_memory.provenance = Some(provenance);
@@ -789,14 +1485,23 @@ mod tests {
         write_installed(home.path(), &[installed_memory, unproven]);
 
         let outcomes = update_all(home.path(), &bundled(), |_, entry, previous| {
-            assert_eq!(previous.commit, old_pin, "the update starts from the installed pin");
+            assert_eq!(
+                previous.commit, old_pin,
+                "the update starts from the installed pin"
+            );
             assert_eq!(entry.sha, "a2cd37a61a887b9f82125be046bb7e096e349610");
             Ok(record(&entry.name, &entry.sha, false))
-        }).unwrap();
+        })
+        .unwrap();
 
-        assert_eq!(outcomes, [Outcome::Updated {
-            name: "hermes-memory-wiki".into(), from: old_pin,
-            to: "a2cd37a61a887b9f82125be046bb7e096e349610".into(),
-        }], "only the installation with matching provenance moves");
+        assert_eq!(
+            outcomes,
+            [Outcome::Updated {
+                name: "hermes-memory-wiki".into(),
+                from: old_pin,
+                to: "a2cd37a61a887b9f82125be046bb7e096e349610".into(),
+            }],
+            "only the installation with matching provenance moves"
+        );
     }
 }

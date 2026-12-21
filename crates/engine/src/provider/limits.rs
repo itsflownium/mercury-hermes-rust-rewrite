@@ -65,8 +65,9 @@ static BYTE_SIZE_SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The verbs that turn a size mention into an exceeded limit.
-static OVERFLOW_VERB: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"exceed|too large|too big|payload is below").expect("overflow verb"));
+static OVERFLOW_VERB: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"exceed|too large|too big|payload is below").expect("overflow verb")
+});
 
 /// A limit quoted as a count of tokens rather than of bytes. A bare mention of tokens
 /// inside a byte cap ("Reduce images or tokens") is not one.
@@ -82,13 +83,15 @@ static TOKEN_CAP: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A maximum quoted for something other than the body, which shrinking cannot fix.
 static OTHER_MAX_SIZE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"maximum size (?:allowed for\b|of \d+\s+(?!bytes?\b|[kmg]i?b\b))").expect("other maximum")
+    Regex::new(r"maximum size (?:allowed for\b|of \d+\s+(?!bytes?\b|[kmg]i?b\b))")
+        .expect("other maximum")
 });
 
 /// A quantity of bytes anywhere in the message. A 413 that names one stays a byte cap even
 /// beside quota words, because the proxied status line rides on the rewrapped body.
-static BYTES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b\d+(?:\.\d+)?\s*(?:bytes?|[kmg]i?b)\b").expect("byte quantity"));
+static BYTES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b\d+(?:\.\d+)?\s*(?:bytes?|[kmg]i?b)\b").expect("byte quantity")
+});
 
 /// A count per unit of time is a quota, including abbreviated provider wording.
 static TIMED_QUOTA: LazyLock<Regex> = LazyLock::new(|| {
@@ -125,7 +128,8 @@ pub(crate) fn byte_cap(message: &str) -> bool {
     if found(&BYTE_SIZE_SUBJECT, &text) {
         return true;
     }
-    let content_length = ["content length", "content-length"].iter()
+    let content_length = ["content length", "content-length"]
+        .iter()
         .any(|subject| text.contains(subject) && !text.contains(&format!("response {subject}")));
     content_length
         && text
@@ -135,7 +139,11 @@ pub(crate) fn byte_cap(message: &str) -> bool {
 
 /// Structured size codes carry the same limit information as HTTP 413.
 /// Keep the original status on the failure for diagnostics and retry policy.
-pub(super) fn classify(status: Option<u16>, message: &str, size_code: bool) -> Option<super::FailureKind> {
+pub(super) fn classify(
+    status: Option<u16>,
+    message: &str,
+    size_code: bool,
+) -> Option<super::FailureKind> {
     use super::FailureKind;
     let status = if size_code { Some(413) } else { status };
     refused(status, message).map(|limit| match limit {
@@ -162,7 +170,13 @@ fn refused(status: Option<u16>, message: &str) -> Option<Limit> {
         // "Input is too long" can refer to either unit. A stated byte limit wins.
         Some(413) if text.contains("input is too long") => Some(Limit::Tokens),
         Some(413) => Some(Limit::Bytes),
-        Some(400) if names_payload(&text) && !found(&TOKEN_CAP, &text) && !found(&OTHER_MAX_SIZE, &text) => Some(Limit::Bytes),
+        Some(400)
+            if names_payload(&text)
+                && !found(&TOKEN_CAP, &text)
+                && !found(&OTHER_MAX_SIZE, &text) =>
+        {
+            Some(Limit::Bytes)
+        }
         Some(400) if byte_cap(message) => Some(Limit::Bytes),
         _ => None,
     }
@@ -174,34 +188,124 @@ mod tests {
 
     #[test]
     fn timed_token_quotas_and_response_payloads_do_not_compact_the_prompt() {
-        use crate::provider::{FailureKind, ProviderFailure, can_fallback, is_byte_cap, is_overflow, provider_error};
+        use crate::provider::{
+            FailureKind, ProviderFailure, can_fallback, is_byte_cap, is_overflow, provider_error,
+        };
         for (status, message, expected, fallback, bytes) in [
-            (413, "Rate limit reached on tokens per minute (TPM). Please retry after 10 seconds.", FailureKind::RateLimit, true, false),
-            (413, "Quota exceeded: 6000 tokens/min (TPM)", FailureKind::RateLimit, true, false),
-            (413, "Quota exceeded: 6000 tokens / min", FailureKind::RateLimit, true, false),
-            (413, "Quota exceeded: 100 tokens/sec", FailureKind::RateLimit, true, false),
-            (413, "Quota exceeded: 60 requests/hour", FailureKind::RateLimit, true, false),
-            (413, "Quota exceeded: 6000 TPM", FailureKind::RateLimit, true, false),
-            (400, "Response payload too large", FailureKind::Rejection, false, false),
-            (400, "Response content length exceeds 1048576 bytes", FailureKind::Rejection, false, false),
-            (400, "Response content-length exceeds 1048576 bytes", FailureKind::Rejection, false, false),
-            (400, "Request content length exceeds 1048576 bytes", FailureKind::BodyTooLarge, false, true),
-            (413, "This model's maximum context length is 8192 tokens", FailureKind::Overflow, false, false),
-            (413, "This model's maximum context length is 8192 tokens (32768 bytes). However, your prompt resulted in 12000 tokens.", FailureKind::Overflow, false, false),
+            (
+                413,
+                "Rate limit reached on tokens per minute (TPM). Please retry after 10 seconds.",
+                FailureKind::RateLimit,
+                true,
+                false,
+            ),
+            (
+                413,
+                "Quota exceeded: 6000 tokens/min (TPM)",
+                FailureKind::RateLimit,
+                true,
+                false,
+            ),
+            (
+                413,
+                "Quota exceeded: 6000 tokens / min",
+                FailureKind::RateLimit,
+                true,
+                false,
+            ),
+            (
+                413,
+                "Quota exceeded: 100 tokens/sec",
+                FailureKind::RateLimit,
+                true,
+                false,
+            ),
+            (
+                413,
+                "Quota exceeded: 60 requests/hour",
+                FailureKind::RateLimit,
+                true,
+                false,
+            ),
+            (
+                413,
+                "Quota exceeded: 6000 TPM",
+                FailureKind::RateLimit,
+                true,
+                false,
+            ),
+            (
+                400,
+                "Response payload too large",
+                FailureKind::Rejection,
+                false,
+                false,
+            ),
+            (
+                400,
+                "Response content length exceeds 1048576 bytes",
+                FailureKind::Rejection,
+                false,
+                false,
+            ),
+            (
+                400,
+                "Response content-length exceeds 1048576 bytes",
+                FailureKind::Rejection,
+                false,
+                false,
+            ),
+            (
+                400,
+                "Request content length exceeds 1048576 bytes",
+                FailureKind::BodyTooLarge,
+                false,
+                true,
+            ),
+            (
+                413,
+                "This model's maximum context length is 8192 tokens",
+                FailureKind::Overflow,
+                false,
+                false,
+            ),
+            (
+                413,
+                "This model's maximum context length is 8192 tokens (32768 bytes). However, your prompt resulted in 12000 tokens.",
+                FailureKind::Overflow,
+                false,
+                false,
+            ),
         ] {
-            let error = provider_error(&serde_json::json!({"status":status,"error":{"message":message}}));
-            assert_eq!(error.downcast_ref::<ProviderFailure>().unwrap().kind, expected, "{message}");
+            let error =
+                provider_error(&serde_json::json!({"status":status,"error":{"message":message}}));
+            assert_eq!(
+                error.downcast_ref::<ProviderFailure>().unwrap().kind,
+                expected,
+                "{message}"
+            );
             assert_eq!(can_fallback(&error), fallback, "{message}");
-            assert_eq!(is_overflow(&error), Some(matches!(expected, FailureKind::Overflow | FailureKind::BodyTooLarge)), "{message}");
+            assert_eq!(
+                is_overflow(&error),
+                Some(matches!(
+                    expected,
+                    FailureKind::Overflow | FailureKind::BodyTooLarge
+                )),
+                "{message}"
+            );
             assert_eq!(is_byte_cap(&error), Some(bytes), "{message}");
         }
         let error = provider_error(&serde_json::json!({"status":413,"error":{
             "message":"Quota exceeded: 6000 tokens/min (TPM)","resets_in_seconds":60
         }}));
-        assert!(crate::provider::retry_until(&error).is_some_and(|deadline| deadline > std::time::Instant::now()));
+        assert!(
+            crate::provider::retry_until(&error)
+                .is_some_and(|deadline| deadline > std::time::Instant::now())
+        );
     }
 
-    const OPENCODE_GO: &str = "Upstream request failed: [invalid_request_error] decoded body exceeds 50331648 bytes";
+    const OPENCODE_GO: &str =
+        "Upstream request failed: [invalid_request_error] decoded body exceeds 50331648 bytes";
     const HOSTED: &str = "The message size (34021227 bytes) exceeds 30.000MB limit.";
     const FIELD: &str = "tools[0].description content length exceeds maximum allowed";
     const RESPONSE: &str = "response size exceeds the maximum size of 1048576 bytes";
@@ -233,18 +337,40 @@ mod tests {
     #[test]
     fn an_explicit_token_cap_stays_a_token_cap() {
         let capped = "Request body too large for gpt-4.1 model. Max size: 8000 tokens.";
-        assert!(!byte_cap(capped), "a count of tokens is not a count of bytes");
-        assert_eq!(refused(Some(400), capped), None, "the token rules own this status");
+        assert!(
+            !byte_cap(capped),
+            "a count of tokens is not a count of bytes"
+        );
+        assert_eq!(
+            refused(Some(400), capped),
+            None,
+            "the token rules own this status"
+        );
         assert_eq!(refused(None, capped), None);
     }
 
     #[test]
     fn a_413_that_names_a_quota_waits_instead_of_compacting() {
-        assert_eq!(refused(Some(413), "Too many requests, slow down"), Some(Limit::Throttle));
-        assert_eq!(refused(Some(413), "rate limit reached for this route"), Some(Limit::Throttle));
+        assert_eq!(
+            refused(Some(413), "Too many requests, slow down"),
+            Some(Limit::Throttle)
+        );
+        assert_eq!(
+            refused(Some(413), "rate limit reached for this route"),
+            Some(Limit::Throttle)
+        );
         // Token wording compacts, which is what an exhausted context needs.
-        assert_eq!(refused(Some(413), "Requested 12000 tokens, limit 6000"), Some(Limit::Tokens));
-        assert_eq!(refused(Some(413), "This model's maximum context length is 8192 tokens"), Some(Limit::Tokens));
+        assert_eq!(
+            refused(Some(413), "Requested 12000 tokens, limit 6000"),
+            Some(Limit::Tokens)
+        );
+        assert_eq!(
+            refused(
+                Some(413),
+                "This model's maximum context length is 8192 tokens"
+            ),
+            Some(Limit::Tokens)
+        );
     }
 
     #[test]
@@ -263,15 +389,27 @@ mod tests {
             ("Payload too large, please retry after one minute", Bytes),
             ("error code: 413, rate limit reached", Throttle),
             ("error code: 413, rate limit reached at 10 MiB", Bytes),
-            ("error code: 413, maximum context length is 8000 tokens", Tokens),
+            (
+                "error code: 413, maximum context length is 8000 tokens",
+                Tokens,
+            ),
         ] {
             assert_eq!(refused(Some(413), message), Some(expected), "{message}");
         }
         assert_eq!(refused(Some(400), "request_too_large"), Some(Bytes));
         assert_eq!(refused(Some(400), "error code: 413"), Some(Bytes));
-        assert_eq!(refused(Some(400), "request_too_large: too many tokens"), None);
-        assert_eq!(refused(Some(400), "Request exceeds the maximum size of 5 items"), None);
-        assert_eq!(refused(Some(400), "Request exceeds the maximum size of 5 MB"), Some(Bytes));
+        assert_eq!(
+            refused(Some(400), "request_too_large: too many tokens"),
+            None
+        );
+        assert_eq!(
+            refused(Some(400), "Request exceeds the maximum size of 5 items"),
+            None
+        );
+        assert_eq!(
+            refused(Some(400), "Request exceeds the maximum size of 5 MB"),
+            Some(Bytes)
+        );
     }
 
     #[test]
@@ -307,7 +445,8 @@ mod tests {
             (Some(413), "maximum context length", true, false),
             (Some(400), "payload too large", true, true),
         ] {
-            let error = provider_error(&serde_json::json!({"status":status,"error":{"message":message}}));
+            let error =
+                provider_error(&serde_json::json!({"status":status,"error":{"message":message}}));
             assert_eq!(is_overflow(&error), Some(compact), "{message}");
             assert_eq!(is_byte_cap(&error), Some(bytes), "{message}");
         }
@@ -330,24 +469,104 @@ mod tests {
     fn size_codes_preserve_byte_token_and_quota_recovery() {
         use crate::provider::{is_byte_cap, is_overflow, provider_error};
         for (status, code, message, compact, bytes) in [
-            (Some(400), "request_too_large", "Request too large", true, true),
+            (
+                Some(400),
+                "request_too_large",
+                "Request too large",
+                true,
+                true,
+            ),
             (Some(400), "payload_too_large", "", true, true),
             (Some(400), "content_too_large", "Bad request", true, true),
             (None, "REQUEST_TOO_LARGE", "Request too large", true, true),
-            (None, "request_too_large", "Decoded body exceeds 50331648 bytes. Please retry after 10 seconds.", true, true),
-            (Some(400), "request_too_large", "Input is too long (maximum 20 MB)", true, true),
-            (Some(413), "request_too_large", "Input is too long", true, false),
-            (Some(400), "request_too_large", "Limit of 8192 tokens", true, false),
-            (Some(400), "request_too_large", "request_too_large: too many tokens", true, false),
-            (Some(400), "payload_too_large", "Payload too large: maximum context length is 8192 tokens", true, false),
-            (Some(400), "request_too_large", "request_too_large: 6000 tokens/min", false, false),
-            (Some(400), "request_too_large", "Context window exceeded", true, false),
-            (None, "request_too_large", "context_length_exceeded", true, false),
-            (Some(400), "request_too_large", "Quota of 6000 tokens/min", false, false),
-            (Some(413), "payload_too_large", "Maximum context length exceeded", true, false),
-            (Some(429), "payload_too_large", "Request too large", false, false),
+            (
+                None,
+                "request_too_large",
+                "Decoded body exceeds 50331648 bytes. Please retry after 10 seconds.",
+                true,
+                true,
+            ),
+            (
+                Some(400),
+                "request_too_large",
+                "Input is too long (maximum 20 MB)",
+                true,
+                true,
+            ),
+            (
+                Some(413),
+                "request_too_large",
+                "Input is too long",
+                true,
+                false,
+            ),
+            (
+                Some(400),
+                "request_too_large",
+                "Limit of 8192 tokens",
+                true,
+                false,
+            ),
+            (
+                Some(400),
+                "request_too_large",
+                "request_too_large: too many tokens",
+                true,
+                false,
+            ),
+            (
+                Some(400),
+                "payload_too_large",
+                "Payload too large: maximum context length is 8192 tokens",
+                true,
+                false,
+            ),
+            (
+                Some(400),
+                "request_too_large",
+                "request_too_large: 6000 tokens/min",
+                false,
+                false,
+            ),
+            (
+                Some(400),
+                "request_too_large",
+                "Context window exceeded",
+                true,
+                false,
+            ),
+            (
+                None,
+                "request_too_large",
+                "context_length_exceeded",
+                true,
+                false,
+            ),
+            (
+                Some(400),
+                "request_too_large",
+                "Quota of 6000 tokens/min",
+                false,
+                false,
+            ),
+            (
+                Some(413),
+                "payload_too_large",
+                "Maximum context length exceeded",
+                true,
+                false,
+            ),
+            (
+                Some(429),
+                "payload_too_large",
+                "Request too large",
+                false,
+                false,
+            ),
         ] {
-            let error = provider_error(&serde_json::json!({"status":status, "error":{"code":code, "message":message}}));
+            let error = provider_error(
+                &serde_json::json!({"status":status, "error":{"code":code, "message":message}}),
+            );
             assert_eq!(is_overflow(&error), Some(compact), "{code} {message}");
             assert_eq!(is_byte_cap(&error), Some(bytes), "{code} {message}");
         }
@@ -355,7 +574,10 @@ mod tests {
             "code":"request_too_large", "message":"6000 tokens/min", "resets_in_seconds":60
         }}));
         assert!(crate::provider::can_fallback(&quota));
-        assert!(crate::provider::retry_until(&quota).is_some_and(|until| until > std::time::Instant::now()));
+        assert!(
+            crate::provider::retry_until(&quota)
+                .is_some_and(|until| until > std::time::Instant::now())
+        );
     }
 
     #[tokio::test]
@@ -373,7 +595,10 @@ mod tests {
         let router = axum::Router::new().route(
             "/v1/chat/completions",
             axum::routing::post(move || async move {
-                (axum::http::StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({"error":error})))
+                (
+                    axum::http::StatusCode::BAD_REQUEST,
+                    axum::Json(serde_json::json!({"error":error})),
+                )
             }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -385,9 +610,17 @@ mod tests {
             .send()
             .await
             .unwrap();
-        let error = crate::provider::http_error(response, true, crate::provider::ProviderKind::Auto).await;
-        assert_eq!(crate::provider::is_overflow(&error), Some(true), "{error:#}");
-        assert!(crate::context::is_overflow(&error), "the turn compacts instead of failing");
+        let error =
+            crate::provider::http_error(response, true, crate::provider::ProviderKind::Auto).await;
+        assert_eq!(
+            crate::provider::is_overflow(&error),
+            Some(true),
+            "{error:#}"
+        );
+        assert!(
+            crate::context::is_overflow(&error),
+            "the turn compacts instead of failing"
+        );
         assert_eq!(crate::provider::is_byte_cap(&error), Some(true));
         server.abort();
     }

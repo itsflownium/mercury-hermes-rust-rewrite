@@ -303,7 +303,13 @@ fn accept(history: &mut History, reply: Option<ProviderContinuation>) -> bool {
     let carrier = history
         .settled_turns()
         .and_then(|through| history.turns[through - 1].entries.last_mut());
-    let (false, Some(Entry::Assistant { text, continuation, .. })) = (known, carrier) else {
+    let (
+        false,
+        Some(Entry::Assistant {
+            text, continuation, ..
+        }),
+    ) = (known, carrier)
+    else {
         return false;
     };
     let mut parts = match continuation.take() {
@@ -321,10 +327,17 @@ fn accept(history: &mut History, reply: Option<ProviderContinuation>) -> bool {
         })
         .sum();
     if !whole && shown < text.len() {
-        parts.push(ResponsePart::Message { bytes: text.len() - shown, phase: None });
+        parts.push(ResponsePart::Message {
+            bytes: text.len() - shown,
+            phase: None,
+        });
     }
     parts.push(ResponsePart::Checkpoint { item });
-    *continuation = Some(ProviderContinuation { route: reply.route, reasoning_content: String::new(), parts });
+    *continuation = Some(ProviderContinuation {
+        route: reply.route,
+        reasoning_content: String::new(),
+        parts,
+    });
     true
 }
 
@@ -365,7 +378,8 @@ impl Attempt {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
         );
-        let mut input = shorter.unwrap_or_else(|| body["input"].as_array().cloned().unwrap_or_default());
+        let mut input =
+            shorter.unwrap_or_else(|| body["input"].as_array().cloned().unwrap_or_default());
         match plan {
             Plan::Threshold(threshold) => {
                 wire["context_management"] =
@@ -412,10 +426,13 @@ impl Attempt {
             return false;
         }
         let message = failure.message.to_ascii_lowercase();
-        let names_option =
-            ["context_management", "compact_threshold", "compaction_trigger"]
-                .iter()
-                .any(|name| message.contains(name));
+        let names_option = [
+            "context_management",
+            "compact_threshold",
+            "compaction_trigger",
+        ]
+        .iter()
+        .any(|name| message.contains(name));
         let names_item = self.replayed
             && ["compaction", "encrypted_content", "encrypted content"]
                 .iter()

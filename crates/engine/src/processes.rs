@@ -83,10 +83,13 @@ pub(crate) fn is_recognized_terminal_spec(spec: &Value) -> bool {
     let mut previous = enabled.clone();
     let paths = &mut previous["function"]["parameters"]["properties"]["checkpoint_paths"];
     paths["minItems"] = json!(1);
-    paths["description"] = json!("Optional. Omit unless this foreground command will modify specific workspace-relative UTF-8 files for rollback (never pass empty strings or directory paths like '.').");
+    paths["description"] = json!(
+        "Optional. Omit unless this foreground command will modify specific workspace-relative UTF-8 files for rollback (never pass empty strings or directory paths like '.')."
+    );
     let mut legacy = previous.clone();
-    legacy["function"]["parameters"]["properties"]["checkpoint_paths"]["description"] =
-        json!("With workspace checkpoints enabled, select workspace-relative UTF-8 files for a foreground command's rollback.");
+    legacy["function"]["parameters"]["properties"]["checkpoint_paths"]["description"] = json!(
+        "With workspace checkpoints enabled, select workspace-relative UTF-8 files for a foreground command's rollback."
+    );
     [disabled, enabled, previous, legacy].contains(spec)
 }
 
@@ -115,7 +118,9 @@ pub(crate) struct Launch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     completion_output_chars: Option<usize>,
 }
-fn is_false(value: &bool) -> bool { !*value }
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -164,13 +169,26 @@ impl Request {
                     "Invalid timeout"
                 );
                 ensure!(!a.pty || a.background, "PTY requires background=true");
-                ensure!(a.checkpoint_paths.is_none() || !a.background, "Workspace checkpoints require a foreground command");
-                ensure!(!a.persist_on_release || a.background, "persist_on_release requires a background job");
+                ensure!(
+                    a.checkpoint_paths.is_none() || !a.background,
+                    "Workspace checkpoints require a foreground command"
+                );
+                ensure!(
+                    !a.persist_on_release || a.background,
+                    "persist_on_release requires a background job"
+                );
                 ensure!(
                     !a.persist_on_release || crate::hosted_effects::current_lease().is_none(),
                     "Hosted terminal jobs must stop when their turn ends"
                 );
-                ensure!(!a.notify_on_complete && !a.notify.unwrap_or(false) && a.watch_patterns.as_ref().is_none_or(Vec::is_empty) && a.heartbeat_seconds.is_none() && a.completion_output_chars.is_none(), "Background process notifications are not supported");
+                ensure!(
+                    !a.notify_on_complete
+                        && !a.notify.unwrap_or(false)
+                        && a.watch_patterns.as_ref().is_none_or(Vec::is_empty)
+                        && a.heartbeat_seconds.is_none()
+                        && a.completion_output_chars.is_none(),
+                    "Background process notifications are not supported"
+                );
                 ensure!(
                     a.workdir.as_ref().is_none_or(|p| p.is_absolute()),
                     "workdir must be absolute"
@@ -232,7 +250,9 @@ impl Log {
         chunk.extend_from_slice(bytes);
         let complete = chunk.len() - incomplete_tail(&chunk);
         *tail = chunk.split_off(complete);
-        if chunk.is_empty() { return; }
+        if chunk.is_empty() {
+            return;
+        }
         self.append(stderr, chunk);
     }
 
@@ -251,7 +271,11 @@ impl Log {
     fn snapshot(&self, from: u64, running: bool) -> (Value, u64) {
         let start = self.end - self.bytes as u64;
         let tails = self.tails.iter().enumerate().filter(|_| !running);
-        let end = self.end + tails.clone().map(|(_, bytes)| bytes.len() as u64).sum::<u64>();
+        let end = self.end
+            + tails
+                .clone()
+                .map(|(_, bytes)| bytes.len() as u64)
+                .sum::<u64>();
         let mut skip = from.saturating_sub(start) as usize;
         let mut remaining = end.saturating_sub(from.max(start)) as usize;
         let (mut combined, mut stdout, mut stderr) = (Vec::new(), Vec::new(), Vec::new());
@@ -311,7 +335,9 @@ async fn drain(
         if n == 0 {
             let mut log = log.lock().expect("process log");
             let tail = std::mem::take(&mut log.tails[usize::from(stderr)]);
-            if !tail.is_empty() { log.append(stderr, tail); }
+            if !tail.is_empty() {
+                log.append(stderr, tail);
+            }
             return Ok(());
         }
         log.lock().expect("process log").push(stderr, &block[..n]);
@@ -346,8 +372,12 @@ impl Drop for Job {
 
 impl Job {
     fn spawn(
-        mut command: CommandWrap, receipt: &Receipt, background: bool, turn: usize,
-        persist_on_release: bool, checkpoint: Option<Arc<checkpoint::TerminalToken>>,
+        mut command: CommandWrap,
+        receipt: &Receipt,
+        background: bool,
+        turn: usize,
+        persist_on_release: bool,
+        checkpoint: Option<Arc<checkpoint::TerminalToken>>,
     ) -> Result<Self> {
         let id = receipt.id.clone();
         let mut child = command
@@ -465,7 +495,11 @@ impl Job {
     fn result(&mut self, incremental: bool) -> Value {
         let start = if incremental { self.cursor } else { 0 };
         let exit = self.done.borrow().clone();
-        let (data, end) = self.log.lock().expect("process log").snapshot(start, exit.is_none());
+        let (data, end) = self
+            .log
+            .lock()
+            .expect("process log")
+            .snapshot(start, exit.is_none());
         if incremental {
             self.cursor = end;
         }
@@ -506,7 +540,8 @@ impl CheckpointLaunch {
 
 fn checkpoint_directory_identity(path: &Path) -> Result<(u64, u64)> {
     let directory = cap_std::fs::Dir::open_ambient_dir(path, cap_std::ambient_authority())?;
-    checkpoint::identity(&directory)?.context("The terminal working directory has no stable identity")
+    checkpoint::identity(&directory)?
+        .context("The terminal working directory has no stable identity")
 }
 
 pub(crate) struct Registry {
@@ -571,7 +606,9 @@ impl Registry {
 
     /// The terminal service binding a delegated child shares, so its PTYs belong to the parent's
     /// conversation like the parent's own.
-    pub(crate) fn terminals(&self) -> Terminals { self.pty_owner.clone() }
+    pub(crate) fn terminals(&self) -> Terminals {
+        self.pty_owner.clone()
+    }
     pub(crate) fn with_terminals(mut self, terminals: Terminals) -> Self {
         self.pty_owner = terminals;
         self.controls.owner.clone_from(&self.pty_owner);
@@ -584,7 +621,9 @@ impl Registry {
         Ok(())
     }
 
-    pub fn controls(&self) -> ProcessControls { self.controls.clone() }
+    pub fn controls(&self) -> ProcessControls {
+        self.controls.clone()
+    }
 
     /// Default directory for new launches. Jobs already running keep the
     /// directory they were launched from.
@@ -601,23 +640,45 @@ impl Registry {
     }
 
     fn launch_directory(&self, launch: &Launch) -> Result<PathBuf> {
-        let cwd = launch.workdir.as_deref().unwrap_or(&self.cwd)
-            .canonicalize().context("Invalid working directory")?;
+        let cwd = launch
+            .workdir
+            .as_deref()
+            .unwrap_or(&self.cwd)
+            .canonicalize()
+            .context("Invalid working directory")?;
         ensure!(cwd.is_dir(), "Working directory is not a directory");
         Ok(cwd)
     }
 
-    pub(crate) fn prepare_checkpoint(&self, request: &mut Request, context: &tools::Context) -> Result<Option<CheckpointLaunch>> {
-        let Request::Launch(launch) = request else { return Ok(None) };
-        let Some(paths) = &launch.checkpoint_paths else { return Ok(None) };
-        ensure!(self.checkpoint_owner.is_some(), "Workspace checkpoints require an owned native conversation");
+    pub(crate) fn prepare_checkpoint(
+        &self,
+        request: &mut Request,
+        context: &tools::Context,
+    ) -> Result<Option<CheckpointLaunch>> {
+        let Request::Launch(launch) = request else {
+            return Ok(None);
+        };
+        let Some(paths) = &launch.checkpoint_paths else {
+            return Ok(None);
+        };
+        ensure!(
+            self.checkpoint_owner.is_some(),
+            "Workspace checkpoints require an owned native conversation"
+        );
         let store = context.terminal_checkpoint_store()?;
         let cwd = self.launch_directory(launch)?;
-        ensure!(cwd.starts_with(context.workspace_root()), "Checkpointed terminal commands must start inside the workspace");
+        ensure!(
+            cwd.starts_with(context.workspace_root()),
+            "Checkpointed terminal commands must start inside the workspace"
+        );
         let paths = store.validate_terminal_paths(context.workspace_root(), paths)?;
         launch.checkpoint_paths = Some(paths.clone());
         let cwd_identity = checkpoint_directory_identity(&cwd)?;
-        Ok(Some(CheckpointLaunch { cwd, cwd_identity, paths }))
+        Ok(Some(CheckpointLaunch {
+            cwd,
+            cwd_identity,
+            paths,
+        }))
     }
 
     pub fn configure_output(&mut self, profile: &ProfileSettings) {
@@ -625,7 +686,10 @@ impl Registry {
     }
 
     pub async fn invoke(
-        &mut self, request: Request, turn: usize, call: &str,
+        &mut self,
+        request: Request,
+        turn: usize,
+        call: &str,
         checkpoint: Option<(CheckpointLaunch, &tools::Context)>,
     ) -> Result<Value> {
         match request {
@@ -635,11 +699,17 @@ impl Registry {
     }
 
     async fn launch(
-        &mut self, a: Launch, turn: usize, call: &str,
+        &mut self,
+        a: Launch,
+        turn: usize,
+        call: &str,
         checkpoint: Option<(CheckpointLaunch, &tools::Context)>,
     ) -> Result<Value> {
         let cwd = self.launch_directory(&a)?;
-        ensure!(a.checkpoint_paths.is_some() == checkpoint.is_some(), "A checkpointed launch needs workspace approval");
+        ensure!(
+            a.checkpoint_paths.is_some() == checkpoint.is_some(),
+            "A checkpointed launch needs workspace approval"
+        );
         if let Some((plan, _)) = &checkpoint {
             ensure!(
                 cwd == plan.cwd && checkpoint_directory_identity(&cwd)? == plan.cwd_identity,
@@ -672,9 +742,16 @@ impl Registry {
                 "-c".into(),
                 a.command,
             ];
-            let mut pending = pty::PendingLaunch::new(core, core.agent_launch_id(conversation, &key)?)?;
+            let mut pending =
+                pty::PendingLaunch::new(core, core.agent_launch_id(conversation, &key)?)?;
             let id = core
-                .launch_agent_pty_for_turn(conversation, &key, &cwd, &args, (!a.persist_on_release).then_some(turn))
+                .launch_agent_pty_for_turn(
+                    conversation,
+                    &key,
+                    &cwd,
+                    &args,
+                    (!a.persist_on_release).then_some(turn),
+                )
                 .await?;
             let controls = self.controls.clone();
             let job = self.pty_job(&id).await?;
@@ -721,8 +798,17 @@ impl Registry {
         let checkpoint = if let Some((plan, context)) = checkpoint {
             let captured = (|| -> Result<(&checkpoint::Store, checkpoint::TerminalToken)> {
                 let store = context.terminal_checkpoint_store()?;
-                let owner = self.checkpoint_owner.as_deref().context("Checkpoint owner is unavailable")?;
-                let token = store.begin_terminal(context.workspace_root(), owner, turn, call, &plan.paths)?;
+                let owner = self
+                    .checkpoint_owner
+                    .as_deref()
+                    .context("Checkpoint owner is unavailable")?;
+                let token = store.begin_terminal(
+                    context.workspace_root(),
+                    owner,
+                    turn,
+                    call,
+                    &plan.paths,
+                )?;
                 Ok((store, token))
             })();
             match captured {
@@ -736,7 +822,14 @@ impl Registry {
             None
         };
         let lease = checkpoint.as_ref().map(|(_, lease)| lease.clone());
-        let mut job = match Job::spawn(command, &receipt, a.background, turn, a.persist_on_release, lease) {
+        let mut job = match Job::spawn(
+            command,
+            &receipt,
+            a.background,
+            turn,
+            a.persist_on_release,
+            lease,
+        ) {
             Ok(job) => job,
             Err(error) => {
                 receipt.save(&json!({"session_id":receipt.id,"status":"failed","error":format!("{error:#}")}))?;
@@ -795,7 +888,9 @@ impl Registry {
                     }
                 }
                 Ok(None) => {}
-                Err(error) if a.checkpoint_paths.is_some() => result["shell_state_error"] = json!(format!("{error:#}")),
+                Err(error) if a.checkpoint_paths.is_some() => {
+                    result["shell_state_error"] = json!(format!("{error:#}"))
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -855,14 +950,21 @@ impl Registry {
                 if matches!(a.action, Action::Log) {
                     return Ok(log_page(&saved, &a, limits));
                 }
-                let tail = if let Some((_, tail)) = self.restored_polls.iter_mut().find(|(key, _)| key == id) {
+                let tail = if let Some((_, tail)) =
+                    self.restored_polls.iter_mut().find(|(key, _)| key == id)
+                {
                     tail
                 } else {
-                    if self.restored_polls.len() == MAX_JOBS { self.restored_polls.pop_front(); }
-                    self.restored_polls.push_back((id.to_owned(), OutputTail::take(&mut saved)));
+                    if self.restored_polls.len() == MAX_JOBS {
+                        self.restored_polls.pop_front();
+                    }
+                    self.restored_polls
+                        .push_back((id.to_owned(), OutputTail::take(&mut saved)));
                     &mut self.restored_polls.back_mut().unwrap().1
                 };
-                if matches!(a.action, Action::Wait) { saved["timed_out"] = json!(false); }
+                if matches!(a.action, Action::Wait) {
+                    saved["timed_out"] = json!(false);
+                }
                 tail.page(&mut saved, limits);
                 return Ok(saved);
             }
@@ -872,7 +974,12 @@ impl Registry {
         Self::manage_job(job, a, limits, &self.controls).await
     }
 
-    async fn manage_job(job: &mut Job, a: Manage, limits: OutputLimits, controls: &ProcessControls) -> Result<Value> {
+    async fn manage_job(
+        job: &mut Job,
+        a: Manage,
+        limits: OutputLimits,
+        controls: &ProcessControls,
+    ) -> Result<Value> {
         match a.action {
             Action::List => unreachable!(),
             Action::Poll => Ok(job.poll_page(limits, None)),
@@ -927,11 +1034,19 @@ impl Registry {
 }
 
 #[derive(Clone, Copy)]
-struct OutputLimits { bytes: usize, lines: usize, columns: usize }
+struct OutputLimits {
+    bytes: usize,
+    lines: usize,
+    columns: usize,
+}
 
 impl From<&ProfileSettings> for OutputLimits {
     fn from(settings: &ProfileSettings) -> Self {
-        Self { bytes:settings.tool_output_bytes, lines:settings.tool_output_lines, columns:settings.tool_output_line_length }
+        Self {
+            bytes: settings.tool_output_bytes,
+            lines: settings.tool_output_lines,
+            columns: settings.tool_output_line_length,
+        }
     }
 }
 
@@ -939,11 +1054,24 @@ impl OutputLimits {
     fn prefix(self, text: &str, budget: usize) -> usize {
         let (mut length, mut encoded, mut columns, mut lines) = (0, 0, 0, 1);
         for ch in text.chars() {
-            if lines > self.lines || ch != '\n' && columns == self.columns { break; }
-            encoded += match ch { '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2, c if c < ' ' => 6, c => c.len_utf8() };
-            if encoded > budget { break; }
+            if lines > self.lines || ch != '\n' && columns == self.columns {
+                break;
+            }
+            encoded += match ch {
+                '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+                c if c < ' ' => 6,
+                c => c.len_utf8(),
+            };
+            if encoded > budget {
+                break;
+            }
             length += ch.len_utf8();
-            if ch == '\n' { lines += 1; columns = 0; } else { columns += 1; }
+            if ch == '\n' {
+                lines += 1;
+                columns = 0;
+            } else {
+                columns += 1;
+            }
         }
         length
     }
@@ -956,13 +1084,20 @@ struct OutputTail([String; 3]);
 
 impl OutputTail {
     fn take(data: &mut Value) -> Self {
-        Self(OUTPUT_FIELDS.map(|field| match data[field].take() { Value::String(s) => s, _ => String::new() }))
+        Self(OUTPUT_FIELDS.map(|field| match data[field].take() {
+            Value::String(s) => s,
+            _ => String::new(),
+        }))
     }
 
-    fn is_empty(&self) -> bool { self.0.iter().all(String::is_empty) }
+    fn is_empty(&self) -> bool {
+        self.0.iter().all(String::is_empty)
+    }
 
     fn page(&mut self, data: &mut Value, limits: OutputLimits) {
-        for field in OUTPUT_FIELDS { data[field] = json!(""); }
+        for field in OUTPUT_FIELDS {
+            data[field] = json!("");
+        }
         data["more_output"] = json!(false);
         let fields = self.0.iter().filter(|text| !text.is_empty()).count().max(1);
         let budget = limits.bytes.saturating_sub(data.to_string().len()) / fields;
@@ -999,9 +1134,17 @@ fn log_page(data: &Value, a: &Manage, limits: OutputLimits) -> Value {
         // Reserve enough room for either the numeric continuation or null at the end.
         "output":"","offset":offset,"total_lines":lines.len(),"truncated":data["truncated"],"next_byte_offset":output.len().max(1000)});
     let start = output.floor_char_boundary(a.byte_offset.unwrap_or(0).min(output.len()));
-    let cut = start + limits.prefix(&output[start..], limits.bytes.saturating_sub(page.to_string().len()));
+    let cut = start
+        + limits.prefix(
+            &output[start..],
+            limits.bytes.saturating_sub(page.to_string().len()),
+        );
     page["output"] = json!(&output[start..cut]);
-    page["next_byte_offset"] = if cut < output.len() {json!(cut)} else {Value::Null};
+    page["next_byte_offset"] = if cut < output.len() {
+        json!(cut)
+    } else {
+        Value::Null
+    };
     page
 }
 
@@ -1126,7 +1269,10 @@ mod tests {
         let mut launch: Launch = serde_json::from_value(json!({"command":"pwd"}))?;
         assert_eq!(registry.launch_directory(&launch)?, next.canonicalize()?);
         launch.workdir = Some(home.path().to_path_buf());
-        assert_eq!(registry.launch_directory(&launch)?, home.path().canonicalize()?);
+        assert_eq!(
+            registry.launch_directory(&launch)?,
+            home.path().canonicalize()?
+        );
         Ok(())
     }
 
@@ -1143,7 +1289,9 @@ mod tests {
         {
             assert!(command.has_wrap::<process_wrap::tokio::JobObject>());
             assert_eq!(
-                command.get_wrap::<process_wrap::tokio::CreationFlags>().map(|flags| flags.0),
+                command
+                    .get_wrap::<process_wrap::tokio::CreationFlags>()
+                    .map(|flags| flags.0),
                 Some(windows::Win32::System::Threading::CREATE_NO_WINDOW.0),
             );
         }
@@ -1154,9 +1302,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut parent = Registry::new(dir.path(), dir.path());
         parent.bind_terminals(dir.path(), "conversation-1").unwrap();
-        let child = Registry::new(dir.path(), &dir.path().join("child")).with_terminals(parent.terminals());
-        assert_eq!(child.terminals().map(|(_, conversation)| conversation).as_deref(), Some("conversation-1"));
-        assert!(child.controls().owner.is_some(), "PTY launches have an owner");
+        let child =
+            Registry::new(dir.path(), &dir.path().join("child")).with_terminals(parent.terminals());
+        assert_eq!(
+            child
+                .terminals()
+                .map(|(_, conversation)| conversation)
+                .as_deref(),
+            Some("conversation-1")
+        );
+        assert!(
+            child.controls().owner.is_some(),
+            "PTY launches have an owner"
+        );
     }
 
     #[test]
@@ -1208,10 +1366,34 @@ mod tests {
 
     #[test]
     fn invalid_persistence_and_notifications_fail_closed() {
-        assert!(Request::parse("terminal", json!({"command":"sleep 1","persist_on_release":true})).is_err());
-        assert!(Request::parse("terminal", json!({"command":"sleep 1","background":true,"persist_on_release":true})).is_ok());
-        assert!(Request::parse("terminal", json!({"command":"sleep 1","background":true,"notify_on_complete":true})).is_err());
-        assert!(Request::parse("terminal", json!({"command":"sleep 1","background":true,"pty":true,"persist_on_release":true})).is_ok());
+        assert!(
+            Request::parse(
+                "terminal",
+                json!({"command":"sleep 1","persist_on_release":true})
+            )
+            .is_err()
+        );
+        assert!(
+            Request::parse(
+                "terminal",
+                json!({"command":"sleep 1","background":true,"persist_on_release":true})
+            )
+            .is_ok()
+        );
+        assert!(
+            Request::parse(
+                "terminal",
+                json!({"command":"sleep 1","background":true,"notify_on_complete":true})
+            )
+            .is_err()
+        );
+        assert!(
+            Request::parse(
+                "terminal",
+                json!({"command":"sleep 1","background":true,"pty":true,"persist_on_release":true})
+            )
+            .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -1231,7 +1413,8 @@ mod tests {
                     })).is_ok());
                 }
             },
-        ).await;
+        )
+        .await;
         assert_eq!(result.unwrap(), Some(()));
     }
 
@@ -1239,18 +1422,48 @@ mod tests {
     async fn abandoned_turn_releases_only_its_nonpersistent_jobs() -> Result<()> {
         let workspace = tempfile::tempdir()?;
         let mut registry = Registry::new(workspace.path(), workspace.path());
-        let launch = || Request::parse("terminal", json!({"command":"read -r forever","background":true}));
-        let earlier = registry.invoke(launch()?, 1, "earlier", None).await?["session_id"].as_str().unwrap().to_owned();
-        let abandoned = registry.invoke(launch()?, 2, "abandoned", None).await?["session_id"].as_str().unwrap().to_owned();
+        let launch = || {
+            Request::parse(
+                "terminal",
+                json!({"command":"read -r forever","background":true}),
+            )
+        };
+        let earlier = registry.invoke(launch()?, 1, "earlier", None).await?["session_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let abandoned = registry.invoke(launch()?, 2, "abandoned", None).await?["session_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let persistent = registry.invoke(Request::parse("terminal", json!({"command":"read -r forever","background":true,"persist_on_release":true}))?, 2, "persistent", None).await?["session_id"].as_str().unwrap().to_owned();
         let controls = registry.controls();
         drop(controls.clone()); // Releasing a viewer/control handle is not agent release.
         assert_eq!(controls.release_turn(2).await?, 1);
         let rows = controls.list().await?;
-        assert_eq!(rows.iter().find(|row| row["session_id"] == abandoned).unwrap()["status"], "exited");
-        assert_eq!(rows.iter().find(|row| row["session_id"] == earlier).unwrap()["status"], "running");
-        assert_eq!(rows.iter().find(|row| row["session_id"] == persistent).unwrap()["status"], "running");
-        assert_eq!(controls.stop().await?, 2, "explicit stop includes a persistent job");
+        assert_eq!(
+            rows.iter()
+                .find(|row| row["session_id"] == abandoned)
+                .unwrap()["status"],
+            "exited"
+        );
+        assert_eq!(
+            rows.iter()
+                .find(|row| row["session_id"] == earlier)
+                .unwrap()["status"],
+            "running"
+        );
+        assert_eq!(
+            rows.iter()
+                .find(|row| row["session_id"] == persistent)
+                .unwrap()["status"],
+            "running"
+        );
+        assert_eq!(
+            controls.stop().await?,
+            2,
+            "explicit stop includes a persistent job"
+        );
         Ok(())
     }
 
@@ -1281,8 +1494,8 @@ mod tests {
     async fn terminal_can_run_without_selecting_checkpoint_files() -> Result<()> {
         let workspace = tempfile::tempdir()?;
         let profile = tempfile::tempdir()?;
-        let context = tools::Context::new(workspace.path())?
-            .with_checkpoints(profile.path(), true, 10)?;
+        let context =
+            tools::Context::new(workspace.path())?.with_checkpoints(profile.path(), true, 10)?;
         let mut registry = Registry::new(workspace.path(), profile.path());
         registry.allow_checkpoints("session");
 
@@ -1295,7 +1508,10 @@ mod tests {
             .err()
             .context("The workspace root cannot be checkpointed as a file")?;
         let message = format!("{error:#}");
-        assert!(message.contains("Checkpoint must name a workspace file"), "{message}");
+        assert!(
+            message.contains("Checkpoint must name a workspace file"),
+            "{message}"
+        );
         assert!(message.contains("pass []"), "{message}");
 
         let mut read = Request::parse(
@@ -1313,9 +1529,12 @@ mod tests {
             "terminal",
             json!({"command":"printf saved > note.txt", "checkpoint_paths":["note.txt"]}),
         )?;
-        let plan = registry.prepare_checkpoint(&mut write, &context)?
+        let plan = registry
+            .prepare_checkpoint(&mut write, &context)?
             .context("An explicit file still needs a checkpoint")?;
-        let result = registry.invoke(write, 0, "write", Some((plan, &context))).await?;
+        let result = registry
+            .invoke(write, 0, "write", Some((plan, &context)))
+            .await?;
         assert_eq!(result["checkpoint_ready"], true, "{result}");
         Ok(())
     }
@@ -1332,7 +1551,8 @@ mod tests {
                 "command": "sleep 30 </dev/null >/dev/null 2>&1 & printf finished",
                 "timeout": 8,
             }),
-        ).await?;
+        )
+        .await?;
         assert_eq!(result["exit_code"], 0, "{result}");
         assert_eq!(result["stdout"], "finished");
         Ok(())
@@ -1341,81 +1561,150 @@ mod tests {
     #[tokio::test]
     async fn polling_and_log_pages_keep_the_tail_of_long_lines_across_restart() -> Result<()> {
         let workspace = tempfile::tempdir()?;
-        let settings = ProfileSettings {tool_output_line_length:40, tool_output_bytes:512, ..Default::default()};
+        let settings = ProfileSettings {
+            tool_output_line_length: 40,
+            tool_output_bytes: 512,
+            ..Default::default()
+        };
         let mut live = Registry::new(workspace.path(), workspace.path());
         live.configure_output(&settings);
         let text = "x".repeat(121);
-        let launch = call(&mut live,"terminal",json!({"command":format!("printf %s {text}"),"background":true})).await?;
+        let launch = call(
+            &mut live,
+            "terminal",
+            json!({"command":format!("printf %s {text}"),"background":true}),
+        )
+        .await?;
         let id = &launch["session_id"];
-        for process in [&mut live, &mut Registry::new(workspace.path(),workspace.path())] {
+        for process in [
+            &mut live,
+            &mut Registry::new(workspace.path(), workspace.path()),
+        ] {
             process.configure_output(&settings);
             let mut output = String::new();
-            for action in ["wait","poll","poll","poll"] {
-                let page = call(process,"process_manage",json!({"action":action,"session_id":id,"timeout":5})).await?;
-                let shown: Value = serde_json::from_str(&settings.bound_tool_result(page.to_string()))?;
+            for action in ["wait", "poll", "poll", "poll"] {
+                let page = call(
+                    process,
+                    "process_manage",
+                    json!({"action":action,"session_id":id,"timeout":5}),
+                )
+                .await?;
+                let shown: Value =
+                    serde_json::from_str(&settings.bound_tool_result(page.to_string()))?;
                 output.push_str(shown["output"].as_str().expect("missing visible output"));
             }
-            assert_eq!(output,text);
+            assert_eq!(output, text);
             let mut position = 0;
             let mut log = String::new();
             loop {
-                let page = call(process,"process_manage",json!({"action":"log","session_id":id,"offset":0,"byte_offset":position})).await?;
-                let shown: Value = serde_json::from_str(&settings.bound_tool_result(page.to_string()))?;
+                let page = call(
+                    process,
+                    "process_manage",
+                    json!({"action":"log","session_id":id,"offset":0,"byte_offset":position}),
+                )
+                .await?;
+                let shown: Value =
+                    serde_json::from_str(&settings.bound_tool_result(page.to_string()))?;
                 log.push_str(shown["output"].as_str().expect("missing log output"));
-                let Some(next) = shown["next_byte_offset"].as_u64() else { break };
+                let Some(next) = shown["next_byte_offset"].as_u64() else {
+                    break;
+                };
                 assert!(next > position);
                 position = next;
             }
-            assert_eq!(log,text);
+            assert_eq!(log, text);
         }
 
-        let settings = ProfileSettings {tool_output_line_length:32, tool_output_bytes:512, ..Default::default()};
+        let settings = ProfileSettings {
+            tool_output_line_length: 32,
+            tool_output_bytes: 512,
+            ..Default::default()
+        };
         let core = crate::herdr::Core::new(workspace.path())?;
         let id = core.agent_launch_id("chat", "7:call")?;
-        let terminal = serde_json::from_value(json!({"id":id,"cwd":workspace.path(),"shell":"sh","name":"fixture",
-            "conversation_id":"chat","tool_call_id":"7:call"}))?;
-        let (_, done) = watch::channel(Some(Exit {code:Some(0), error:None}));
+        let terminal = serde_json::from_value(
+            json!({"id":id,"cwd":workspace.path(),"shell":"sh","name":"fixture",
+            "conversation_id":"chat","tool_call_id":"7:call"}),
+        )?;
+        let (_, done) = watch::channel(Some(Exit {
+            code: Some(0),
+            error: None,
+        }));
         let log = Arc::new(Mutex::new(Log::default()));
         log.lock().unwrap().push(false, text.as_bytes());
-        let job = Job {id:id.clone(), pid:Some(42), stdin:None, pty:Some((core.clone(), terminal)),
-            stop:CancellationToken::new(), done, log, cursor:0, unread:OutputTail::default(), turn:7, persist_on_release:false};
-        let mut pty = Registry::new(workspace.path(), workspace.path()).with_terminals(Some((core,"chat".into())));
+        let job = Job {
+            id: id.clone(),
+            pid: Some(42),
+            stdin: None,
+            pty: Some((core.clone(), terminal)),
+            stop: CancellationToken::new(),
+            done,
+            log,
+            cursor: 0,
+            unread: OutputTail::default(),
+            turn: 7,
+            persist_on_release: false,
+        };
+        let mut pty = Registry::new(workspace.path(), workspace.path())
+            .with_terminals(Some((core, "chat".into())));
         pty.configure_output(&settings);
         pty.jobs.push_back(job);
         let (mut next_id, mut output) = (id.clone(), String::new());
         for _ in 0..10 {
-            let page = call(&mut pty,"process_manage",json!({"action":"poll","session_id":next_id})).await?;
+            let page = call(
+                &mut pty,
+                "process_manage",
+                json!({"action":"poll","session_id":next_id}),
+            )
+            .await?;
             let encoded = settings.bound_tool_result(page.to_string());
             assert!(encoded.len() <= settings.tool_output_bytes);
             let shown: Value = serde_json::from_str(&encoded)?;
             assert_eq!(shown["session_id"], id);
             assert_eq!(shown["terminal_id"], id);
             assert_eq!(shown["exit_code"], 0);
-            next_id = shown["session_id"].as_str().expect("missing continuation ID").to_owned();
+            next_id = shown["session_id"]
+                .as_str()
+                .expect("missing continuation ID")
+                .to_owned();
             output.push_str(shown["output"].as_str().expect("missing PTY output"));
-            if shown["more_output"] == false { break; }
+            if shown["more_output"] == false {
+                break;
+            }
         }
         assert_eq!(output, text);
         let oversized = json!({"session_id":id,"terminal_id":id,"output":vec!["x".repeat(32); 30]});
-        assert!(settings.bound_tool_result(oversized.to_string()).len() <= settings.tool_output_bytes);
+        assert!(
+            settings.bound_tool_result(oversized.to_string()).len() <= settings.tool_output_bytes
+        );
         Ok(())
     }
 
     #[test]
     fn the_last_log_page_keeps_its_output_when_the_byte_budget_is_exact() -> Result<()> {
-        let settings = ProfileSettings {tool_output_bytes:512, ..Default::default()};
+        let settings = ProfileSettings {
+            tool_output_bytes: 512,
+            ..Default::default()
+        };
         let text = format!("{}xxxxx", "\u{1}".repeat(61));
         let data = json!({"session_id":"proc_fixture","status":"exited","exit_code":0,
             "output":text,"truncated":false});
         let (mut position, mut output) = (0, String::new());
         loop {
-            let Request::Manage(request) = Request::parse("process_manage", json!({"action":"log","session_id":"proc_fixture","byte_offset":position}))?
-                else { unreachable!() };
+            let Request::Manage(request) = Request::parse(
+                "process_manage",
+                json!({"action":"log","session_id":"proc_fixture","byte_offset":position}),
+            )?
+            else {
+                unreachable!()
+            };
             let page = log_page(&data, &request, OutputLimits::from(&settings));
             let shown: Value = serde_json::from_str(&settings.bound_tool_result(page.to_string()))?;
             assert_eq!(shown["session_id"], "proc_fixture");
             output.push_str(shown["output"].as_str().context("Missing visible output")?);
-            let Some(next) = shown["next_byte_offset"].as_u64() else { break };
+            let Some(next) = shown["next_byte_offset"].as_u64() else {
+                break;
+            };
             assert!(next > position);
             position = next;
         }
@@ -1554,13 +1843,17 @@ mod tests {
 
         restarted.set_rewind_epoch(4);
         let next = json!({"command":"printf next >> effect"});
-        let applied = restarted.invoke(Request::parse("terminal", next.clone())?, 3, "call-A", None).await?;
+        let applied = restarted
+            .invoke(Request::parse("terminal", next.clone())?, 3, "call-A", None)
+            .await?;
         assert_eq!(applied["exit_code"], 0, "{applied}");
         assert_ne!(applied["session_id"], id);
 
         let mut reopened = Registry::new(dir.path(), dir.path());
         reopened.set_rewind_epoch(4);
-        let retry = reopened.invoke(Request::parse("terminal", next)?, 3, "call-A", None).await?;
+        let retry = reopened
+            .invoke(Request::parse("terminal", next)?, 3, "call-A", None)
+            .await?;
         assert_eq!(retry["session_id"], applied["session_id"]);
         assert_eq!(std::fs::read(dir.path().join("effect"))?, b"oncenext");
         Ok(())
@@ -1591,11 +1884,14 @@ mod tests {
         let mut previous = enabled[0].clone();
         let paths = &mut previous["function"]["parameters"]["properties"]["checkpoint_paths"];
         paths["minItems"] = json!(1);
-        paths["description"] = json!("Optional. Omit unless this foreground command will modify specific workspace-relative UTF-8 files for rollback (never pass empty strings or directory paths like '.').");
+        paths["description"] = json!(
+            "Optional. Omit unless this foreground command will modify specific workspace-relative UTF-8 files for rollback (never pass empty strings or directory paths like '.')."
+        );
         assert!(is_recognized_terminal_spec(&previous));
         let mut legacy = previous;
-        legacy["function"]["parameters"]["properties"]["checkpoint_paths"]["description"] =
-            json!("With workspace checkpoints enabled, select workspace-relative UTF-8 files for a foreground command's rollback.");
+        legacy["function"]["parameters"]["properties"]["checkpoint_paths"]["description"] = json!(
+            "With workspace checkpoints enabled, select workspace-relative UTF-8 files for a foreground command's rollback."
+        );
         assert!(is_recognized_terminal_spec(&legacy));
         let mut unrecognized = enabled[0].clone();
         unrecognized["function"]["description"] = json!("tampered");

@@ -43,26 +43,46 @@ pub fn var_os(key: &str) -> Option<OsString> {
 }
 
 pub fn var(key: &str) -> Result<Option<String>> {
-    var_os(key).map(|raw| raw.into_string().map_err(|_| anyhow::anyhow!("{key} must contain valid Unicode"))).transpose()
+    var_os(key)
+        .map(|raw| {
+            raw.into_string()
+                .map_err(|_| anyhow::anyhow!("{key} must contain valid Unicode"))
+        })
+        .transpose()
 }
 
 /// Authentication and routing must fail closed when the selected setting is malformed.
 pub fn nonempty(key: &str) -> Result<Option<String>> {
     let value = var(key)?;
-    ensure!(value.as_ref().is_none_or(|value| !value.trim().is_empty()), "{key} must not be empty");
+    ensure!(
+        value.as_ref().is_none_or(|value| !value.trim().is_empty()),
+        "{key} must not be empty"
+    );
     Ok(value)
 }
 
 pub fn validate_provider() -> Result<()> {
     if let Some(kind) = var("MERCURY_PROVIDER_KIND")? {
-        ensure!(matches!(kind.as_str(), "auto" | "cliproxyapi" | "opencode_go" | "commandcode"),
-            "Invalid MERCURY_PROVIDER_KIND. Expected auto, cliproxyapi, opencode_go or commandcode");
+        ensure!(
+            matches!(
+                kind.as_str(),
+                "auto" | "cliproxyapi" | "opencode_go" | "commandcode"
+            ),
+            "Invalid MERCURY_PROVIDER_KIND. Expected auto, cliproxyapi, opencode_go or commandcode"
+        );
     }
     if let Some(value) = var("MERCURY_COMMANDCODE_ZDR")? {
-        ensure!(matches!(value.trim(), "0" | "1" | "true" | "false" | "on" | "off"), "Invalid MERCURY_COMMANDCODE_ZDR");
+        ensure!(
+            matches!(value.trim(), "0" | "1" | "true" | "false" | "on" | "off"),
+            "Invalid MERCURY_COMMANDCODE_ZDR"
+        );
     }
     if let Some(url) = nonempty("MERCURY_BASE_URL")? {
-        ensure!(reqwest::Url::parse(&url).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some()), "Invalid MERCURY_BASE_URL");
+        ensure!(
+            reqwest::Url::parse(&url)
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some()),
+            "Invalid MERCURY_BASE_URL"
+        );
     }
     // Local endpoints may intentionally use an empty key or select their own model.
     var("MERCURY_API_KEY")?;
@@ -81,29 +101,64 @@ pub(crate) enum Inherit {
 }
 
 /// Parent variables a stdio MCP server keeps, as the stock agent gives its own.
-const PLUGIN_INHERITED: &[&str] = &["PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR"];
+const PLUGIN_INHERITED: &[&str] = &[
+    "PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR",
+];
 
 /// Windows process and location variables that launcher-style tools need, in any case.
 const PLUGIN_INHERITED_WINDOWS: &[&str] = &[
-    "ALLUSERSPROFILE", "APPDATA", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)",
-    "COMMONPROGRAMW6432", "COMPUTERNAME", "COMSPEC", "HOMEDRIVE", "HOMEPATH",
-    "LOCALAPPDATA", "NUMBER_OF_PROCESSORS", "OS", "PATHEXT", "PROCESSOR_ARCHITECTURE",
-    "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PUBLIC",
-    "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "USERDOMAIN", "USERNAME",
-    "USERPROFILE", "WINDIR", "NODEFAULTCURRENTDIRECTORYINEXEPATH",
+    "ALLUSERSPROFILE",
+    "APPDATA",
+    "COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)",
+    "COMMONPROGRAMW6432",
+    "COMPUTERNAME",
+    "COMSPEC",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "PUBLIC",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "USERDOMAIN",
+    "USERNAME",
+    "USERPROFILE",
+    "WINDIR",
+    "NODEFAULTCURRENTDIRECTORYINEXEPATH",
 ];
 
 fn plugin_inherits(key: &str) -> bool {
     let upper = key.to_ascii_uppercase();
     // Windows names are case-insensitive, so `Path` is the same variable as `PATH` there.
     let key = if cfg!(windows) { upper.as_str() } else { key };
-    PLUGIN_INHERITED.contains(&key) || key.starts_with("XDG_") || PLUGIN_INHERITED_WINDOWS.contains(&upper.as_str())
+    PLUGIN_INHERITED.contains(&key)
+        || key.starts_with("XDG_")
+        || PLUGIN_INHERITED_WINDOWS.contains(&upper.as_str())
 }
 
 /// The app's own provider credential and settings, which no plugin process receives.
 fn app_owned(key: &str) -> bool {
-    ["MERCURY_API_KEY", crate::cliproxyapi::SETTINGS_ENV].into_iter().flat_map(|name| [Some(name), legacy(name)]).flatten()
-        .any(|name| if cfg!(windows) { key.eq_ignore_ascii_case(name) } else { key == name })
+    ["MERCURY_API_KEY", crate::cliproxyapi::SETTINGS_ENV]
+        .into_iter()
+        .flat_map(|name| [Some(name), legacy(name)])
+        .flatten()
+        .any(|name| {
+            if cfg!(windows) {
+                key.eq_ignore_ascii_case(name)
+            } else {
+                key == name
+            }
+        })
 }
 
 /// The environment a plugin process (a stdio MCP server or the Python plugin host) starts with:
@@ -111,14 +166,21 @@ fn app_owned(key: &str) -> bool {
 /// none of the user's shell secrets, and no plugin process receives an app-owned name, whether the
 /// app's environment or the plugin's own configuration supplies it.
 pub(crate) fn plugin_process(
-    parent: impl IntoIterator<Item = (OsString, OsString)>, configured: &[(String, String)], inherit: Inherit,
+    parent: impl IntoIterator<Item = (OsString, OsString)>,
+    configured: &[(String, String)],
+    inherit: Inherit,
 ) -> Vec<(OsString, OsString)> {
     let inherited = parent.into_iter().filter(|(key, _)| match inherit {
         Inherit::Listed => key.to_str().is_some_and(plugin_inherits),
         Inherit::Plugin => true,
     });
-    let configured = configured.iter().map(|(key, value)| (key.into(), value.into()));
-    inherited.chain(configured).filter(|(key, _)| !key.to_str().is_some_and(app_owned)).collect()
+    let configured = configured
+        .iter()
+        .map(|(key, value)| (key.into(), value.into()));
+    inherited
+        .chain(configured)
+        .filter(|(key, _)| !key.to_str().is_some_and(app_owned))
+        .collect()
 }
 
 #[cfg(test)]
@@ -134,20 +196,44 @@ mod tests {
             ("MERCURY_API_KEY", "HERMES_RUST_API_KEY"),
             ("MERCURY_PROVIDER_KIND", "HERMES_RUST_PROVIDER_KIND"),
             ("MERCURY_COMMANDCODE_ZDR", "HERMES_RUST_COMMANDCODE_ZDR"),
-            ("MERCURY_CLIPROXYAPI_SETTINGS", "HERMES_RUST_CLIPROXYAPI_SETTINGS"),
+            (
+                "MERCURY_CLIPROXYAPI_SETTINGS",
+                "HERMES_RUST_CLIPROXYAPI_SETTINGS",
+            ),
             ("MERCURY_MCP_URL", "HERMES_RUST_MCP_URL"),
             ("MERCURY_MCP_TOKEN", "HERMES_RUST_MCP_TOKEN"),
             ("MERCURY_GATEWAY_SERVER_TOKEN", "HERMES_RUST_GATEWAY_TOKEN"),
             ("MERCURY_GATEWAY_TOKEN", "HERMES_GATEWAY_TOKEN"),
             ("MERCURY_GATEWAY_URL", "HERMES_GATEWAY_URL"),
-            ("MERCURY_DASHBOARD_SESSION_TOKEN", "HERMES_DASHBOARD_SESSION_TOKEN"),
-            ("MERCURY_DASHBOARD_PUBLIC_URL", "HERMES_DASHBOARD_PUBLIC_URL"),
-            ("MERCURY_DASHBOARD_BASIC_AUTH_USERNAME", "HERMES_DASHBOARD_BASIC_AUTH_USERNAME"),
-            ("MERCURY_DASHBOARD_BASIC_AUTH_PASSWORD", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD"),
-            ("MERCURY_DASHBOARD_BASIC_AUTH_PASSWORD_HASH", "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH"),
-            ("MERCURY_DASHBOARD_BASIC_AUTH_TTL_SECONDS", "HERMES_DASHBOARD_BASIC_AUTH_TTL_SECONDS"),
+            (
+                "MERCURY_DASHBOARD_SESSION_TOKEN",
+                "HERMES_DASHBOARD_SESSION_TOKEN",
+            ),
+            (
+                "MERCURY_DASHBOARD_PUBLIC_URL",
+                "HERMES_DASHBOARD_PUBLIC_URL",
+            ),
+            (
+                "MERCURY_DASHBOARD_BASIC_AUTH_USERNAME",
+                "HERMES_DASHBOARD_BASIC_AUTH_USERNAME",
+            ),
+            (
+                "MERCURY_DASHBOARD_BASIC_AUTH_PASSWORD",
+                "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
+            ),
+            (
+                "MERCURY_DASHBOARD_BASIC_AUTH_PASSWORD_HASH",
+                "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH",
+            ),
+            (
+                "MERCURY_DASHBOARD_BASIC_AUTH_TTL_SECONDS",
+                "HERMES_DASHBOARD_BASIC_AUTH_TTL_SECONDS",
+            ),
             ("MERCURY_ANON_API_SECRET", "HERMES_ANON_API_SECRET"),
-            ("MERCURY_PREVIEW_FULL_CONNECTORS", "HERMES_PREVIEW_FULL_CONNECTORS"),
+            (
+                "MERCURY_PREVIEW_FULL_CONNECTORS",
+                "HERMES_PREVIEW_FULL_CONNECTORS",
+            ),
             ("MERCURY_HERDR_CORE", "HERMES_HERDR_CORE"),
             ("MERCURY_PYTHON_HOST", "HERMES_PYTHON_HOST"),
             ("MERCURY_WAYLAND_IME", "HERMES_WAYLAND_IME"),
@@ -156,9 +242,13 @@ mod tests {
         ] {
             assert_eq!(legacy(key), Some(alias), "{key}");
             for new in [None, Some(""), Some("new")] {
-                let value = lookup(key, |name| if name == key { new.map(Into::into) } else {
-                    assert_eq!(name, alias);
-                    Some("old".into())
+                let value = lookup(key, |name| {
+                    if name == key {
+                        new.map(Into::into)
+                    } else {
+                        assert_eq!(name, alias);
+                        Some("old".into())
+                    }
                 });
                 assert_eq!(value, Some(new.unwrap_or("old").into()), "{key}");
             }
@@ -169,43 +259,80 @@ mod tests {
     #[test]
     fn a_stdio_server_keeps_only_the_allowed_parent_variables_and_its_own() {
         let parent = [
-            ("PATH", "/usr/bin"), ("XDG_CONFIG_HOME", "/config"), ("SystemRoot", "C:\\Windows"),
-            ("path", "/lowercase"), ("MERCURY_API_KEY", "provider-key"), (legacy("MERCURY_API_KEY").unwrap(), "legacy-key"),
-            ("GITHUB_TOKEN", "github-token"), ("MY_XDG_SECRET", "secret"), ("MERCURY_CLIPROXYAPI_SETTINGS", "{}"),
+            ("PATH", "/usr/bin"),
+            ("XDG_CONFIG_HOME", "/config"),
+            ("SystemRoot", "C:\\Windows"),
+            ("path", "/lowercase"),
+            ("MERCURY_API_KEY", "provider-key"),
+            (legacy("MERCURY_API_KEY").unwrap(), "legacy-key"),
+            ("GITHUB_TOKEN", "github-token"),
+            ("MY_XDG_SECRET", "secret"),
+            ("MERCURY_CLIPROXYAPI_SETTINGS", "{}"),
             ("LANG", "C.UTF-8"),
-        ].map(|(key, value)| (OsString::from(key), OsString::from(value)));
-        let configured = [("PLUGIN_ROOT".to_owned(), "/plugin".to_owned()), ("LANG".to_owned(), "en_US.UTF-8".to_owned())];
+        ]
+        .map(|(key, value)| (OsString::from(key), OsString::from(value)));
+        let configured = [
+            ("PLUGIN_ROOT".to_owned(), "/plugin".to_owned()),
+            ("LANG".to_owned(), "en_US.UTF-8".to_owned()),
+        ];
         let env = plugin_process(parent, &configured, Inherit::Listed);
-        let value = |key: &str| env.iter().rev().find(|(name, _)| name == key).map(|(_, value)| value.to_str().unwrap());
+        let value = |key: &str| {
+            env.iter()
+                .rev()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.to_str().unwrap())
+        };
         assert_eq!(value("PATH"), Some("/usr/bin"));
         assert_eq!(value("XDG_CONFIG_HOME"), Some("/config"));
         assert_eq!(value("SystemRoot"), Some("C:\\Windows"));
         assert_eq!(value("path").is_some(), cfg!(windows));
         assert_eq!(value("PLUGIN_ROOT"), Some("/plugin"));
-        assert_eq!(value("LANG"), Some("en_US.UTF-8"), "the plugin's own value is applied last");
-        for name in ["MERCURY_API_KEY", legacy("MERCURY_API_KEY").unwrap(), "GITHUB_TOKEN", "MY_XDG_SECRET", "MERCURY_CLIPROXYAPI_SETTINGS"] {
+        assert_eq!(
+            value("LANG"),
+            Some("en_US.UTF-8"),
+            "the plugin's own value is applied last"
+        );
+        for name in [
+            "MERCURY_API_KEY",
+            legacy("MERCURY_API_KEY").unwrap(),
+            "GITHUB_TOKEN",
+            "MY_XDG_SECRET",
+            "MERCURY_CLIPROXYAPI_SETTINGS",
+        ] {
             assert!(value(name).is_none(), "{name}");
         }
     }
 
     #[test]
     fn no_plugin_process_receives_an_app_owned_name_from_the_app_or_its_own_configuration() {
-        let reserved: Vec<&str> = ["MERCURY_API_KEY", crate::cliproxyapi::SETTINGS_ENV].into_iter()
-            .flat_map(|name| [name, legacy(name).unwrap()]).collect();
+        let reserved: Vec<&str> = ["MERCURY_API_KEY", crate::cliproxyapi::SETTINGS_ENV]
+            .into_iter()
+            .flat_map(|name| [name, legacy(name).unwrap()])
+            .collect();
         for inherit in [Inherit::Listed, Inherit::Plugin] {
             for name in &reserved {
                 for spelling in [name.to_string(), name.to_ascii_lowercase()] {
                     let parent = [(OsString::from(&spelling), OsString::from("from the app"))];
-                    let configured = [(spelling.clone(), "configured".to_owned()), ("PLUGIN_SETTING".to_owned(), "kept".to_owned())];
+                    let configured = [
+                        (spelling.clone(), "configured".to_owned()),
+                        ("PLUGIN_SETTING".to_owned(), "kept".to_owned()),
+                    ];
                     let env = plugin_process(parent, &configured, inherit);
-                    let values: Vec<_> = env.iter().filter(|(key, _)| *key == spelling.as_str()).map(|(_, value)| value.to_str().unwrap()).collect();
+                    let values: Vec<_> = env
+                        .iter()
+                        .filter(|(key, _)| *key == spelling.as_str())
+                        .map(|(_, value)| value.to_str().unwrap())
+                        .collect();
                     // Another case names the same variable only on Windows; elsewhere it is the plugin's own.
                     if spelling == *name || cfg!(windows) {
                         assert!(values.is_empty(), "{spelling}: {values:?}");
                     } else {
                         assert_eq!(values.last(), Some(&"configured"), "{spelling}");
                     }
-                    assert!(env.contains(&("PLUGIN_SETTING".into(), "kept".into())), "{spelling}");
+                    assert!(
+                        env.contains(&("PLUGIN_SETTING".into(), "kept".into())),
+                        "{spelling}"
+                    );
                 }
             }
         }
@@ -214,19 +341,48 @@ mod tests {
     #[test]
     fn python_plugin_code_keeps_the_environment_except_the_app_credential() {
         let parent = [
-            ("PATH", "/usr/bin"), ("TAVILY_API_KEY", "plugin-key"), ("MERCURY_API_KEY", "provider-key"),
-            (legacy("MERCURY_API_KEY").unwrap(), "legacy-key"), ("MERCURY_CLIPROXYAPI_SETTINGS", "{}"), (legacy("MERCURY_CLIPROXYAPI_SETTINGS").unwrap(), "{}"),
-            ("mercury_api_key", "other-case"), ("MERCURY_API_KEY_FILE", "/key"), ("LANG", "C.UTF-8"),
-        ].map(|(key, value)| (OsString::from(key), OsString::from(value)));
+            ("PATH", "/usr/bin"),
+            ("TAVILY_API_KEY", "plugin-key"),
+            ("MERCURY_API_KEY", "provider-key"),
+            (legacy("MERCURY_API_KEY").unwrap(), "legacy-key"),
+            ("MERCURY_CLIPROXYAPI_SETTINGS", "{}"),
+            (legacy("MERCURY_CLIPROXYAPI_SETTINGS").unwrap(), "{}"),
+            ("mercury_api_key", "other-case"),
+            ("MERCURY_API_KEY_FILE", "/key"),
+            ("LANG", "C.UTF-8"),
+        ]
+        .map(|(key, value)| (OsString::from(key), OsString::from(value)));
         let configured = [("LANG".to_owned(), "en_US.UTF-8".to_owned())];
         let env = plugin_process(parent, &configured, Inherit::Plugin);
-        let value = |key: &str| env.iter().rev().find(|(name, _)| name == key).map(|(_, value)| value.to_str().unwrap());
+        let value = |key: &str| {
+            env.iter()
+                .rev()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.to_str().unwrap())
+        };
         assert_eq!(value("PATH"), Some("/usr/bin"));
-        assert_eq!(value("TAVILY_API_KEY"), Some("plugin-key"), "a tool's requires_env name resolves");
-        assert_eq!(value("MERCURY_API_KEY_FILE"), Some("/key"), "only the exact names are the app's");
+        assert_eq!(
+            value("TAVILY_API_KEY"),
+            Some("plugin-key"),
+            "a tool's requires_env name resolves"
+        );
+        assert_eq!(
+            value("MERCURY_API_KEY_FILE"),
+            Some("/key"),
+            "only the exact names are the app's"
+        );
         assert_eq!(value("mercury_api_key").is_none(), cfg!(windows));
-        assert_eq!(value("LANG"), Some("en_US.UTF-8"), "the plugin's own value is applied last");
-        for owned in ["MERCURY_API_KEY", legacy("MERCURY_API_KEY").unwrap(), "MERCURY_CLIPROXYAPI_SETTINGS", legacy("MERCURY_CLIPROXYAPI_SETTINGS").unwrap()] {
+        assert_eq!(
+            value("LANG"),
+            Some("en_US.UTF-8"),
+            "the plugin's own value is applied last"
+        );
+        for owned in [
+            "MERCURY_API_KEY",
+            legacy("MERCURY_API_KEY").unwrap(),
+            "MERCURY_CLIPROXYAPI_SETTINGS",
+            legacy("MERCURY_CLIPROXYAPI_SETTINGS").unwrap(),
+        ] {
             assert_eq!(value(owned), None, "{owned}");
         }
     }
@@ -246,16 +402,35 @@ mod tests {
         }
         for (key, value, expected) in [
             ("MERCURY_PROVIDER_KIND", "commandcode", "valid"),
-            ("MERCURY_PROVIDER_KIND", "unknown", "Invalid MERCURY_PROVIDER_KIND"),
+            (
+                "MERCURY_PROVIDER_KIND",
+                "unknown",
+                "Invalid MERCURY_PROVIDER_KIND",
+            ),
             ("MERCURY_COMMANDCODE_ZDR", " true ", "valid"),
-            ("MERCURY_COMMANDCODE_ZDR", "sometimes", "Invalid MERCURY_COMMANDCODE_ZDR"),
+            (
+                "MERCURY_COMMANDCODE_ZDR",
+                "sometimes",
+                "Invalid MERCURY_COMMANDCODE_ZDR",
+            ),
             ("MERCURY_BASE_URL", "https://example.test/v1", "valid"),
-            ("MERCURY_BASE_URL", "  ", "MERCURY_BASE_URL must not be empty"),
-            ("MERCURY_BASE_URL", "file:///invalid", "Invalid MERCURY_BASE_URL"),
+            (
+                "MERCURY_BASE_URL",
+                "  ",
+                "MERCURY_BASE_URL must not be empty",
+            ),
+            (
+                "MERCURY_BASE_URL",
+                "file:///invalid",
+                "Invalid MERCURY_BASE_URL",
+            ),
             ("MERCURY_BASE_URL", "not a URL", "Invalid MERCURY_BASE_URL"),
         ] {
             let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "environment::tests::provider_validation_checks_the_selected_value"])
+                .args([
+                    "--exact",
+                    "environment::tests::provider_validation_checks_the_selected_value",
+                ])
                 .env(CHILD, expected)
                 .env("MERCURY_API_KEY", "")
                 .env("MERCURY_MODEL", "")
@@ -264,9 +439,14 @@ mod tests {
                 .env("MERCURY_BASE_URL", "http://127.0.0.1:1")
                 .env(legacy(key).unwrap(), "invalid-legacy")
                 .env(key, value)
-                .output().unwrap();
-            assert!(child.status.success(), "{key}={value}: {}{}", String::from_utf8_lossy(&child.stdout),
-                String::from_utf8_lossy(&child.stderr));
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "{key}={value}: {}{}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
         }
     }
 }

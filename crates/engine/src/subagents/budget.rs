@@ -54,7 +54,9 @@ impl Batch {
 /// `sessions[i]` is the session of `results[i]`: the complete text of a trimmed summary is kept
 /// there and named in the footer of what the parent reads.
 pub(crate) fn fit(payload: &mut Value, sessions: &[PathBuf], batch: &Batch) {
-    let Some(allowance) = batch.allowance else { return };
+    let Some(allowance) = batch.allowance else {
+        return;
+    };
     let rows: Vec<Value> = payload["results"].as_array().cloned().unwrap_or_default();
     let targets: Vec<usize> = rows
         .iter()
@@ -62,16 +64,30 @@ pub(crate) fn fit(payload: &mut Value, sessions: &[PathBuf], batch: &Batch) {
         .filter(|(_, row)| row["summary"].as_str().is_some_and(|text| !text.is_empty()))
         .map(|(index, _)| index)
         .collect();
-    if targets.is_empty() { return; }
+    if targets.is_empty() {
+        return;
+    }
     let texts: Vec<String> = targets
         .iter()
-        .map(|index| rows[*index]["summary"].as_str().unwrap_or_default().to_owned())
+        .map(|index| {
+            rows[*index]["summary"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
         .collect();
     let spills: Vec<Option<PathBuf>> = targets
         .iter()
-        .map(|index| sessions.get(*index).map(|session| session.join(SUMMARY_FILE)))
+        .map(|index| {
+            sessions
+                .get(*index)
+                .map(|session| session.join(SUMMARY_FILE))
+        })
         .collect();
-    let ceilings: Vec<usize> = texts.iter().map(|text| text.len().min(batch.ceiling)).collect();
+    let ceilings: Vec<usize> = texts
+        .iter()
+        .map(|text| text.len().min(batch.ceiling))
+        .collect();
     // Fits as it stands. A summary past the ceiling cannot serialize inside the allowance
     // (which is never more than the ceiling), so no ceiling can bind here either.
     if serialized(payload, &targets, &texts) <= allowance {
@@ -89,7 +105,11 @@ pub(crate) fn fit(payload: &mut Value, sessions: &[PathBuf], batch: &Batch) {
         .iter()
         .enumerate()
         .map(|(slot, text)| {
-            escaped(&clipped(text, MIN_SUMMARY_BYTES.min(ceilings[slot]), spills[slot].as_deref()))
+            escaped(&clipped(
+                text,
+                MIN_SUMMARY_BYTES.min(ceilings[slot]),
+                spills[slot].as_deref(),
+            ))
         })
         .collect();
     let shares = allocate(
@@ -104,7 +124,9 @@ pub(crate) fn fit(payload: &mut Value, sessions: &[PathBuf], batch: &Batch) {
             continue;
         }
         let text = &texts[slot];
-        let saved = spills[slot].as_deref().filter(|path| std::fs::write(path, text).is_ok());
+        let saved = spills[slot]
+            .as_deref()
+            .filter(|path| std::fs::write(path, text).is_ok());
         let cap = cap_for(text, shares[slot], ceilings[slot], saved);
         payload["results"][*index]["summary"] = Value::String(clipped(text, cap, saved));
     }
@@ -264,7 +286,10 @@ mod tests {
     use serde_json::json;
 
     fn settings(ceiling: usize) -> ProfileSettings {
-        ProfileSettings { tool_output_bytes: ceiling, ..Default::default() }
+        ProfileSettings {
+            tool_output_bytes: ceiling,
+            ..Default::default()
+        }
     }
 
     fn row(index: usize, status: &str, summary: &str) -> Value {
@@ -314,20 +339,35 @@ mod tests {
     /// The file a footer names, absolute or relative to the profile directory.
     fn referenced(root: &Path, fitted: &str) -> PathBuf {
         let name = reference(fitted);
-        let name = name.strip_suffix(" (under the profile directory)").unwrap_or(name);
+        let name = name
+            .strip_suffix(" (under the profile directory)")
+            .unwrap_or(name);
         let path = Path::new(name);
-        if path.is_absolute() { path.to_owned() } else { root.join(path) }
+        if path.is_absolute() {
+            path.to_owned()
+        } else {
+            root.join(path)
+        }
     }
 
     #[test]
     fn a_batch_may_spend_a_quarter_of_the_parents_headroom_up_to_the_tool_limit() {
-        assert_eq!(Batch::new(&settings(50_000), Some(4_000)).allowance, Some(4_000));
-        assert_eq!(Batch::new(&settings(50_000), Some(90_001)).allowance, Some(50_000),
-            "the tool limit still bounds a response when the parent has room to spare");
+        assert_eq!(
+            Batch::new(&settings(50_000), Some(4_000)).allowance,
+            Some(4_000)
+        );
+        assert_eq!(
+            Batch::new(&settings(50_000), Some(90_001)).allowance,
+            Some(50_000),
+            "the tool limit still bounds a response when the parent has room to spare"
+        );
         assert_eq!(Batch::new(&settings(50_000), Some(0)).allowance, Some(0));
         assert_eq!(Batch::new(&settings(50_000), None).allowance, None);
         assert_eq!(Batch::new(&settings(4_000), Some(40_000)).ceiling, 4_000);
-        assert_eq!(Batch::new(&settings(4_000), Some(40_000)).allowance, Some(4_000));
+        assert_eq!(
+            Batch::new(&settings(4_000), Some(40_000)).allowance,
+            Some(4_000)
+        );
     }
 
     #[test]
@@ -340,24 +380,62 @@ mod tests {
             row(1, "failed", "The child exhausted its provider credentials."),
             row(2, "completed", &long),
         ]);
-        fit(&mut bound, &paths, &Batch::new(&settings(50_000), Some(15_000)));
-        assert_eq!(summary(&bound, 0), short, "a short summary is returned intact");
-        assert_eq!(summary(&bound, 1), "The child exhausted its provider credentials.");
+        fit(
+            &mut bound,
+            &paths,
+            &Batch::new(&settings(50_000), Some(15_000)),
+        );
+        assert_eq!(
+            summary(&bound, 0),
+            short,
+            "a short summary is returned intact"
+        );
+        assert_eq!(
+            summary(&bound, 1),
+            "The child exhausted its provider credentials."
+        );
         assert_eq!(bound["results"][1]["status"], "failed");
         let fitted = summary(&bound, 2);
-        assert!(fitted.starts_with("long keeps the finding"), "the head is the real start: {fitted:.60}");
-        assert!(fitted.contains("long ends with its own last line."), "the tail is the real end");
+        assert!(
+            fitted.starts_with("long keeps the finding"),
+            "the head is the real start: {fitted:.60}"
+        );
+        assert!(
+            fitted.contains("long ends with its own last line."),
+            "the tail is the real end"
+        );
         assert!(fitted.contains(MARKER));
-        assert!(fitted.len() > 12_000, "the short siblings handed it their unused share: {}", fitted.len());
-        assert_eq!(std::fs::read_to_string(paths[2].join(SUMMARY_FILE)).unwrap(), long,
-            "the complete summary is kept under the child's session");
-        assert_eq!(referenced(root.path(), fitted), paths[2].join(SUMMARY_FILE),
-            "the footer names the file that holds it");
+        assert!(
+            fitted.len() > 12_000,
+            "the short siblings handed it their unused share: {}",
+            fitted.len()
+        );
+        assert_eq!(
+            std::fs::read_to_string(paths[2].join(SUMMARY_FILE)).unwrap(),
+            long,
+            "the complete summary is kept under the child's session"
+        );
+        assert_eq!(
+            referenced(root.path(), fitted),
+            paths[2].join(SUMMARY_FILE),
+            "the footer names the file that holds it"
+        );
         let out = encoded(&bound);
-        assert!(out.len() <= 15_000, "{} bytes exceeds the batch allowance", out.len());
-        assert!(out.len() > 14_800, "the batch uses the allowance it was given: {}", out.len());
-        assert_eq!(settings(50_000).bound_tool_result(out.clone()), out,
-            "the generic limiter leaves a bounded batch alone");
+        assert!(
+            out.len() <= 15_000,
+            "{} bytes exceeds the batch allowance",
+            out.len()
+        );
+        assert!(
+            out.len() > 14_800,
+            "the batch uses the allowance it was given: {}",
+            out.len()
+        );
+        assert_eq!(
+            settings(50_000).bound_tool_result(out.clone()),
+            out,
+            "the generic limiter leaves a bounded batch alone"
+        );
     }
 
     #[test]
@@ -366,17 +444,36 @@ mod tests {
         let text = "a\n".repeat(10_000);
         let (root, paths) = sessions(1);
         let mut bound = payload(vec![row(0, "completed", &text)]);
-        fit(&mut bound, &paths, &Batch::new(&settings(50_000), Some(12_000)));
+        fit(
+            &mut bound,
+            &paths,
+            &Batch::new(&settings(50_000), Some(12_000)),
+        );
         let out = encoded(&bound);
-        assert!(out.len() <= 12_000, "{} bytes exceeds the 12 000-byte allowance", out.len());
+        assert!(
+            out.len() <= 12_000,
+            "{} bytes exceeds the 12 000-byte allowance",
+            out.len()
+        );
         let fitted = summary(&bound, 0);
-        assert!(fitted.len() >= MIN_SUMMARY_BYTES, "the floor still fits: {}", fitted.len());
-        assert!(fitted.len() < 12_000, "raw bytes are not the measure: {}", fitted.len());
+        assert!(
+            fitted.len() >= MIN_SUMMARY_BYTES,
+            "the floor still fits: {}",
+            fitted.len()
+        );
+        assert!(
+            fitted.len() < 12_000,
+            "raw bytes are not the measure: {}",
+            fitted.len()
+        );
         assert!(fitted.starts_with("a\na\n"), "the head is the real start");
         assert!(fitted.contains(MARKER));
         assert_eq!(referenced(root.path(), fitted), paths[0].join(SUMMARY_FILE));
-        assert_eq!(std::fs::read_to_string(paths[0].join(SUMMARY_FILE)).unwrap(), text,
-            "the complete text is kept under the child's session");
+        assert_eq!(
+            std::fs::read_to_string(paths[0].join(SUMMARY_FILE)).unwrap(),
+            text,
+            "the complete text is kept under the child's session"
+        );
     }
 
     #[test]
@@ -384,25 +481,54 @@ mod tests {
         let unicode = "見出し: 結果は保存されました。\n".repeat(300);
         let summaries = [prose("first", 5_000), unicode, prose("third", 9_000)];
         let (root, paths) = sessions(3);
-        let mut bound = payload(summaries.iter().enumerate().map(|(index, text)| {
-            row(index, "completed", text)
-        }).collect());
-        fit(&mut bound, &paths, &Batch::new(&settings(50_000), Some(8_000)));
+        let mut bound = payload(
+            summaries
+                .iter()
+                .enumerate()
+                .map(|(index, text)| row(index, "completed", text))
+                .collect(),
+        );
+        fit(
+            &mut bound,
+            &paths,
+            &Batch::new(&settings(50_000), Some(8_000)),
+        );
         let out = encoded(&bound);
-        assert!(out.len() <= 8_000, "{} bytes exceeds the batch allowance", out.len());
+        assert!(
+            out.len() <= 8_000,
+            "{} bytes exceeds the batch allowance",
+            out.len()
+        );
         for (index, text) in summaries.iter().enumerate() {
-            assert_eq!(bound["results"][index]["id"], format!("delegation-{index}"), "the order holds");
+            assert_eq!(
+                bound["results"][index]["id"],
+                format!("delegation-{index}"),
+                "the order holds"
+            );
             assert_eq!(bound["results"][index]["status"], "completed");
             let fitted = summary(&bound, index);
-            assert!(fitted.len() >= MIN_SUMMARY_BYTES - 3, "the floor is never lent away: {}", fitted.len());
-            assert!(fitted.len() <= MIN_SUMMARY_BYTES + 1_000, "the share beyond the floor is even: {}", fitted.len());
-            assert!(text.starts_with(&fitted[..fitted.find(MARKER).unwrap()]),
-                "the head is cut on a character boundary");
+            assert!(
+                fitted.len() >= MIN_SUMMARY_BYTES - 3,
+                "the floor is never lent away: {}",
+                fitted.len()
+            );
+            assert!(
+                fitted.len() <= MIN_SUMMARY_BYTES + 1_000,
+                "the share beyond the floor is even: {}",
+                fitted.len()
+            );
+            assert!(
+                text.starts_with(&fitted[..fitted.find(MARKER).unwrap()]),
+                "the head is cut on a character boundary"
+            );
             assert!(fitted.contains("Summary truncated — full text: "));
             let saved = referenced(root.path(), fitted);
             assert_eq!(std::fs::read_to_string(saved).unwrap(), *text);
         }
-        assert!(summary(&bound, 1).contains("結果"), "the unicode head survives");
+        assert!(
+            summary(&bound, 1).contains("結果"),
+            "the unicode head survives"
+        );
     }
 
     #[test]
@@ -413,13 +539,19 @@ mod tests {
             let name = "x".repeat(len);
             let path = Some(Path::new(&name));
             let floor = trim(&text, MIN_SUMMARY_BYTES, path);
-            assert!((MIN_SUMMARY_BYTES - 3..=MIN_SUMMARY_BYTES).contains(&floor.len()),
-                "reference length {len} clipped to {} bytes", floor.len());
+            assert!(
+                (MIN_SUMMARY_BYTES - 3..=MIN_SUMMARY_BYTES).contains(&floor.len()),
+                "reference length {len} clipped to {} bytes",
+                floor.len()
+            );
             let share = escaped(&floor);
             let cap = cap_for(&text, share, text.len(), path);
             let fitted = clipped(&text, cap, path);
-            assert!(fitted.len() >= MIN_SUMMARY_BYTES - 3,
-                "reference length {len} returned {} bytes", fitted.len());
+            assert!(
+                fitted.len() >= MIN_SUMMARY_BYTES - 3,
+                "reference length {len} returned {} bytes",
+                fitted.len()
+            );
             assert!(escaped(&fitted) <= share);
             assert!(fitted.ends_with(&footer(path)));
         }
@@ -430,27 +562,47 @@ mod tests {
         let unicode = "見出し: 結果は保存されました。\n".repeat(300);
         let summaries = [prose("first", 5_000), unicode, prose("third", 9_000)];
         let (_root, paths) = sessions(3);
-        let mut bound = payload(summaries.iter().enumerate().map(|(index, text)| {
-            row(index, "completed", text)
-        }).collect());
+        let mut bound = payload(
+            summaries
+                .iter()
+                .enumerate()
+                .map(|(index, text)| row(index, "completed", text))
+                .collect(),
+        );
         // No headroom left: every child falls back to its own floor, never further.
         fit(&mut bound, &paths, &Batch::new(&settings(50_000), Some(0)));
         for (index, text) in summaries.iter().enumerate() {
-            assert_eq!(bound["results"][index]["id"], format!("delegation-{index}"), "the order holds");
+            assert_eq!(
+                bound["results"][index]["id"],
+                format!("delegation-{index}"),
+                "the order holds"
+            );
             assert_eq!(bound["results"][index]["status"], "completed");
             let fitted = summary(&bound, index);
             if index == 1 {
                 // Only the final incomplete character can go unused.
                 assert!((MIN_SUMMARY_BYTES - 3..=MIN_SUMMARY_BYTES).contains(&fitted.len()));
             } else {
-                assert_eq!(fitted.len(), MIN_SUMMARY_BYTES, "the trimmed summary is exactly the floor");
+                assert_eq!(
+                    fitted.len(),
+                    MIN_SUMMARY_BYTES,
+                    "the trimmed summary is exactly the floor"
+                );
             }
-            assert!(text.starts_with(&fitted[..fitted.find(MARKER).unwrap()]),
-                "the head is cut on a character boundary");
+            assert!(
+                text.starts_with(&fitted[..fitted.find(MARKER).unwrap()]),
+                "the head is cut on a character boundary"
+            );
             assert!(fitted.contains("Summary truncated — full text: "));
         }
-        assert!(summary(&bound, 1).contains("結果"), "the unicode head survives");
-        assert_eq!(std::fs::read_to_string(paths[1].join(SUMMARY_FILE)).unwrap(), summaries[1]);
+        assert!(
+            summary(&bound, 1).contains("結果"),
+            "the unicode head survives"
+        );
+        assert_eq!(
+            std::fs::read_to_string(paths[1].join(SUMMARY_FILE)).unwrap(),
+            summaries[1]
+        );
         assert!(encoded(&bound).len() <= settings(50_000).tool_output_bytes);
     }
 
@@ -459,14 +611,33 @@ mod tests {
         let long = prose("only", 30_000);
         let (root, paths) = sessions(1);
         let mut bound = payload(vec![row(0, "completed", &long)]);
-        fit(&mut bound, &paths, &Batch::new(&settings(50_000), Some(9_000)));
+        fit(
+            &mut bound,
+            &paths,
+            &Batch::new(&settings(50_000), Some(9_000)),
+        );
         let out = encoded(&bound);
-        assert!(out.len() <= 9_000, "{} bytes exceeds the batch allowance", out.len());
-        assert!(out.len() > 8_700, "one child uses its whole share, not a third of it: {}", out.len());
+        assert!(
+            out.len() <= 9_000,
+            "{} bytes exceeds the batch allowance",
+            out.len()
+        );
+        assert!(
+            out.len() > 8_700,
+            "one child uses its whole share, not a third of it: {}",
+            out.len()
+        );
         let fitted = summary(&bound, 0);
-        assert!(fitted.len() > 8_000, "one child's cap is nearly the whole allowance: {}", fitted.len());
+        assert!(
+            fitted.len() > 8_000,
+            "one child's cap is nearly the whole allowance: {}",
+            fitted.len()
+        );
         assert_eq!(referenced(root.path(), fitted), paths[0].join(SUMMARY_FILE));
-        assert_eq!(std::fs::read_to_string(paths[0].join(SUMMARY_FILE)).unwrap(), long);
+        assert_eq!(
+            std::fs::read_to_string(paths[0].join(SUMMARY_FILE)).unwrap(),
+            long
+        );
     }
 
     #[test]
@@ -476,8 +647,11 @@ mod tests {
         let mut bound = payload(vec![row(0, "completed", &long), row(1, "completed", &long)]);
         let before = serde_json::to_string(&bound).unwrap();
         fit(&mut bound, &paths, &Batch::new(&settings(50_000), None));
-        assert_eq!(serde_json::to_string(&bound).unwrap(), before,
-            "an unmeasured window never shortens a result");
+        assert_eq!(
+            serde_json::to_string(&bound).unwrap(),
+            before,
+            "an unmeasured window never shortens a result"
+        );
         assert!(!paths[0].join(SUMMARY_FILE).exists());
     }
 
@@ -485,13 +659,24 @@ mod tests {
     fn a_batch_inside_its_share_is_left_byte_for_byte() {
         let summaries = [prose("fits", 5_000), prose("short", 300)];
         let (_root, paths) = sessions(2);
-        let mut bound = payload(summaries.iter().enumerate().map(|(index, text)| {
-            row(index, "completed", text)
-        }).collect());
+        let mut bound = payload(
+            summaries
+                .iter()
+                .enumerate()
+                .map(|(index, text)| row(index, "completed", text))
+                .collect(),
+        );
         let before = serde_json::to_string(&bound).unwrap();
-        fit(&mut bound, &paths, &Batch::new(&settings(50_000), Some(30_000)));
+        fit(
+            &mut bound,
+            &paths,
+            &Batch::new(&settings(50_000), Some(30_000)),
+        );
         assert_eq!(serde_json::to_string(&bound).unwrap(), before);
-        assert!(!paths[0].join(SUMMARY_FILE).exists(), "an intact batch spills nothing");
+        assert!(
+            !paths[0].join(SUMMARY_FILE).exists(),
+            "an intact batch spills nothing"
+        );
     }
 
     #[test]
@@ -499,8 +684,15 @@ mod tests {
         let long = prose("target", 20_000);
         let (_root, paths) = sessions(2);
         let mut bound = payload(vec![row(0, "completed", &long), row(1, "queued", "")]);
-        fit(&mut bound, &paths, &Batch::new(&settings(50_000), Some(4_000)));
-        assert!(summary(&bound, 0).len() <= 4_000, "the only summary is still bounded");
+        fit(
+            &mut bound,
+            &paths,
+            &Batch::new(&settings(50_000), Some(4_000)),
+        );
+        assert!(
+            summary(&bound, 0).len() <= 4_000,
+            "the only summary is still bounded"
+        );
         assert!(summary(&bound, 0).len() >= MIN_SUMMARY_BYTES);
         assert_eq!(summary(&bound, 1), "");
         assert!(!paths[1].join(SUMMARY_FILE).exists());
@@ -517,21 +709,37 @@ mod tests {
 
     #[test]
     fn an_interrupted_child_keeps_its_id_status_and_error() {
-        let error = prose("Error: the child exhausted its provider credentials.", 6_000);
+        let error = prose(
+            "Error: the child exhausted its provider credentials.",
+            6_000,
+        );
         let (root, paths) = sessions(2);
         let mut bound = payload(vec![
             row(0, "completed", &prose("done", 6_000)),
             row(1, "interrupted", &error),
         ]);
-        fit(&mut bound, &paths, &Batch::new(&settings(50_000), Some(5_000)));
+        fit(
+            &mut bound,
+            &paths,
+            &Batch::new(&settings(50_000), Some(5_000)),
+        );
         assert_eq!(bound["results"][1]["id"], "delegation-1");
         assert_eq!(bound["results"][1]["status"], "interrupted");
         let fitted = summary(&bound, 1);
-        assert!(fitted.starts_with("Error: the child exhausted"),
-            "the terminal error stays the first thing the parent reads");
-        assert!(fitted.len() >= MIN_SUMMARY_BYTES, "two children split their floor and slack: {}", fitted.len());
+        assert!(
+            fitted.starts_with("Error: the child exhausted"),
+            "the terminal error stays the first thing the parent reads"
+        );
+        assert!(
+            fitted.len() >= MIN_SUMMARY_BYTES,
+            "two children split their floor and slack: {}",
+            fitted.len()
+        );
         assert_eq!(referenced(root.path(), fitted), paths[1].join(SUMMARY_FILE));
-        assert_eq!(std::fs::read_to_string(paths[1].join(SUMMARY_FILE)).unwrap(), error);
+        assert_eq!(
+            std::fs::read_to_string(paths[1].join(SUMMARY_FILE)).unwrap(),
+            error
+        );
         assert!(encoded(&bound).len() <= 5_000);
     }
 
@@ -542,21 +750,37 @@ mod tests {
         let mut bound = payload(vec![row(0, "completed", &long)]);
         fit(&mut bound, &paths, &Batch::new(&settings(512), Some(0)));
         let fitted = summary(&bound, 0);
-        assert!(fitted.len() <= 512, "{} bytes exceeds the 512-byte ceiling", fitted.len());
+        assert!(
+            fitted.len() <= 512,
+            "{} bytes exceeds the 512-byte ceiling",
+            fitted.len()
+        );
         assert!(fitted.starts_with("tiny keeps"));
         assert!(fitted.contains("tiny ends with its own last line."));
-        assert_eq!(referenced(root.path(), fitted), paths[0].join(SUMMARY_FILE),
-            "the footer still names the file inside the smallest cap");
+        assert_eq!(
+            referenced(root.path(), fitted),
+            paths[0].join(SUMMARY_FILE),
+            "the footer still names the file inside the smallest cap"
+        );
         let out = encoded(&bound);
-        assert!(out.len() <= 512, "{} bytes exceeds the caller's 512-byte tool limit", out.len());
-        assert_eq!(settings(512).bound_tool_result(out.clone()), out,
-            "the caller's outer tool limit leaves the bounded batch alone");
+        assert!(
+            out.len() <= 512,
+            "{} bytes exceeds the caller's 512-byte tool limit",
+            out.len()
+        );
+        assert_eq!(
+            settings(512).bound_tool_result(out.clone()),
+            out,
+            "the caller's outer tool limit leaves the bounded batch alone"
+        );
     }
 
     #[test]
     fn a_long_session_path_keeps_a_compact_reference_inside_the_cap() {
         let root = tempfile::tempdir().unwrap();
-        let profile = root.path().join("Profiles")
+        let profile = root
+            .path()
+            .join("Profiles")
             .join("a-shared-family-profile-with-a-name-long-enough-for-windows-paths");
         let id = "0123456789abcdef0123456789abcdef";
         let session = profile.join("subagents").join(id);
@@ -567,16 +791,33 @@ mod tests {
         assert_eq!(batch.allowance, Some(512));
         fit(&mut bound, &[session.clone()], &batch);
         let out = encoded(&bound);
-        assert!(out.len() <= 512, "{} bytes exceeds the caller's 512-byte tool limit", out.len());
+        assert!(
+            out.len() <= 512,
+            "{} bytes exceeds the caller's 512-byte tool limit",
+            out.len()
+        );
         let fitted = summary(&bound, 0);
-        assert!(fitted.contains(&format!("subagents/{id}/summary.md (under the profile directory)")),
-            "a long path is named compactly: {fitted}");
+        assert!(
+            fitted.contains(&format!(
+                "subagents/{id}/summary.md (under the profile directory)"
+            )),
+            "a long path is named compactly: {fitted}"
+        );
         assert!(fitted.len() <= 512);
-        assert_eq!(referenced(&profile, fitted), session.join(SUMMARY_FILE),
-            "the compact reference still resolves to the child's file");
-        assert_eq!(std::fs::read_to_string(session.join(SUMMARY_FILE)).unwrap(), text);
-        assert_eq!(settings(512).bound_tool_result(out.clone()), out,
-            "the caller's outer tool limit leaves the rows and the reference alone");
+        assert_eq!(
+            referenced(&profile, fitted),
+            session.join(SUMMARY_FILE),
+            "the compact reference still resolves to the child's file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(session.join(SUMMARY_FILE)).unwrap(),
+            text
+        );
+        assert_eq!(
+            settings(512).bound_tool_result(out.clone()),
+            out,
+            "the caller's outer tool limit leaves the rows and the reference alone"
+        );
         let parsed: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(parsed["results"][0]["id"], "delegation-0");
         assert_eq!(parsed["results"][0]["status"], "completed");
@@ -585,21 +826,45 @@ mod tests {
 
     #[test]
     fn a_small_tool_limit_is_split_between_the_children_without_dropping_one() {
-        let texts = [prose("first", 3_000), prose("second", 3_000), prose("third", 3_000)];
+        let texts = [
+            prose("first", 3_000),
+            prose("second", 3_000),
+            prose("third", 3_000),
+        ];
         let (root, paths) = sessions(3);
-        let mut bound = payload(texts.iter().enumerate().map(|(index, text)| {
-            row(index, "completed", text)
-        }).collect());
+        let mut bound = payload(
+            texts
+                .iter()
+                .enumerate()
+                .map(|(index, text)| row(index, "completed", text))
+                .collect(),
+        );
         fit(&mut bound, &paths, &Batch::new(&settings(1_024), Some(0)));
         let out = encoded(&bound);
-        assert!(out.len() <= 1_024, "{} bytes exceeds the tool limit", out.len());
-        assert!(out.len() > 960, "the room the limit leaves is used: {}", out.len());
+        assert!(
+            out.len() <= 1_024,
+            "{} bytes exceeds the tool limit",
+            out.len()
+        );
+        assert!(
+            out.len() > 960,
+            "the room the limit leaves is used: {}",
+            out.len()
+        );
         for (index, text) in texts.iter().enumerate() {
             let fitted = summary(&bound, index);
-            assert!(fitted.contains("Summary truncated — full text: "),
-                "child {index} keeps its reference: {fitted:.80}");
-            assert_eq!(referenced(root.path(), fitted), paths[index].join(SUMMARY_FILE));
-            assert_eq!(std::fs::read_to_string(&paths[index].join(SUMMARY_FILE)).unwrap(), *text);
+            assert!(
+                fitted.contains("Summary truncated — full text: "),
+                "child {index} keeps its reference: {fitted:.80}"
+            );
+            assert_eq!(
+                referenced(root.path(), fitted),
+                paths[index].join(SUMMARY_FILE)
+            );
+            assert_eq!(
+                std::fs::read_to_string(&paths[index].join(SUMMARY_FILE)).unwrap(),
+                *text
+            );
         }
     }
 
@@ -609,21 +874,31 @@ mod tests {
         let spill = Path::new("profile/subagents/child-0/summary.md");
         for share in (1..=1_500).step_by(7) {
             let found = cap_for(&text, share, 50_000, Some(spill));
-            assert!(escaped(&clipped(&text, found, Some(spill))) <= share,
-                "share {share} overshot at {found}");
+            assert!(
+                escaped(&clipped(&text, found, Some(spill))) <= share,
+                "share {share} overshot at {found}"
+            );
             if found < text.len() {
-                assert!(escaped(&clipped(&text, found + 1, Some(spill))) > share,
-                    "share {share} stopped early at {found}");
+                assert!(
+                    escaped(&clipped(&text, found + 1, Some(spill))) > share,
+                    "share {share} stopped early at {found}"
+                );
             }
         }
         // Text that escapes steeply can drop under the footer's own cost; whatever cap comes
         // back still fits the share.
-        for text in ["\n".repeat(400), "a\n".repeat(400), "\"".repeat(400),
-                     "見出し: 結果\n".repeat(80)] {
+        for text in [
+            "\n".repeat(400),
+            "a\n".repeat(400),
+            "\"".repeat(400),
+            "見出し: 結果\n".repeat(80),
+        ] {
             for share in (1..=800).step_by(3) {
                 let found = cap_for(&text, share, 50_000, None);
-                assert!(escaped(&clipped(&text, found, None)) <= share,
-                    "share {share} overshot at {found}");
+                assert!(
+                    escaped(&clipped(&text, found, None)) <= share,
+                    "share {share} overshot at {found}"
+                );
             }
         }
     }
@@ -636,7 +911,11 @@ mod tests {
             let footer = footer(spill);
             for cap in 0..=600 {
                 let trimmed = trim(&text, cap, spill);
-                assert!(trimmed.len() <= cap, "cap {cap} returned {} bytes", trimmed.len());
+                assert!(
+                    trimmed.len() <= cap,
+                    "cap {cap} returned {} bytes",
+                    trimmed.len()
+                );
                 if cap < footer.len() {
                     assert_eq!(trimmed, start(&text, cap), "cap {cap} keeps the head only");
                     continue;
@@ -652,9 +931,17 @@ mod tests {
                     ("", rest)
                 };
                 let tail = if body >= 64 { body / 4 } else { 0 };
-                assert_eq!(trimmed,
-                    format!("{}{}{}{}", start(&text, body - tail), marker, end(&text, tail), footer),
-                    "cap {cap} composes head, marker, tail and footer");
+                assert_eq!(
+                    trimmed,
+                    format!(
+                        "{}{}{}{}",
+                        start(&text, body - tail),
+                        marker,
+                        end(&text, tail),
+                        footer
+                    ),
+                    "cap {cap} composes head, marker, tail and footer"
+                );
             }
         }
     }

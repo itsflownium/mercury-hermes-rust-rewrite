@@ -1,6 +1,9 @@
 //! Public Mercury schedule forms and IANA wall-clock matching, without a daemon.
 use anyhow::{Result, bail, ensure};
-use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, Offset, TimeZone, Timelike, Utc};
+use chrono::{
+    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, Offset, TimeZone,
+    Timelike, Utc,
+};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -50,7 +53,11 @@ impl Schedule {
         // Every accepted timestamp starts with its date. A `T` elsewhere, as in "EVERY 30 MINUTES",
         // does not make one.
         let bytes = input.as_bytes();
-        if bytes.len() >= 10 && bytes[..4].iter().all(u8::is_ascii_digit) && bytes[4] == b'-' && bytes[7] == b'-' {
+        if bytes.len() >= 10
+            && bytes[..4].iter().all(u8::is_ascii_digit)
+            && bytes[4] == b'-'
+            && bytes[7] == b'-'
+        {
             let at = parse_timestamp(input, zone)?;
             return Ok(Self::Once {
                 run_at: stamp(at),
@@ -309,7 +316,9 @@ impl CronFields {
                     if let Some(at) = self.first_after(date, zone, after)? {
                         return Ok(at);
                     }
-                    date = date.succ_opt().ok_or_else(|| anyhow::anyhow!("Cron date exceeds supported range"))?;
+                    date = date
+                        .succ_opt()
+                        .ok_or_else(|| anyhow::anyhow!("Cron date exceeds supported range"))?;
                     continue;
                 }
                 let mut earliest = None;
@@ -346,16 +355,32 @@ impl CronFields {
 }
 impl CronFields {
     /// The first listed time on `date` after `after`, for a day with no clock change.
-    fn first_after(&self, date: NaiveDate, zone: Tz, after: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> {
+    fn first_after(
+        &self,
+        date: NaiveDate,
+        zone: Tz,
+        after: DateTime<Utc>,
+    ) -> Result<Option<DateTime<Utc>>> {
         let start = after.with_timezone(&zone);
-        let from = (start.date_naive() == date).then(|| (start.hour(), start.minute(), start.second()));
+        let from =
+            (start.date_naive() == date).then(|| (start.hour(), start.minute(), start.second()));
         let (hour_from, minute_from, second_from) = from.unwrap_or((0, 0, 0));
         for &hour in self.hour.range(hour_from..) {
-            let minutes = if from.is_some() && hour == hour_from { minute_from } else { 0 };
+            let minutes = if from.is_some() && hour == hour_from {
+                minute_from
+            } else {
+                0
+            };
             for &minute in self.minute.range(minutes..) {
-                let seconds = if from.is_some() && hour == hour_from && minute == minute_from { second_from } else { 0 };
+                let seconds = if from.is_some() && hour == hour_from && minute == minute_from {
+                    second_from
+                } else {
+                    0
+                };
                 for &second in self.second.range(seconds..) {
-                    let wall = date.and_hms_opt(hour, minute, second).ok_or_else(|| anyhow::anyhow!("Invalid clock time"))?;
+                    let wall = date
+                        .and_hms_opt(hour, minute, second)
+                        .ok_or_else(|| anyhow::anyhow!("Invalid clock time"))?;
                     if let LocalResult::Single(at) = zone.from_local_datetime(&wall) {
                         let at = at.with_timezone(&Utc);
                         if at > after {
@@ -371,7 +396,10 @@ impl CronFields {
 
 /// Whether every wall-clock time on `date` exists once with one offset.
 fn steady(date: NaiveDate, zone: Tz) -> bool {
-    let offset = |hour, minute, second| match date.and_hms_opt(hour, minute, second).map(|wall| zone.from_local_datetime(&wall)) {
+    let offset = |hour, minute, second| match date
+        .and_hms_opt(hour, minute, second)
+        .map(|wall| zone.from_local_datetime(&wall))
+    {
         Some(LocalResult::Single(at)) => Some(at.offset().fix()),
         _ => None,
     };
@@ -456,13 +484,26 @@ mod tests {
         let tuesday = at("2026-12-01T00:00:00Z");
         for expr in ["0 9 * * MON", "0 9 */1 * MON", "0 9 * */1 MON"] {
             let schedule = Schedule::parse(expr, tuesday, "UTC").unwrap();
-            assert_eq!(schedule.next_after(tuesday, "UTC").unwrap().unwrap(), at("2026-12-07T09:00:00Z"), "{expr}");
+            assert_eq!(
+                schedule.next_after(tuesday, "UTC").unwrap().unwrap(),
+                at("2026-12-07T09:00:00Z"),
+                "{expr}"
+            );
         }
         // Both fields restricted: either one matching is enough, as in Cronie.
         let either = Schedule::parse("0 9 1 * MON", tuesday, "UTC").unwrap();
-        assert_eq!(either.next_after(tuesday, "UTC").unwrap().unwrap(), at("2026-12-01T09:00:00Z"));
+        assert_eq!(
+            either.next_after(tuesday, "UTC").unwrap().unwrap(),
+            at("2026-12-01T09:00:00Z")
+        );
         let weekly_dom = Schedule::parse("0 9 1 * */1", tuesday, "UTC").unwrap();
-        assert_eq!(weekly_dom.next_after(at("2026-12-01T10:00:00Z"), "UTC").unwrap().unwrap(), at("2027-01-01T09:00:00Z"));
+        assert_eq!(
+            weekly_dom
+                .next_after(at("2026-12-01T10:00:00Z"), "UTC")
+                .unwrap()
+                .unwrap(),
+            at("2027-01-01T09:00:00Z")
+        );
     }
     #[test]
     fn pinned_timezone_and_dst_gap_and_fold_produce_future_instants() {
@@ -514,15 +555,33 @@ mod tests {
     }
     #[test]
     fn a_frequent_cron_finds_the_next_second_without_scanning_the_day() {
-        let after = DateTime::parse_from_rfc3339("2026-12-01T23:59:58.5Z").unwrap().with_timezone(&Utc);
+        let after = DateTime::parse_from_rfc3339("2026-12-01T23:59:58.5Z")
+            .unwrap()
+            .with_timezone(&Utc);
         let every_second = CronFields::parse("* * * * * *").unwrap();
-        assert_eq!(every_second.next(after, chrono_tz::UTC).unwrap().to_rfc3339(), "2026-12-01T23:59:59+00:00");
+        assert_eq!(
+            every_second
+                .next(after, chrono_tz::UTC)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-12-01T23:59:59+00:00"
+        );
         let started = std::time::Instant::now();
         for _ in 0..200 {
             every_second.next(after, chrono_tz::UTC).unwrap();
         }
-        assert!(started.elapsed() < std::time::Duration::from_millis(200), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(200),
+            "{:?}",
+            started.elapsed()
+        );
         let fields = CronFields::parse("30 9 * * * 15").unwrap();
-        assert_eq!(fields.next(after, chrono_tz::Australia::Sydney).unwrap().to_rfc3339(), "2026-12-02T22:30:15+00:00");
+        assert_eq!(
+            fields
+                .next(after, chrono_tz::Australia::Sydney)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-12-02T22:30:15+00:00"
+        );
     }
 }

@@ -1,5 +1,5 @@
-use super::{ChildGrant, DelegationControls, Progress, now, run_child, validate_tasks};
 use super::budget::Batch;
+use super::{ChildGrant, DelegationControls, Progress, now, run_child, validate_tasks};
 use crate::{CancellationToken, Config, ConversationWriter, Event, models::GenerationOptions};
 use anyhow::{Result, ensure};
 use async_channel::Sender;
@@ -78,7 +78,11 @@ async fn run(
     match optional_str(&args, "action")?.unwrap_or("start") {
         "status" => {
             let results = parent.controls.list(id);
-            return Ok(bounded(json!({"results":results.iter().map(outcome).collect::<Vec<_>>()}), &results, &batch));
+            return Ok(bounded(
+                json!({"results":results.iter().map(outcome).collect::<Vec<_>>()}),
+                &results,
+                &batch,
+            ));
         }
         "cancel" => {
             let id = id
@@ -86,13 +90,23 @@ async fn run(
                 .ok_or_else(|| anyhow::anyhow!("Specify a delegation or task ID"))?;
             let cancelled = parent.controls.cancel(Some(id))?;
             let results = parent.controls.list(Some(id));
-            return Ok(bounded(json!({"cancelled":cancelled,
-                "results":results.iter().map(outcome).collect::<Vec<_>>()}), &results, &batch));
+            return Ok(bounded(
+                json!({"cancelled":cancelled,
+                "results":results.iter().map(outcome).collect::<Vec<_>>()}),
+                &results,
+                &batch,
+            ));
         }
         "continue" => {
             let id = id.ok_or_else(|| anyhow::anyhow!("Specify one interrupted child ID"))?;
-            let row = parent.controls.list(Some(id)).into_iter().find(|row| row.id == id)
-                .ok_or_else(|| anyhow::anyhow!("Specify one child ID owned by this conversation"))?;
+            let row = parent
+                .controls
+                .list(Some(id))
+                .into_iter()
+                .find(|row| row.id == id)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Specify one child ID owned by this conversation")
+                })?;
             let row = resume(&parent, row, false, &cancel)?;
             return Ok(bounded(json!({"results":[outcome(&row)]}), &[row], &batch));
         }
@@ -208,7 +222,12 @@ fn bounded(mut payload: Value, results: &[Progress], batch: &Batch) -> Value {
 }
 
 fn authorize(
-    parent: &Parent, role: &str, route: &str, background: bool, goal: String, context: String,
+    parent: &Parent,
+    role: &str,
+    route: &str,
+    background: bool,
+    goal: String,
+    context: String,
 ) -> Result<Child> {
     let policy = &parent.settings.delegation;
     let configured = policy
@@ -236,44 +255,84 @@ fn authorize(
                 .ok_or_else(|| anyhow::anyhow!("Unknown delegation route {route}"))?,
         )
     };
-    Ok(Child { goal, context, grant, role_config: configured, target })
+    Ok(Child {
+        goal,
+        context,
+        grant,
+        role_config: configured,
+        target,
+    })
 }
 
-pub(crate) fn resume_automatically(parent: Parent, cancel: &CancellationToken, events: &Sender<Event>) {
+pub(crate) fn resume_automatically(
+    parent: Parent,
+    cancel: &CancellationToken,
+    events: &Sender<Event>,
+) {
     if !parent.settings.delegation.auto_resume || parent.controls.is_paused() {
         return;
     }
     for row in parent.controls.candidates() {
         let id = row.id.clone();
         match resume(&parent, row, true, cancel) {
-            Ok(row) => { let _ = events.try_send(Event::Subagent(row)); }
-            Err(error) => { let _ = events.try_send(Event::Warning(format!(
-                "Could not continue child {id}: {error:#}"
-            ))); }
+            Ok(row) => {
+                let _ = events.try_send(Event::Subagent(row));
+            }
+            Err(error) => {
+                let _ = events.try_send(Event::Warning(format!(
+                    "Could not continue child {id}: {error:#}"
+                )));
+            }
         }
     }
 }
 
 fn resume(
-    parent: &Parent, mut row: Progress, automatic: bool, cancel: &CancellationToken,
+    parent: &Parent,
+    mut row: Progress,
+    automatic: bool,
+    cancel: &CancellationToken,
 ) -> Result<Progress> {
-    ensure!(!parent.unattended && parent.grant.is_none() && crate::hosted_effects::expires_at_ms().is_none(),
-        "Only the attended native parent can continue a background child");
-    ensure!(row.session_dir.parent().and_then(std::path::Path::parent) == Some(parent.profile.as_path()),
-        "Select the original parent profile before continuing");
+    ensure!(
+        !parent.unattended
+            && parent.grant.is_none()
+            && crate::hosted_effects::expires_at_ms().is_none(),
+        "Only the attended native parent can continue a background child"
+    );
+    ensure!(
+        row.session_dir.parent().and_then(std::path::Path::parent)
+            == Some(parent.profile.as_path()),
+        "Select the original parent profile before continuing"
+    );
     let token = parent.controls.resume(&mut row, automatic, cancel)?;
     let completion = Completion {
-        controls: parent.controls.clone(), cancel: token, progress: Some(row.clone()),
+        controls: parent.controls.clone(),
+        cancel: token,
+        progress: Some(row.clone()),
     };
-    let child = authorize(parent, &row.role, &row.route, true, row.goal.clone(), String::new())
-        .and_then(|child| {
-            super::check_child_directory(&parent.profile, &row)?;
-            super::continuation_prompt(&crate::read_history(&row.session_dir)?, parent.settings.max_turns)?;
-            Ok(child)
-        });
+    let child = authorize(
+        parent,
+        &row.role,
+        &row.route,
+        true,
+        row.goal.clone(),
+        String::new(),
+    )
+    .and_then(|child| {
+        super::check_child_directory(&parent.profile, &row)?;
+        super::continuation_prompt(
+            &crate::read_history(&row.session_dir)?,
+            parent.settings.max_turns,
+        )?;
+        Ok(child)
+    });
     match child {
         Ok(child) => {
-            tokio::spawn(run_children(parent.clone(), vec![(child, completion)], None));
+            tokio::spawn(run_children(
+                parent.clone(),
+                vec![(child, completion)],
+                None,
+            ));
             Ok(row)
         }
         Err(error) => {
@@ -352,7 +411,10 @@ async fn run_children(
                         && settings.delegation.routes.get(&progress.route)
                             == child.target.as_ref()
                         && (settings.delegation.auto_resume
-                            || !progress.recovery.as_ref().is_some_and(|saved| saved.automatic)) =>
+                            || !progress
+                                .recovery
+                                .as_ref()
+                                .is_some_and(|saved| saved.automatic)) =>
                 {
                     run_child(
                         child,
@@ -364,7 +426,12 @@ async fn run_children(
                     .await
                 }
                 _ => {
-                    progress.status = if progress.recovery.is_some() { "interrupted" } else { "failed" }.into();
+                    progress.status = if progress.recovery.is_some() {
+                        "interrupted"
+                    } else {
+                        "failed"
+                    }
+                    .into();
                     progress.summary = Some(
                         "The delegation role or route changed before this child started.".into(),
                     );
@@ -446,7 +513,10 @@ mod tests {
             reopened.settings.delegation.auto_resume = enabled;
             reopened.controls.set_paused(paused);
             resume_automatically(reopened.clone(), &cancel, &events);
-            assert!(rx.is_empty(), "unexpected attempt with enabled={enabled}, paused={paused}");
+            assert!(
+                rx.is_empty(),
+                "unexpected attempt with enabled={enabled}, paused={paused}"
+            );
             assert_eq!(reopened.controls.candidates(), before);
         }
 
@@ -454,8 +524,13 @@ mod tests {
         reopened.settings.delegation.auto_resume = true;
         reopened.controls.set_paused(false);
         resume_automatically(reopened.clone(), &cancel, &events);
-        assert!(matches!(rx.try_recv(), Ok(Event::Warning(message)) if message.contains("pending")));
-        assert_eq!(outcome(&reopened.controls.list(None)[0])["resume_attempts"], 1);
+        assert!(
+            matches!(rx.try_recv(), Ok(Event::Warning(message)) if message.contains("pending"))
+        );
+        assert_eq!(
+            outcome(&reopened.controls.list(None)[0])["resume_attempts"],
+            1
+        );
     }
 
     #[tokio::test]
@@ -472,19 +547,35 @@ mod tests {
         let tokens = controls.enqueue(&rows, &cancel).unwrap();
         let (events, _rx) = async_channel::unbounded();
         let status = delegate(
-            json!({"action":"status","id":"second"}), parent.clone(), events.clone(), cancel.clone(),
-        ).await;
+            json!({"action":"status","id":"second"}),
+            parent.clone(),
+            events.clone(),
+            cancel.clone(),
+        )
+        .await;
         assert_eq!(status["results"], json!([outcome(&rows[1])]));
         let completion = Completion {
             controls: controls.clone(),
             cancel: tokens[1].clone(),
             progress: Some(rows[1].clone()),
         };
-        let invalid = delegate(json!({"action":"cancel","id":""}), parent.clone(), events.clone(), cancel.clone()).await;
+        let invalid = delegate(
+            json!({"action":"cancel","id":""}),
+            parent.clone(),
+            events.clone(),
+            cancel.clone(),
+        )
+        .await;
         assert_eq!(invalid["error"], "Specify a delegation or task ID");
         assert!(!tokens[0].is_cancelled() && !tokens[1].is_cancelled());
 
-        let cancelled = delegate(json!({"action":"cancel","id":"first"}), parent, events, cancel).await;
+        let cancelled = delegate(
+            json!({"action":"cancel","id":"first"}),
+            parent,
+            events,
+            cancel,
+        )
+        .await;
         assert_eq!(cancelled["cancelled"], 1);
         assert_eq!(cancelled["results"][0]["id"], "first");
         assert!(tokens[0].is_cancelled());
@@ -535,13 +626,18 @@ mod tests {
                 "routes":{"worker":{"provider":"chat","model":"original"}}
             });
             let mut live = original.clone();
-            live.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+            live.as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
             let settings = crate::settings::ProfileSettings::update(
-                profile.path(), json!({"delegation": original}).as_object().unwrap(),
-            ).unwrap();
+                profile.path(),
+                json!({"delegation": original}).as_object().unwrap(),
+            )
+            .unwrap();
             let role_config = settings.delegation.role("research").unwrap();
             let target = settings.delegation.routes.get("worker").cloned();
-            let grant = ChildGrant::child("research", role_config.clone(), &settings, None, false).unwrap();
+            let grant =
+                ChildGrant::child("research", role_config.clone(), &settings, None, false).unwrap();
             let progress = Progress {
                 id: "queued".into(),
                 role: "research".into(),
@@ -552,18 +648,38 @@ mod tests {
             };
             let parent = parent(profile.path(), settings);
             crate::settings::ProfileSettings::update(
-                profile.path(), json!({"delegation": live}).as_object().unwrap(),
-            ).unwrap();
-            let cancel = parent.controls.enqueue(std::slice::from_ref(&progress), &CancellationToken::new())
-                .unwrap().remove(0);
-            let child = Child { goal: "Run with the original policy".into(), context: String::new(), grant, role_config, target };
-            let completion = Completion { controls: parent.controls.clone(), cancel, progress: Some(progress) };
+                profile.path(),
+                json!({"delegation": live}).as_object().unwrap(),
+            )
+            .unwrap();
+            let cancel = parent
+                .controls
+                .enqueue(std::slice::from_ref(&progress), &CancellationToken::new())
+                .unwrap()
+                .remove(0);
+            let child = Child {
+                goal: "Run with the original policy".into(),
+                context: String::new(),
+                grant,
+                role_config,
+                target,
+            };
+            let completion = Completion {
+                controls: parent.controls.clone(),
+                cancel,
+                progress: Some(progress),
+            };
             let settled = tokio::time::timeout(
                 std::time::Duration::from_secs(3),
                 run_children(parent, vec![(child, completion)], None),
-            ).await.unwrap();
+            )
+            .await
+            .unwrap();
             assert_eq!(settled[0].status, "failed");
-            assert_eq!(settled[0].summary.as_deref(), Some("The delegation role or route changed before this child started."));
+            assert_eq!(
+                settled[0].summary.as_deref(),
+                Some("The delegation role or route changed before this child started.")
+            );
             assert!(!settled[0].session_dir.exists());
         }
     }

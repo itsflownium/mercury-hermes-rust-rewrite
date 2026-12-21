@@ -16,7 +16,10 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
-    sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
 };
 use tempfile::NamedTempFile;
 const MAX_FILE: usize = 1_048_576;
@@ -113,7 +116,10 @@ impl Token {
 }
 impl Drop for PendingWrite {
     fn drop(&mut self) {
-        let finished = self.store.finish_pending(&self.id, self.applied.load(Ordering::Acquire), self.patch).is_ok();
+        let finished = self
+            .store
+            .finish_pending(&self.id, self.applied.load(Ordering::Acquire), self.patch)
+            .is_ok();
         drop(self.lease.take());
         if finished {
             let _ = fs::remove_file(self.store.lease_path(&self.id));
@@ -223,17 +229,27 @@ impl Store {
     }
     fn write_lease(&self, id: &str, exclusive: bool) -> Result<File> {
         ensure!(
-            !id.is_empty() && id.len() <= 128
-                && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+            !id.is_empty()
+                && id.len() <= 128
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
             "Invalid checkpoint write identity"
         );
         let path = self.lease_path(id);
         if let Ok(metadata) = fs::symlink_metadata(&path) {
-            ensure!(metadata.file_type().is_file(), "Checkpoint write lease must be a regular file");
+            ensure!(
+                metadata.file_type().is_file(),
+                "Checkpoint write lease must be a regular file"
+            );
         }
         let mut options = fs::OpenOptions::new();
         options.read(true).write(true);
-        if exclusive { options.create_new(true); } else { options.create(true).truncate(false); }
+        if exclusive {
+            options.create_new(true);
+        } else {
+            options.create(true).truncate(false);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -246,7 +262,10 @@ impl Store {
         let mut index = 0;
         while index < document.records.len() {
             let record = &mut document.records[index];
-            if record.ready { index += 1; continue; }
+            if record.ready {
+                index += 1;
+                continue;
+            }
             let lease = self.write_lease(&record.id, false)?;
             match lease.try_lock_exclusive() {
                 Ok(()) => {}
@@ -272,8 +291,16 @@ impl Store {
     /// Keep at most `max` finished checkpoints, oldest first out. Pending writes are not counted.
     fn retain(&self, document: &mut Document) {
         let finished = |record: &Record| record.ready || record.restored_at.is_some();
-        while document.records.iter().filter(|record| finished(record)).count() > self.max {
-            let Some(index) = document.records.iter().position(finished) else { break };
+        while document
+            .records
+            .iter()
+            .filter(|record| finished(record))
+            .count()
+            > self.max
+        {
+            let Some(index) = document.records.iter().position(finished) else {
+                break;
+            };
             document.records.remove(index);
         }
     }
@@ -302,7 +329,9 @@ impl Store {
             let released = self.reconcile_pending(document)?;
             Ok((document.records.clone(), released))
         })?;
-        for path in released { let _ = fs::remove_file(path); }
+        for path in released {
+            let _ = fs::remove_file(path);
+        }
         Ok(records)
     }
     pub fn capture(
@@ -383,18 +412,33 @@ impl Store {
             let released = self.reconcile_pending(document)?;
             // Nothing is evicted for a write that may still fail: the snapshots it would replace
             // stay restorable until it is ready.
-            let pending = document.records.iter().filter(|record| !record.ready && record.restored_at.is_none()).count();
-            ensure!(pending < self.max, "Checkpoint retention is full of pending writes");
+            let pending = document
+                .records
+                .iter()
+                .filter(|record| !record.ready && record.restored_at.is_none())
+                .count();
+            ensure!(
+                pending < self.max,
+                "Checkpoint retention is full of pending writes"
+            );
             document.records.push(record);
             Ok(released)
         });
         match captured {
             Ok(released) => {
-                for path in released { let _ = fs::remove_file(path); }
-                Ok(Token { id: id.clone(), pending: Arc::new(PendingWrite {
-                    store: self.clone(), id, lease: Some(lease), applied: AtomicBool::new(false),
-                    patch: matches!(kind, WriteKind::Patch),
-                }) })
+                for path in released {
+                    let _ = fs::remove_file(path);
+                }
+                Ok(Token {
+                    id: id.clone(),
+                    pending: Arc::new(PendingWrite {
+                        store: self.clone(),
+                        id,
+                        lease: Some(lease),
+                        applied: AtomicBool::new(false),
+                        patch: matches!(kind, WriteKind::Patch),
+                    }),
+                })
             }
             Err(error) => {
                 drop(lease);
@@ -422,18 +466,16 @@ impl Store {
         records.reverse();
         Ok(records
             .into_iter()
-            .map(|record| {
-                Summary {
-                    id: record.id,
-                    created_at: record.created_at,
-                    label: record.label,
-                    workspace: record.workspace,
-                    path: record.path,
-                    before_bytes: record.before.as_ref().map_or(0, String::len),
-                    after_bytes: record.after_bytes,
-                    ready: record.ready,
-                    restored: record.restored_at.is_some(),
-                }
+            .map(|record| Summary {
+                id: record.id,
+                created_at: record.created_at,
+                label: record.label,
+                workspace: record.workspace,
+                path: record.path,
+                before_bytes: record.before.as_ref().map_or(0, String::len),
+                after_bytes: record.after_bytes,
+                ready: record.ready,
+                restored: record.restored_at.is_some(),
             })
             .collect())
     }
@@ -467,10 +509,7 @@ impl Store {
             .into_iter()
             .find(|record| record.id == id)
             .context("Checkpoint not found")?;
-        ensure!(
-            record.ready,
-            "The checkpoint write is still in progress"
-        );
+        ensure!(record.ready, "The checkpoint write is still in progress");
         ensure!(
             record.restored_at.is_none(),
             "This checkpoint was already restored"
@@ -521,10 +560,7 @@ impl Store {
             .into_iter()
             .find(|record| record.id == plan.id)
             .context("Checkpoint not found")?;
-        ensure!(
-            record.ready,
-            "The checkpoint write is still in progress"
-        );
+        ensure!(record.ready, "The checkpoint write is still in progress");
         ensure!(
             hash(&serde_json::to_vec(&record)?) == plan.fingerprint,
             "Checkpoint changed since the preview; review it again"
@@ -664,7 +700,9 @@ pub(crate) fn identity(directory: &Dir) -> Result<Option<(u64, u64)>> {
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         // The borrowed directory handle remains open throughout the call.
         // SAFETY: The borrowed handle stays open and the typed output buffer is writable for the call.
-        unsafe { GetFileInformationByHandle(HANDLE(directory.as_raw_handle()), &mut info)?; }
+        unsafe {
+            GetFileInformationByHandle(HANDLE(directory.as_raw_handle()), &mut info)?;
+        }
         let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
         Ok(Some((u64::from(info.dwVolumeSerialNumber), index)))
     }
@@ -798,7 +836,9 @@ mod tests {
         let file = Path::new("note.txt");
         assert_eq!(store.earliest(&workspace).unwrap(), None);
         for (before, after) in [("before", "middle"), ("middle", "after")] {
-            let token = store.capture(&workspace, file, Some(before), Some(after)).unwrap();
+            let token = store
+                .capture(&workspace, file, Some(before), Some(after))
+                .unwrap();
             if before == "before" {
                 assert_eq!(store.earliest(&workspace).unwrap(), None);
             }
@@ -807,15 +847,28 @@ mod tests {
             store.commit(&token).unwrap();
         }
         assert_eq!(store.earliest(home.path()).unwrap(), None);
-        assert_eq!(store.earliest(&workspace).unwrap(), Some((file.into(), Some("before".into()), Some("after".into()))));
+        assert_eq!(
+            store.earliest(&workspace).unwrap(),
+            Some((file.into(), Some("before".into()), Some("after".into())))
+        );
         fs::remove_file(workspace.join(file)).unwrap();
-        assert_eq!(store.earliest(&workspace).unwrap(), Some((file.into(), Some("before".into()), None)));
+        assert_eq!(
+            store.earliest(&workspace).unwrap(),
+            Some((file.into(), Some("before".into()), None))
+        );
     }
 
     #[test]
     fn a_replacement_workspace_cannot_use_the_previous_checkpoint() {
         let (directory, workspace, store) = fixture();
-        let token = store.capture(&workspace, Path::new("note.txt"), Some("before"), Some("after")).unwrap();
+        let token = store
+            .capture(
+                &workspace,
+                Path::new("note.txt"),
+                Some("before"),
+                Some("after"),
+            )
+            .unwrap();
         fs::write(workspace.join("note.txt"), "after").unwrap();
         token.mark_applied();
         store.commit(&token).unwrap();
@@ -887,12 +940,21 @@ mod tests {
     fn failed_captures_release_retention_when_the_writer_ends() {
         let (_directory, workspace, store) = fixture();
         for _ in 0..3 {
-            let token = store.capture(&workspace, Path::new("note.txt"), Some("before"), Some("after")).unwrap();
+            let token = store
+                .capture(
+                    &workspace,
+                    Path::new("note.txt"),
+                    Some("before"),
+                    Some("after"),
+                )
+                .unwrap();
             assert!(!store.list().unwrap()[0].ready);
             drop(token);
             assert!(store.list().unwrap().is_empty());
         }
-        let token = store.capture(&workspace, Path::new("other.txt"), None, Some("new")).unwrap();
+        let token = store
+            .capture(&workspace, Path::new("other.txt"), None, Some("new"))
+            .unwrap();
         fs::write(workspace.join("other.txt"), "new").unwrap();
         token.mark_applied();
         store.commit(&token).unwrap();
@@ -903,32 +965,63 @@ mod tests {
     #[test]
     fn a_failed_write_keeps_the_only_restorable_checkpoint() {
         let (_directory, workspace, store) = fixture();
-        let first = store.capture(&workspace, Path::new("note.txt"), Some("before"), Some("after")).unwrap();
+        let first = store
+            .capture(
+                &workspace,
+                Path::new("note.txt"),
+                Some("before"),
+                Some("after"),
+            )
+            .unwrap();
         fs::write(workspace.join("note.txt"), "after").unwrap();
         first.mark_applied();
         store.commit(&first).unwrap();
         let kept = first.id.clone();
         drop(first);
         // The next write fails before it changes the file.
-        let failed = store.capture(&workspace, Path::new("note.txt"), Some("after"), Some("later")).unwrap();
+        let failed = store
+            .capture(
+                &workspace,
+                Path::new("note.txt"),
+                Some("after"),
+                Some("later"),
+            )
+            .unwrap();
         drop(failed);
         let list = store.list().unwrap();
-        assert_eq!(list.iter().map(|c| c.id.clone()).collect::<Vec<_>>(), [kept], "the earlier checkpoint is still there");
+        assert_eq!(
+            list.iter().map(|c| c.id.clone()).collect::<Vec<_>>(),
+            [kept],
+            "the earlier checkpoint is still there"
+        );
         assert!(list[0].ready);
     }
 
     #[test]
     fn live_writers_cannot_be_reconciled_restored_or_evicted() {
         let (directory, workspace, store) = fixture();
-        let token = store.capture(&workspace, Path::new("note.txt"), Some("before"), Some("after")).unwrap();
+        let token = store
+            .capture(
+                &workspace,
+                Path::new("note.txt"),
+                Some("before"),
+                Some("after"),
+            )
+            .unwrap();
         fs::write(workspace.join("note.txt"), "after").unwrap();
         let other = Store::open(directory.path(), 1).unwrap();
         assert!(!other.list().unwrap()[0].ready);
         assert!(other.prepare_restore(&token.id).is_err());
-        assert!(other.capture(&workspace, Path::new("other.txt"), None, Some("new")).is_err());
+        assert!(
+            other
+                .capture(&workspace, Path::new("other.txt"), None, Some("new"))
+                .is_err()
+        );
         assert_eq!(other.list().unwrap()[0].id, token.id);
         store.commit(&token).unwrap();
-        let next = other.capture(&workspace, Path::new("other.txt"), None, Some("new")).unwrap();
+        let next = other
+            .capture(&workspace, Path::new("other.txt"), None, Some("new"))
+            .unwrap();
         assert_eq!(other.list().unwrap()[0].id, next.id);
     }
 
@@ -959,7 +1052,14 @@ mod tests {
     #[test]
     fn an_applied_write_keeps_its_snapshot_when_later_edits_match_the_original() {
         let (_directory, workspace, store) = fixture();
-        let token = store.capture(&workspace, Path::new("note.txt"), Some("before"), Some("after")).unwrap();
+        let token = store
+            .capture(
+                &workspace,
+                Path::new("note.txt"),
+                Some("before"),
+                Some("after"),
+            )
+            .unwrap();
         fs::write(workspace.join("note.txt"), "after").unwrap();
         token.mark_applied();
         fs::write(workspace.join("note.txt"), "before").unwrap();
@@ -967,18 +1067,30 @@ mod tests {
         drop(token);
         assert!(store.list().unwrap()[0].ready);
         assert!(store.prepare_restore(&id).is_err());
-        assert_eq!(fs::read_to_string(workspace.join("note.txt")).unwrap(), "before");
+        assert_eq!(
+            fs::read_to_string(workspace.join("note.txt")).unwrap(),
+            "before"
+        );
     }
 
     // Run in a child test process so exit releases the kernel lease without
     // running the capture guard's normal cleanup.
     #[test]
     fn interrupted_write_fixture() {
-        let Some(root) = std::env::var_os("MERCURY_CHECKPOINT_TEST_ROOT") else { return; };
+        let Some(root) = std::env::var_os("MERCURY_CHECKPOINT_TEST_ROOT") else {
+            return;
+        };
         let root = PathBuf::from(root);
         let workspace = root.join("workspace");
         let store = Store::open(&root, 1).unwrap();
-        let _token = store.capture(&workspace, Path::new("note.txt"), Some("before"), Some("after")).unwrap();
+        let _token = store
+            .capture(
+                &workspace,
+                Path::new("note.txt"),
+                Some("before"),
+                Some("after"),
+            )
+            .unwrap();
         if std::env::var("MERCURY_CHECKPOINT_TEST_MODE").as_deref() == Ok("applied") {
             fs::write(workspace.join("note.txt"), "after").unwrap();
         }
@@ -991,7 +1103,8 @@ mod tests {
             .env("MERCURY_CHECKPOINT_TEST_ROOT", root)
             .env("MERCURY_CHECKPOINT_TEST_MODE", mode)
             .stdout(std::process::Stdio::null())
-            .status().unwrap();
+            .status()
+            .unwrap();
         assert!(status.success());
     }
 
@@ -1001,7 +1114,11 @@ mod tests {
         interrupt(directory.path(), "unwritten");
         let reopened = Store::open(directory.path(), 1).unwrap();
         assert!(reopened.list().unwrap().is_empty());
-        assert!(reopened.capture(&workspace, Path::new("other.txt"), None, Some("new")).is_ok());
+        assert!(
+            reopened
+                .capture(&workspace, Path::new("other.txt"), None, Some("new"))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -1013,10 +1130,18 @@ mod tests {
         assert!(summary.ready);
         let plan = reopened.prepare_restore(&summary.id).unwrap();
         reopened.restore(&plan, true).unwrap();
-        assert_eq!(fs::read_to_string(workspace.join("note.txt")).unwrap(), "before");
+        assert_eq!(
+            fs::read_to_string(workspace.join("note.txt")).unwrap(),
+            "before"
+        );
         let undo = reopened.list().unwrap().pop().unwrap();
-        reopened.restore(&reopened.prepare_restore(&undo.id).unwrap(), true).unwrap();
-        assert_eq!(fs::read_to_string(workspace.join("note.txt")).unwrap(), "after");
+        reopened
+            .restore(&reopened.prepare_restore(&undo.id).unwrap(), true)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(workspace.join("note.txt")).unwrap(),
+            "after"
+        );
     }
 
     #[test]
@@ -1028,8 +1153,15 @@ mod tests {
         let summary = reopened.list().unwrap().pop().unwrap();
         assert!(summary.ready);
         assert!(reopened.prepare_restore(&summary.id).is_err());
-        assert!(reopened.capture(&workspace, Path::new("other.txt"), None, Some("new")).is_ok());
-        assert_eq!(fs::read_to_string(workspace.join("note.txt")).unwrap(), "later edit");
+        assert!(
+            reopened
+                .capture(&workspace, Path::new("other.txt"), None, Some("new"))
+                .is_ok()
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.join("note.txt")).unwrap(),
+            "later edit"
+        );
     }
 }
 mod terminal;

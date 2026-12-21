@@ -44,16 +44,35 @@ fn set_workspace_root_moves_tool_invocation_to_the_new_root() {
     context.hinted.lock().unwrap().insert(old.path().to_owned());
     context.set_workspace_root(next.path()).unwrap();
     assert!(context.hinted.lock().unwrap().is_empty());
-    assert_eq!(context.workspace_root(), next.path().canonicalize().unwrap().as_path());
+    assert_eq!(
+        context.workspace_root(),
+        next.path().canonicalize().unwrap().as_path()
+    );
     let listing = invoke("list_directory", &json!({}), &context).unwrap();
-    let names: Vec<_> = listing["entries"].as_array().unwrap().iter()
-        .map(|entry| entry["name"].as_str().unwrap()).collect();
+    let names: Vec<_> = listing["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
     assert_eq!(names, ["new-only.txt"]);
-    assert!(read(&context, "new-only.txt")["content"].as_str().unwrap().contains("new"));
+    assert!(
+        read(&context, "new-only.txt")["content"]
+            .as_str()
+            .unwrap()
+            .contains("new")
+    );
     assert!(invoke("read_file", &json!({"path":"old-only.txt"}), &context).is_err());
     // A failed move leaves the live root untouched.
-    assert!(context.set_workspace_root(next.path().join("missing")).is_err());
-    assert_eq!(context.workspace_root(), next.path().canonicalize().unwrap().as_path());
+    assert!(
+        context
+            .set_workspace_root(next.path().join("missing"))
+            .is_err()
+    );
+    assert_eq!(
+        context.workspace_root(),
+        next.path().canonicalize().unwrap().as_path()
+    );
 }
 
 #[test]
@@ -76,7 +95,12 @@ fn adopting_a_directory_keeps_observations_and_approval_private() {
     assert!(current.observations.lock().unwrap().is_empty());
     assert!(!prior.observations.lock().unwrap().is_empty());
     assert!(!opened.observations.lock().unwrap().is_empty());
-    assert!(read(&current, "item")["content"].as_str().unwrap().contains("new"));
+    assert!(
+        read(&current, "item")["content"]
+            .as_str()
+            .unwrap()
+            .contains("new")
+    );
 }
 
 #[test]
@@ -84,27 +108,62 @@ fn file_tools_protect_only_profile_root_migration_state() {
     let (dir, context) = workspace();
     let profile = dir.path().join("profiles/selected");
     std::fs::create_dir_all(&profile).unwrap();
-    let context = context.with_checkpoints(&profile, false, 1).unwrap().with_write_approval(true);
-    for folder in ["backend_migration", "profiles/other/backend_migration", "project/backend_migration"] {
+    let context = context
+        .with_checkpoints(&profile, false, 1)
+        .unwrap()
+        .with_write_approval(true);
+    for folder in [
+        "backend_migration",
+        "profiles/other/backend_migration",
+        "project/backend_migration",
+    ] {
         std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         std::fs::write(dir.path().join(folder).join("note"), "fixture").unwrap();
     }
-    for path in ["backend_migration/note", "profiles/other/backend_migration/note"] {
+    for path in [
+        "backend_migration/note",
+        "profiles/other/backend_migration/note",
+    ] {
         assert!(invoke("read_file", &json!({"path":path}), &context).is_err());
     }
-    assert!(invoke("write_file", &json!({"path":"profiles/selected/BACKEND_MIGRATION.JSON","content":"marker"}), &context).is_err());
-    let listing = invoke("list_directory", &json!({"path":"profiles/other"}), &context).unwrap();
+    assert!(
+        invoke(
+            "write_file",
+            &json!({"path":"profiles/selected/BACKEND_MIGRATION.JSON","content":"marker"}),
+            &context
+        )
+        .is_err()
+    );
+    let listing = invoke(
+        "list_directory",
+        &json!({"path":"profiles/other"}),
+        &context,
+    )
+    .unwrap();
     assert!(listing["entries"].as_array().unwrap().is_empty());
     assert_eq!(listing["skipped_entries"], 1);
-    assert!(read(&context, "project/backend_migration/note")["content"].as_str().unwrap().contains("fixture"));
+    assert!(
+        read(&context, "project/backend_migration/note")["content"]
+            .as_str()
+            .unwrap()
+            .contains("fixture")
+    );
 }
 
 #[test]
 fn approved_file_writes_keep_a_restorable_checkpoint() {
     let (directory, context) = workspace();
     let profile = tempfile::tempdir().unwrap();
-    let context = context.with_checkpoints(profile.path(), true, 1).unwrap().with_write_approval(true);
-    let result = invoke("write_file", &json!({"path":"saved.txt","content":"saved content"}), &context).unwrap();
+    let context = context
+        .with_checkpoints(profile.path(), true, 1)
+        .unwrap()
+        .with_write_approval(true);
+    let result = invoke(
+        "write_file",
+        &json!({"path":"saved.txt","content":"saved content"}),
+        &context,
+    )
+    .unwrap();
     assert_eq!(result["checkpoint_ready"], true);
     let store = crate::checkpoint::Store::open(profile.path(), 1).unwrap();
     let saved = store.list().unwrap().pop().unwrap();
@@ -146,7 +205,13 @@ fn a_path_glob_matches_from_the_default_search_folder() {
     std::fs::create_dir(directory.path().join("src")).unwrap();
     std::fs::write(directory.path().join("src/a.rs"), "foo\n").unwrap();
     std::fs::write(directory.path().join("b.rs"), "foo\n").unwrap();
-    let found = invoke("search_files", &json!({"pattern":"foo","file_glob":"src/*.rs"}), &context).unwrap().to_string();
+    let found = invoke(
+        "search_files",
+        &json!({"pattern":"foo","file_glob":"src/*.rs"}),
+        &context,
+    )
+    .unwrap()
+    .to_string();
     assert!(found.contains("a.rs") && !found.contains("b.rs"), "{found}");
 }
 

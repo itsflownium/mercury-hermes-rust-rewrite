@@ -3,7 +3,11 @@ use anyhow::{Context, Result, bail, ensure};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, fs::{self, File, OpenOptions}, path::{Path, PathBuf}};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File, OpenOptions},
+    path::{Path, PathBuf},
+};
 use tempfile::NamedTempFile;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -27,9 +31,16 @@ impl ProviderContinuation {
     pub(crate) fn clear_reasoning(continuation: &mut Option<Self>) {
         if let Some(saved) = continuation {
             saved.reasoning_content.clear();
-            saved.parts.retain(|part| !matches!(part,
-                crate::provider::ResponsePart::Reasoning { .. } | crate::provider::ResponsePart::Checkpoint { .. }));
-            if saved.parts.is_empty() { *continuation = None; }
+            saved.parts.retain(|part| {
+                !matches!(
+                    part,
+                    crate::provider::ResponsePart::Reasoning { .. }
+                        | crate::provider::ResponsePart::Checkpoint { .. }
+                )
+            });
+            if saved.parts.is_empty() {
+                *continuation = None;
+            }
         }
     }
 }
@@ -37,14 +48,24 @@ impl ProviderContinuation {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "role", rename_all = "snake_case")]
 pub enum Entry {
-    User { text: String },
+    User {
+        text: String,
+    },
     Assistant {
-        text: String, calls: Vec<ToolCall>,
-        #[serde(default, alias = "response_reasoning", skip_serializing_if = "Option::is_none")]
+        text: String,
+        calls: Vec<ToolCall>,
+        #[serde(
+            default,
+            alias = "response_reasoning",
+            skip_serializing_if = "Option::is_none"
+        )]
         continuation: Option<ProviderContinuation>,
     },
     Tool {
-        id: String, name: String, approved: bool, result: String,
+        id: String,
+        name: String,
+        approved: bool,
+        result: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         content: Option<crate::ToolContent>,
     },
@@ -52,7 +73,12 @@ pub enum Entry {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "state", content = "reason", rename_all = "snake_case")]
-pub enum Status { Running, Complete, Interrupted, Failed(String) }
+pub enum Status {
+    Running,
+    Complete,
+    Interrupted,
+    Failed(String),
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Turn {
@@ -91,16 +117,26 @@ pub struct Summary {
     pub compressions: u32,
 }
 
-fn is_zero(count: &u32) -> bool { *count == 0 }
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
 
 impl Default for History {
-    fn default() -> Self { Self { version: 1, turns: Vec::new(), summary: None } }
+    fn default() -> Self {
+        Self {
+            version: 1,
+            turns: Vec::new(),
+            summary: None,
+        }
+    }
 }
 
 impl History {
     pub fn clear_provider_continuations(&mut self) {
         for entry in self.turns.iter_mut().flat_map(|turn| &mut turn.entries) {
-            if let Entry::Assistant { continuation, .. } = entry { ProviderContinuation::clear_reasoning(continuation); }
+            if let Entry::Assistant { continuation, .. } = entry {
+                ProviderContinuation::clear_reasoning(continuation);
+            }
         }
     }
 
@@ -114,12 +150,17 @@ impl History {
             turn.attachments.clear();
             if !turn.message_times.is_empty() {
                 turn.message_times = std::iter::once(turn.message_times.first().copied().flatten())
-                    .chain(turn.entries.iter().enumerate()
-                        .filter(|(_, entry)| !matches!(entry, Entry::Tool { .. }))
-                        .map(|(index, _)| turn.message_times.get(index + 1).copied().flatten()))
+                    .chain(
+                        turn.entries
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, entry)| !matches!(entry, Entry::Tool { .. }))
+                            .map(|(index, _)| turn.message_times.get(index + 1).copied().flatten()),
+                    )
                     .collect();
             }
-            turn.entries.retain(|entry| !matches!(entry, Entry::Tool { .. }));
+            turn.entries
+                .retain(|entry| !matches!(entry, Entry::Tool { .. }));
             for entry in &mut turn.entries {
                 if let Entry::Assistant { calls, .. } = entry {
                     calls.clear();
@@ -129,7 +170,9 @@ impl History {
     }
 
     pub fn active_summary(&self) -> Option<&Summary> {
-        self.summary.as_ref().filter(|summary| summary.through <= self.turns.len())
+        self.summary
+            .as_ref()
+            .filter(|summary| summary.through <= self.turns.len())
     }
 
     /// How many leading turns end at a finished reply: through the newest turn past the summary
@@ -139,7 +182,10 @@ impl History {
     pub(crate) fn settled_turns(&self) -> Option<usize> {
         let start = self.active_summary().map_or(0, |summary| summary.through);
         let settled = |turn: &Turn| matches!(turn.entries.last(), Some(Entry::Assistant { calls, .. }) if calls.is_empty());
-        self.turns[start..].iter().rposition(settled).map(|last| start + last + 1)
+        self.turns[start..]
+            .iter()
+            .rposition(settled)
+            .map(|last| start + last + 1)
     }
 
     /// The conversation through its newest finished reply, without the unanswered tail.
@@ -224,7 +270,9 @@ pub fn saved_conversation(dir: &Path) -> Result<Option<(History, Option<Value>)>
 
 pub fn has_conversation(dir: &Path) -> Result<bool> {
     let (root, id) = db::place(dir);
-    if let Some(db) = db::open_existing(&root)? && stored(&db, &id)? {
+    if let Some(db) = db::open_existing(&root)?
+        && stored(&db, &id)?
+    {
         return Ok(true);
     }
     Ok(dir.join(LEGACY).is_file())
@@ -233,8 +281,14 @@ pub fn has_conversation(dir: &Path) -> Result<bool> {
 /// How many turns a saved conversation has, without reading them.
 pub fn conversation_turns(dir: &Path) -> Result<usize> {
     let (root, id) = db::place(dir);
-    if let Some(db) = db::open_existing(&root)? && stored(&db, &id)? {
-        let count: i64 = db.query_row("SELECT count(*) FROM turns WHERE conversation = ?1", [&id], |row| row.get(0))?;
+    if let Some(db) = db::open_existing(&root)?
+        && stored(&db, &id)?
+    {
+        let count: i64 = db.query_row(
+            "SELECT count(*) FROM turns WHERE conversation = ?1",
+            [&id],
+            |row| row.get(0),
+        )?;
         return Ok(usize::try_from(count)?);
     }
     Ok(read_conversation(dir)?.0.turns.len())
@@ -257,19 +311,35 @@ pub fn create_conversation(dir: &Path, history: &History) -> Result<()> {
     let mut db = db::open(&root)?;
     let change = db::writing(&mut db)?;
     ensure!(!stored(&change, &id)?, "This conversation already exists");
-    write_changes(&change, &id, None, &NativeRecord { history: history.clone(), authority: None, prompt_snapshots: BTreeMap::new() })?;
+    write_changes(
+        &change,
+        &id,
+        None,
+        &NativeRecord {
+            history: history.clone(),
+            authority: None,
+            prompt_snapshots: BTreeMap::new(),
+        },
+    )?;
     change.commit().context("Could not save the conversation")
 }
 
 /// The chat in the JSON form that backups use.
 pub fn conversation_json(dir: &Path) -> Result<Option<Value>> {
-    read_record(dir)?.map(|record| serde_json::to_value(record).context("Could not write the conversation")).transpose()
+    read_record(dir)?
+        .map(|record| serde_json::to_value(record).context("Could not write the conversation"))
+        .transpose()
 }
 
 /// Replace a chat nobody has open with its JSON form.
 pub fn restore_conversation(dir: &Path, saved: Value) -> Result<()> {
-    let record: NativeRecord = serde_json::from_value(saved).context("Could not read the saved conversation")?;
-    ensure!(record.history.version == 1, "Unsupported conversation format {}", record.history.version);
+    let record: NativeRecord =
+        serde_json::from_value(saved).context("Could not read the saved conversation")?;
+    ensure!(
+        record.history.version == 1,
+        "Unsupported conversation format {}",
+        record.history.version
+    );
     let (root, id) = db::place(dir);
     let mut db = db::open(&root)?;
     let change = db::writing(&mut db)?;
@@ -308,65 +378,130 @@ fn read_record(dir: &Path) -> Result<Option<NativeRecord>> {
 }
 
 fn stored(db: &rusqlite::Connection, id: &str) -> Result<bool> {
-    Ok(db.query_row("SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1)", [id], |row| row.get(0))?)
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?)
 }
 
 fn load_record(db: &mut rusqlite::Connection, id: &str) -> Result<Option<NativeRecord>> {
     // One transaction, so that the parts belong to the same save.
     let read = db.transaction()?;
     let Some((version, summary, authority)) = read
-        .query_row("SELECT format, summary, authority FROM conversations WHERE id = ?1", [id], |row| {
-            Ok((row.get::<_, u32>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?))
-        })
+        .query_row(
+            "SELECT format, summary, authority FROM conversations WHERE id = ?1",
+            [id],
+            |row| {
+                Ok((
+                    row.get::<_, u32>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
         .optional()?
     else {
         return Ok(None);
     };
     let bodies = |table: &str| -> Result<Vec<String>> {
-        Ok(read.prepare(&format!("SELECT body FROM {table} WHERE conversation = ?1 ORDER BY position"))?
-            .query_map([id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
+        Ok(read
+            .prepare(&format!(
+                "SELECT body FROM {table} WHERE conversation = ?1 ORDER BY position"
+            ))?
+            .query_map([id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
     };
     const DAMAGED: &str = "Could not read the saved conversation";
-    let turns = bodies("turns")?.iter().map(|body| serde_json::from_str(body)).collect::<serde_json::Result<_>>().context(DAMAGED)?;
-    let summary = summary.map(|text| serde_json::from_str(&text)).transpose().context(DAMAGED)?;
+    let turns = bodies("turns")?
+        .iter()
+        .map(|body| serde_json::from_str(body))
+        .collect::<serde_json::Result<_>>()
+        .context(DAMAGED)?;
+    let summary = summary
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .context(DAMAGED)?;
     let has_snapshots: bool = read.query_row(
         "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'conversation_prompt_snapshots')",
         [], |row| row.get(0),
     )?;
     let mut prompt_snapshots = BTreeMap::new();
     if has_snapshots {
-        let mut query = read.prepare("SELECT scope, body FROM conversation_prompt_snapshots WHERE conversation = ?1")?;
-        let rows = query.query_map([id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let mut query = read.prepare(
+            "SELECT scope, body FROM conversation_prompt_snapshots WHERE conversation = ?1",
+        )?;
+        let rows = query.query_map([id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         for row in rows {
             let (scope, body) = row?;
             prompt_snapshots.insert(scope, serde_json::from_str(&body).context(DAMAGED)?);
         }
     }
-    let mut authority: Option<Value> = authority.map(|text| serde_json::from_str(&text)).transpose().context(DAMAGED)?;
+    let mut authority: Option<Value> = authority
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .context(DAMAGED)?;
     if let Some(Value::Object(authority)) = &mut authority
         && authority.get("receipts").is_some_and(Value::is_null)
     {
-        let receipts = bodies("receipts")?.iter().map(|body| serde_json::from_str(body)).collect::<serde_json::Result<_>>().context(DAMAGED)?;
+        let receipts = bodies("receipts")?
+            .iter()
+            .map(|body| serde_json::from_str(body))
+            .collect::<serde_json::Result<_>>()
+            .context(DAMAGED)?;
         authority.insert("receipts".into(), Value::Array(receipts));
     }
-    Ok(Some(NativeRecord { history: History { version, turns, summary }, authority, prompt_snapshots }))
+    Ok(Some(NativeRecord {
+        history: History {
+            version,
+            turns,
+            summary,
+        },
+        authority,
+        prompt_snapshots,
+    }))
 }
 
 /// The authority without its receipts, which are stored one by one.
 fn split(authority: Option<&Value>) -> (Option<Value>, &[Value]) {
-    let Some(Value::Array(receipts)) = authority.and_then(|authority| authority.get("receipts")) else {
+    let Some(Value::Array(receipts)) = authority.and_then(|authority| authority.get("receipts"))
+    else {
         return (authority.cloned(), &[]);
     };
-    let head = authority.and_then(Value::as_object).expect("has receipts").iter()
-        .map(|(key, value)| (key.clone(), if key == "receipts" { Value::Null } else { value.clone() })).collect();
+    let head = authority
+        .and_then(Value::as_object)
+        .expect("has receipts")
+        .iter()
+        .map(|(key, value)| {
+            (
+                key.clone(),
+                if key == "receipts" {
+                    Value::Null
+                } else {
+                    value.clone()
+                },
+            )
+        })
+        .collect();
     (Some(Value::Object(head)), receipts)
 }
 
 /// Write what differs from `before`, what the database holds now.
-fn write_changes(change: &rusqlite::Transaction<'_>, id: &str, before: Option<&NativeRecord>, after: &NativeRecord) -> Result<()> {
+fn write_changes(
+    change: &rusqlite::Transaction<'_>,
+    id: &str,
+    before: Option<&NativeRecord>,
+    after: &NativeRecord,
+) -> Result<()> {
     let (head, receipts) = split(after.authority.as_ref());
     let (old_head, old_receipts) = split(before.and_then(|record| record.authority.as_ref()));
-    if before.is_none_or(|before| before.history.version != after.history.version || before.history.summary != after.history.summary || old_head != head) {
+    if before.is_none_or(|before| {
+        before.history.version != after.history.version
+            || before.history.summary != after.history.summary
+            || old_head != head
+    }) {
         change.execute(
             "INSERT INTO conversations (id, format, summary, authority) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (id) DO UPDATE SET format = excluded.format, summary = excluded.summary, authority = excluded.authority",
@@ -383,15 +518,20 @@ fn write_changes(change: &rusqlite::Transaction<'_>, id: &str, before: Option<&N
     let old_snapshots = before.map(|record| &record.prompt_snapshots);
     if old_snapshots != Some(&after.prompt_snapshots) {
         if !after.prompt_snapshots.is_empty() {
-            change.execute_batch("CREATE TABLE IF NOT EXISTS conversation_prompt_snapshots (
+            change.execute_batch(
+                "CREATE TABLE IF NOT EXISTS conversation_prompt_snapshots (
                 conversation TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
                 scope TEXT NOT NULL,
                 body TEXT NOT NULL,
                 PRIMARY KEY (conversation, scope)
-            )")?;
+            )",
+            )?;
         }
         if let Some(old) = old_snapshots {
-            for scope in old.keys().filter(|scope| !after.prompt_snapshots.contains_key(*scope)) {
+            for scope in old
+                .keys()
+                .filter(|scope| !after.prompt_snapshots.contains_key(*scope))
+            {
                 change.execute("DELETE FROM conversation_prompt_snapshots WHERE conversation = ?1 AND scope = ?2", rusqlite::params![id, scope])?;
             }
         }
@@ -406,17 +546,33 @@ fn write_changes(change: &rusqlite::Transaction<'_>, id: &str, before: Option<&N
     Ok(())
 }
 
-fn write_rows<T: Serialize + PartialEq>(change: &rusqlite::Transaction<'_>, table: &str, id: &str, before: &[T], after: &[T]) -> Result<()> {
+fn write_rows<T: Serialize + PartialEq>(
+    change: &rusqlite::Transaction<'_>,
+    table: &str,
+    id: &str,
+    before: &[T],
+    after: &[T],
+) -> Result<()> {
     let mut save = change.prepare_cached(&format!(
         "INSERT INTO {table} (conversation, position, body) VALUES (?1, ?2, ?3)
          ON CONFLICT (conversation, position) DO UPDATE SET body = excluded.body"
     ))?;
-    for (position, row) in after.iter().enumerate().filter(|(position, row)| before.get(*position) != Some(*row)) {
-        save.execute(rusqlite::params![id, i64::try_from(position)?, serde_json::to_string(row)?])?;
+    for (position, row) in after
+        .iter()
+        .enumerate()
+        .filter(|(position, row)| before.get(*position) != Some(*row))
+    {
+        save.execute(rusqlite::params![
+            id,
+            i64::try_from(position)?,
+            serde_json::to_string(row)?
+        ])?;
     }
     if after.len() < before.len() {
-        change.execute(&format!("DELETE FROM {table} WHERE conversation = ?1 AND position >= ?2"),
-            rusqlite::params![id, i64::try_from(after.len())?])?;
+        change.execute(
+            &format!("DELETE FROM {table} WHERE conversation = ?1 AND position >= ?2"),
+            rusqlite::params![id, i64::try_from(after.len())?],
+        )?;
     }
     Ok(())
 }
@@ -429,8 +585,12 @@ fn read_legacy(dir: &Path) -> Result<Option<NativeRecord>> {
         #[serde(default)]
         revision: u64,
     }
-    let Saved { mut record, revision } = match File::open(dir.join(LEGACY)) {
-        Ok(file) => serde_json::from_reader(std::io::BufReader::new(file)).context("Could not read the saved conversation")?,
+    let Saved {
+        mut record,
+        revision,
+    } = match File::open(dir.join(LEGACY)) {
+        Ok(file) => serde_json::from_reader(std::io::BufReader::new(file))
+            .context("Could not read the saved conversation")?,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err).context("Could not open the saved conversation"),
     };
@@ -457,16 +617,33 @@ struct NativeRecord {
 }
 
 /// Caller holds the conversation lock. Retire files only after verifying the moved copy.
-fn migrate_legacy(db: &mut rusqlite::Connection, id: &str, dir: &Path) -> Result<Option<NativeRecord>> {
+fn migrate_legacy(
+    db: &mut rusqlite::Connection,
+    id: &str,
+    dir: &Path,
+) -> Result<Option<NativeRecord>> {
     let record = load_record(db, id)?;
-    if record.is_some() { return Ok(record); }
-    let Some(legacy) = read_legacy(dir)? else { return Ok(None) };
-    ensure!(legacy.history.version == 1, "Unsupported conversation format {}", legacy.history.version);
+    if record.is_some() {
+        return Ok(record);
+    }
+    let Some(legacy) = read_legacy(dir)? else {
+        return Ok(None);
+    };
+    ensure!(
+        legacy.history.version == 1,
+        "Unsupported conversation format {}",
+        legacy.history.version
+    );
     let change = db::writing(db)?;
     write_changes(&change, id, None, &legacy)?;
-    change.commit().context("Could not move the conversation into the chat database")?;
+    change
+        .commit()
+        .context("Could not move the conversation into the chat database")?;
     let moved = load_record(db, id)?;
-    ensure!(moved.as_ref() == Some(&legacy), "The conversation did not move into the chat database intact; its file was kept");
+    ensure!(
+        moved.as_ref() == Some(&legacy),
+        "The conversation did not move into the chat database intact; its file was kept"
+    );
     db::retire(&dir.join(LEGACY));
     db::retire(&dir.join(LEGACY_CHECKPOINT));
     Ok(moved)
@@ -502,17 +679,31 @@ impl Store {
 
     pub fn open(dir: &Path) -> Result<(Self, History)> {
         fs::create_dir_all(dir).context("Could not create the conversation directory")?;
-        let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true)
-            .open(dir.join("session.lock")).context("Could not open the conversation lock")?;
-        crate::file_lock::exclusive(&lock).context("This conversation is already open in another window or cannot be locked")?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join("session.lock"))
+            .context("Could not open the conversation lock")?;
+        crate::file_lock::exclusive(&lock)
+            .context("This conversation is already open in another window or cannot be locked")?;
         let (root, id) = db::place(dir);
         let mut db = db::open(&root)?;
         let record = migrate_legacy(&mut db, &id, dir)?;
-        let mut history = record.as_ref().map(|record| record.history.clone()).unwrap_or_default();
-        if history.version != 1 { bail!("Unsupported conversation format {}", history.version); }
+        let mut history = record
+            .as_ref()
+            .map(|record| record.history.clone())
+            .unwrap_or_default();
+        if history.version != 1 {
+            bail!("Unsupported conversation format {}", history.version);
+        }
         let mut recovered = false;
         // Only the gateway can resolve the disposition of a claimed admission.
-        if record.as_ref().is_none_or(|record| record.authority.is_none()) {
+        if record
+            .as_ref()
+            .is_none_or(|record| record.authority.is_none())
+        {
             for turn in &mut history.turns {
                 if turn.status == Status::Running {
                     turn.status = Status::Interrupted;
@@ -520,15 +711,24 @@ impl Store {
                 }
             }
         }
-        let store = Self { id, dir: dir.to_owned(), saved: Saved { db, record }.into(), _lock: lock };
-        if recovered { store.save(&history)?; }
+        let store = Self {
+            id,
+            dir: dir.to_owned(),
+            saved: Saved { db, record }.into(),
+            _lock: lock,
+        };
+        if recovered {
+            store.save(&history)?;
+        }
         Ok((store, history))
     }
 
     /// Find session loop timing hints without reading transcript or receipt rows.
     /// The gateway validates each hint against the session's current authority.
     pub fn session_loop_deadlines(profile: &Path) -> Result<Vec<(String, Option<i64>)>> {
-        let Some(db) = db::open_existing(profile)? else { return Ok(Vec::new()); };
+        let Some(db) = db::open_existing(profile)? else {
+            return Ok(Vec::new());
+        };
         let mut query = db.prepare(
             "WITH heads AS (
                  SELECT id, CASE WHEN json_valid(authority) THEN authority END AS head
@@ -552,21 +752,43 @@ impl Store {
     }
 
     pub fn authority(&self) -> Option<Value> {
-        self.saved.lock().expect("conversation writer poisoned").record.as_ref()?.authority.clone()
+        self.saved
+            .lock()
+            .expect("conversation writer poisoned")
+            .record
+            .as_ref()?
+            .authority
+            .clone()
     }
 
     pub(crate) fn prompt_snapshot(&self, key: &str) -> Option<PromptSnapshot> {
-        self.saved.lock().expect("conversation writer poisoned").record.as_ref()?.prompt_snapshots.get(key).cloned()
+        self.saved
+            .lock()
+            .expect("conversation writer poisoned")
+            .record
+            .as_ref()?
+            .prompt_snapshots
+            .get(key)
+            .cloned()
     }
 
-    pub(crate) fn pin_prompt_snapshot(&self, key: &str, snapshot: PromptSnapshot) -> Result<PromptSnapshot> {
+    pub(crate) fn pin_prompt_snapshot(
+        &self,
+        key: &str,
+        snapshot: PromptSnapshot,
+    ) -> Result<PromptSnapshot> {
         let mut saved = self.saved.lock().expect("conversation writer poisoned");
-        if let Some(existing) = saved.record.as_ref().and_then(|record| record.prompt_snapshots.get(key)) {
+        if let Some(existing) = saved
+            .record
+            .as_ref()
+            .and_then(|record| record.prompt_snapshots.get(key))
+        {
             return Ok(existing.clone());
         }
         let Saved { db, record } = &mut *saved;
         let mut next = record.clone().unwrap_or_default();
-        next.prompt_snapshots.insert(key.to_owned(), snapshot.clone());
+        next.prompt_snapshots
+            .insert(key.to_owned(), snapshot.clone());
         let change = db::writing(db)?;
         write_changes(&change, &self.id, record.as_ref(), &next)?;
         change.commit().context("Could not save the conversation")?;
@@ -577,8 +799,12 @@ impl Store {
     pub fn clear_prompt_snapshots(&self) -> Result<bool> {
         let mut saved = self.saved.lock().expect("conversation writer poisoned");
         let Saved { db, record } = &mut *saved;
-        let Some(current) = record.as_ref() else { return Ok(false) };
-        if current.prompt_snapshots.is_empty() { return Ok(false); }
+        let Some(current) = record.as_ref() else {
+            return Ok(false);
+        };
+        if current.prompt_snapshots.is_empty() {
+            return Ok(false);
+        }
         let mut next = current.clone();
         next.prompt_snapshots.clear();
         let change = db::writing(db)?;
@@ -593,7 +819,12 @@ impl Store {
     }
 
     /// Commit only if the caller's fence still holds inside the write transaction.
-    pub fn commit_checked(&self, history: Option<&History>, authority: &Value, before_commit: impl FnOnce() -> Result<()>) -> Result<()> {
+    pub fn commit_checked(
+        &self,
+        history: Option<&History>,
+        authority: &Value,
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         self.replace(history, Some(authority), false, Some(before_commit))
     }
 
@@ -602,25 +833,46 @@ impl Store {
     }
 
     /// Commit a conversation update and invalidate every pinned prompt in the same transaction.
-    pub fn commit_refreshing_prompt(&self, history: Option<&History>, authority: &Value) -> Result<()> {
+    pub fn commit_refreshing_prompt(
+        &self,
+        history: Option<&History>,
+        authority: &Value,
+    ) -> Result<()> {
         self.replace(history, Some(authority), true, None::<fn() -> Result<()>>)
     }
 
     fn replace(
-        &self, history: Option<&History>, authority: Option<&Value>, refresh_prompt: bool,
+        &self,
+        history: Option<&History>,
+        authority: Option<&Value>,
+        refresh_prompt: bool,
         before_commit: Option<impl FnOnce() -> Result<()>>,
     ) -> Result<()> {
         let mut saved = self.saved.lock().expect("conversation writer poisoned");
         let Saved { db, record } = &mut *saved;
         let next = NativeRecord {
-            history: history.or(record.as_ref().map(|record| &record.history)).cloned().unwrap_or_default(),
-            authority: authority.or(record.as_ref().and_then(|record| record.authority.as_ref())).cloned(),
-            prompt_snapshots: if refresh_prompt { BTreeMap::new() } else { record.as_ref().map(|record| record.prompt_snapshots.clone()).unwrap_or_default() },
+            history: history
+                .or(record.as_ref().map(|record| &record.history))
+                .cloned()
+                .unwrap_or_default(),
+            authority: authority
+                .or(record.as_ref().and_then(|record| record.authority.as_ref()))
+                .cloned(),
+            prompt_snapshots: if refresh_prompt {
+                BTreeMap::new()
+            } else {
+                record
+                    .as_ref()
+                    .map(|record| record.prompt_snapshots.clone())
+                    .unwrap_or_default()
+            },
         };
         if record.as_ref() == Some(&next) && before_commit.is_none() {
             return Ok(());
         }
-        let rewound = record.as_ref().is_some_and(|record| next.history.turns.len() < record.history.turns.len());
+        let rewound = record
+            .as_ref()
+            .is_some_and(|record| next.history.turns.len() < record.history.turns.len());
         if rewound {
             // The file the chat moved from still holds the turns being removed. It goes first: the
             // database has its contents, and if removing it fails nothing is committed, so a
@@ -636,7 +888,9 @@ impl Store {
         }
         let change = db::writing(db)?;
         write_changes(&change, &self.id, record.as_ref(), &next)?;
-        if let Some(check) = before_commit { check()?; }
+        if let Some(check) = before_commit {
+            check()?;
+        }
         change.commit().context("Could not save the conversation")?;
         *record = Some(next);
         Ok(())
@@ -652,14 +906,27 @@ mod storage_tests {
     use serde_json::json;
 
     fn running(text: &str) -> Turn {
-        Turn { message_times: vec![], attachments: vec![], prompt: "p".into(), context: String::new(), model: "m".into(),
-            entries: vec![Entry::Assistant { continuation: None, text: text.into(), calls: vec![] }], status: Status::Running }
+        Turn {
+            message_times: vec![],
+            attachments: vec![],
+            prompt: "p".into(),
+            context: String::new(),
+            model: "m".into(),
+            entries: vec![Entry::Assistant {
+                continuation: None,
+                text: text.into(),
+                calls: vec![],
+            }],
+            status: Status::Running,
+        }
     }
 
     /// A chat as an earlier version saved it.
     fn legacy(dir: &Path, history: &History, authority: Option<Value>, revision: u64) {
         let mut saved = serde_json::to_value(history).unwrap();
-        if let Some(authority) = authority { saved["authority"] = authority; }
+        if let Some(authority) = authority {
+            saved["authority"] = authority;
+        }
         saved["revision"] = json!(revision);
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join(LEGACY), serde_json::to_vec(&saved).unwrap()).unwrap();
@@ -672,7 +939,10 @@ mod storage_tests {
         let empty = sessions.join("empty");
         let native = sessions.join("native");
         let old = sessions.join("legacy");
-        let history = History { turns: vec![running("A saved reply")], ..Default::default() };
+        let history = History {
+            turns: vec![running("A saved reply")],
+            ..Default::default()
+        };
         create_conversation(&empty, &History::default()).unwrap();
         create_conversation(&native, &history).unwrap();
         legacy(&old, &history, None, 1);
@@ -688,7 +958,10 @@ mod storage_tests {
         // intentionally excluded from the incremental transcript-write invariant.
         {
             let saved = store.saved.lock().unwrap();
-            saved.db.execute_batch("CREATE TEMP TABLE write_audit (event INTEGER);").unwrap();
+            saved
+                .db
+                .execute_batch("CREATE TEMP TABLE write_audit (event INTEGER);")
+                .unwrap();
             for table in ["conversations", "turns", "receipts"] {
                 for action in ["INSERT", "UPDATE", "DELETE"] {
                     saved.db.execute_batch(&format!(
@@ -699,10 +972,16 @@ mod storage_tests {
         }
         save();
         let saved = store.saved.lock().unwrap();
-        let count: i64 = saved.db.query_row("SELECT count(*) FROM write_audit", [], |row| row.get(0)).unwrap();
+        let count: i64 = saved
+            .db
+            .query_row("SELECT count(*) FROM write_audit", [], |row| row.get(0))
+            .unwrap();
         for table in ["conversations", "turns", "receipts"] {
             for action in ["INSERT", "UPDATE", "DELETE"] {
-                saved.db.execute_batch(&format!("DROP TRIGGER audit_{table}_{action};")).unwrap();
+                saved
+                    .db
+                    .execute_batch(&format!("DROP TRIGGER audit_{table}_{action};"))
+                    .unwrap();
             }
         }
         saved.db.execute_batch("DROP TABLE write_audit;").unwrap();
@@ -715,7 +994,10 @@ mod storage_tests {
         let dir = root.path().join("sessions/chat");
         let (store, mut history) = Store::open(&dir).unwrap();
         for n in 0..50 {
-            history.turns.push(Turn { status: Status::Complete, ..running(&format!("old {n}")) });
+            history.turns.push(Turn {
+                status: Status::Complete,
+                ..running(&format!("old {n}"))
+            });
         }
         history.turns.push(running(""));
         store.save(&history).unwrap();
@@ -728,7 +1010,9 @@ mod storage_tests {
         // Reopening after a crash keeps what had streamed.
         let (store, mut reopened) = Store::open(&dir).unwrap();
         assert_eq!(reopened.turns[50].status, Status::Interrupted);
-        assert!(matches!(&reopened.turns[50].entries[0], Entry::Assistant { text, .. } if text == "partial reply"));
+        assert!(
+            matches!(&reopened.turns[50].entries[0], Entry::Assistant { text, .. } if text == "partial reply")
+        );
         reopened.turns.truncate(2);
         store.save(&reopened).unwrap();
         assert_eq!(read_history(&dir).unwrap(), reopened);
@@ -754,15 +1038,23 @@ mod storage_tests {
             }]
         })).unwrap();
         history.restrict_to_text();
-        assert_eq!(history.turns[0].message_times, vec![Some(1), Some(2), Some(4), Some(5)]);
+        assert_eq!(
+            history.turns[0].message_times,
+            vec![Some(1), Some(2), Some(4), Some(5)]
+        );
         assert_eq!(history.turns[0].entries.len(), 3);
         assert!(history.turns[1].message_times.is_empty());
-        assert!(matches!(&history.turns[0].entries[0], Entry::Assistant { calls, .. } if calls.is_empty()));
+        assert!(
+            matches!(&history.turns[0].entries[0], Entry::Assistant { calls, .. } if calls.is_empty())
+        );
         let temporary = tempfile::tempdir().unwrap();
         create_conversation(temporary.path(), &history).unwrap();
         assert_eq!(read_history(temporary.path()).unwrap(), history);
         history.rewind(1);
-        assert_eq!(history.turns[0].message_times, vec![Some(1), Some(2), Some(4), Some(5)]);
+        assert_eq!(
+            history.turns[0].message_times,
+            vec![Some(1), Some(2), Some(4), Some(5)]
+        );
     }
 
     #[test]
@@ -779,13 +1071,23 @@ mod storage_tests {
         });
         let mut history = History {
             turns: vec![retained, running("removed")],
-            summary: Some(Summary { through: 1, text: "prefix".into(), compressions: 1 }),
+            summary: Some(Summary {
+                through: 1,
+                text: "prefix".into(),
+                compressions: 1,
+            }),
             ..History::default()
         };
 
         history.rewind(1);
         assert_eq!(history.active_summary().unwrap().text, "prefix");
-        assert!(matches!(history.turns[0].entries.last(), Some(Entry::Assistant { continuation: None, .. })));
+        assert!(matches!(
+            history.turns[0].entries.last(),
+            Some(Entry::Assistant {
+                continuation: None,
+                ..
+            })
+        ));
         history.rewind(0);
         assert!(history.summary.is_none());
     }
@@ -793,18 +1095,33 @@ mod storage_tests {
     #[test]
     fn loop_discovery_includes_pending_and_armed_sessions_only() {
         let root = tempfile::tempdir().unwrap();
-        assert!(Store::session_loop_deadlines(root.path()).unwrap().is_empty());
+        assert!(
+            Store::session_loop_deadlines(root.path())
+                .unwrap()
+                .is_empty()
+        );
 
         for (path, state) in [
             ("sessions/armed", json!({"next_due_ms": 1000})),
-            ("sessions/pending", json!({"active": {"loop_id": "loop", "ordinal": 1}, "next_due_ms": "bad"})),
-            ("sessions/invalid-deadline", json!({"next_due_ms": u64::MAX})),
-            ("sessions/paused", json!({"active": null, "next_due_ms": null})),
+            (
+                "sessions/pending",
+                json!({"active": {"loop_id": "loop", "ordinal": 1}, "next_due_ms": "bad"}),
+            ),
+            (
+                "sessions/invalid-deadline",
+                json!({"next_due_ms": u64::MAX}),
+            ),
+            (
+                "sessions/paused",
+                json!({"active": null, "next_due_ms": null}),
+            ),
             ("sessions/legacy", Value::Null),
             ("subagents/hidden", json!({"next_due_ms": 1000})),
         ] {
             let (store, _) = Store::open(&root.path().join(path)).unwrap();
-            store.commit(None, &json!({"session_loop": state, "receipts": []})).unwrap();
+            store
+                .commit(None, &json!({"session_loop": state, "receipts": []}))
+                .unwrap();
         }
 
         db::open(root.path()).unwrap().execute(
@@ -814,12 +1131,22 @@ mod storage_tests {
 
         let mut schedules = Store::session_loop_deadlines(root.path()).unwrap();
         schedules.sort();
-        assert_eq!(schedules, vec![("armed".into(), Some(1000)), ("pending".into(), None)]);
+        assert_eq!(
+            schedules,
+            vec![("armed".into(), Some(1000)), ("pending".into(), None)]
+        );
     }
 
     #[test]
     fn a_pinned_plugin_prompt_follows_the_system_prompt_only_when_there_is_one() {
-        let mut snapshot = PromptSnapshot { system: "pinned".into(), host_system: None, plugin_prompt: String::new(), plugin_references: vec![], tools: vec![], owners: BTreeMap::new() };
+        let mut snapshot = PromptSnapshot {
+            system: "pinned".into(),
+            host_system: None,
+            plugin_prompt: String::new(),
+            plugin_references: vec![],
+            tools: vec![],
+            owners: BTreeMap::new(),
+        };
         assert_eq!(snapshot.with_plugin_prompt("base"), "base");
         snapshot.plugin_prompt = "plugins".into();
         assert_eq!(snapshot.with_plugin_prompt("base"), "base\n\nplugins");
@@ -830,7 +1157,14 @@ mod storage_tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("sessions/chat");
         let copy = root.path().join("sessions/copy");
-        let mut history = History { summary: Some(Summary { through: 1, text: "older".into(), compressions: 1 }), ..Default::default() };
+        let mut history = History {
+            summary: Some(Summary {
+                through: 1,
+                text: "older".into(),
+                compressions: 1,
+            }),
+            ..Default::default()
+        };
         history.turns.push(running("partial"));
         let authority = json!({"version":1,"receipts":[{"id":"one"},{"id":"two"}]});
         legacy(&dir, &history, Some(authority.clone()), 1);
@@ -840,23 +1174,65 @@ mod storage_tests {
         assert!(!store.saved.lock().unwrap().db.query_row(
             "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'conversation_prompt_snapshots')", [], |row| row.get::<_, bool>(0),
         ).unwrap());
-        let snapshot = PromptSnapshot { system: "pinned".into(), host_system: None, plugin_prompt: String::new(), plugin_references: vec![], tools: vec![json!({"name":"a"})], owners: BTreeMap::from([("a".into(), "owner".into())]) };
-        assert_eq!(store.pin_prompt_snapshot("native", snapshot.clone()).unwrap(), snapshot);
-        let other = PromptSnapshot { system: "other".into(), host_system: None, plugin_prompt: String::new(), plugin_references: vec![], tools: vec![], owners: BTreeMap::new() };
-        assert_eq!(store.pin_prompt_snapshot("native", other.clone()).unwrap(), snapshot);
+        let snapshot = PromptSnapshot {
+            system: "pinned".into(),
+            host_system: None,
+            plugin_prompt: String::new(),
+            plugin_references: vec![],
+            tools: vec![json!({"name":"a"})],
+            owners: BTreeMap::from([("a".into(), "owner".into())]),
+        };
+        assert_eq!(
+            store
+                .pin_prompt_snapshot("native", snapshot.clone())
+                .unwrap(),
+            snapshot
+        );
+        let other = PromptSnapshot {
+            system: "other".into(),
+            host_system: None,
+            plugin_prompt: String::new(),
+            plugin_references: vec![],
+            tools: vec![],
+            owners: BTreeMap::new(),
+        };
+        assert_eq!(
+            store.pin_prompt_snapshot("native", other.clone()).unwrap(),
+            snapshot
+        );
         store.pin_prompt_snapshot("child", other.clone()).unwrap();
         {
             let saved = store.saved.lock().unwrap();
-            let raw: String = saved.db.query_row("SELECT summary FROM conversations WHERE id = ?1", [&store.id], |row| row.get(0)).unwrap();
+            let raw: String = saved
+                .db
+                .query_row(
+                    "SELECT summary FROM conversations WHERE id = ?1",
+                    [&store.id],
+                    |row| row.get(0),
+                )
+                .unwrap();
             let old_reader: Summary = serde_json::from_str(&raw).unwrap();
             assert_eq!(Some(old_reader), history.summary);
-            let count: i64 = saved.db.query_row("SELECT count(*) FROM conversation_prompt_snapshots WHERE conversation = ?1", [&store.id], |row| row.get(0)).unwrap();
+            let count: i64 = saved
+                .db
+                .query_row(
+                    "SELECT count(*) FROM conversation_prompt_snapshots WHERE conversation = ?1",
+                    [&store.id],
+                    |row| row.get(0),
+                )
+                .unwrap();
             assert_eq!(count, 2);
         }
         history.turns[0] = running("more");
         store.save(&history).unwrap();
         store.commit(None, &authority).unwrap();
-        assert!(!serde_json::to_value(&history).unwrap().as_object().unwrap().contains_key("prompt_snapshots"));
+        assert!(
+            !serde_json::to_value(&history)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("prompt_snapshots")
+        );
         restore_conversation(&copy, conversation_json(&dir).unwrap().unwrap()).unwrap();
         drop(store);
         let (store, reopened) = Store::open(&dir).unwrap();
@@ -870,10 +1246,20 @@ mod storage_tests {
         assert!(!store.clear_prompt_snapshots().unwrap());
         {
             let saved = store.saved.lock().unwrap();
-            let count: i64 = saved.db.query_row("SELECT count(*) FROM conversation_prompt_snapshots WHERE conversation = ?1", [&store.id], |row| row.get(0)).unwrap();
+            let count: i64 = saved
+                .db
+                .query_row(
+                    "SELECT count(*) FROM conversation_prompt_snapshots WHERE conversation = ?1",
+                    [&store.id],
+                    |row| row.get(0),
+                )
+                .unwrap();
             assert_eq!(count, 0);
         }
-        assert_eq!(read_conversation(&dir).unwrap(), (history.clone(), Some(authority)));
+        assert_eq!(
+            read_conversation(&dir).unwrap(),
+            (history.clone(), Some(authority))
+        );
         drop(store);
         let (store, reopened) = Store::open(&dir).unwrap();
         assert_eq!(reopened, history);
@@ -885,14 +1271,32 @@ mod storage_tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("sessions/chat");
         let (store, mut history) = Store::open(&dir).unwrap();
-        history.turns.push(Turn { status: Status::Complete, ..running("answer") });
+        history.turns.push(Turn {
+            status: Status::Complete,
+            ..running("answer")
+        });
         let authority = json!({"version":1,"receipts":[{"id":"first"},{"id":"second"}]});
         store.commit(Some(&history), &authority).unwrap();
-        let snapshot = PromptSnapshot { system: "pinned".into(), host_system: None, plugin_prompt: String::new(), plugin_references: vec![], tools: vec![], owners: BTreeMap::new() };
-        store.pin_prompt_snapshot("native", snapshot.clone()).unwrap();
+        let snapshot = PromptSnapshot {
+            system: "pinned".into(),
+            host_system: None,
+            plugin_prompt: String::new(),
+            plugin_references: vec![],
+            tools: vec![],
+            owners: BTreeMap::new(),
+        };
+        store
+            .pin_prompt_snapshot("native", snapshot.clone())
+            .unwrap();
         store.pin_prompt_snapshot("child", snapshot).unwrap();
-        history.summary = Some(Summary { through: 1, text: "compressed".into(), compressions: 1 });
-        store.commit_refreshing_prompt(Some(&history), &authority).unwrap();
+        history.summary = Some(Summary {
+            through: 1,
+            text: "compressed".into(),
+            compressions: 1,
+        });
+        store
+            .commit_refreshing_prompt(Some(&history), &authority)
+            .unwrap();
         drop(store);
         let (store, reopened) = Store::open(&dir).unwrap();
         assert_eq!(reopened, history);
@@ -907,24 +1311,43 @@ mod storage_tests {
         let dir = root.path().join("sessions/chat");
         let (store, mut history) = Store::open(&dir).unwrap();
         history.turns.push(running("a"));
-        let mut authority = json!({"version":1,"generation":4,"receipts":[{"id":"one"},{"id":"two"}]});
+        let mut authority =
+            json!({"version":1,"generation":4,"receipts":[{"id":"one"},{"id":"two"}]});
         store.commit(Some(&history), &authority).unwrap();
-        assert_eq!(read_conversation(&dir).unwrap(), (history.clone(), Some(authority.clone())));
+        assert_eq!(
+            read_conversation(&dir).unwrap(),
+            (history.clone(), Some(authority.clone()))
+        );
         authority["receipts"][1]["status"] = json!("terminal");
-        assert_eq!(rows_written(&store, || store.commit(None, &authority).unwrap()), 1);
+        assert_eq!(
+            rows_written(&store, || store.commit(None, &authority).unwrap()),
+            1
+        );
         history.turns[0] = running("ab");
         store.save(&history).unwrap();
-        for changed in [json!({"receipts":[{"id":"two"}]}), json!({"receipts":[]}), json!({"receipts":null}), json!({"other":1})] {
+        for changed in [
+            json!({"receipts":[{"id":"two"}]}),
+            json!({"receipts":[]}),
+            json!({"receipts":null}),
+            json!({"other":1}),
+        ] {
             store.commit(None, &changed).unwrap();
             let (saved, read) = read_conversation(&dir).unwrap();
             assert_eq!(saved, history);
             // A missing list and an empty one mean the same to the gateway.
-            let expected = if changed["receipts"].is_null() && changed.get("receipts").is_some() { json!({"receipts":[]}) } else { changed };
+            let expected = if changed["receipts"].is_null() && changed.get("receipts").is_some() {
+                json!({"receipts":[]})
+            } else {
+                changed
+            };
             assert_eq!(read.unwrap(), expected);
         }
         drop(store);
         // The owner, not the engine, decides about a turn that was running.
-        assert_eq!(Store::open(&dir).unwrap().1.turns[0].status, Status::Running);
+        assert_eq!(
+            Store::open(&dir).unwrap().1.turns[0].status,
+            Status::Running
+        );
     }
 
     #[test]
@@ -950,17 +1373,28 @@ mod storage_tests {
         let mut other = db::open(root.path()).unwrap();
         let held = db::writing(&mut other).unwrap();
         BLOCKED.store(false, Ordering::SeqCst);
-        store.saved.lock().unwrap().db.busy_handler(Some(busy)).unwrap();
+        store
+            .saved
+            .lock()
+            .unwrap()
+            .db
+            .busy_handler(Some(busy))
+            .unwrap();
         let live = AtomicBool::new(true);
         let error = std::thread::scope(|scope| {
-            let attempt = scope.spawn(|| store.commit_checked(Some(&history), &rejected, || {
-                anyhow::ensure!(live.load(Ordering::SeqCst), "lease expired");
-                Ok(())
-            }));
+            let attempt = scope.spawn(|| {
+                store.commit_checked(Some(&history), &rejected, || {
+                    anyhow::ensure!(live.load(Ordering::SeqCst), "lease expired");
+                    Ok(())
+                })
+            });
             // SQLite's busy handler confirms the commit has reached the held write lock.
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             while !BLOCKED.load(Ordering::SeqCst) {
-                assert!(std::time::Instant::now() < deadline, "commit did not reach the held write lock");
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "commit did not reach the held write lock"
+                );
                 std::thread::yield_now();
             }
             live.store(false, Ordering::SeqCst);
@@ -969,7 +1403,10 @@ mod storage_tests {
         });
         assert!(error.to_string().contains("lease expired"));
         assert_eq!(store.authority(), Some(initial.clone()));
-        assert_eq!(read_conversation(&dir).unwrap(), (original.clone(), Some(initial.clone())));
+        assert_eq!(
+            read_conversation(&dir).unwrap(),
+            (original.clone(), Some(initial.clone()))
+        );
         // A subsequent authority-only commit must retain the old history in the writer's cache too.
         let after = json!({"version":1,"generation":3});
         store.commit(None, &after).unwrap();
@@ -980,25 +1417,52 @@ mod storage_tests {
     fn a_json_chat_moves_once_with_its_running_turn_and_keeps_its_file() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("sessions/chat");
-        let mut history = History { summary: Some(Summary { through: 1, text: "earlier".into(), compressions: 1 }), ..Default::default() };
-        history.turns = vec![Turn { status: Status::Complete, ..running("done") }, running("")];
+        let mut history = History {
+            summary: Some(Summary {
+                through: 1,
+                text: "earlier".into(),
+                compressions: 1,
+            }),
+            ..Default::default()
+        };
+        history.turns = vec![
+            Turn {
+                status: Status::Complete,
+                ..running("done")
+            },
+            running(""),
+        ];
         let authority = json!({"version":1,"receipts":[{"id":"r","n":[1,2]}],"staged":{"x":1}});
         legacy(&dir, &history, Some(authority.clone()), 7);
-        let checkpoint = Checkpoint { revision: 7, index: 1, turn: running("streamed") };
-        fs::write(dir.join(LEGACY_CHECKPOINT), serde_json::to_vec(&checkpoint).unwrap()).unwrap();
+        let checkpoint = Checkpoint {
+            revision: 7,
+            index: 1,
+            turn: running("streamed"),
+        };
+        fs::write(
+            dir.join(LEGACY_CHECKPOINT),
+            serde_json::to_vec(&checkpoint).unwrap(),
+        )
+        .unwrap();
         let original = fs::read(dir.join(LEGACY)).unwrap();
         history.turns[1] = running("streamed");
 
         // Reading does not move it.
         assert!(has_conversation(&dir).unwrap());
-        assert_eq!(read_conversation(&dir).unwrap(), (history.clone(), Some(authority.clone())));
+        assert_eq!(
+            read_conversation(&dir).unwrap(),
+            (history.clone(), Some(authority.clone()))
+        );
         assert!(!root.path().join(db::FILE).exists());
 
         let (store, opened) = Store::open(&dir).unwrap();
         assert_eq!(opened, history);
         assert_eq!(store.authority(), Some(authority.clone()));
         assert!(!dir.join(LEGACY).exists() && !dir.join(LEGACY_CHECKPOINT).exists());
-        assert_eq!(fs::read(dir.join(format!("{LEGACY}.{}", db::MIGRATED))).unwrap(), original);
+        assert_eq!(
+            fs::read(dir.join(format!("{LEGACY}.{}", db::MIGRATED))).unwrap(),
+            original
+        );
         drop(store);
 
         // A file that could not be renamed, or that an older version left, does not replace the chat.
@@ -1012,19 +1476,37 @@ mod storage_tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("sessions/chat");
         let mut history = History::default();
-        history.turns = vec![Turn { status: Status::Complete, ..running("first") }, Turn { status: Status::Complete, ..running("secret second") }];
+        history.turns = vec![
+            Turn {
+                status: Status::Complete,
+                ..running("first")
+            },
+            Turn {
+                status: Status::Complete,
+                ..running("secret second")
+            },
+        ];
         legacy(&dir, &history, None, 1);
         fs::write(dir.join(LEGACY_CHECKPOINT), b"{}").unwrap();
         let kept = dir.join(format!("{LEGACY}.{}", db::MIGRATED));
         let checkpoint = dir.join(format!("{LEGACY_CHECKPOINT}.{}", db::MIGRATED));
         let (store, mut opened) = Store::open(&dir).unwrap();
-        assert!(kept.exists() && checkpoint.exists(), "the file is kept after the move");
-        opened.turns.push(Turn { status: Status::Complete, ..running("third") });
+        assert!(
+            kept.exists() && checkpoint.exists(),
+            "the file is kept after the move"
+        );
+        opened.turns.push(Turn {
+            status: Status::Complete,
+            ..running("third")
+        });
         store.save(&opened).unwrap();
         assert!(kept.exists(), "a new reply does not remove it");
         opened.rewind(1);
         store.save(&opened).unwrap();
-        assert!(!kept.exists() && !checkpoint.exists(), "the removed turns are not kept in the earlier file");
+        assert!(
+            !kept.exists() && !checkpoint.exists(),
+            "the removed turns are not kept in the earlier file"
+        );
         assert_eq!(read_history(&dir).unwrap(), opened);
         opened.rewind(0);
         store.save(&opened).unwrap();
@@ -1037,7 +1519,16 @@ mod storage_tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("sessions/chat");
         let mut history = History::default();
-        history.turns = vec![Turn { status: Status::Complete, ..running("first") }, Turn { status: Status::Complete, ..running("secret second") }];
+        history.turns = vec![
+            Turn {
+                status: Status::Complete,
+                ..running("first")
+            },
+            Turn {
+                status: Status::Complete,
+                ..running("secret second")
+            },
+        ];
         legacy(&dir, &history, None, 1);
         let kept = dir.join(format!("{LEGACY}.{}", db::MIGRATED));
         let (store, mut opened) = Store::open(&dir).unwrap();
@@ -1057,8 +1548,15 @@ mod storage_tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("sessions/chat");
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "history::storage_tests::child_saves_until_killed", "--nocapture"])
-            .env("MERCURY_TEST_SAVES", &dir).stdout(std::process::Stdio::null()).spawn().unwrap();
+            .args([
+                "--exact",
+                "history::storage_tests::child_saves_until_killed",
+                "--nocapture",
+            ])
+            .env("MERCURY_TEST_SAVES", &dir)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while read_history(&dir).map_or(0, |history| history.turns.len()) < 5 {
             assert!(std::time::Instant::now() < deadline);
@@ -1069,19 +1567,29 @@ mod storage_tests {
         let (history, authority) = read_conversation(&dir).unwrap();
         assert!(history.turns.len() >= 5);
         // Each save adds one turn and one receipt. Neither is ever without the other.
-        assert_eq!(authority.unwrap()["receipts"].as_array().unwrap().len(), history.turns.len());
+        assert_eq!(
+            authority.unwrap()["receipts"].as_array().unwrap().len(),
+            history.turns.len()
+        );
         assert_eq!(Store::open(&dir).unwrap().1, history);
     }
 
     #[test]
     fn child_saves_until_killed() {
-        let Some(dir) = std::env::var_os("MERCURY_TEST_SAVES") else { return };
+        let Some(dir) = std::env::var_os("MERCURY_TEST_SAVES") else {
+            return;
+        };
         let (store, mut history) = Store::open(Path::new(&dir)).unwrap();
         let mut receipts = Vec::new();
         loop {
-            history.turns.push(Turn { status: Status::Complete, ..running(&"x".repeat(20_000)) });
+            history.turns.push(Turn {
+                status: Status::Complete,
+                ..running(&"x".repeat(20_000))
+            });
             receipts.push(json!({"turn": history.turns.len(), "text": "y".repeat(20_000)}));
-            store.commit(Some(&history), &json!({"receipts": receipts})).unwrap();
+            store
+                .commit(Some(&history), &json!({"receipts": receipts}))
+                .unwrap();
         }
     }
 
@@ -1092,14 +1600,27 @@ mod storage_tests {
         let (store, mut history) = Store::open(&dir).unwrap();
         let mut authority = json!({"generation": 0, "receipts": []});
         for n in 0..400 {
-            history.turns.push(Turn { status: Status::Complete, ..running(&"z".repeat(2_000)) });
-            authority["receipts"].as_array_mut().unwrap().push(json!({"n": n, "text": "r".repeat(2_000)}));
+            history.turns.push(Turn {
+                status: Status::Complete,
+                ..running(&"z".repeat(2_000))
+            });
+            authority["receipts"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"n": n, "text": "r".repeat(2_000)}));
         }
         store.commit(Some(&history), &authority).unwrap();
         history.turns.push(running(""));
         authority["generation"] = json!(1);
-        authority["receipts"].as_array_mut().unwrap().push(json!({"n": 400}));
-        assert_eq!(rows_written(&store, || store.commit(Some(&history), &authority).unwrap()), 3, "the turn, its receipt and the state");
+        authority["receipts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"n": 400}));
+        assert_eq!(
+            rows_written(&store, || store.commit(Some(&history), &authority).unwrap()),
+            3,
+            "the turn, its receipt and the state"
+        );
         assert_eq!(read_conversation(&dir).unwrap(), (history, Some(authority)));
     }
 
@@ -1110,32 +1631,63 @@ mod storage_tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(LEGACY), b"{\"version\":1,\"turns\":[").unwrap();
         assert!(Store::open(&dir).is_err());
-        assert_eq!(fs::read(dir.join(LEGACY)).unwrap(), b"{\"version\":1,\"turns\":[");
-        legacy(&dir, &History { version: 2, ..Default::default() }, None, 1);
+        assert_eq!(
+            fs::read(dir.join(LEGACY)).unwrap(),
+            b"{\"version\":1,\"turns\":["
+        );
+        legacy(
+            &dir,
+            &History {
+                version: 2,
+                ..Default::default()
+            },
+            None,
+            1,
+        );
         assert!(Store::open(&dir).is_err());
         assert!(dir.join(LEGACY).is_file());
         // A checkpoint from another save is not applied.
         let mut history = History::default();
-        history.turns.push(Turn { status: Status::Complete, ..running("saved") });
+        history.turns.push(Turn {
+            status: Status::Complete,
+            ..running("saved")
+        });
         legacy(&dir, &history, None, 2);
-        let stale = Checkpoint { revision: 1, index: 0, turn: running("stale") };
-        fs::write(dir.join(LEGACY_CHECKPOINT), serde_json::to_vec(&stale).unwrap()).unwrap();
+        let stale = Checkpoint {
+            revision: 1,
+            index: 0,
+            turn: running("stale"),
+        };
+        fs::write(
+            dir.join(LEGACY_CHECKPOINT),
+            serde_json::to_vec(&stale).unwrap(),
+        )
+        .unwrap();
         assert_eq!(Store::open(&dir).unwrap().1, history);
     }
 
     #[test]
     fn chats_share_a_database_and_are_created_backed_up_and_deleted_apart() {
         let root = tempfile::tempdir().unwrap();
-        let (a, b) = (root.path().join("sessions/a"), root.path().join("sessions/b"));
+        let (a, b) = (
+            root.path().join("sessions/a"),
+            root.path().join("sessions/b"),
+        );
         let mut history = History::default();
-        history.turns.push(Turn { status: Status::Complete, ..running("kept") });
+        history.turns.push(Turn {
+            status: Status::Complete,
+            ..running("kept")
+        });
         create_conversation(&a, &history).unwrap();
         assert!(create_conversation(&a, &history).is_err());
         let (open_a, _) = Store::open(&a).unwrap();
         assert!(Store::open(&a).is_err(), "one owner at a time");
         restore_conversation(&b, conversation_json(&a).unwrap().unwrap()).unwrap();
         let (open_b, mut other) = Store::open(&b).unwrap();
-        other.turns.push(Turn { status: Status::Complete, ..running("only b") });
+        other.turns.push(Turn {
+            status: Status::Complete,
+            ..running("only b")
+        });
         open_b.save(&other).unwrap();
         assert_eq!(read_history(&a).unwrap(), history);
         assert_eq!(read_history(&b).unwrap(), other);
@@ -1150,14 +1702,20 @@ mod storage_tests {
 /// Atomically replace the destination with an already prepared temporary file.
 #[cfg(not(windows))]
 /// Atomically replace a file, retrying transient sharing errors on Windows.
-pub fn persist_with_retry(file: NamedTempFile, path: &Path) -> Result<File, tempfile::PersistError> {
+pub fn persist_with_retry(
+    file: NamedTempFile,
+    path: &Path,
+) -> Result<File, tempfile::PersistError> {
     file.persist(path)
 }
 
 /// Atomically replace the destination, retrying transient Windows sharing failures.
 #[cfg(windows)]
 /// Atomically replace a file, retrying transient sharing errors on Windows.
-pub fn persist_with_retry(mut file: NamedTempFile, path: &Path) -> Result<File, tempfile::PersistError> {
+pub fn persist_with_retry(
+    mut file: NamedTempFile,
+    path: &Path,
+) -> Result<File, tempfile::PersistError> {
     // Windows may briefly deny replacing a file held by a reader. Retry the same
     // synced file, keeping the previous version intact on every failure.
     for delay_ms in [5, 10, 20, 40, 80, 160] {
@@ -1182,7 +1740,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("conversation.json");
         fs::write(&path, b"old").unwrap();
-        let hold_reader = || OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        let hold_reader = || {
+            OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&path)
+                .unwrap()
+        };
         let pending = |data: &[u8]| {
             let mut file = NamedTempFile::new_in(dir.path()).unwrap();
             file.write_all(data).unwrap();
@@ -1213,23 +1777,47 @@ mod tests {
 /// or busy legacy files do not hide matches in other conversations.
 pub(crate) fn migrate_search_legacy(root: &Path, ids: &[String]) -> Result<()> {
     let sessions = root.join("sessions");
-    if !fs::symlink_metadata(&sessions).is_ok_and(|m| m.file_type().is_dir()) { return Ok(()); }
+    if !fs::symlink_metadata(&sessions).is_ok_and(|m| m.file_type().is_dir()) {
+        return Ok(());
+    }
     for id in ids {
         let dir = sessions.join(id);
-        if !fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir()) { continue; }
+        if !fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir()) {
+            continue;
+        }
         let regular_or_absent = |name: &str| match fs::symlink_metadata(dir.join(name)) {
             Ok(metadata) => metadata.file_type().is_file(),
             Err(error) => error.kind() == std::io::ErrorKind::NotFound,
         };
         if !fs::symlink_metadata(dir.join(LEGACY)).is_ok_and(|m| m.file_type().is_file())
-            || !regular_or_absent(LEGACY_CHECKPOINT) || !regular_or_absent("session.lock") { continue; }
-        let Ok(lock) = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dir.join("session.lock")) else { continue };
-        if lock.try_lock().is_err() { continue; }
+            || !regular_or_absent(LEGACY_CHECKPOINT)
+            || !regular_or_absent("session.lock")
+        {
+            continue;
+        }
+        let Ok(lock) = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join("session.lock"))
+        else {
+            continue;
+        };
+        if lock.try_lock().is_err() {
+            continue;
+        }
         // Recheck after taking the lock, before reading the legacy files.
         if !fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir())
             || !fs::symlink_metadata(dir.join(LEGACY)).is_ok_and(|m| m.file_type().is_file())
-            || !regular_or_absent(LEGACY_CHECKPOINT) || !regular_or_absent("session.lock") { continue; }
-        let Ok(mut connection) = db::open(root) else { continue };
+            || !regular_or_absent(LEGACY_CHECKPOINT)
+            || !regular_or_absent("session.lock")
+        {
+            continue;
+        }
+        let Ok(mut connection) = db::open(root) else {
+            continue;
+        };
         let (_, key) = db::place(&dir);
         let _ = migrate_legacy(&mut connection, &key, &dir);
     }

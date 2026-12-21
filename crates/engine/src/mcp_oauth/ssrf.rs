@@ -48,7 +48,8 @@ impl reqwest::dns::Resolve for OAuthDns {
                     SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
                 ]
             } else {
-                let addresses: Vec<_> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+                let addresses: Vec<_> =
+                    tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
                 public_dns(&host, addresses.iter().map(SocketAddr::ip))?;
                 addresses
             };
@@ -57,7 +58,10 @@ impl reqwest::dns::Resolve for OAuthDns {
     }
 }
 
-fn public_dns(host: &str, mut addresses: impl Iterator<Item = std::net::IpAddr>) -> std::io::Result<()> {
+fn public_dns(
+    host: &str,
+    mut addresses: impl Iterator<Item = std::net::IpAddr>,
+) -> std::io::Result<()> {
     if addresses.next().is_some_and(|ip| !ip_is_non_public(ip))
         && addresses.all(|ip| !ip_is_non_public(ip))
     {
@@ -74,7 +78,9 @@ fn public_dns(host: &str, mut addresses: impl Iterator<Item = std::net::IpAddr>)
 /// allowance goes through here so `::1`, `*.localhost`, and
 /// IPv4-mapped loopback forms classify identically everywhere.
 pub(crate) fn is_loopback_url(url: &Url) -> bool {
-    let Some(host) = url.host_str() else { return false };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
     let host = host.trim_matches(|c| c == '[' || c == ']');
     if localhost_name(host) {
         return true;
@@ -112,7 +118,9 @@ pub(crate) fn ip_is_loopback(ip: std::net::IpAddr) -> bool {
         || (match ip {
             std::net::IpAddr::V6(v6) => v6,
             std::net::IpAddr::V4(_) => return false,
-        }).to_ipv4().is_some_and(|v4| v4.is_loopback())
+        })
+        .to_ipv4()
+        .is_some_and(|v4| v4.is_loopback())
 }
 
 /// Whether `ip` is anything other than a public unicast destination:
@@ -151,17 +159,15 @@ pub(crate) fn ip_is_non_public(ip: std::net::IpAddr) -> bool {
 /// resolution ([`validate_dns_targets`]) classifies the addresses a
 /// hostname actually resolves to.
 pub(crate) fn host_is_non_public(url: &Url) -> bool {
-    let Some(host) = url.host_str() else { return true };
+    let Some(host) = url.host_str() else {
+        return true;
+    };
     let host = host.trim_matches(|c| c == '[' || c == ']');
     let lowered = host.trim_end_matches('.').to_ascii_lowercase();
-    if localhost_name(host)
-        || lowered.ends_with(".local")
-        || lowered.ends_with(".internal")
-    {
+    if localhost_name(host) || lowered.ends_with(".local") || lowered.ends_with(".internal") {
         return true;
     }
-    host.parse::<std::net::IpAddr>()
-        .is_ok_and(ip_is_non_public)
+    host.parse::<std::net::IpAddr>().is_ok_and(ip_is_non_public)
 }
 
 pub(crate) async fn resolve_host_addrs(
@@ -185,9 +191,7 @@ pub(crate) async fn validate_dns_targets<F, Fut>(
 ) -> Result<()>
 where
     F: Fn(String, u16) -> Fut,
-    Fut: std::future::Future<
-        Output = std::result::Result<Vec<std::net::IpAddr>, anyhow::Error>,
-    >,
+    Fut: std::future::Future<Output = std::result::Result<Vec<std::net::IpAddr>, anyhow::Error>>,
 {
     let mut checked: Vec<String> = Vec::new();
     for url in targets {
@@ -264,7 +268,11 @@ pub(crate) fn validate_discovered_endpoint(
 /// public server may not point it (loopback, private, or plain-HTTP
 /// endpoints). Only string fields that are present are checked here;
 /// missing endpoints fail at their point of use as before.
-pub(crate) fn validate_metadata_endpoints(meta: &Value, issuer: &Url, configured: &Url) -> Result<()> {
+pub(crate) fn validate_metadata_endpoints(
+    meta: &Value,
+    issuer: &Url,
+    configured: &Url,
+) -> Result<()> {
     for (field, what) in [
         ("authorization_endpoint", "authorization"),
         ("token_endpoint", "token"),
@@ -278,7 +286,10 @@ pub(crate) fn validate_metadata_endpoints(meta: &Value, issuer: &Url, configured
 }
 
 pub(crate) fn check_deadline(deadline: std::time::Instant) -> Result<()> {
-    ensure!(std::time::Instant::now() < deadline, "OAuth discovery timed out");
+    ensure!(
+        std::time::Instant::now() < deadline,
+        "OAuth discovery timed out"
+    );
     Ok(())
 }
 
@@ -305,7 +316,11 @@ pub(crate) const MAX_OAUTH_JSON_BYTES: usize = 128 * 1024;
 /// streamed chunks are counted, so chunked or misdeclared oversized
 /// bodies never materialize in memory either.
 pub(crate) async fn json_capped(mut response: reqwest::Response) -> Result<Value> {
-    ensure!(response.status().is_success(), "OAuth request failed with HTTP {}", response.status());
+    ensure!(
+        response.status().is_success(),
+        "OAuth request failed with HTTP {}",
+        response.status()
+    );
     ensure!(
         response
             .content_length()

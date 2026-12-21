@@ -335,14 +335,23 @@ fn updating_a_disabled_plugin_preserves_its_preferences_and_failed_publication_r
     let update = |commit: &str, text: &str| {
         fs::write(source.join("plugin.json"), r#"{"name":"tiny"}"#).unwrap();
         fs::write(skill.join("SKILL.md"), text).unwrap();
-        install_checkout(&root, &entry(&commit.repeat(40), ""), &source, None, |_, _| {
-            panic!("no requirements")
-        })
+        install_checkout(
+            &root,
+            &entry(&commit.repeat(40), ""),
+            &source,
+            None,
+            |_, _| panic!("no requirements"),
+        )
     };
     update("a", "first document").unwrap();
     crate::skill_catalog::enable(&root, SKILL, false).unwrap();
     assert!(update("d", "still optional").unwrap().enabled);
-    assert!(crate::skill_catalog::status(&root).unwrap().disabled.contains(SKILL));
+    assert!(
+        crate::skill_catalog::status(&root)
+            .unwrap()
+            .disabled
+            .contains(SKILL)
+    );
     set_enabled(&root, "tiny", false).unwrap();
     let kept = update("b", "updated document").unwrap();
     assert!(!kept.enabled);
@@ -369,8 +378,14 @@ fn updating_a_disabled_plugin_preserves_its_preferences_and_failed_publication_r
     // An explicit re-enable has the same effect as the plugin switch.
     fs::remove_dir(lock).unwrap();
     let reactivated = install_checkout_with_enabled(
-        &root, &entry(&"e".repeat(40), ""), &source, None, Some(true), |_, _| unreachable!(),
-    ).unwrap();
+        &root,
+        &entry(&"e".repeat(40), ""),
+        &source,
+        None,
+        Some(true),
+        |_, _| unreachable!(),
+    )
+    .unwrap();
     assert!(reactivated.enabled);
     let catalog = crate::skill_catalog::status(&root).unwrap();
     assert!(catalog.installed.contains(SKILL));
@@ -403,9 +418,13 @@ def register(ctx):
     )
     .unwrap();
     let marker = root.join("plugin-data/tiny/registration-count");
-    let record = install_checkout(&root, &entry(&"5".repeat(40), ""), &package, None, |_, _| {
-        panic!("no requirements")
-    })
+    let record = install_checkout(
+        &root,
+        &entry(&"5".repeat(40), ""),
+        &package,
+        None,
+        |_, _| panic!("no requirements"),
+    )
     .unwrap();
     assert_eq!(
         record.provenance.as_ref().unwrap().python_requirements,
@@ -478,17 +497,30 @@ fn ids_with_underscores_install_apart_from_their_hyphenated_twin() {
             json!({"name": name, "version": "1.0.0"}).to_string(),
         )
         .unwrap();
-        let catalog = CatalogEntry { name: name.into(), ..entry(&"6".repeat(40), "") };
-        records.push(install_checkout(&profile, &catalog, &source, None, |_, _| unreachable!()).unwrap());
+        let catalog = CatalogEntry {
+            name: name.into(),
+            ..entry(&"6".repeat(40), "")
+        };
+        records.push(
+            install_checkout(&profile, &catalog, &source, None, |_, _| unreachable!()).unwrap(),
+        );
     }
-    let names: Vec<_> = installed(&profile).unwrap().into_iter().map(|plugin| plugin.name).collect();
+    let names: Vec<_> = installed(&profile)
+        .unwrap()
+        .into_iter()
+        .map(|plugin| plugin.name)
+        .collect();
     assert_eq!(names, ["hermes_otel", "hermes-otel"]);
     assert!(profile.join("plugins/hermes_otel/plugin.json").is_file());
     assert!(profile.join("plugins/hermes-otel/plugin.json").is_file());
     for record in &records {
-        assert_eq!(provenance_status(&profile, record).state, ProvenanceState::Trusted, "{}", record.name);
+        assert_eq!(
+            provenance_status(&profile, record).state,
+            ProvenanceState::Trusted,
+            "{}",
+            record.name
+        );
     }
-
 }
 
 #[test]
@@ -498,7 +530,11 @@ fn a_profile_replaced_while_dependencies_download_never_receives_the_install() {
     let home = temp.path().join("profiles/work");
     let source = temp.path().join("source");
     fs::create_dir(&source).unwrap();
-    fs::write(source.join("plugin.yaml"), "name: tiny\npython_dependencies: [tiny==1.0]\n").unwrap();
+    fs::write(
+        source.join("plugin.yaml"),
+        "name: tiny\npython_dependencies: [tiny==1.0]\n",
+    )
+    .unwrap();
     fs::write(source.join("__init__.py"), "").unwrap();
     let pin = entry(&"9".repeat(40), "");
     let identity = PluginSource::from_catalog(&pin).unwrap();
@@ -508,7 +544,8 @@ fn a_profile_replaced_while_dependencies_download_never_receives_the_install() {
         profile.replace();
         fs::write(stage.join("marker"), "download complete")?;
         Ok(())
-    }).unwrap_err();
+    })
+    .unwrap_err();
     assert!(format!("{error:#}").contains("created again"), "{error:#}");
     assert!(!home.join("plugins/tiny").exists());
     assert!(!home.join("plugins/installed.json").exists());

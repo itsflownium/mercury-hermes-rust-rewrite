@@ -177,7 +177,8 @@ async fn a_late_opt_out_refits_plain_text_before_the_first_turn_post() {
     session.settings.subscription_compaction = true;
     let mut owner = provider("fixture");
     let mut route = owner.continuation_route();
-    let continuation = responses_reasoning::capture(route.as_deref().unwrap(), vec![item("sealed")]);
+    let continuation =
+        responses_reasoning::capture(route.as_deref().unwrap(), vec![item("sealed")]);
     session.history = serde_json::from_value(json!({
         "version": 1, "turns": [
             {"prompt":"Earlier","model":"local","status":{"state":"complete"},
@@ -185,47 +186,98 @@ async fn a_late_opt_out_refits_plain_text_before_the_first_turn_post() {
             {"prompt":"Next question","model":"local","status":{"state":"complete"},"entries":[]}
         ]
     })).unwrap();
-    let plan = TurnCompaction::begin(&session, Native, &TurnControls::default(), &mut owner, budget);
+    let plan = TurnCompaction::begin(
+        &session,
+        Native,
+        &TurnControls::default(),
+        &mut owner,
+        budget,
+    );
     assert_eq!(plan, Replay);
-    let mut messages = provider::conversation_messages(&session.history, root.path(), route.as_deref()).unwrap();
+    let mut messages =
+        provider::conversation_messages(&session.history, root.path(), route.as_deref()).unwrap();
     assert!(crate::context::estimate(&messages, &[]) > budget);
     // The turn loop drafts a reply after building the request, before the late settings check.
     session.history.turns[1].entries.push(Entry::Assistant {
-        text: String::new(), calls: vec![], continuation: None,
+        text: String::new(),
+        calls: vec![],
+        continuation: None,
     });
     assert_eq!(plan.for_request(&mut owner, false, false), Local);
     let required = plan.requires_checkpoint(false);
     assert!(required);
-    let reply = owner.stream_with_replay(messages.clone(), &[], route.as_deref(), required, |_| Ok(())).await;
+    let reply = owner
+        .stream_with_replay(
+            messages.clone(),
+            &[],
+            route.as_deref(),
+            required,
+            |_| Ok(()),
+        )
+        .await;
     let reason = RefitRequired::pending(&reply, false, false).unwrap();
     assert_eq!(reason, RefitRequired::Unavailable);
 
     let log = Arc::new(Mutex::new(Vec::<Value>::new()));
     let seen = Arc::clone(&log);
-    let app = Router::new().route("/responses", post(move |Json(body): Json<Value>| {
-        let seen = Arc::clone(&seen);
-        async move {
-            seen.lock().unwrap().push(body);
-            let delta = json!({"type":"response.output_text.delta","delta":"Saved summary."});
-            let end = json!({"type":"response.completed","response":{"output":[]}});
-            ([("content-type","text/event-stream")], format!("data: {delta}\n\ndata: {end}\n\n"))
-        }
-    }));
+    let app = Router::new().route(
+        "/responses",
+        post(move |Json(body): Json<Value>| {
+            let seen = Arc::clone(&seen);
+            async move {
+                seen.lock().unwrap().push(body);
+                let delta = json!({"type":"response.output_text.delta","delta":"Saved summary."});
+                let end = json!({"type":"response.completed","response":{"output":[]}});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {delta}\n\ndata: {end}\n\n"),
+                )
+            }
+        }),
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(axum::serve(listener, app).into_future());
     let mut local = Provider::new(Config {
-        base_url: base.clone(), model: "local".into(), api_key: "fixture".into(), ..Default::default()
-    }).unwrap();
+        base_url: base.clone(),
+        model: "local".into(),
+        api_key: "fixture".into(),
+        ..Default::default()
+    })
+    .unwrap();
     local.protocol = Protocol::Responses;
     local.endpoint = format!("{base}/responses").parse().unwrap();
 
     let (events, _rx) = async_channel::unbounded();
-    session.refit_checkpoint(reason, &mut route, 1, &mut local, &mut messages, &[], budget, &events, true)
-        .await.unwrap();
-    local.stream_with_replay(messages, &[], route.as_deref(), plan.requires_checkpoint(true), |_| Ok(())).await.unwrap();
+    session
+        .refit_checkpoint(
+            reason,
+            &mut route,
+            1,
+            &mut local,
+            &mut messages,
+            &[],
+            budget,
+            &events,
+            true,
+        )
+        .await
+        .unwrap();
+    local
+        .stream_with_replay(
+            messages,
+            &[],
+            route.as_deref(),
+            plan.requires_checkpoint(true),
+            |_| Ok(()),
+        )
+        .await
+        .unwrap();
     let requests = log.lock().unwrap();
-    let turn_requests: Vec<_> = requests.iter().filter(|body| body.to_string().contains("Next question")).collect();
+    let turn_requests: Vec<_> = requests
+        .iter()
+        .filter(|body| body.to_string().contains("Next question"))
+        .collect();
     assert_eq!(turn_requests.len(), 1);
     let sent = turn_requests[0];
     assert!(crate::context::estimate(sent["input"].as_array().unwrap(), &[]) <= budget);
@@ -244,8 +296,13 @@ async fn a_checkpoint_with_an_unpaired_tail_is_rejected_before_sending() {
         item("sealed"),
         json!({"type":"function_call","call_id":"unpaired","name":"tool","arguments":"{}"}),
     ]);
-    let reply = owner.request_stream(&mut body, route.as_deref(), true, None, true, |_| Ok(())).await;
-    assert_eq!(RefitRequired::pending(&reply, false, false), Some(RefitRequired::Unavailable));
+    let reply = owner
+        .request_stream(&mut body, route.as_deref(), true, None, true, |_| Ok(()))
+        .await;
+    assert_eq!(
+        RefitRequired::pending(&reply, false, false),
+        Some(RefitRequired::Unavailable)
+    );
 }
 
 #[test]

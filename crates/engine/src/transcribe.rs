@@ -338,11 +338,17 @@ mod tests {
         let dir = model_dir(home.path());
         fs::create_dir_all(&dir).unwrap();
         for asset in ASSETS {
-            File::create(dir.join(asset.name)).unwrap().set_len(asset.bytes).unwrap();
+            File::create(dir.join(asset.name))
+                .unwrap()
+                .set_len(asset.bytes)
+                .unwrap();
         }
         assert!(installed(home.path()));
         let listing = |dir: &Path| {
-            let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+            let mut names: Vec<_> = fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
             names.sort();
             names
         };
@@ -350,12 +356,27 @@ mod tests {
         let speech = Speech::default();
         let live = CancellationToken::new();
         let error = speech
-            .transcribe_installed(home.path().to_owned(), vec![1, 2], String::new(), live.clone())
+            .transcribe_installed(
+                home.path().to_owned(),
+                vec![1, 2],
+                String::new(),
+                live.clone(),
+            )
             .await
             .unwrap_err();
-        assert!(error.downcast_ref::<ModelUnavailable>().is_some(), "{error:#}");
-        assert!(format!("{error:#}").contains("Invalid or missing config.json"), "{error:#}");
-        assert_eq!(listing(&dir), before, "no lock, download or replacement appeared");
+        assert!(
+            error.downcast_ref::<ModelUnavailable>().is_some(),
+            "{error:#}"
+        );
+        assert!(
+            format!("{error:#}").contains("Invalid or missing config.json"),
+            "{error:#}"
+        );
+        assert_eq!(
+            listing(&dir),
+            before,
+            "no lock, download or replacement appeared"
+        );
         assert_eq!(speech.0.with(|model| model.is_none()), Some(true));
 
         // The model is removed during a take: still no preview and no download.
@@ -365,7 +386,10 @@ mod tests {
             .transcribe_installed(home.path().to_owned(), vec![1, 2], String::new(), live)
             .await
             .unwrap_err();
-        assert!(error.downcast_ref::<ModelUnavailable>().is_some(), "{error:#}");
+        assert!(
+            error.downcast_ref::<ModelUnavailable>().is_some(),
+            "{error:#}"
+        );
         assert!(!dir.exists(), "the model folder is not recreated");
     }
 
@@ -414,9 +438,16 @@ mod tests {
             return Ok(());
         }
         let home = tempfile::tempdir()?;
-        fs::write(home.path().join("speech-models"), b"blocked model directory")?;
+        fs::write(
+            home.path().join("speech-models"),
+            b"blocked model directory",
+        )?;
         // Setup itself fails: no model directory is reported for one that cannot exist.
-        assert!(prepare_model(home.path(), &CancellationToken::new()).await.is_err());
+        assert!(
+            prepare_model(home.path(), &CancellationToken::new())
+                .await
+                .is_err()
+        );
         let error = Speech::default()
             .transcribe(
                 home.path().to_path_buf(),

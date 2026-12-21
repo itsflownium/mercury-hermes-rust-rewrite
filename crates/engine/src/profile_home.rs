@@ -16,8 +16,13 @@ const ID_BYTES: usize = 16;
 
 /// Whether `home` names a profile folder: `<registry>/profiles/<name>`.
 pub fn is_named_home(home: &Path) -> bool {
-    home.parent().and_then(Path::file_name).is_some_and(|parent| parent == "profiles")
-        && home.file_name().and_then(|name| name.to_str()).is_some_and(|name| name != "default" && !name.starts_with('.'))
+    home.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|parent| parent == "profiles")
+        && home
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name != "default" && !name.starts_with('.'))
 }
 
 /// The id `home` recorded, or `None` for a profile that predates identity records.
@@ -26,10 +31,16 @@ pub fn identity(home: &Path) -> Result<Option<String>> {
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).with_context(|| format!("Could not read {}", path.display())),
+        Err(error) => {
+            return Err(error).with_context(|| format!("Could not read {}", path.display()));
+        }
     };
-    let record: serde_json::Value = serde_json::from_slice(&bytes).with_context(|| format!("Could not read {}", path.display()))?;
-    let id = record.get("id").and_then(serde_json::Value::as_str).filter(|id| !id.is_empty())
+    let record: serde_json::Value = serde_json::from_slice(&bytes)
+        .with_context(|| format!("Could not read {}", path.display()))?;
+    let id = record
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| !id.is_empty())
         .with_context(|| format!("{} holds no profile id", path.display()))?;
     Ok(Some(id.to_owned()))
 }
@@ -37,34 +48,45 @@ pub fn identity(home: &Path) -> Result<Option<String>> {
 /// Record a fresh id for the profile at `home`, replacing one an archive carried. Creation and import
 /// use this so a profile created under a used name, or restored from an archive, is a new profile.
 pub fn write_identity(home: &Path) -> Result<String> {
-    ensure!(home.is_dir(), "Profile home does not exist: {}", home.display());
+    ensure!(
+        home.is_dir(),
+        "Profile home does not exist: {}",
+        home.display()
+    );
     let id = new_id()?;
     let file = tempfile::NamedTempFile::new_in(home)?;
     serde_json::to_writer(file.as_file(), &serde_json::json!({ "id": id }))?;
-    file.persist(home.join(IDENTITY_FILE)).with_context(|| format!("Could not record an identity for {}", home.display()))?;
+    file.persist(home.join(IDENTITY_FILE))
+        .with_context(|| format!("Could not record an identity for {}", home.display()))?;
     Ok(id)
 }
 
 /// The id `home` records, minting the first one for a profile that predates identity records.
 pub fn ensure_identity(home: &Path) -> Result<String> {
-    if let Some(id) = identity(home)? { return Ok(id) }
+    if let Some(id) = identity(home)? {
+        return Ok(id);
+    }
     mint_identity(home)
 }
 
 /// Mint and record an id, or read the one a concurrent writer recorded first: `persist_noclobber`
 /// lets exactly one write land, so both callers agree on the id.
 fn mint_identity(home: &Path) -> Result<String> {
-    ensure!(home.is_dir(), "Profile home does not exist: {}", home.display());
+    ensure!(
+        home.is_dir(),
+        "Profile home does not exist: {}",
+        home.display()
+    );
     let id = new_id()?;
     let file = tempfile::NamedTempFile::new_in(home)?;
     serde_json::to_writer(file.as_file(), &serde_json::json!({ "id": id }))?;
     match file.persist_noclobber(home.join(IDENTITY_FILE)) {
         Ok(_) => Ok(id),
         Err(error) => match error.error.kind() {
-            std::io::ErrorKind::AlreadyExists => {
-                identity(home)?.with_context(|| format!("Could not record an identity for {}", home.display()))
-            }
-            _ => Err(error.error).with_context(|| format!("Could not record an identity for {}", home.display())),
+            std::io::ErrorKind::AlreadyExists => identity(home)?
+                .with_context(|| format!("Could not record an identity for {}", home.display())),
+            _ => Err(error.error)
+                .with_context(|| format!("Could not record an identity for {}", home.display())),
         },
     }
 }
@@ -72,15 +94,22 @@ fn mint_identity(home: &Path) -> Result<String> {
 fn new_id() -> Result<String> {
     use ring::rand::SecureRandom;
     let mut bytes = [0u8; ID_BYTES];
-    ring::rand::SystemRandom::new().fill(&mut bytes).map_err(|_| anyhow::anyhow!("Could not generate a profile id"))?;
+    ring::rand::SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| anyhow::anyhow!("Could not generate a profile id"))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// Refuse a save into a profile that is gone, or into a folder that took a name this caller had
 /// already opened. Both answer with what the caller has to do about it: reopen the profile.
 pub fn ensure_live(home: &Path, expected: Option<&str>) -> Result<()> {
-    if !is_named_home(home) { return Ok(()) }
-    let name = home.file_name().and_then(|name| name.to_str()).unwrap_or("profile");
+    if !is_named_home(home) {
+        return Ok(());
+    }
+    let name = home
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("profile");
     if !home.is_dir() {
         bail!("Profile '{name}' no longer exists; reopen the profile before saving to it");
     }
@@ -99,9 +128,17 @@ pub fn lock_registry(registry: &Path) -> Result<std::fs::File> {
     use std::fs;
     let path = registry.join("profiles.lock");
     if let Ok(metadata) = fs::symlink_metadata(&path) {
-        ensure!(metadata.file_type().is_file(), "Profile lock must be a regular file");
+        ensure!(
+            metadata.file_type().is_file(),
+            "Profile lock must be a regular file"
+        );
     }
-    let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
     fs2::FileExt::lock_exclusive(&lock)?;
     Ok(lock)
 }
@@ -122,22 +159,35 @@ pub fn check_bot_deletion(registry: &Path, name: &str) -> Result<()> {
         Err(error) => return Err(error.into()),
     };
     let roster: Roster = serde_json::from_slice(&bytes).context("Could not read the bot roster")?;
-    ensure!(!roster.profile_deletions.contains_key(name), "Retry deleting this bot before opening it");
+    ensure!(
+        !roster.profile_deletions.contains_key(name),
+        "Retry deleting this bot before opening it"
+    );
     Ok(())
 }
 
 /// Lock ancestors from the outside in. An open has no prior ID, but still
 /// requires an existing home. Writers must supply the ID they opened.
 pub fn lock_named_registries(root: &Path, expected: Option<&str>) -> Result<Vec<std::fs::File>> {
-    let homes: Vec<_> = root.ancestors().step_by(2).take_while(|home| is_named_home(home)).collect();
+    let homes: Vec<_> = root
+        .ancestors()
+        .step_by(2)
+        .take_while(|home| is_named_home(home))
+        .collect();
     let mut locks = Vec::with_capacity(homes.len());
     for home in homes.into_iter().rev() {
-        let registry = home.parent().and_then(Path::parent).context("Missing profile registry")?;
+        let registry = home
+            .parent()
+            .and_then(Path::parent)
+            .context("Missing profile registry")?;
         locks.push(lock_registry(registry)?);
         // Check under each lock, before creating a lock in the next registry
         // and again once the innermost registry is stable.
         ensure_live(root, expected)?;
-        let name = home.file_name().and_then(|n| n.to_str()).context("Missing profile name")?;
+        let name = home
+            .file_name()
+            .and_then(|n| n.to_str())
+            .context("Missing profile name")?;
         let marker = registry.join(format!("{DELETE_RECORD_PREFIX}{name}"));
         ensure!(
             matches!(std::fs::symlink_metadata(marker), Err(error) if error.kind() == std::io::ErrorKind::NotFound),
@@ -165,15 +215,33 @@ impl<'a> ProfileWrite<'a> {
     /// A bot can live under a named profile. Lock from the outermost registry
     /// inward, so moving any parent waits until the local write has finished.
     pub fn named(root: &'a Path, identity: Option<&'a str>) -> Result<Self> {
-        ensure!(is_named_home(root) && identity.is_some(), "Reopen the named profile before saving");
+        ensure!(
+            is_named_home(root) && identity.is_some(),
+            "Reopen the named profile before saving"
+        );
         let locks = lock_named_registries(root, identity)?;
-        Ok(Self { root, identity, _registries: locks })
+        Ok(Self {
+            root,
+            identity,
+            _registries: locks,
+        })
     }
 
-    pub fn locked(root: &'a Path, identity: Option<&'a str>, registry: std::fs::File) -> Result<Self> {
+    pub fn locked(
+        root: &'a Path,
+        identity: Option<&'a str>,
+        registry: std::fs::File,
+    ) -> Result<Self> {
         ensure_live(root, identity)?;
-        ensure!(!is_named_home(root) || identity.is_some(), "Reopen the named profile before saving");
-        Ok(Self { root, identity, _registries: vec![registry] })
+        ensure!(
+            !is_named_home(root) || identity.is_some(),
+            "Reopen the named profile before saving"
+        );
+        Ok(Self {
+            root,
+            identity,
+            _registries: vec![registry],
+        })
     }
 }
 
@@ -181,8 +249,15 @@ impl<'a> ProfileWrite<'a> {
 // A bare path cannot tell an old profile from one that has since taken its name.
 impl ProfileTarget for Path {
     fn lock_for_write(&self) -> Result<ProfileWrite<'_>> {
-        ensure!(!is_named_home(self), "Use the opened profile when saving to a named home");
-        Ok(ProfileWrite { root: self, identity: None, _registries: Vec::new() })
+        ensure!(
+            !is_named_home(self),
+            "Use the opened profile when saving to a named home"
+        );
+        Ok(ProfileWrite {
+            root: self,
+            identity: None,
+            _registries: Vec::new(),
+        })
     }
 }
 
@@ -199,10 +274,22 @@ mod tests {
     #[test]
     fn only_a_folder_under_profiles_names_a_profile() {
         assert!(is_named_home(Path::new("/store/profiles/work")));
-        assert!(!is_named_home(Path::new("/store/profiles-root/work")), "the parent has to be named profiles");
-        assert!(!is_named_home(Path::new("/store/work")), "the library root is the default profile");
-        assert!(!is_named_home(Path::new("/store/profiles/.import-abc")), "a staging folder is not a profile");
-        assert!(!is_named_home(Path::new("/store/profiles/.deleted")), "the retirement folder is not a profile");
+        assert!(
+            !is_named_home(Path::new("/store/profiles-root/work")),
+            "the parent has to be named profiles"
+        );
+        assert!(
+            !is_named_home(Path::new("/store/work")),
+            "the library root is the default profile"
+        );
+        assert!(
+            !is_named_home(Path::new("/store/profiles/.import-abc")),
+            "a staging folder is not a profile"
+        );
+        assert!(
+            !is_named_home(Path::new("/store/profiles/.deleted")),
+            "the retirement folder is not a profile"
+        );
     }
 
     #[test]
@@ -210,13 +297,24 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("profiles/work");
         std::fs::create_dir_all(&home).unwrap();
-        assert_eq!(identity(&home).unwrap(), None, "a folder without the record has no id");
+        assert_eq!(
+            identity(&home).unwrap(),
+            None,
+            "a folder without the record has no id"
+        );
         let minted = ensure_identity(&home).unwrap();
         assert_eq!(minted.len(), ID_BYTES * 2);
         assert_eq!(identity(&home).unwrap().as_deref(), Some(minted.as_str()));
-        assert_eq!(ensure_identity(&home).unwrap(), minted, "a recorded id is kept");
+        assert_eq!(
+            ensure_identity(&home).unwrap(),
+            minted,
+            "a recorded id is kept"
+        );
         let replaced = write_identity(&home).unwrap();
-        assert_ne!(replaced, minted, "creation records a new profile, not the archive's");
+        assert_ne!(
+            replaced, minted,
+            "creation records a new profile, not the archive's"
+        );
         assert_eq!(identity(&home).unwrap().as_deref(), Some(replaced.as_str()));
     }
 
@@ -226,7 +324,10 @@ mod tests {
         let record = temp.path().join(IDENTITY_FILE);
         std::fs::create_dir(&record).unwrap();
         let error = identity(temp.path()).unwrap_err();
-        assert_eq!(error.to_string(), format!("Could not read {}", record.display()));
+        assert_eq!(
+            error.to_string(),
+            format!("Could not read {}", record.display())
+        );
         let cause = error.downcast_ref::<std::io::Error>().unwrap();
         assert_ne!(cause.kind(), std::io::ErrorKind::NotFound);
     }
@@ -248,7 +349,10 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join(IDENTITY_FILE), "{\"name\":\"work\"}").unwrap();
         let error = identity(&home).unwrap_err();
-        assert!(format!("{error:#}").contains("holds no profile id"), "{error:#}");
+        assert!(
+            format!("{error:#}").contains("holds no profile id"),
+            "{error:#}"
+        );
         std::fs::write(home.join(IDENTITY_FILE), "{\"id\":\"\"}").unwrap();
         assert!(identity(&home).is_err(), "an empty id is not an identity");
         std::fs::write(home.join(IDENTITY_FILE), "not json").unwrap();
@@ -256,14 +360,20 @@ mod tests {
         // A record that cannot be read at all is reported, not treated as an absent record.
         std::fs::remove_file(home.join(IDENTITY_FILE)).unwrap();
         std::fs::create_dir(home.join(IDENTITY_FILE)).unwrap();
-        assert!(identity(&home).is_err(), "an unreadable record is not a profile without one");
+        assert!(
+            identity(&home).is_err(),
+            "an unreadable record is not a profile without one"
+        );
     }
 
     #[test]
     fn a_missing_named_home_records_nothing() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("profiles/work");
-        assert!(ensure_identity(&home).is_err() && !home.exists(), "minting never creates a profile");
+        assert!(
+            ensure_identity(&home).is_err() && !home.exists(),
+            "minting never creates a profile"
+        );
         assert!(write_identity(&home).is_err() && !home.exists());
     }
 
@@ -304,14 +414,23 @@ mod tests {
         let id = ensure_identity(&home).unwrap();
         ensure_live(&home, Some(&id)).unwrap();
         ensure_live(&home, None).unwrap();
-        assert!(format!("{:#}", ensure_live(&home, Some("another-id")).unwrap_err()).contains("created again"));
+        assert!(
+            format!("{:#}", ensure_live(&home, Some("another-id")).unwrap_err())
+                .contains("created again")
+        );
         // A profile that lost its record is not the profile the caller opened.
         std::fs::remove_file(home.join(IDENTITY_FILE)).unwrap();
-        assert!(ensure_live(&home, Some(&id)).is_err(), "an unrecorded id cannot be the one that was opened");
+        assert!(
+            ensure_live(&home, Some(&id)).is_err(),
+            "an unrecorded id cannot be the one that was opened"
+        );
         ensure_live(&home, None).unwrap();
         std::fs::remove_dir(&home).unwrap();
         let error = ensure_live(&home, Some(&id)).unwrap_err();
-        assert!(format!("{error:#}").contains("no longer exists"), "{error:#}");
+        assert!(
+            format!("{error:#}").contains("no longer exists"),
+            "{error:#}"
+        );
         assert!(!home.exists(), "a refused save creates nothing");
         // The library root is the default profile: nothing retires it, and a first run creates it.
         ensure_live(temp.path(), Some("anything")).unwrap();

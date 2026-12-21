@@ -181,7 +181,10 @@ pub(crate) fn legacy_parts(result: &str, session: &Path) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::{Protocol, media::{chat_messages, provider_parts}};
+    use crate::provider::{
+        Protocol,
+        media::{chat_messages, provider_parts},
+    };
 
     #[test]
     fn tool_audio_and_documents_survive_text_limits_and_keep_their_call_identity() {
@@ -200,7 +203,9 @@ mod tests {
         assert!(!text.contains(&STANDARD.encode(&wav)));
         assert!(!saved.has_image());
         let data = saved.parts(home.path()).unwrap();
-        assert!(crate::provider::messages_have_pdf(&[json!({"role":"tool","tool_media":data})]));
+        assert!(crate::provider::messages_have_pdf(&[
+            json!({"role":"tool","tool_media":data})
+        ]));
         let chat = chat_messages(vec![
             json!({"role":"tool","tool_call_id":"one","content":text,"tool_media":data}),
             json!({"role":"tool","tool_call_id":"two","content":"another result"}),
@@ -216,7 +221,10 @@ mod tests {
         assert_eq!(messages[1]["source"]["data"], STANDARD.encode(pdf));
         let responses = provider_parts(&data, Protocol::Responses);
         assert_eq!(responses[1]["type"], "input_file");
-        assert_eq!(responses[1]["file_data"], format!("data:application/pdf;base64,{}", STANDARD.encode(pdf)));
+        assert_eq!(
+            responses[1]["file_data"],
+            format!("data:application/pdf;base64,{}", STANDARD.encode(pdf))
+        );
         assert_eq!(legacy_parts(&raw.to_string(), home.path()).unwrap(), data);
     }
 
@@ -228,7 +236,8 @@ mod tests {
             "mimeType":"image/png",
             "data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
         }]});
-        let (_, saved) = ToolContent::capture(&image, home.path(), &ProfileSettings::default()).unwrap();
+        let (_, saved) =
+            ToolContent::capture(&image, home.path(), &ProfileSettings::default()).unwrap();
         assert!(saved.has_image());
     }
 }

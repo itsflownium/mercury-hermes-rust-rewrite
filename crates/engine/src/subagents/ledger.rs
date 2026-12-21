@@ -64,7 +64,9 @@ impl DelegationControls {
             .values_mut()
             .filter(|progress| unfinished(&progress.status))
         {
-            if progress.status == "cancelling" && let Some(saved) = &mut progress.recovery {
+            if progress.status == "cancelling"
+                && let Some(saved) = &mut progress.recovery
+            {
                 saved.stopped = true;
             }
             progress.status = "interrupted".into();
@@ -157,9 +159,11 @@ impl DelegationControls {
     /// A parent stop must fence a retry even between discovering and claiming it.
     /// Ordinary background jobs continue to have their own cancel control.
     pub fn stop_automatic_resume(&self) -> Result<usize> {
-        self.stop_matching(|row| row.recovery.as_ref().is_some_and(|saved| {
-            saved.automatic || row.status == "interrupted"
-        }))
+        self.stop_matching(|row| {
+            row.recovery
+                .as_ref()
+                .is_some_and(|saved| saved.automatic || row.status == "interrupted")
+        })
     }
 
     fn stop_matching(&self, matches: impl Fn(&Progress) -> bool) -> Result<usize> {
@@ -201,7 +205,10 @@ impl DelegationControls {
         let mut state = self.0.state.lock().unwrap();
         let mut updated = state.records.clone();
         let live = updated.get_mut(&row.id).context("The child disappeared")?;
-        ensure!(live.status == "running" && live.recovery.is_none(), "The child stopped");
+        ensure!(
+            live.status == "running" && live.recovery.is_none(),
+            "The child stopped"
+        );
         let recovery = super::Recovery::new(scope);
         live.recovery = Some(recovery.clone());
         persist(&self.0.path, &updated)?;
@@ -211,23 +218,53 @@ impl DelegationControls {
     }
 
     pub(crate) fn candidates(&self) -> Vec<Progress> {
-        self.list(None).into_iter().filter(|row| {
-            row.background && row.status == "interrupted"
-                && row.recovery.as_ref().is_some_and(super::Recovery::automatic_candidate)
-        }).take(super::MAX_TASKS).collect()
+        self.list(None)
+            .into_iter()
+            .filter(|row| {
+                row.background
+                    && row.status == "interrupted"
+                    && row
+                        .recovery
+                        .as_ref()
+                        .is_some_and(super::Recovery::automatic_candidate)
+            })
+            .take(super::MAX_TASKS)
+            .collect()
     }
 
     pub(super) fn resume(
-        &self, row: &mut Progress, automatic: bool, parent: &CancellationToken,
+        &self,
+        row: &mut Progress,
+        automatic: bool,
+        parent: &CancellationToken,
     ) -> Result<CancellationToken> {
         let mut state = self.0.state.lock().unwrap();
-        ensure!(!state.closed && !parent.is_cancelled(), "The conversation is stopping");
-        ensure!(!state.paused.0.load(Ordering::SeqCst), "Delegation spawning is paused");
-        ensure!(state.records.get(&row.id) == Some(row) && row.status == "interrupted"
-            && row.background, "Choose an interrupted background child in this conversation");
-        let saved = row.recovery.as_mut().context("This child predates safe continuation")?;
-        ensure!(!automatic || saved.automatic_candidate(), "Automatic continuation was stopped");
-        saved.attempts = saved.attempts.checked_add(1).context("Too many continuations")?;
+        ensure!(
+            !state.closed && !parent.is_cancelled(),
+            "The conversation is stopping"
+        );
+        ensure!(
+            !state.paused.0.load(Ordering::SeqCst),
+            "Delegation spawning is paused"
+        );
+        ensure!(
+            state.records.get(&row.id) == Some(row)
+                && row.status == "interrupted"
+                && row.background,
+            "Choose an interrupted background child in this conversation"
+        );
+        let saved = row
+            .recovery
+            .as_mut()
+            .context("This child predates safe continuation")?;
+        ensure!(
+            !automatic || saved.automatic_candidate(),
+            "Automatic continuation was stopped"
+        );
+        saved.attempts = saved
+            .attempts
+            .checked_add(1)
+            .context("Too many continuations")?;
         saved.automatic = automatic;
         saved.stopped = false;
         row.status = "queued".into();
@@ -411,12 +448,21 @@ impl DelegationControls {
 
     pub(super) fn finish(&self, mut progress: Progress) -> Result<Progress> {
         let mut state = self.0.state.lock().unwrap();
-        let live = state.records.get(&progress.id).context("The child disappeared")?;
+        let live = state
+            .records
+            .get(&progress.id)
+            .context("The child disappeared")?;
         let attempt = |row: &Progress| row.recovery.as_ref().map_or(0, |r| r.attempts);
-        ensure!(unfinished(&live.status) && attempt(live) == attempt(&progress),
-            "The child attempt already settled");
-        let stopped = live.status == "cancelling" || (live.recovery.as_ref().is_some_and(|r| r.automatic)
-            && state.cancellations.get(&progress.id).is_some_and(CancellationToken::is_cancelled));
+        ensure!(
+            unfinished(&live.status) && attempt(live) == attempt(&progress),
+            "The child attempt already settled"
+        );
+        let stopped = live.status == "cancelling"
+            || (live.recovery.as_ref().is_some_and(|r| r.automatic)
+                && state
+                    .cancellations
+                    .get(&progress.id)
+                    .is_some_and(CancellationToken::is_cancelled));
         progress.recovery.clone_from(&live.recovery);
         if let Some(saved) = &mut progress.recovery {
             if stopped {
@@ -480,10 +526,15 @@ async fn recovery_marks_only_unfinished_owned_children_interrupted() {
     let tokens = controls
         .enqueue(&[running.clone(), settled.clone()], &cancel)
         .unwrap();
-    assert!(tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        controls.start(&mut running, 2, &tokens[0])
-    ).await.unwrap().unwrap());
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            controls.start(&mut running, 2, &tokens[0])
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    );
     settled.status = "completed".into();
     settled.summary = Some("A saved result".into());
     controls.finish(settled).unwrap();
@@ -532,15 +583,20 @@ async fn steering_reaches_only_a_running_child_in_this_ledger() {
     };
     let (mut running, queued) = (task("running"), task("queued"));
     let tokens = controls
-        .enqueue(&[running.clone(), queued.clone()], &CancellationToken::new())
+        .enqueue(
+            &[running.clone(), queued.clone()],
+            &CancellationToken::new(),
+        )
         .unwrap();
-    assert!(tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        controls.start(&mut running, 2, &tokens[0])
-    )
-    .await
-    .unwrap()
-    .unwrap());
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            controls.start(&mut running, 2, &tokens[0])
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    );
     let (tx, rx) = async_channel::bounded(4);
     assert!(!controls.accepting_steer("running"));
     assert!(!controls.steer("running", "not ready".into()));
@@ -584,18 +640,34 @@ async fn a_concurrency_slot_is_shared_by_children_of_the_same_role() {
         task("other", "writer"),
     );
     let tokens = controls
-        .enqueue(&[first.clone(), second.clone(), other.clone()], &CancellationToken::new())
+        .enqueue(
+            &[first.clone(), second.clone(), other.clone()],
+            &CancellationToken::new(),
+        )
         .unwrap();
     let deadline = Duration::from_secs(3);
-    assert!(tokio::time::timeout(deadline, controls.start(&mut first, 1, &tokens[0]))
-        .await.unwrap().unwrap());
+    assert!(
+        tokio::time::timeout(deadline, controls.start(&mut first, 1, &tokens[0]))
+            .await
+            .unwrap()
+            .unwrap()
+    );
     let mut queued = pin!(controls.start(&mut second, 1, &tokens[1]));
     assert!(futures_util::poll!(&mut queued).is_pending());
-    assert!(tokio::time::timeout(deadline, controls.start(&mut other, 1, &tokens[2]))
-        .await.unwrap().unwrap());
+    assert!(
+        tokio::time::timeout(deadline, controls.start(&mut other, 1, &tokens[2]))
+            .await
+            .unwrap()
+            .unwrap()
+    );
     first.status = "completed".into();
     controls.finish(first).unwrap();
-    assert!(tokio::time::timeout(deadline, queued).await.unwrap().unwrap());
+    assert!(
+        tokio::time::timeout(deadline, queued)
+            .await
+            .unwrap()
+            .unwrap()
+    );
 }
 
 #[test]
@@ -607,7 +679,9 @@ fn when_the_ledger_cannot_save_a_result_its_live_status_reports_failure() {
         status: "queued".into(),
         ..Default::default()
     };
-    controls.enqueue(std::slice::from_ref(&task), &CancellationToken::new()).unwrap();
+    controls
+        .enqueue(std::slice::from_ref(&task), &CancellationToken::new())
+        .unwrap();
     let path = directory.path().join("delegations.json");
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
@@ -631,15 +705,20 @@ async fn paused_spawning_is_refused_while_a_running_child_is_unaffected() {
     };
     let (mut running, mut queued) = (task("running"), task("queued"));
     let tokens = controls
-        .enqueue(&[running.clone(), queued.clone()], &CancellationToken::new())
+        .enqueue(
+            &[running.clone(), queued.clone()],
+            &CancellationToken::new(),
+        )
         .unwrap();
-    assert!(tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        controls.start(&mut running, 2, &tokens[0])
-    )
-    .await
-    .unwrap()
-    .unwrap());
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            controls.start(&mut running, 2, &tokens[0])
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    );
     assert!(controls.set_paused(true));
     assert!(controls.is_paused());
 
@@ -648,13 +727,15 @@ async fn paused_spawning_is_refused_while_a_running_child_is_unaffected() {
         .enqueue(&[task("late")], &CancellationToken::new())
         .unwrap_err();
     assert!(format!("{refused:#}").contains("paused"), "{refused:#}");
-    assert!(!tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        controls.start(&mut queued, 2, &tokens[1])
-    )
-    .await
-    .unwrap()
-    .unwrap());
+    assert!(
+        !tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            controls.start(&mut queued, 2, &tokens[1])
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    );
 
     // The already-running child is unaffected and settles normally.
     running.status = "completed".into();
@@ -670,13 +751,15 @@ async fn paused_spawning_is_refused_while_a_running_child_is_unaffected() {
     cancelled.cancel();
     assert!(!controls.start(&mut queued, 2, &cancelled).await.unwrap());
     assert_eq!(queued.status, "queued");
-    assert!(tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        controls.start(&mut queued, 2, &tokens[1])
-    )
-    .await
-    .unwrap()
-    .unwrap());
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            controls.start(&mut queued, 2, &tokens[1])
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    );
     assert_eq!(controls.list(Some("queued"))[0].status, "running");
 }
 
@@ -708,13 +791,15 @@ async fn a_delegation_pause_after_a_child_starts_reaches_the_child_ledger() {
         .unwrap_err();
     assert!(format!("{refused:#}").contains("paused"), "{refused:#}");
     // A grandchild queued before the pause never starts while paused.
-    assert!(!tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        child.start(&mut queued, 2, &tokens[0])
-    )
-    .await
-    .unwrap()
-    .unwrap());
+    assert!(
+        !tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            child.start(&mut queued, 2, &tokens[0])
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    );
 
     // Sharing is transitive down the subtree and lifts together.
     let grandchild_dir = tempfile::tempdir().unwrap();
@@ -749,13 +834,18 @@ async fn a_slot_waiting_child_settles_when_an_ancestor_pauses() {
     };
     let (mut running, mut waiting) = (task("running"), task("waiting"));
     let tokens = child
-        .enqueue(&[running.clone(), waiting.clone()], &CancellationToken::new())
+        .enqueue(
+            &[running.clone(), waiting.clone()],
+            &CancellationToken::new(),
+        )
         .unwrap();
     let deadline = Duration::from_secs(3);
-    assert!(tokio::time::timeout(deadline, child.start(&mut running, 1, &tokens[0]))
-        .await
-        .unwrap()
-        .unwrap());
+    assert!(
+        tokio::time::timeout(deadline, child.start(&mut running, 1, &tokens[0]))
+            .await
+            .unwrap()
+            .unwrap()
+    );
     let settled = {
         let mut slot_wait = pin!(child.start(&mut waiting, 1, &tokens[1]));
         assert!(futures_util::poll!(&mut slot_wait).is_pending());
@@ -783,7 +873,12 @@ async fn a_slot_waiting_child_settles_when_an_ancestor_pauses() {
         let mut slot_wait = pin!(child.start(&mut waiting, 1, &tokens[1]));
         assert!(futures_util::poll!(&mut slot_wait).is_pending());
         child.adopt_paused_from(&replacement);
-        assert!(!tokio::time::timeout(deadline, &mut slot_wait).await.unwrap().unwrap());
+        assert!(
+            !tokio::time::timeout(deadline, &mut slot_wait)
+                .await
+                .unwrap()
+                .unwrap()
+        );
     }
 
     // Unpausing and freeing the slot admits the waiter again.
@@ -791,10 +886,12 @@ async fn a_slot_waiting_child_settles_when_an_ancestor_pauses() {
     let mut done = running.clone();
     done.status = "completed".into();
     child.finish(done).unwrap();
-    assert!(tokio::time::timeout(deadline, child.start(&mut waiting, 1, &tokens[1]))
-        .await
-        .unwrap()
-        .unwrap());
+    assert!(
+        tokio::time::timeout(deadline, child.start(&mut waiting, 1, &tokens[1]))
+            .await
+            .unwrap()
+            .unwrap()
+    );
 }
 
 #[test]

@@ -129,7 +129,8 @@ pub(crate) async fn invoke(
     if let Some(text) = arguments.get("text").and_then(Value::as_str)
         && (text.trim().is_empty()
             || text.len() > 8192
-            || config.contains_credential(text) || crate::privacy::redact_capture(text, &[]) != text)
+            || config.contains_credential(text)
+            || crate::privacy::redact_capture(text, &[]) != text)
     {
         return Ok(failed("Pin text is invalid"));
     }
@@ -144,7 +145,9 @@ pub(crate) async fn invoke(
     {
         return Ok(failed("Pin action denied or approval expired"));
     }
-    if !ProfileSettings::load(profile).is_ok_and(|settings| enabled(&settings) && settings.memory_tool) {
+    if !ProfileSettings::load(profile)
+        .is_ok_and(|settings| enabled(&settings) && settings.memory_tool)
+    {
         return Ok(failed("Pin tool is unavailable"));
     }
     let _effect = crate::hosted_effects::enter()?;
@@ -172,16 +175,23 @@ pub(crate) async fn approved_identity(
     profile: &Path,
     config: &Config,
 ) -> Option<String> {
-    let permitted = || ProfileSettings::load(profile).is_ok_and(|settings| {
-        enabled(&settings) && !settings.memory_persistent_agent
-    });
+    let permitted = || {
+        ProfileSettings::load(profile)
+            .is_ok_and(|settings| enabled(&settings) && !settings.memory_persistent_agent)
+    };
     if !permitted() {
         return None;
     }
     let ego = Arc::clone(ego);
-    let identity = tokio::task::spawn_blocking(move || ego.prompt_identity()).await.ok()?.ok()??;
-    if !permitted() || identity.trim().is_empty() || identity.len() > 8192
-        || config.contains_credential(&identity) || crate::memory_capture::contains_inline_data(&identity)
+    let identity = tokio::task::spawn_blocking(move || ego.prompt_identity())
+        .await
+        .ok()?
+        .ok()??;
+    if !permitted()
+        || identity.trim().is_empty()
+        || identity.len() > 8192
+        || config.contains_credential(&identity)
+        || crate::memory_capture::contains_inline_data(&identity)
     {
         return None;
     }
@@ -214,8 +224,12 @@ pub(crate) async fn context_for_turn(
         String::new()
     };
     let ego = ego.clone();
-    let package = tokio::task::spawn_blocking(move || ego.context(&query, budget)).await.ok()?.ok()?;
+    let package = tokio::task::spawn_blocking(move || ego.context(&query, budget))
+        .await
+        .ok()?
+        .ok()?;
     let cost = package.identity.as_deref().map_or(0, count_context)
         + count_context(&package.standing_context);
-    (cost <= budget && ProfileSettings::load(profile).is_ok_and(|settings| enabled(&settings))).then_some(package)
+    (cost <= budget && ProfileSettings::load(profile).is_ok_and(|settings| enabled(&settings)))
+        .then_some(package)
 }

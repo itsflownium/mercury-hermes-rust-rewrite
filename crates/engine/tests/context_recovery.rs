@@ -1,8 +1,19 @@
 //! Context recovery retries an unstreamed request once and preserves a partial reply.
-use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::{get, post}};
+use axum::{
+    Json, Router,
+    http::StatusCode,
+    response::IntoResponse,
+    routing::{get, post},
+};
 use mercury_engine::{CancellationToken, Config, Entry, Session, Status};
 use serde_json::json;
-use std::{sync::{Arc, atomic::{AtomicUsize, Ordering}}, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 #[tokio::test]
 async fn overflow_recovery_is_bounded_and_never_replays_streamed_text() {
@@ -39,15 +50,22 @@ async fn overflow_recovery_is_bounded_and_never_replays_streamed_text() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let config = Config {
             base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
-            model: "context-fixture".into(), api_key: String::new(), ..Default::default()
+            model: "context-fixture".into(),
+            api_key: String::new(),
+            ..Default::default()
         };
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let profile = tempfile::tempdir().unwrap();
-        let mut session = Session::open_channel(&profile.path().join("chat"), profile.path()).unwrap();
+        let mut session =
+            Session::open_channel(&profile.path().join("chat"), profile.path()).unwrap();
         let (events, _rx) = async_channel::unbounded();
-        tokio::time::timeout(Duration::from_secs(15), session.turn(
-            config, "Continue".into(), events, CancellationToken::new(),
-        )).await.expect("Context recovery must stop after its one retry").unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            session.turn(config, "Continue".into(), events, CancellationToken::new()),
+        )
+        .await
+        .expect("Context recovery must stop after its one retry")
+        .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), expected);
         let turn = session.history().turns.last().unwrap();
         assert!(matches!(turn.status, Status::Failed(_)));

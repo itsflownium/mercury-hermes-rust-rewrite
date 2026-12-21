@@ -60,7 +60,9 @@ impl Summary {
             self.route = route;
             self.used_hour = false;
         }
-        self.keep_alives = self.keep_alives.saturating_add(u64::from(record.keep_alive));
+        self.keep_alives = self
+            .keep_alives
+            .saturating_add(u64::from(record.keep_alive));
         self.last_at_ms = Some(record.at_ms);
         if let Some(tier) = record.cache_ttl {
             self.latest_mark = Some(tier);

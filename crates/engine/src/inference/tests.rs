@@ -20,37 +20,67 @@ async fn task_refresh_reloads_managed_credentials_and_surfaces_errors() {
         let account = crate::accounts::provider("openai-codex").unwrap();
         assert!(!crate::accounts::status(account.id).logged_in);
         let mut task = TaskProvider::open(
-            Config { base_url: account.base_url.into(), model: account.default_model.into(), ..Default::default() },
+            Config {
+                base_url: account.base_url.into(),
+                model: account.default_model.into(),
+                ..Default::default()
+            },
             Default::default(),
-        ).await.unwrap();
-        let error = task.refreshed().await.err().expect("the missing sign-in produces a refresh error");
+        )
+        .await
+        .unwrap();
+        let error = task
+            .refreshed()
+            .await
+            .err()
+            .expect("the missing sign-in produces a refresh error");
         assert!(error.to_string().contains("Sign in"));
 
         std::fs::write(
             PathBuf::from(home).join("auth.json"),
             json!({"providers":{"openai-codex":{"access_token":"fixture-token"}}}).to_string(),
-        ).unwrap();
-        assert_eq!(crate::accounts::status(account.id), crate::accounts::Status {
-            logged_in: true, source: "upstream CLI".into(),
-        });
-        let provider = task.refreshed().await.unwrap().expect("the new managed credential is used");
+        )
+        .unwrap();
+        assert_eq!(
+            crate::accounts::status(account.id),
+            crate::accounts::Status {
+                logged_in: true,
+                source: "upstream CLI".into(),
+            }
+        );
+        let provider = task
+            .refreshed()
+            .await
+            .unwrap()
+            .expect("the new managed credential is used");
         assert_eq!(provider.config().api_key, "fixture-token");
 
         task.identity.model = "different-model".into();
-        let error = task.refreshed().await.err().expect("a changed route requires a new binding");
+        let error = task
+            .refreshed()
+            .await
+            .err()
+            .expect("a changed route requires a new binding");
         assert!(error.to_string().contains("route changed"));
         return;
     }
 
     let home = tempfile::tempdir().unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "inference::tests::task_refresh_reloads_managed_credentials_and_surfaces_errors"])
+        .args([
+            "--exact",
+            "inference::tests::task_refresh_reloads_managed_credentials_and_surfaces_errors",
+        ])
         .env(FIXTURE, home.path())
         .env("HERMES_HOME", home.path())
         .env("MERCURY_DATA_DIR", home.path())
-        .output().unwrap();
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}"
+    );
 }
 
 #[tokio::test]
@@ -249,23 +279,31 @@ async fn saved_completion_becomes_stale_after_cliproxyapi_billing_key_rotation()
     let target = InferenceTarget::Endpoint(saved.id.clone());
     let resolved = target.resolve(profile.path(), None, None).unwrap().config;
     let completion = CompletionInference {
-        task: TaskProvider::open(resolved.clone(), Default::default()).await.unwrap(),
+        task: TaskProvider::open(resolved.clone(), Default::default())
+            .await
+            .unwrap(),
         home: profile.path().to_path_buf(),
         allow_fallback: false,
         primary: resolved,
         options: Default::default(),
         routing: Default::default(),
     };
-    assert!(completion
-        .matches_saved_endpoint(profile.path(), &saved.id, None)
-        .unwrap());
+    assert!(
+        completion
+            .matches_saved_endpoint(profile.path(), &saved.id, None)
+            .unwrap()
+    );
 
     settings.billing.as_mut().unwrap().api_key = "rotated-billing-key".into();
     config.cliproxyapi = Some(std::sync::Arc::new(settings));
-    endpoints.save(Some(&saved.id), &saved.name, &config).unwrap();
-    assert!(!completion
-        .matches_saved_endpoint(profile.path(), &saved.id, None)
-        .unwrap());
+    endpoints
+        .save(Some(&saved.id), &saved.name, &config)
+        .unwrap();
+    assert!(
+        !completion
+            .matches_saved_endpoint(profile.path(), &saved.id, None)
+            .unwrap()
+    );
 }
 
 #[tokio::test]
@@ -323,7 +361,10 @@ async fn chat_and_managed_account_targets_use_mercury_defaults_without_auth_at_b
             .await
             .unwrap();
         assert_eq!(completion.route().model, expected.default_model);
-        assert!(!completion.has_explicit_key(), "{id} must not inherit the chat key");
+        assert!(
+            !completion.has_explicit_key(),
+            "{id} must not inherit the chat key"
+        );
         assert_eq!(completion.route().provider, expected.base_url);
     }
     let codex = InferenceTarget::parse("account:openai-codex").unwrap();
@@ -403,7 +444,11 @@ async fn a_saved_go_endpoint_route_drives_structured_inference() {
     };
     let target = InferenceTarget::Endpoint(saved.id.clone());
     let completion = CompletionInference::with_route_options(
-        profile.path(), &crate::inference::ProviderRoute::new(chat, None), &target, None, GenerationOptions::default(),
+        profile.path(),
+        &crate::inference::ProviderRoute::new(chat, None),
+        &target,
+        None,
+        GenerationOptions::default(),
     )
     .await
     .unwrap();
@@ -417,7 +462,12 @@ async fn a_saved_go_endpoint_route_drives_structured_inference() {
         .expect("complete_json must send its request");
     assert_eq!(headers["authorization"], "Bearer go-fixture-key");
     assert_eq!(headers["anthropic-version"], "2023-06-01");
-    assert!(headers["x-opencode-session"].to_str().unwrap().starts_with("ses_"));
+    assert!(
+        headers["x-opencode-session"]
+            .to_str()
+            .unwrap()
+            .starts_with("ses_")
+    );
     assert_eq!(body["model"], "claude-sonnet-5-5");
     server.abort();
 }
@@ -428,45 +478,96 @@ async fn explicit_group_is_bound_to_completion_and_embedding_routes() {
     use std::sync::Arc;
     let home = tempfile::tempdir().unwrap();
     let mut settings = CliproxyApiOptions::default();
-    settings.billing = Some(BillingGateway { base_url: "http://127.0.0.1:9001".into(), api_key: "global-key".into() });
-    settings.groups.insert("team".into(), GroupOverride { billing_api_key: "team-key".into(), ..Default::default() });
-    let config = Config { kind: crate::ProviderKind::CliProxyApi, base_url: "http://127.0.0.1:9000".into(), model: "model-a".into(), api_key: "source-key".into(), commandcode_env_zdr: None, cliproxyapi: Some(Arc::new(settings)) };
-    EndpointStore::open(&home.path().join("providers")).unwrap().save(Some("proxy"), "Proxy", &config).unwrap();
+    settings.billing = Some(BillingGateway {
+        base_url: "http://127.0.0.1:9001".into(),
+        api_key: "global-key".into(),
+    });
+    settings.groups.insert(
+        "team".into(),
+        GroupOverride {
+            billing_api_key: "team-key".into(),
+            ..Default::default()
+        },
+    );
+    let config = Config {
+        kind: crate::ProviderKind::CliProxyApi,
+        base_url: "http://127.0.0.1:9000".into(),
+        model: "model-a".into(),
+        api_key: "source-key".into(),
+        commandcode_env_zdr: None,
+        cliproxyapi: Some(Arc::new(settings)),
+    };
+    EndpointStore::open(&home.path().join("providers"))
+        .unwrap()
+        .save(Some("proxy"), "Proxy", &config)
+        .unwrap();
     let target = InferenceTarget::parse("endpoint:proxy:team").unwrap();
     assert_eq!(target.key(), "endpoint:proxy:team");
     let route = target.resolve(home.path(), None, Some("model-b")).unwrap();
     assert_eq!(route.endpoint_id.as_deref(), Some("proxy"));
     assert_eq!(route.group.as_deref(), Some("team"));
     assert_eq!(route.config.model, "model-b");
-    let embedding = EmbeddingInference::open(home.path(), &target, Some("model-b"), 3).await.unwrap();
-    assert_eq!(embedding.task.provider.options().provider_group.as_deref(), Some("team"));
+    let embedding = EmbeddingInference::open(home.path(), &target, Some("model-b"), 3)
+        .await
+        .unwrap();
+    assert_eq!(
+        embedding.task.provider.options().provider_group.as_deref(),
+        Some("team")
+    );
     assert!(!embedding.route().provider.contains("team-key"));
-    let ungrouped = EmbeddingInference::open(home.path(), &InferenceTarget::parse("endpoint:proxy").unwrap(), Some("model-b"), 3).await.unwrap();
+    let ungrouped = EmbeddingInference::open(
+        home.path(),
+        &InferenceTarget::parse("endpoint:proxy").unwrap(),
+        Some("model-b"),
+        3,
+    )
+    .await
+    .unwrap();
     assert_ne!(embedding.route().provider, ungrouped.route().provider);
 }
 
 #[test]
 fn catalog_route_can_be_resolved_before_model_selection() {
     let home = tempfile::tempdir().unwrap();
-    let route = ProviderRoute::new(Config {
-        kind: crate::ProviderKind::CliProxyApi,
-        base_url: "http://127.0.0.1:9000".into(),
-        model: String::new(),
-        api_key: "source-key".into(),
-        commandcode_env_zdr: None,
-        cliproxyapi: None,
-    }, Some("team".into()));
-    let selected = InferenceTarget::Chat.resolve_catalog(home.path(), Some(&route)).unwrap();
+    let route = ProviderRoute::new(
+        Config {
+            kind: crate::ProviderKind::CliProxyApi,
+            base_url: "http://127.0.0.1:9000".into(),
+            model: String::new(),
+            api_key: "source-key".into(),
+            commandcode_env_zdr: None,
+            cliproxyapi: None,
+        },
+        Some("team".into()),
+    );
+    let selected = InferenceTarget::Chat
+        .resolve_catalog(home.path(), Some(&route))
+        .unwrap();
     assert_eq!(selected.group.as_deref(), Some("team"));
     assert!(selected.config.model.is_empty());
-    assert!(InferenceTarget::Chat.resolve(home.path(), Some(&route), None).is_err());
-    assert_eq!(InferenceTarget::Chat.resolve(home.path(), Some(&route), Some("model"))
-        .unwrap().config.model, "model");
+    assert!(
+        InferenceTarget::Chat
+            .resolve(home.path(), Some(&route), None)
+            .is_err()
+    );
+    assert_eq!(
+        InferenceTarget::Chat
+            .resolve(home.path(), Some(&route), Some("model"))
+            .unwrap()
+            .config
+            .model,
+        "model"
+    );
 }
 
 #[test]
 fn effective_identity_distinguishes_destinations_without_leaking_route_data() {
-    let config = Config { base_url: "http://127.0.0.1:9000/private/v1".into(), model: "model".into(), api_key: "secret".into(), ..Default::default() };
+    let config = Config {
+        base_url: "http://127.0.0.1:9000/private/v1".into(),
+        model: "model".into(),
+        api_key: "secret".into(),
+        ..Default::default()
+    };
     let first = Provider::new_with_options(config.clone(), Default::default()).unwrap();
     let mut other = config;
     other.base_url = "http://127.0.0.1:9001/private/v1".into();
@@ -481,7 +582,12 @@ fn effective_identity_distinguishes_destinations_without_leaking_route_data() {
 #[tokio::test]
 async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_policy() {
     use crate::fallback::{FallbackProvider, ProviderRoutingPolicy, RoutingRule};
-    use axum::{Json, Router, http::StatusCode, response::IntoResponse, routing::{get, post}};
+    use axum::{
+        Json, Router,
+        http::StatusCode,
+        response::IntoResponse,
+        routing::{get, post},
+    };
     use serde_json::json;
 
     let profile_a = tempfile::tempdir().unwrap();
@@ -491,7 +597,9 @@ async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_p
         std::fs::write(dir.path().join("providers/.sealed-in-tests"), []).unwrap();
     }
 
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         let app = Router::new()
@@ -518,24 +626,115 @@ async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_p
         axum::serve(listener, app).await.unwrap();
     });
 
-    let store_a = crate::credentials::EndpointStore::open(&profile_a.path().join("providers")).unwrap();
-    let limited = store_a.save(None, "Limited", &Config { base_url: format!("http://{addr}/limited/v1"), model: "m-limited".into(), api_key: "k1".into(), ..Default::default() }).unwrap();
-    let blocked = store_a.save(None, "Blocked", &Config { base_url: format!("http://{addr}/healthy/v1"), model: "m-blocked".into(), api_key: "k2".into(), ..Default::default() }).unwrap();
-    let healthy = store_a.save(None, "Healthy", &Config { base_url: format!("http://{addr}/healthy/v1"), model: "m-healthy".into(), api_key: "k3".into(), ..Default::default() }).unwrap();
-    let paid = store_a.save(None, "Paid", &Config { base_url: format!("http://{addr}/healthy/v1"), model: "m-pretends:free".into(), api_key: "fixture".into(), ..Default::default() }).unwrap();
-    let store_b = crate::credentials::EndpointStore::open(&profile_b.path().join("providers")).unwrap();
-    let other_only = store_b.save(None, "Other", &Config { base_url: format!("http://{addr}/healthy/v1"), model: "m-other".into(), api_key: "k4".into(), ..Default::default() }).unwrap();
+    let store_a =
+        crate::credentials::EndpointStore::open(&profile_a.path().join("providers")).unwrap();
+    let limited = store_a
+        .save(
+            None,
+            "Limited",
+            &Config {
+                base_url: format!("http://{addr}/limited/v1"),
+                model: "m-limited".into(),
+                api_key: "k1".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let blocked = store_a
+        .save(
+            None,
+            "Blocked",
+            &Config {
+                base_url: format!("http://{addr}/healthy/v1"),
+                model: "m-blocked".into(),
+                api_key: "k2".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let healthy = store_a
+        .save(
+            None,
+            "Healthy",
+            &Config {
+                base_url: format!("http://{addr}/healthy/v1"),
+                model: "m-healthy".into(),
+                api_key: "k3".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let paid = store_a
+        .save(
+            None,
+            "Paid",
+            &Config {
+                base_url: format!("http://{addr}/healthy/v1"),
+                model: "m-pretends:free".into(),
+                api_key: "fixture".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let store_b =
+        crate::credentials::EndpointStore::open(&profile_b.path().join("providers")).unwrap();
+    let other_only = store_b
+        .save(
+            None,
+            "Other",
+            &Config {
+                base_url: format!("http://{addr}/healthy/v1"),
+                model: "m-other".into(),
+                api_key: "k4".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
 
     let routing_policy = ProviderRoutingPolicy {
-        defaults: RoutingRule { ignore: vec![blocked.id.clone()], free_only: Some(true), ..Default::default() },
+        defaults: RoutingRule {
+            ignore: vec![blocked.id.clone()],
+            free_only: Some(true),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let initial_fallbacks = vec![
-        FallbackProvider { provider: format!("endpoint:{}", other_only.id), model: "m-other".into(), provider_group: None, api_mode: None, base_url: None },
-        FallbackProvider { provider: format!("endpoint:{}", blocked.id), model: "m-blocked".into(), provider_group: None, api_mode: None, base_url: None },
-        FallbackProvider { provider: format!("endpoint:{}", limited.id), model: "m-limited".into(), provider_group: None, api_mode: None, base_url: None },
-        FallbackProvider { provider: format!("endpoint:{}", paid.id), model: "m-pretends:free".into(), provider_group: None, api_mode: None, base_url: None },
-        FallbackProvider { provider: format!("endpoint:{}", healthy.id), model: "m-healthy".into(), provider_group: None, api_mode: None, base_url: None },
+        FallbackProvider {
+            provider: format!("endpoint:{}", other_only.id),
+            model: "m-other".into(),
+            provider_group: None,
+            api_mode: None,
+            base_url: None,
+        },
+        FallbackProvider {
+            provider: format!("endpoint:{}", blocked.id),
+            model: "m-blocked".into(),
+            provider_group: None,
+            api_mode: None,
+            base_url: None,
+        },
+        FallbackProvider {
+            provider: format!("endpoint:{}", limited.id),
+            model: "m-limited".into(),
+            provider_group: None,
+            api_mode: None,
+            base_url: None,
+        },
+        FallbackProvider {
+            provider: format!("endpoint:{}", paid.id),
+            model: "m-pretends:free".into(),
+            provider_group: None,
+            api_mode: None,
+            base_url: None,
+        },
+        FallbackProvider {
+            provider: format!("endpoint:{}", healthy.id),
+            model: "m-healthy".into(),
+            provider_group: None,
+            api_mode: None,
+            base_url: None,
+        },
     ];
     let patch = serde_json::json!({
         "provider_routing": routing_policy,
@@ -543,19 +742,49 @@ async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_p
     });
     crate::settings::ProfileSettings::update(profile_a.path(), patch.as_object().unwrap()).unwrap();
 
-    let primary = Config { base_url: format!("http://{addr}/expired/v1"), model: "m-expired".into(), api_key: "expired-key".into(), ..Default::default() };
-    let inference = CompletionInference::open(profile_a.path(), &primary, &InferenceTarget::Chat, None, Some("none")).await.unwrap();
-    assert_eq!(inference.classification().protocol, crate::fallback::ProtocolFamily::ChatCompletions);
+    let primary = Config {
+        base_url: format!("http://{addr}/expired/v1"),
+        model: "m-expired".into(),
+        api_key: "expired-key".into(),
+        ..Default::default()
+    };
+    let inference = CompletionInference::open(
+        profile_a.path(),
+        &primary,
+        &InferenceTarget::Chat,
+        None,
+        Some("none"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        inference.classification().protocol,
+        crate::fallback::ProtocolFamily::ChatCompletions
+    );
     let schema = json!({"type":"object","properties":{"ok":{"type":"boolean"},"model":{"type":"string"}},"required":["ok","model"]});
-    let (reply, route) = inference.complete_json_with_route("system", "hello", "probe", &schema).await.unwrap();
+    let (reply, route) = inference
+        .complete_json_with_route("system", "hello", "probe", &schema)
+        .await
+        .unwrap();
     assert_eq!(route.model, "m-healthy");
     assert_eq!(reply["ok"], true);
     assert_eq!(reply["model"], "m-healthy");
 
     let explicit = CompletionInference::open(
-        profile_a.path(), &primary, &InferenceTarget::Endpoint(limited.id.clone()), None, Some("none"),
-    ).await.unwrap();
-    assert!(explicit.complete_json("system", "hello", "probe", &schema).await.is_err());
+        profile_a.path(),
+        &primary,
+        &InferenceTarget::Endpoint(limited.id.clone()),
+        None,
+        Some("none"),
+    )
+    .await
+    .unwrap();
+    assert!(
+        explicit
+            .complete_json("system", "hello", "probe", &schema)
+            .await
+            .is_err()
+    );
 
     // Remove the healthy fallback: exhaustion error explains why no eligible route remained.
     let reduced_patch = serde_json::json!({
@@ -564,9 +793,18 @@ async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_p
             FallbackProvider { provider: format!("endpoint:{}", blocked.id), model: "m-blocked".into(), provider_group: None, api_mode: None, base_url: None },
         ],
     });
-    crate::settings::ProfileSettings::update(profile_a.path(), reduced_patch.as_object().unwrap()).unwrap();
-    let err = inference.complete_json("system", "hello", "probe", &schema).await.unwrap_err().to_string();
-    assert!(err.contains("No eligible fallback route remained") && err.contains("blocked by profile routing ignore list"), "{err}");
+    crate::settings::ProfileSettings::update(profile_a.path(), reduced_patch.as_object().unwrap())
+        .unwrap();
+    let err = inference
+        .complete_json("system", "hello", "probe", &schema)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("No eligible fallback route remained")
+            && err.contains("blocked by profile routing ignore list"),
+        "{err}"
+    );
     server.abort();
 }
 
@@ -574,7 +812,11 @@ async fn auxiliary_completion_recovers_from_auth_and_rate_limit_within_profile_p
 fn openrouter_provider_routing_applies_only_to_openrouter_hosts() {
     use crate::fallback::{ProviderRoutingPolicy, RoutingRule};
     let policy = ProviderRoutingPolicy {
-        defaults: RoutingRule { sort: Some("price".into()), data_collection: Some("deny".into()), ..Default::default() },
+        defaults: RoutingRule {
+            sort: Some("price".into()),
+            data_collection: Some("deny".into()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let options = GenerationOptions {
@@ -582,28 +824,46 @@ fn openrouter_provider_routing_applies_only_to_openrouter_hosts() {
         ..Default::default()
     };
     let or = Provider::new_with_options(
-        Config { base_url: crate::OPENROUTER.into(), model: "anthropic/claude-sonnet-4".into(), api_key: "sk-or-fixture".into(), ..Default::default() },
+        Config {
+            base_url: crate::OPENROUTER.into(),
+            model: "anthropic/claude-sonnet-4".into(),
+            api_key: "sk-or-fixture".into(),
+            ..Default::default()
+        },
         options.clone(),
-    ).unwrap();
+    )
+    .unwrap();
     let mut or_body = serde_json::json!({});
     or.apply_generation_options(&mut or_body).unwrap();
     assert_eq!(or_body["provider"]["sort"], "price");
     assert_eq!(or_body["provider"]["data_collection"], "deny");
 
     let portal = Provider::new_with_options(
-        Config { base_url: crate::portal::INFERENCE.into(), model: "nous-auto".into(), api_key: String::new(), ..Default::default() },
+        Config {
+            base_url: crate::portal::INFERENCE.into(),
+            model: "nous-auto".into(),
+            api_key: String::new(),
+            ..Default::default()
+        },
         options,
-    ).unwrap();
+    )
+    .unwrap();
     let mut portal_body = serde_json::json!({});
     portal.apply_generation_options(&mut portal_body).unwrap();
-    assert!(portal_body.get("provider").is_none(), "Nous Portal never receives OpenRouter provider routing");
+    assert!(
+        portal_body.get("provider").is_none(),
+        "Nous Portal never receives OpenRouter provider routing"
+    );
 }
 
 #[tokio::test]
 async fn structured_tool_fallback_recovers_before_tool_run_and_never_resets_tool_budget() {
-    use axum::http::StatusCode;
     use crate::fallback::FallbackProvider;
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use axum::http::StatusCode;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     use tokio::net::TcpListener;
 
     let profile = tempfile::tempdir().unwrap();
@@ -647,12 +907,18 @@ async fn structured_tool_fallback_recovers_before_tool_run_and_never_resets_tool
     });
 
     let store = crate::credentials::EndpointStore::open(&profile.path().join("providers")).unwrap();
-    let healthy = store.save(None, "Healthy", &Config {
-        base_url: format!("http://{addr}/healthy/v1"),
-        model: "m-healthy".into(),
-        api_key: "k-healthy".into(),
-        ..Default::default()
-    }).unwrap();
+    let healthy = store
+        .save(
+            None,
+            "Healthy",
+            &Config {
+                base_url: format!("http://{addr}/healthy/v1"),
+                model: "m-healthy".into(),
+                api_key: "k-healthy".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let patch = serde_json::json!({
         "fallback_providers": vec![
             FallbackProvider { provider: format!("endpoint:{}", healthy.id), model: "m-healthy".into(), provider_group: None, api_mode: None, base_url: None },
@@ -661,8 +927,16 @@ async fn structured_tool_fallback_recovers_before_tool_run_and_never_resets_tool
     crate::settings::ProfileSettings::update(profile.path(), patch.as_object().unwrap()).unwrap();
 
     // 1. Primary invokes the local tool once, then hits 429: fallback must NOT restart and re-invoke the tool.
-    let primary = Config { base_url: format!("http://{addr}/flaky/v1"), model: "m-flaky".into(), api_key: "k1".into(), ..Default::default() };
-    let inference = CompletionInference::open(profile.path(), &primary, &InferenceTarget::Chat, None, None).await.unwrap();
+    let primary = Config {
+        base_url: format!("http://{addr}/flaky/v1"),
+        model: "m-flaky".into(),
+        api_key: "k1".into(),
+        ..Default::default()
+    };
+    let inference =
+        CompletionInference::open(profile.path(), &primary, &InferenceTarget::Chat, None, None)
+            .await
+            .unwrap();
     let schema = json!({"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]});
     let tool = StructuredTool {
         name: "lookup",
@@ -671,13 +945,22 @@ async fn structured_tool_fallback_recovers_before_tool_run_and_never_resets_tool
         max_input_bytes: 1024,
     };
     let mut local_runs = 0usize;
-    let err = inference.complete_json_with_tool("sys", "in", "probe", &schema, tool, &mut |_| {
-        local_runs += 1;
-        Ok(json!({"found": true}))
-    }).await;
-    assert!(err.is_err(), "mid-tool 429 must not silently restart on fallback");
+    let err = inference
+        .complete_json_with_tool("sys", "in", "probe", &schema, tool, &mut |_| {
+            local_runs += 1;
+            Ok(json!({"found": true}))
+        })
+        .await;
+    assert!(
+        err.is_err(),
+        "mid-tool 429 must not silently restart on fallback"
+    );
     assert_eq!(local_runs, 1, "tool callback must run only once");
-    assert_eq!(calls_on_healthy.load(Ordering::SeqCst), 0, "fallback must not run after local tool executed");
+    assert_eq!(
+        calls_on_healthy.load(Ordering::SeqCst),
+        0,
+        "fallback must not run after local tool executed"
+    );
 
     // 2. Managed-account credential refresh failure (expired/missing sign-in) falls back to healthy profile route.
     let managed_primary = Config {
@@ -686,8 +969,19 @@ async fn structured_tool_fallback_recovers_before_tool_run_and_never_resets_tool
         api_key: String::new(),
         ..Default::default()
     };
-    let managed = CompletionInference::open(profile.path(), &managed_primary, &InferenceTarget::Chat, None, None).await.unwrap();
-    let recovered = managed.complete_json("sys", "in", "probe", &schema).await.unwrap();
+    let managed = CompletionInference::open(
+        profile.path(),
+        &managed_primary,
+        &InferenceTarget::Chat,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let recovered = managed
+        .complete_json("sys", "in", "probe", &schema)
+        .await
+        .unwrap();
     assert_eq!(recovered["ok"], true);
     assert_eq!(calls_on_healthy.load(Ordering::SeqCst), 1);
     server.abort();

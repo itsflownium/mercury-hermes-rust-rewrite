@@ -20,7 +20,9 @@ fn briefly(mut attempt: impl FnMut() -> Result<(), TryLockError>) -> io::Result<
     let deadline = Instant::now() + WAIT;
     loop {
         match attempt() {
-            Err(TryLockError::WouldBlock) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
             result => return result.map_err(io::Error::from),
         }
     }
@@ -33,7 +35,15 @@ mod tests {
     #[test]
     fn a_lock_held_for_a_moment_is_waited_for_and_one_that_stays_held_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let open = || File::options().create(true).truncate(false).read(true).write(true).open(dir.path().join("lock")).unwrap();
+        let open = || {
+            File::options()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(dir.path().join("lock"))
+                .unwrap()
+        };
         let held = open();
         held.lock().unwrap();
         let release = std::thread::spawn(move || {
@@ -43,7 +53,10 @@ mod tests {
         let mine = open();
         exclusive(&mine).unwrap();
         release.join().unwrap();
-        assert_eq!(exclusive(&open()).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(
+            exclusive(&open()).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
         assert!(shared(&open()).is_err());
         drop(mine);
         shared(&open()).unwrap();

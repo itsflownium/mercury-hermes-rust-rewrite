@@ -25,7 +25,12 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
-use std::{io::{Read, Write}, net::TcpListener, path::{Path, PathBuf}, time::Duration};
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 mod binding;
 mod ssrf;
@@ -33,30 +38,57 @@ use binding::{BINDING_KEY, Bound};
 use ssrf::*;
 
 fn client() -> Result<Client> {
-    Ok(Client::builder().timeout(Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none())
-        .no_proxy().dns_resolver(std::sync::Arc::new(OAuthDns))
-        .user_agent(concat!("Mercury/", env!("CARGO_PKG_VERSION"))).build()?)
+    Ok(Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .dns_resolver(std::sync::Arc::new(OAuthDns))
+        .user_agent(concat!("Mercury/", env!("CARGO_PKG_VERSION")))
+        .build()?)
 }
-fn now() -> i64 { chrono::Utc::now().timestamp() }
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
 fn expires_at(tokens: &Value) -> Result<i64> {
-    now().checked_add(tokens["expires_in"].as_i64().unwrap_or(3600)).context("Invalid OAuth expiry")
+    now()
+        .checked_add(tokens["expires_in"].as_i64().unwrap_or(3600))
+        .context("Invalid OAuth expiry")
 }
 pub fn random(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut buf).expect("system RNG");
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
 }
-pub fn s256(v: &str) -> String { base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256, v.as_bytes())) }
+pub fn s256(v: &str) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(ring::digest::digest(&ring::digest::SHA256, v.as_bytes()))
+}
 pub(crate) fn token_path(data: &Path, server: &str) -> PathBuf {
-    let safe: String = server.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    let safe: String = server
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     data.join(format!("oauth-{safe}.json"))
 }
 fn save(path: &Path, state: &Value) -> Result<()> {
     let dir = path.parent().context("No data directory")?;
     std::fs::create_dir_all(dir)?;
     let temp = tempfile::NamedTempFile::new_in(dir)?;
-    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o600))?; }
-    std::io::Write::write_all(&mut temp.as_file(), crate::secret::seal(dir, &serde_json::to_string(state)?)?.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::io::Write::write_all(
+        &mut temp.as_file(),
+        crate::secret::seal(dir, &serde_json::to_string(state)?)?.as_bytes(),
+    )?;
     temp.persist(path)?;
     Ok(())
 }
@@ -76,22 +108,58 @@ async fn discover_until(
     let origin = server.origin().ascii_serialization();
     let path = server.path().trim_end_matches('/');
     let mut issuer = Url::parse(&origin).context("Invalid OAuth issuer")?;
-    for candidate in [format!("{origin}/.well-known/oauth-protected-resource{path}"), format!("{origin}/.well-known/oauth-protected-resource")] {
+    for candidate in [
+        format!("{origin}/.well-known/oauth-protected-resource{path}"),
+        format!("{origin}/.well-known/oauth-protected-resource"),
+    ] {
         check_deadline(deadline)?;
-        if let Ok(r) = client.get(&candidate).timeout(remaining(deadline)?).send().await && r.status().is_success() && let Ok(meta) = json_capped(r).await
-            && let Some(first) = meta["authorization_servers"].as_array().and_then(|a| a.first()).and_then(Value::as_str) {
-            let discovered = Url::parse(first.trim_end_matches('/')).context("Invalid OAuth issuer")?;
-            ensure!(issuer_allowed(&discovered, server), "OAuth discovery returned an unacceptable issuer");
-            tokio::time::timeout(remaining(deadline)?, validate_dns_real(std::slice::from_ref(&discovered), server)).await??;
+        if let Ok(r) = client
+            .get(&candidate)
+            .timeout(remaining(deadline)?)
+            .send()
+            .await
+            && r.status().is_success()
+            && let Ok(meta) = json_capped(r).await
+            && let Some(first) = meta["authorization_servers"]
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(Value::as_str)
+        {
+            let discovered =
+                Url::parse(first.trim_end_matches('/')).context("Invalid OAuth issuer")?;
+            ensure!(
+                issuer_allowed(&discovered, server),
+                "OAuth discovery returned an unacceptable issuer"
+            );
+            tokio::time::timeout(
+                remaining(deadline)?,
+                validate_dns_real(std::slice::from_ref(&discovered), server),
+            )
+            .await??;
             issuer = discovered;
             break;
         }
     }
-    let (o, p) = (issuer.origin().ascii_serialization(), issuer.path().trim_end_matches('/').to_owned());
+    let (o, p) = (
+        issuer.origin().ascii_serialization(),
+        issuer.path().trim_end_matches('/').to_owned(),
+    );
     let issuer_text = issuer.as_str().trim_end_matches('/');
-    for candidate in [format!("{o}/.well-known/oauth-authorization-server{p}"), format!("{o}/.well-known/openid-configuration{p}"), format!("{issuer_text}/.well-known/openid-configuration")] {
+    for candidate in [
+        format!("{o}/.well-known/oauth-authorization-server{p}"),
+        format!("{o}/.well-known/openid-configuration{p}"),
+        format!("{issuer_text}/.well-known/openid-configuration"),
+    ] {
         check_deadline(deadline)?;
-        if let Ok(r) = client.get(&candidate).timeout(remaining(deadline)?).send().await && r.status().is_success() && let Ok(meta) = json_capped(r).await && meta["token_endpoint"].is_string() {
+        if let Ok(r) = client
+            .get(&candidate)
+            .timeout(remaining(deadline)?)
+            .send()
+            .await
+            && r.status().is_success()
+            && let Ok(meta) = json_capped(r).await
+            && meta["token_endpoint"].is_string()
+        {
             validate_metadata_endpoints(&meta, &issuer, server)?;
             if let Some(given) = meta["issuer"].as_str() {
                 let given = Url::parse(given).context("Invalid OAuth issuer in metadata")?;
@@ -101,17 +169,25 @@ async fn discover_until(
                 );
             }
             let mut targets = vec![issuer.clone()];
-            for field in ["authorization_endpoint", "token_endpoint", "registration_endpoint"] {
+            for field in [
+                "authorization_endpoint",
+                "token_endpoint",
+                "registration_endpoint",
+            ] {
                 if let Some(value) = meta[field].as_str() {
                     targets.push(Url::parse(value).context("Invalid OAuth endpoint")?);
                 }
             }
-            tokio::time::timeout(remaining(deadline)?, validate_dns_real(&targets, server)).await??;
+            tokio::time::timeout(remaining(deadline)?, validate_dns_real(&targets, server))
+                .await??;
             return Ok((meta, issuer));
         }
     }
     // Legacy servers: endpoints at the server's own origin.
-    Ok((json!({"authorization_endpoint": format!("{origin}/authorize"), "token_endpoint": format!("{origin}/token"), "registration_endpoint": format!("{origin}/register")}), issuer))
+    Ok((
+        json!({"authorization_endpoint": format!("{origin}/authorize"), "token_endpoint": format!("{origin}/token"), "registration_endpoint": format!("{origin}/register")}),
+        issuer,
+    ))
 }
 
 /// Dynamically register a public client for `redirect`; returns the client
@@ -128,27 +204,63 @@ async fn register_client(
     redirect: &str,
     deadline: std::time::Instant,
 ) -> Result<(String, Option<String>)> {
-    let registration = meta["registration_endpoint"].as_str().context("This server does not allow app registration (no registration_endpoint)")?;
+    let registration = meta["registration_endpoint"]
+        .as_str()
+        .context("This server does not allow app registration (no registration_endpoint)")?;
     let endpoint = validate_discovered_endpoint(registration, issuer, configured, "registration")?;
     let registered = json_capped(client.post(endpoint.as_str()).timeout(remaining(deadline)?).json(&json!({"client_name":"Mercury","redirect_uris":[redirect],
         "grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none"})).send().await?
         .error_for_status().context("Client registration was refused")?).await?;
-    let client_id = registered["client_id"].as_str().context("Registration returned no client_id")?.to_owned();
-    let secret = registered["client_secret"].as_str().filter(|v| !v.is_empty()).map(str::to_owned);
+    let client_id = registered["client_id"]
+        .as_str()
+        .context("Registration returned no client_id")?
+        .to_owned();
+    let secret = registered["client_secret"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned);
     Ok((client_id, secret))
 }
 
-fn authorization_url(meta: &Value, issuer: &Url, configured: &Url, client_id: &str, redirect: &str, verifier: &str, state: &str, resource: &str) -> Result<Url> {
+fn authorization_url(
+    meta: &Value,
+    issuer: &Url,
+    configured: &Url,
+    client_id: &str,
+    redirect: &str,
+    verifier: &str,
+    state: &str,
+    resource: &str,
+) -> Result<Url> {
     let mut authorize = validate_discovered_endpoint(
-        meta["authorization_endpoint"].as_str().context("No authorization endpoint")?,
+        meta["authorization_endpoint"]
+            .as_str()
+            .context("No authorization endpoint")?,
         issuer,
         configured,
         "authorization",
     )?;
-    authorize.query_pairs_mut().append_pair("response_type", "code").append_pair("client_id", client_id).append_pair("redirect_uri", redirect)
-        .append_pair("code_challenge", &s256(verifier)).append_pair("code_challenge_method", "S256").append_pair("state", state).append_pair("resource", resource);
-    if let Some(scopes) = meta["scopes_supported"].as_array().filter(|s| !s.is_empty()) {
-        authorize.query_pairs_mut().append_pair("scope", &scopes.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "));
+    authorize
+        .query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", client_id)
+        .append_pair("redirect_uri", redirect)
+        .append_pair("code_challenge", &s256(verifier))
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("state", state)
+        .append_pair("resource", resource);
+    if let Some(scopes) = meta["scopes_supported"]
+        .as_array()
+        .filter(|s| !s.is_empty())
+    {
+        authorize.query_pairs_mut().append_pair(
+            "scope",
+            &scopes
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
     }
     Ok(authorize)
 }
@@ -157,56 +269,110 @@ fn authorization_url(meta: &Value, issuer: &Url, configured: &Url, client_id: &s
 /// stock validation: normalized to `http://<host>:<port><path or /callback>`
 /// with any userinfo, query, or fragment dropped.
 fn validated_client_redirect(uri: &str) -> std::result::Result<String, FlowError> {
-    let invalid = || FlowError::InvalidRedirect(
-        "client_redirect_uri must be a loopback http URL like http://127.0.0.1:<port>/callback".to_owned());
+    let invalid = || {
+        FlowError::InvalidRedirect(
+            "client_redirect_uri must be a loopback http URL like http://127.0.0.1:<port>/callback"
+                .to_owned(),
+        )
+    };
     let parsed = Url::parse(uri.trim()).map_err(|_| invalid())?;
     let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
-    if parsed.scheme() != "http" || !is_loopback_url(&parsed)
-        || parsed.port().is_none() || !parsed.username().is_empty() || parsed.password().is_some() {
+    if parsed.scheme() != "http"
+        || !is_loopback_url(&parsed)
+        || parsed.port().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
         return Err(invalid());
     }
-    let path = if parsed.path().is_empty() { "/callback" } else { parsed.path() };
+    let path = if parsed.path().is_empty() {
+        "/callback"
+    } else {
+        parsed.path()
+    };
     // `host_str` for an IPv6 host includes the brackets; strip them so
     // the re-bracketing below does not double them.
     let host = host.trim_matches(|c| c == '[' || c == ']');
-    let host = if host.contains(':') { format!("[{host}]") } else { host.to_owned() };
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
     Ok(format!("http://{host}:{}{path}", parsed.port().unwrap()))
 }
 
 /// Browser sign-in for one server. Blocks until the callback arrives (5 min) or fails.
-pub async fn sign_in(profile: &(impl crate::profile_home::ProfileTarget + ?Sized), data: &Path, server: &str, url: &str, open: impl Fn(&str)) -> Result<()> {
+pub async fn sign_in(
+    profile: &(impl crate::profile_home::ProfileTarget + ?Sized),
+    data: &Path,
+    server: &str,
+    url: &str,
+    open: impl Fn(&str),
+) -> Result<()> {
     let client = client()?;
     let server_url = https(url)?;
-    let resource_key = binding::resource_key(server_url.as_str()).context("Invalid MCP server resource URL")?;
+    let resource_key =
+        binding::resource_key(server_url.as_str()).context("Invalid MCP server resource URL")?;
     // One aggregate deadline bounds discovery and registration. The
     // token exchange has a separate deadline after user interaction.
     let deadline = std::time::Instant::now() + DISCOVERY_BUDGET;
     let (meta, issuer) = discover_until(&client, &server_url, deadline).await?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
-    let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr()?.port());
-    let (client_id, client_secret) = register_client(&client, &meta, &issuer, &server_url, &redirect, deadline).await?;
+    let redirect = format!(
+        "http://127.0.0.1:{}/callback",
+        listener.local_addr()?.port()
+    );
+    let (client_id, client_secret) =
+        register_client(&client, &meta, &issuer, &server_url, &redirect, deadline).await?;
     let (verifier, state) = (random(32), random(16));
-    let authorize = authorization_url(&meta, &issuer, &server_url, &client_id, &redirect, &verifier, &state, server_url.as_str())?;
+    let authorize = authorization_url(
+        &meta,
+        &issuer,
+        &server_url,
+        &client_id,
+        &redirect,
+        &verifier,
+        &state,
+        server_url.as_str(),
+    )?;
     open(authorize.as_str());
     let expected = state.clone();
     let code = tokio::task::spawn_blocking(move || wait_for_code(listener, &expected)).await??;
     // Re-validate at the point of use against the discovered issuer.
     let token_endpoint = validate_discovered_endpoint(
-        meta["token_endpoint"].as_str().context("No token endpoint")?,
+        meta["token_endpoint"]
+            .as_str()
+            .context("No token endpoint")?,
         &issuer,
         &server_url,
         "token",
     )?;
     // A secret the provider issued at registration is presented with
     // client_secret_post; with no registered secret none is sent.
-    let mut form: Vec<(&str, &str)> = vec![("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", redirect.as_str()),
-        ("client_id", client_id.as_str()), ("code_verifier", verifier.as_str()), ("resource", server_url.as_str())];
+    let mut form: Vec<(&str, &str)> = vec![
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", redirect.as_str()),
+        ("client_id", client_id.as_str()),
+        ("code_verifier", verifier.as_str()),
+        ("resource", server_url.as_str()),
+    ];
     if let Some(secret) = client_secret.as_deref() {
         form.push(("client_secret", secret));
         form.push(("token_endpoint_auth_method", "client_secret_post"));
     }
     let exchange_deadline = std::time::Instant::now() + DISCOVERY_BUDGET;
-    let tokens: Value = json_capped(client.post(token_endpoint.as_str()).timeout(remaining(exchange_deadline)?).form(&form).send().await?.error_for_status().context("Token exchange failed")?).await?;
+    let tokens: Value = json_capped(
+        client
+            .post(token_endpoint.as_str())
+            .timeout(remaining(exchange_deadline)?)
+            .form(&form)
+            .send()
+            .await?
+            .error_for_status()
+            .context("Token exchange failed")?,
+    )
+    .await?;
     let access = tokens["access_token"].as_str().context("No access token")?;
     let path = token_path(data, server);
     let _authorization = lock_authorization(profile, &path).await?;
@@ -269,10 +435,18 @@ impl std::fmt::Display for FlowError {
             FlowError::Ended => write!(f, "OAuth flow already ended"),
             FlowError::ProviderError(message) => write!(f, "{message}"),
             FlowError::ExchangeFailed => write!(f, "OAuth token exchange failed"),
-            FlowError::PersistFailed => write!(f, "OAuth token could not be saved to the MCP server store"),
+            FlowError::PersistFailed => {
+                write!(f, "OAuth token could not be saved to the MCP server store")
+            }
             FlowError::IssMismatch => write!(f, "OAuth callback issuer mismatch"),
-            FlowError::CredentialClobber => write!(f, "MCP server already has a credential or is disabled; pass replace=true to re-authorize"),
-            FlowError::ServerChanged => write!(f, "MCP server changed during OAuth flow; refusing to save token"),
+            FlowError::CredentialClobber => write!(
+                f,
+                "MCP server already has a credential or is disabled; pass replace=true to re-authorize"
+            ),
+            FlowError::ServerChanged => write!(
+                f,
+                "MCP server changed during OAuth flow; refusing to save token"
+            ),
         }
     }
 }
@@ -323,7 +497,10 @@ impl FlowStatus {
         matches!(self, FlowStatus::Authorized | FlowStatus::Failed)
     }
     fn is_active(self) -> bool {
-        matches!(self, FlowStatus::Starting | FlowStatus::Pending | FlowStatus::Exchanging)
+        matches!(
+            self,
+            FlowStatus::Starting | FlowStatus::Pending | FlowStatus::Exchanging
+        )
     }
 }
 
@@ -416,7 +593,9 @@ impl std::fmt::Debug for Flows {
 
 impl Flows {
     fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, PendingFlow>> {
-        self.flows.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.flows
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Drop expired active flows. Terminal flows are retained by count
@@ -447,11 +626,11 @@ impl Flows {
 
     /// Evict oldest terminal flows (by insertion sequence) until at most
     /// [`MAX_TERMINAL_FLOWS`] remain.
-    fn evict_terminal(
-        &self,
-        flows: &mut std::collections::HashMap<String, PendingFlow>,
-    ) {
-        let terminal_count = flows.values().filter(|flow| flow.status.is_terminal()).count();
+    fn evict_terminal(&self, flows: &mut std::collections::HashMap<String, PendingFlow>) {
+        let terminal_count = flows
+            .values()
+            .filter(|flow| flow.status.is_terminal())
+            .count();
         for _ in MAX_TERMINAL_FLOWS..terminal_count {
             self.evict_oldest_terminal(flows);
         }
@@ -499,7 +678,9 @@ impl Flows {
             return Err(FlowError::TooMany);
         }
         let session_id = random(24);
-        let seq = self.next_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let seq = self
+            .next_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         flows.insert(
             session_id.clone(),
             PendingFlow {
@@ -530,7 +711,10 @@ impl Flows {
     /// failed, so a retry is not blocked by a flow that never started.
     fn rollback_placeholder(&self, session_id: &str) {
         let mut flows = self.lock();
-        if flows.get(session_id).is_some_and(|flow| flow.status == FlowStatus::Starting) {
+        if flows
+            .get(session_id)
+            .is_some_and(|flow| flow.status == FlowStatus::Starting)
+        {
             flows.remove(session_id);
         }
     }
@@ -579,7 +763,8 @@ impl Flows {
         client_redirect_uri: Option<&str>,
         replace: bool,
     ) -> std::result::Result<StartedFlow, FlowError> {
-        self.start_at(root, name, client_redirect_uri, replace, now()).await
+        self.start_at(root, name, client_redirect_uri, replace, now())
+            .await
     }
 
     async fn start_at(
@@ -608,20 +793,35 @@ impl Flows {
         // stored Authorization header (Basic, or a `Bearer ${VAR}`
         // template), which `has_token`/`env_token` alone would miss and
         // the persist would silently strip.
-        if !replace && (!server.enabled || server.has_token() || server.env_token || server.auth() == "bearer") {
+        if !replace
+            && (!server.enabled
+                || server.has_token()
+                || server.env_token
+                || server.auth() == "bearer")
+        {
             return Err(FlowError::CredentialClobber);
         }
-        let server_url = https(&server.url).map_err(|error| FlowError::Discovery(error.to_string()))?;
+        let server_url =
+            https(&server.url).map_err(|error| FlowError::Discovery(error.to_string()))?;
         // Snapshot the stored credential shape before reserving, from
         // the same raw view the persist CAS will compare against.
         let credential_snapshot = crate::mcp_store::CredentialSnapshot::of(&server);
         self.purge(now);
         // Atomic reserve: the placeholder is visible to concurrent starts
         // (and counts against the caps) from this lock acquisition on.
-        let session_id = self.reserve(name, server_url.to_string(), credential_snapshot, replace, now)?;
+        let session_id = self.reserve(
+            name,
+            server_url.to_string(),
+            credential_snapshot,
+            replace,
+            now,
+        )?;
         // If this future is dropped mid-discovery, the guard removes
         // the still-`Starting` placeholder instead of leaking it.
-        let _reservation = StartingGuard { flows: self, session_id: session_id.clone() };
+        let _reservation = StartingGuard {
+            flows: self,
+            session_id: session_id.clone(),
+        };
         let prepared = async {
             let http = client().map_err(|error| FlowError::Discovery(error.to_string()))?;
             // Discovery and registration share one aggregate deadline.
@@ -632,19 +832,32 @@ impl Flows {
             // Re-validate the token endpoint at this point of use
             // against the discovered issuer (not merely "usable URL").
             let token_endpoint = validate_discovered_endpoint(
-                meta["token_endpoint"].as_str().context("No token endpoint").map_err(|error: anyhow::Error| FlowError::Discovery(error.to_string()))?,
+                meta["token_endpoint"]
+                    .as_str()
+                    .context("No token endpoint")
+                    .map_err(|error: anyhow::Error| FlowError::Discovery(error.to_string()))?,
                 &issuer,
                 &server_url,
                 "token",
             )
             .map_err(|error| FlowError::Discovery(error.to_string()))?;
-            let (client_id, client_secret) = register_client(&http, &meta, &issuer, &server_url, &redirect, deadline)
-                .await
-                .map_err(|error| FlowError::Discovery(error.to_string()))?;
+            let (client_id, client_secret) =
+                register_client(&http, &meta, &issuer, &server_url, &redirect, deadline)
+                    .await
+                    .map_err(|error| FlowError::Discovery(error.to_string()))?;
             let (verifier, state) = (random(32), random(32));
-            let auth_url = authorization_url(&meta, &issuer, &server_url, &client_id, &redirect, &verifier, &state, server_url.as_str())
-                .map(|url| url.to_string())
-                .map_err(|error| FlowError::Discovery(error.to_string()))?;
+            let auth_url = authorization_url(
+                &meta,
+                &issuer,
+                &server_url,
+                &client_id,
+                &redirect,
+                &verifier,
+                &state,
+                server_url.as_str(),
+            )
+            .map(|url| url.to_string())
+            .map_err(|error| FlowError::Discovery(error.to_string()))?;
             Ok::<_, FlowError>((
                 client_id,
                 client_secret,
@@ -688,7 +901,11 @@ impl Flows {
         flow.issuer = issuer;
         flow.expires_at = expires_at;
         flow.status = FlowStatus::Pending;
-        Ok(StartedFlow { session_id, auth_url, expires_at })
+        Ok(StartedFlow {
+            session_id,
+            auth_url,
+            expires_at,
+        })
     }
 
     /// Snapshot one flow. Unknown, mismatched, and expired sessions report
@@ -766,8 +983,16 @@ impl Flows {
             };
         }
         match flow.status {
-            FlowStatus::Authorized => CancelOutcome { ok: true, status: Some("approved"), error_message: None },
-            FlowStatus::Failed => CancelOutcome { ok: true, status: Some("error"), error_message: flow.error.clone() },
+            FlowStatus::Authorized => CancelOutcome {
+                ok: true,
+                status: Some("approved"),
+                error_message: None,
+            },
+            FlowStatus::Failed => CancelOutcome {
+                ok: true,
+                status: Some("error"),
+                error_message: flow.error.clone(),
+            },
             FlowStatus::Starting | FlowStatus::Pending | FlowStatus::Exchanging => {
                 if flow.expired(now) {
                     flow.fail(FlowError::Expired.to_string());
@@ -775,7 +1000,11 @@ impl Flows {
                     flow.consumed = true;
                     flow.fail("OAuth cancelled by user".to_owned());
                 }
-                CancelOutcome { ok: true, status: Some("error"), error_message: flow.error.clone() }
+                CancelOutcome {
+                    ok: true,
+                    status: Some("error"),
+                    error_message: flow.error.clone(),
+                }
             }
         }
     }
@@ -808,7 +1037,17 @@ impl Flows {
         provider_error: Option<&str>,
         iss: Option<&str>,
     ) -> std::result::Result<(), FlowError> {
-        self.callback_at(root, session_id, name, code, state, provider_error, iss, now()).await
+        self.callback_at(
+            root,
+            session_id,
+            name,
+            code,
+            state,
+            provider_error,
+            iss,
+            now(),
+        )
+        .await
     }
 
     async fn callback_at(
@@ -829,7 +1068,9 @@ impl Flows {
         // exchange so a replay loses and a mid-exchange cancel is visible.
         let exchange = {
             let mut flows = self.lock();
-            let flow = flows.get_mut(session_id).ok_or(FlowError::SessionNotFound)?;
+            let flow = flows
+                .get_mut(session_id)
+                .ok_or(FlowError::SessionNotFound)?;
             if flow.server_name != name {
                 return Err(FlowError::ServerMismatch);
             }
@@ -882,9 +1123,13 @@ impl Flows {
             let issuer_url = Url::parse(&flow.issuer).ok();
             let configured_url = Url::parse(&flow.resource).ok();
             let validated_endpoint = match (issuer_url, configured_url) {
-                (Some(issuer_url), Some(configured_url)) => {
-                    validate_discovered_endpoint(&flow.token_endpoint, &issuer_url, &configured_url, "token").ok()
-                }
+                (Some(issuer_url), Some(configured_url)) => validate_discovered_endpoint(
+                    &flow.token_endpoint,
+                    &issuer_url,
+                    &configured_url,
+                    "token",
+                )
+                .ok(),
                 _ => None,
             };
             let Some(validated_endpoint) = validated_endpoint else {
@@ -904,7 +1149,17 @@ impl Flows {
                 code.to_owned(),
             )
         };
-        let (token_endpoint, client_id, client_secret, redirect_uri, verifier, resource, credential_snapshot, _flow_replace, code) = exchange;
+        let (
+            token_endpoint,
+            client_id,
+            client_secret,
+            redirect_uri,
+            verifier,
+            resource,
+            credential_snapshot,
+            _flow_replace,
+            code,
+        ) = exchange;
         // Phase two: exchange the code. Failures land in the flow as the
         // static exchange message while it is still exchanging; provider
         // bodies are never surfaced.
@@ -962,7 +1217,12 @@ impl Flows {
             return Err(FlowError::Expired);
         }
         debug_assert_eq!(flow.credential_snapshot, credential_snapshot);
-        match crate::connector::set_server_api_key_if_snapshot_matches(root, name, &access_token, &credential_snapshot) {
+        match crate::connector::set_server_api_key_if_snapshot_matches(
+            root,
+            name,
+            &access_token,
+            &credential_snapshot,
+        ) {
             Ok(Some(_)) => {
                 flow.status = FlowStatus::Authorized;
                 flow.error = None;
@@ -982,7 +1242,11 @@ impl Flows {
 }
 
 fn provider_error_message(error: &str) -> String {
-    let cleaned: String = error.chars().filter(|c| !c.is_control()).take(120).collect();
+    let cleaned: String = error
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(120)
+        .collect();
     format!("OAuth authorization failed: {cleaned}")
 }
 
@@ -1031,7 +1295,11 @@ async fn exchange_code(
 
 /// Wait (up to 5 min) on a loopback listener for `/callback?code&state` and return the code.
 pub fn wait_for_code(listener: TcpListener, state: &str) -> Result<String> {
-    wait_until(listener, state, std::time::Instant::now() + Duration::from_secs(300))
+    wait_until(
+        listener,
+        state,
+        std::time::Instant::now() + Duration::from_secs(300),
+    )
 }
 
 fn wait_until(listener: TcpListener, state: &str, deadline: std::time::Instant) -> Result<String> {
@@ -1039,7 +1307,10 @@ fn wait_until(listener: TcpListener, state: &str, deadline: std::time::Instant) 
     // has to end at the deadline.
     listener.set_nonblocking(true)?;
     loop {
-        ensure!(std::time::Instant::now() < deadline, "Sign-in timed out. Start it again to retry.");
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "Sign-in timed out. Start it again to retry."
+        );
         let mut stream = match listener.accept() {
             Ok((stream, _)) => stream,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1054,16 +1325,42 @@ fn wait_until(listener: TcpListener, state: &str, deadline: std::time::Instant) 
         let mut buf = Vec::with_capacity(1024);
         let mut chunk = [0u8; 2048];
         while !buf.windows(2).any(|w| w == b"\r\n") && buf.len() < 16384 {
-            match stream.read(&mut chunk) { Ok(0) | Err(_) => break, Ok(n) => buf.extend_from_slice(&chunk[..n]) }
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
         }
         let request = String::from_utf8_lossy(&buf);
-        let target = request.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
-        let Ok(url) = Url::parse(&format!("http://127.0.0.1{target}")) else { continue };
-        if url.path() != "/callback" { let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); continue; }
-        let get = |k: &str| url.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
-        let body = |msg: &str| format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:system-ui;padding:40px\"><h2>{msg}</h2><p>You can close this tab and return to Mercury.</p></body></html>");
-        if let Some(error) = get("error") { let _ = stream.write_all(body("Sign-in was not completed").as_bytes()); bail!("Sign-in failed: {error}"); }
-        if get("state").as_deref() != Some(state) { let _ = stream.write_all(body("Sign-in state did not match").as_bytes()); bail!("Sign-in state mismatch"); }
+        let target = request
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .unwrap_or("/");
+        let Ok(url) = Url::parse(&format!("http://127.0.0.1{target}")) else {
+            continue;
+        };
+        if url.path() != "/callback" {
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+            continue;
+        }
+        let get = |k: &str| {
+            url.query_pairs()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.into_owned())
+        };
+        let body = |msg: &str| {
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:system-ui;padding:40px\"><h2>{msg}</h2><p>You can close this tab and return to Mercury.</p></body></html>"
+            )
+        };
+        if let Some(error) = get("error") {
+            let _ = stream.write_all(body("Sign-in was not completed").as_bytes());
+            bail!("Sign-in failed: {error}");
+        }
+        if get("state").as_deref() != Some(state) {
+            let _ = stream.write_all(body("Sign-in state did not match").as_bytes());
+            bail!("Sign-in state mismatch");
+        }
         let code = get("code").context("No authorization code")?;
         let _ = stream.write_all(body("Signed in to Mercury").as_bytes());
         return Ok(code);
@@ -1077,23 +1374,37 @@ pub(crate) struct Authorization {
 }
 
 fn authorization_from_state(state: &Value) -> Result<Authorization> {
-    ensure!(state["expires_at"].as_i64().unwrap_or(0) > now(), "MCP authorization has expired");
-    let bearer = state["access_token"].as_str().filter(|value| !value.is_empty())
+    ensure!(
+        state["expires_at"].as_i64().unwrap_or(0) > now(),
+        "MCP authorization has expired"
+    );
+    let bearer = state["access_token"]
+        .as_str()
+        .filter(|value| !value.is_empty())
         .context("MCP authorization has no access token")?;
     let identity = match state["authorization_id"].as_str() {
         Some(id) => crate::prompt_snapshot::identity(&["MCP OAuth", id]),
         // Earlier sign-in records identify each authorization by its dedicated client registration.
         None => crate::prompt_snapshot::identity(&[
             "Legacy MCP OAuth",
-            state["client_id"].as_str().context("MCP authorization has no client registration")?,
+            state["client_id"]
+                .as_str()
+                .context("MCP authorization has no client registration")?,
             state["token_endpoint"].as_str().unwrap_or_default(),
             state["resource"].as_str().unwrap_or_default(),
         ]),
     };
-    Ok(Authorization { bearer: bearer.to_owned(), identity })
+    Ok(Authorization {
+        bearer: bearer.to_owned(),
+        identity,
+    })
 }
 
-pub(crate) fn current_authorization(data: &Path, server: &str, server_url: &str) -> Result<Option<Authorization>> {
+pub(crate) fn current_authorization(
+    data: &Path,
+    server: &str,
+    server_url: &str,
+) -> Result<Option<Authorization>> {
     let path = token_path(data, server);
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -1113,36 +1424,59 @@ pub(crate) fn grant_bound_to(data: &Path, server: &str, server_url: &str) -> boo
     let Ok(text) = std::fs::read_to_string(token_path(data, server)) else {
         return false;
     };
-    let Ok(state) = crate::secret::unseal(text.trim()).and_then(|text| Ok(serde_json::from_str::<Value>(&text)?)) else {
+    let Ok(state) = crate::secret::unseal(text.trim())
+        .and_then(|text| Ok(serde_json::from_str::<Value>(&text)?))
+    else {
         return false;
     };
     binding::classify(&state, server_url) != Bound::Mismatch
 }
 
-async fn lock_authorization(profile: &(impl crate::profile_home::ProfileTarget + ?Sized), path: &Path) -> Result<std::fs::File> {
+async fn lock_authorization(
+    profile: &(impl crate::profile_home::ProfileTarget + ?Sized),
+    path: &Path,
+) -> Result<std::fs::File> {
     // Opening the lease may create files. Waiting for a concurrent refresh can
     // take a network round trip, so release the registry before waiting.
     let file = {
         let write = profile.lock_for_write()?;
-        ensure!(path.starts_with(write.root), "Plugin data belongs to another profile");
+        ensure!(
+            path.starts_with(write.root),
+            "Plugin data belongs to another profile"
+        );
         std::fs::create_dir_all(path.parent().context("Missing plugin data directory")?)?;
-        std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path.with_extension("lock"))?
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("lock"))?
     };
     tokio::task::spawn_blocking(move || -> Result<std::fs::File> {
         fs2::FileExt::lock_exclusive(&file)?;
         Ok(file)
-    }).await?
+    })
+    .await?
 }
 
 /// A usable grant for this server, refreshed when close to expiry; None when unavailable.
-pub(crate) async fn authorization(profile: &(impl crate::profile_home::ProfileTarget + ?Sized), data: &Path, server: &str, server_url: &str) -> Result<Option<Authorization>> {
+pub(crate) async fn authorization(
+    profile: &(impl crate::profile_home::ProfileTarget + ?Sized),
+    data: &Path,
+    server: &str,
+    server_url: &str,
+) -> Result<Option<Authorization>> {
     let path = token_path(data, server);
-    if !path.exists() { return Ok(None); }
+    if !path.exists() {
+        return Ok(None);
+    }
     // The token is atomically replaced. Serialize sign-in and refresh updates to the same grant.
     let _refresh = lock_authorization(profile, &path).await?;
     let mut text = {
         let _write = profile.lock_for_write()?;
-        let Ok(text) = std::fs::read_to_string(&path) else { return Ok(None) };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Ok(None);
+        };
         text
     };
     let mut state: Value = serde_json::from_str(&crate::secret::unseal(text.trim())?)?;
@@ -1161,24 +1495,50 @@ pub(crate) async fn authorization(profile: &(impl crate::profile_home::ProfileTa
         }
         Bound::Matches => {}
     }
-    if state["expires_at"].as_i64().unwrap_or(0) > now() + 60 { return authorization_from_state(&state).map(Some); }
-    let Some(refresh) = state["refresh_token"].as_str().map(str::to_owned) else { return Ok(None) };
-    let endpoint = https(state["token_endpoint"].as_str().context("No token endpoint")?)?;
+    if state["expires_at"].as_i64().unwrap_or(0) > now() + 60 {
+        return authorization_from_state(&state).map(Some);
+    }
+    let Some(refresh) = state["refresh_token"].as_str().map(str::to_owned) else {
+        return Ok(None);
+    };
+    let endpoint = https(
+        state["token_endpoint"]
+            .as_str()
+            .context("No token endpoint")?,
+    )?;
     if is_loopback_url(&endpoint) {
-        let configured = https(state["resource"].as_str().context("Missing OAuth resource for loopback refresh")?)?;
+        let configured = https(
+            state["resource"]
+                .as_str()
+                .context("Missing OAuth resource for loopback refresh")?,
+        )?;
         ensure!(
             is_loopback_url(&configured),
             "Public OAuth grants cannot refresh through loopback"
         );
     }
-    let response = client()?.post(endpoint.as_str()).form(&[("grant_type", "refresh_token"), ("refresh_token", refresh.as_str()),
-        ("client_id", state["client_id"].as_str().unwrap_or_default()), ("resource", state["resource"].as_str().unwrap_or_default())]).send().await?;
-    if !response.status().is_success() { return Ok(None); }
+    let response = client()?
+        .post(endpoint.as_str())
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh.as_str()),
+            ("client_id", state["client_id"].as_str().unwrap_or_default()),
+            ("resource", state["resource"].as_str().unwrap_or_default()),
+        ])
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        return Ok(None);
+    }
     let tokens: Value = json_capped(response).await?;
     // A reply without a token leaves the saved refresh token to be tried again next time.
-    if !tokens["access_token"].is_string() { return Ok(None); }
+    if !tokens["access_token"].is_string() {
+        return Ok(None);
+    }
     state["access_token"] = tokens["access_token"].clone();
-    if tokens["refresh_token"].is_string() { state["refresh_token"] = tokens["refresh_token"].clone(); }
+    if tokens["refresh_token"].is_string() {
+        state["refresh_token"] = tokens["refresh_token"].clone();
+    }
     state["expires_at"] = json!(expires_at(&tokens)?);
     let _write = profile.lock_for_write()?;
     if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {

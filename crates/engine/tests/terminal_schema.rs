@@ -45,34 +45,55 @@ async fn terminal_tools_and_checkpoint_paths_follow_profile_settings() {
     };
 
     for (index, (terminal_tools, checkpoints_enabled)) in
-        [(false, false), (true, false), (true, true)].into_iter().enumerate()
+        [(false, false), (true, false), (true, true)]
+            .into_iter()
+            .enumerate()
     {
         let profile = tempdir().unwrap();
         let patch = json!({
             "terminal_tools": terminal_tools,
             "checkpoints_enabled": checkpoints_enabled,
         });
-        mercury_engine::settings::ProfileSettings::update(profile.path(), patch.as_object().unwrap()).unwrap();
+        mercury_engine::settings::ProfileSettings::update(
+            profile.path(),
+            patch.as_object().unwrap(),
+        )
+        .unwrap();
         let dir = profile.path().join(format!("chat-{index}"));
-        let mut session = Session::open_for_profile(&dir, Some(profile.path()), profile.path()).unwrap();
-        session.enable_local_processes(&format!("chat-{index}")).unwrap();
+        let mut session =
+            Session::open_for_profile(&dir, Some(profile.path()), profile.path()).unwrap();
+        session
+            .enable_local_processes(&format!("chat-{index}"))
+            .unwrap();
         let (events, _rx) = async_channel::unbounded();
-        session.turn(config.clone(), "hello".into(), events, CancellationToken::new()).await.unwrap();
+        session
+            .turn(
+                config.clone(),
+                "hello".into(),
+                events,
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
     }
     server.abort();
 
     let requests = seen.lock().unwrap();
     assert_eq!(requests.len(), 3);
-    assert!(terminal_tool(&requests[0]).is_none(), "terminal_tools=false must omit terminal");
+    assert!(
+        terminal_tool(&requests[0]).is_none(),
+        "terminal_tools=false must omit terminal"
+    );
     let no_cp = terminal_tool(&requests[1]).expect("terminal_tools=true must include terminal");
     assert!(
-        no_cp["function"]["parameters"]["properties"].get("checkpoint_paths").is_none(),
+        no_cp["function"]["parameters"]["properties"]
+            .get("checkpoint_paths")
+            .is_none(),
         "checkpoints_enabled=false must omit checkpoint_paths"
     );
     let with_cp = terminal_tool(&requests[2]).expect("terminal_tools=true must include terminal");
     assert_eq!(
-        with_cp["function"]["parameters"]["properties"]["checkpoint_paths"]["minItems"],
-        0,
+        with_cp["function"]["parameters"]["properties"]["checkpoint_paths"]["minItems"], 0,
         "checkpoints_enabled=true must allow an empty file selection"
     );
 }
@@ -152,23 +173,38 @@ async fn reopened_pre_upgrade_snapshot_and_checkpoint_toggle_keep_terminal_usabl
             "checkpoints_enabled": checkpoints_enabled,
             "approval_mode": "off",
         });
-        mercury_engine::settings::ProfileSettings::update(profile.path(), patch.as_object().unwrap()).unwrap();
+        mercury_engine::settings::ProfileSettings::update(
+            profile.path(),
+            patch.as_object().unwrap(),
+        )
+        .unwrap();
     };
     set_settings(true);
     let dir = profile.path().join("sessions/chat-upgrade");
 
     // Turn 1: pin a snapshot in the chat's SQLite database.
     {
-        let mut session = Session::open_for_profile(&dir, Some(profile.path()), profile.path()).unwrap();
+        let mut session =
+            Session::open_for_profile(&dir, Some(profile.path()), profile.path()).unwrap();
         session.enable_local_processes("chat-upgrade").unwrap();
         let (events, _rx) = async_channel::unbounded();
-        session.turn(config.clone(), "pin snapshot".into(), events, CancellationToken::new()).await.unwrap();
+        session
+            .turn(
+                config.clone(),
+                "pin snapshot".into(),
+                events,
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
     }
 
     // Rewrite the stored terminal tool to the pre-upgrade schema.
     let rewrite_to_legacy = || {
         let db = mercury_engine::db::open(profile.path()).unwrap();
-        let mut stmt = db.prepare("SELECT conversation, scope, body FROM conversation_prompt_snapshots").unwrap();
+        let mut stmt = db
+            .prepare("SELECT conversation, scope, body FROM conversation_prompt_snapshots")
+            .unwrap();
         let rows: Vec<(String, String, String)> = stmt
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
             .unwrap()
@@ -180,10 +216,12 @@ async fn reopened_pre_upgrade_snapshot_and_checkpoint_toggle_keep_terminal_usabl
             let mut value: Value = serde_json::from_str(&body).unwrap();
             for tool in value["tools"].as_array_mut().unwrap() {
                 if tool["function"]["name"] == "terminal" {
-                    let paths = &mut tool["function"]["parameters"]["properties"]["checkpoint_paths"];
+                    let paths =
+                        &mut tool["function"]["parameters"]["properties"]["checkpoint_paths"];
                     paths["minItems"] = json!(1);
-                    paths["description"] =
-                        json!("With workspace checkpoints enabled, select workspace-relative UTF-8 files for a foreground command's rollback.");
+                    paths["description"] = json!(
+                        "With workspace checkpoints enabled, select workspace-relative UTF-8 files for a foreground command's rollback."
+                    );
                 }
             }
             db.execute(
@@ -194,10 +232,19 @@ async fn reopened_pre_upgrade_snapshot_and_checkpoint_toggle_keep_terminal_usabl
     };
 
     let last_terminal_result = |session: &Session| -> Value {
-        let text = session.history().turns.last().unwrap().entries.iter().rev().find_map(|entry| match entry {
-            Entry::Tool { name, result, .. } if name == "terminal" => Some(result.as_str()),
-            _ => None,
-        }).expect("terminal tool entry");
+        let text = session
+            .history()
+            .turns
+            .last()
+            .unwrap()
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                Entry::Tool { name, result, .. } if name == "terminal" => Some(result.as_str()),
+                _ => None,
+            })
+            .expect("terminal tool entry");
         serde_json::from_str(text).unwrap()
     };
 
@@ -206,36 +253,82 @@ async fn reopened_pre_upgrade_snapshot_and_checkpoint_toggle_keep_terminal_usabl
     // Case A: Reopen pre-upgrade snapshot with checkpoints_enabled=false; plain terminal call succeeds.
     rewrite_to_legacy();
     set_settings(false);
-    let mut reopened = Session::open_for_profile(&dir, Some(profile.path()), profile.path()).unwrap();
+    let mut reopened =
+        Session::open_for_profile(&dir, Some(profile.path()), profile.path()).unwrap();
     reopened.enable_local_processes("chat-upgrade").unwrap();
     let (events, _rx) = async_channel::unbounded();
-    reopened.turn(config.clone(), "run pwd disabled".into(), events, CancellationToken::new()).await.unwrap();
+    reopened
+        .turn(
+            config.clone(),
+            "run pwd disabled".into(),
+            events,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     let res_a = last_terminal_result(&reopened);
-    assert_eq!(res_a["exit_code"], 0, "pre-upgrade snapshot with checkpoints disabled must execute terminal: {res_a}");
+    assert_eq!(
+        res_a["exit_code"], 0,
+        "pre-upgrade snapshot with checkpoints disabled must execute terminal: {res_a}"
+    );
 
     // Case B: Toggle checkpoints_enabled=true on the same existing chat without manual context refresh.
     set_settings(true);
     let (events, _rx) = async_channel::unbounded();
-    reopened.turn(config.clone(), "run pwd toggled".into(), events, CancellationToken::new()).await.unwrap();
+    reopened
+        .turn(
+            config.clone(),
+            "run pwd toggled".into(),
+            events,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
     let res_b = last_terminal_result(&reopened);
-    assert_eq!(res_b["exit_code"], 0, "checkpoint toggle in existing chat must execute terminal: {res_b}");
+    assert_eq!(
+        res_b["exit_code"], 0,
+        "checkpoint toggle in existing chat must execute terminal: {res_b}"
+    );
     drop(reopened);
 
     // Case C: Reopen with checkpoints enabled and recover from a workspace-root selection.
     rewrite_to_legacy();
-    let mut reopened_enabled = Session::open_for_profile(&dir, Some(profile.path()), profile.path()).unwrap();
-    reopened_enabled.enable_local_processes("chat-upgrade").unwrap();
+    let mut reopened_enabled =
+        Session::open_for_profile(&dir, Some(profile.path()), profile.path()).unwrap();
+    reopened_enabled
+        .enable_local_processes("chat-upgrade")
+        .unwrap();
     reopened_enabled.allow_terminal_checkpoints("chat-upgrade");
     let (events, _rx) = async_channel::unbounded();
-    reopened_enabled.turn(config, "run pwd enabled".into(), events, CancellationToken::new()).await.unwrap();
-    assert!(reopened_enabled.history().turns.last().unwrap().entries.iter().any(|entry| {
-        matches!(entry, Entry::Tool { name, approved: false, result, .. }
+    reopened_enabled
+        .turn(
+            config,
+            "run pwd enabled".into(),
+            events,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        reopened_enabled
+            .history()
+            .turns
+            .last()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| {
+                matches!(entry, Entry::Tool { name, approved: false, result, .. }
             if name == "terminal"
                 && result.contains("Checkpoint must name a workspace file")
                 && result.contains("pass []"))
-    }));
+            })
+    );
     let res_c = last_terminal_result(&reopened_enabled);
-    assert_eq!(res_c["exit_code"], 0, "pre-upgrade snapshot with checkpoints enabled must execute terminal: {res_c}");
+    assert_eq!(
+        res_c["exit_code"], 0,
+        "pre-upgrade snapshot with checkpoints enabled must execute terminal: {res_c}"
+    );
 
     server.abort();
 
@@ -253,8 +346,8 @@ async fn reopened_pre_upgrade_snapshot_and_checkpoint_toggle_keep_terminal_usabl
         "Case B should refresh pinned terminal to include checkpoint_paths after toggle"
     );
     assert_eq!(
-        terminal_tool(&requests[5]).unwrap()["function"]["parameters"]["properties"]
-            ["checkpoint_paths"]["minItems"],
+        terminal_tool(&requests[5]).unwrap()["function"]["parameters"]["properties"]["checkpoint_paths"]
+            ["minItems"],
         0,
         "Case C should refresh the pinned terminal schema to allow an empty selection"
     );

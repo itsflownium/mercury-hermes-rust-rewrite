@@ -62,7 +62,10 @@ fn media_type(data: &[u8]) -> Result<&'static str> {
         Some(Err(error)) if !text => return Err(error),
         _ => {}
     }
-    ensure!(text, "Choose a UTF-8 text file, a PNG, JPEG, GIF or WebP image, or a WAV or MP3 clip");
+    ensure!(
+        text,
+        "Choose a UTF-8 text file, a PNG, JPEG, GIF or WebP image, or a WAV or MP3 clip"
+    );
     ensure!(
         data.len() <= MAX_TEXT,
         "Text attachments must be 128 KiB or smaller"
@@ -70,9 +73,16 @@ fn media_type(data: &[u8]) -> Result<&'static str> {
     Ok("text/plain")
 }
 fn tool_type(data: &[u8]) -> Result<&'static str> {
-    if data.starts_with(b"%PDF-") { return Ok("application/pdf"); }
-    if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") { return Ok("audio/wav"); }
-    if data.starts_with(b"ID3") || (data.first() == Some(&0xff) && data.get(1).is_some_and(|b| b & 0xe0 == 0xe0 && b & 6 != 0)) {
+    if data.starts_with(b"%PDF-") {
+        return Ok("application/pdf");
+    }
+    if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") {
+        return Ok("audio/wav");
+    }
+    if data.starts_with(b"ID3")
+        || (data.first() == Some(&0xff)
+            && data.get(1).is_some_and(|b| b & 0xe0 == 0xe0 && b & 6 != 0))
+    {
         return Ok("audio/mpeg");
     }
     media_type(data)
@@ -93,15 +103,23 @@ fn blob_dir(session: &Path) -> Result<PathBuf> {
 }
 
 impl Attachment {
-    pub fn byte_len(&self) -> usize { self.bytes }
+    pub fn byte_len(&self) -> usize {
+        self.bytes
+    }
 
     /// A WAV or MP3 clip, sent to models that accept audio.
-    pub fn is_audio(&self) -> bool { self.media_type.starts_with("audio/") }
+    pub fn is_audio(&self) -> bool {
+        self.media_type.starts_with("audio/")
+    }
 
     /// Playing time of an attached clip, when its header was read at capture.
-    pub fn clip_seconds(&self) -> Option<u32> { self.seconds }
+    pub fn clip_seconds(&self) -> Option<u32> {
+        self.seconds
+    }
 
-    pub fn content_digest(&self) -> &str { &self.digest }
+    pub fn content_digest(&self) -> &str {
+        &self.digest
+    }
 
     /// Where this attachment's blob lives (or will live once captured),
     /// without creating the blob directory or reading the blob.
@@ -164,14 +182,28 @@ impl Attachment {
 
     fn decode_data_url(url: &str) -> Result<Vec<u8>> {
         let (header, encoded) = url.split_once(',').context("Invalid data URL")?;
-        ensure!(header.starts_with("data:") && header.ends_with(";base64"), "Expected a base64 data URL");
-        ensure!(encoded.len() <= 4 * (MAX_ATTACHMENT_BYTES as usize).div_ceil(3), "File exceeds the attachment limit");
-        STANDARD.decode(encoded).context("Invalid attachment encoding")
+        ensure!(
+            header.starts_with("data:") && header.ends_with(";base64"),
+            "Expected a base64 data URL"
+        );
+        ensure!(
+            encoded.len() <= 4 * (MAX_ATTACHMENT_BYTES as usize).div_ceil(3),
+            "File exceeds the attachment limit"
+        );
+        STANDARD
+            .decode(encoded)
+            .context("Invalid attachment encoding")
     }
 
     pub fn validate_bytes(name: &str, data: &[u8]) -> Result<&'static str> {
-        ensure!(data.len() <= MAX_ATTACHMENT_BYTES as usize, "Attachments must be 4 MiB or smaller");
-        ensure!(!name.is_empty() && name.len() <= 1024 && !name.chars().any(char::is_control), "Unsupported filename");
+        ensure!(
+            data.len() <= MAX_ATTACHMENT_BYTES as usize,
+            "Attachments must be 4 MiB or smaller"
+        );
+        ensure!(
+            !name.is_empty() && name.len() <= 1024 && !name.chars().any(char::is_control),
+            "Unsupported filename"
+        );
         media_type(data)
     }
 
@@ -187,7 +219,11 @@ impl Attachment {
     }
 
     /// The flag identifies a newly created blob. A batch rollback must preserve prior files.
-    pub fn capture_bytes_with_status(session: &Path, name: String, data: &[u8]) -> Result<(Self, bool)> {
+    pub fn capture_bytes_with_status(
+        session: &Path,
+        name: String,
+        data: &[u8],
+    ) -> Result<(Self, bool)> {
         let media_type = Self::validate_bytes(&name, data)?.to_owned();
         Self::store(session, name, media_type, data)
     }
@@ -207,17 +243,39 @@ impl Attachment {
     }
 
     pub(crate) fn capture_tool_media(session: &Path, mime: &str, data: &[u8]) -> Result<Self> {
-        ensure!(data.len() <= MAX_ATTACHMENT_BYTES as usize && !data.is_empty(), "Invalid tool attachment size");
-        ensure!(tool_type(data)? == mime, "Tool attachment does not match its media type");
+        ensure!(
+            data.len() <= MAX_ATTACHMENT_BYTES as usize && !data.is_empty(),
+            "Invalid tool attachment size"
+        );
+        ensure!(
+            tool_type(data)? == mime,
+            "Tool attachment does not match its media type"
+        );
         let extension = match mime {
-            "application/pdf" => "pdf", "audio/mpeg" => "mp3", "audio/wav" => "wav",
-            "image/png" => "png", "image/jpeg" => "jpg", "image/gif" => "gif", "image/webp" => "webp",
+            "application/pdf" => "pdf",
+            "audio/mpeg" => "mp3",
+            "audio/wav" => "wav",
+            "image/png" => "png",
+            "image/jpeg" => "jpg",
+            "image/gif" => "gif",
+            "image/webp" => "webp",
             _ => bail!("Unsupported tool media type"),
         };
-        Ok(Self::store(session, format!("tool-result.{extension}"), mime.into(), data)?.0)
+        Ok(Self::store(
+            session,
+            format!("tool-result.{extension}"),
+            mime.into(),
+            data,
+        )?
+        .0)
     }
 
-    fn store(session: &Path, name: String, media_type: String, data: &[u8]) -> Result<(Self, bool)> {
+    fn store(
+        session: &Path,
+        name: String,
+        media_type: String,
+        data: &[u8],
+    ) -> Result<(Self, bool)> {
         let key = hash(data);
         let dir = blob_dir(session)?;
         let mut file = NamedTempFile::new_in(&dir)?;
@@ -229,24 +287,32 @@ impl Attachment {
             // The same content is already saved, unless that copy has changed on disk: then the
             // fresh copy replaces it, so attaching the original file again repairs it.
             Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
-                if !intact(&path, &key) { e.file.persist(&path).map_err(|e| e.error)?; }
+                if !intact(&path, &key) {
+                    e.file.persist(&path).map_err(|e| e.error)?;
+                }
                 false
             }
             Err(e) => return Err(e.error.into()),
         };
-        Ok((Self {
-            name,
-            digest: key,
-            seconds: clip_seconds(&media_type, data),
-            media_type,
-            bytes: data.len(),
-        }, created))
+        Ok((
+            Self {
+                name,
+                digest: key,
+                seconds: clip_seconds(&media_type, data),
+                media_type,
+                bytes: data.len(),
+            },
+            created,
+        ))
     }
 
     pub fn data(&self, session: &Path) -> Result<Vec<u8>> {
         let data = self.read_verified(session, media_type)?;
         // A clip's length is read from its bytes, never taken from the reference.
-        ensure!(clip_seconds(&self.media_type, &data) == self.seconds, "The saved attachment has changed");
+        ensure!(
+            clip_seconds(&self.media_type, &data) == self.seconds,
+            "The saved attachment has changed"
+        );
         Ok(data)
     }
 
@@ -254,7 +320,11 @@ impl Attachment {
         self.read_verified(session, tool_type)
     }
 
-    fn read_verified(&self, session: &Path, identify: fn(&[u8]) -> Result<&'static str>) -> Result<Vec<u8>> {
+    fn read_verified(
+        &self,
+        session: &Path,
+        identify: fn(&[u8]) -> Result<&'static str>,
+    ) -> Result<Vec<u8>> {
         ensure!(
             self.digest.len() == 64 && self.digest.bytes().all(|b| b.is_ascii_hexdigit()),
             "Invalid attachment reference"
@@ -280,7 +350,12 @@ impl Attachment {
     }
 
     pub fn validate_snapshot(&self, session: &Path) -> Result<()> {
-        ensure!(!self.name.is_empty() && self.name.len() <= 1024 && !self.name.chars().any(char::is_control), "Invalid attachment name");
+        ensure!(
+            !self.name.is_empty()
+                && self.name.len() <= 1024
+                && !self.name.chars().any(char::is_control),
+            "Invalid attachment name"
+        );
         self.data(session).map(|_| ())
     }
     pub fn validate_set(files: &[Self]) -> Result<()> {
@@ -290,9 +365,17 @@ impl Attachment {
     pub fn validate_group<'a>(files: impl Iterator<Item = &'a Self>) -> Result<()> {
         let mut total = 0usize;
         for (index, file) in files.enumerate() {
-            ensure!(index < MAX_ATTACHMENTS, "Attach up to eight files per message");
-            total = total.checked_add(file.bytes).context("Invalid attachment sizes")?;
-            ensure!(total <= MAX_ATTACHMENT_TOTAL_BYTES, "Combined attachments must be 8 MiB or smaller");
+            ensure!(
+                index < MAX_ATTACHMENTS,
+                "Attach up to eight files per message"
+            );
+            total = total
+                .checked_add(file.bytes)
+                .context("Invalid attachment sizes")?;
+            ensure!(
+                total <= MAX_ATTACHMENT_TOTAL_BYTES,
+                "Combined attachments must be 8 MiB or smaller"
+            );
         }
         Ok(())
     }
@@ -313,7 +396,11 @@ impl Attachment {
                 content
                     .push(json!({"type":"text","text":format!("Attached file {label}\n{source}")}));
             } else if file.is_audio() {
-                let format = if file.media_type == "audio/wav" { "wav" } else { "mp3" };
+                let format = if file.media_type == "audio/wav" {
+                    "wav"
+                } else {
+                    "mp3"
+                };
                 content.push(json!({"type":"input_audio","input_audio":{"data":STANDARD.encode(data),"format":format}}));
             } else {
                 content.push(json!({"type":"image_url","image_url":{"url":format!("data:{};base64,{}", file.media_type, STANDARD.encode(data))}}));
@@ -324,13 +411,18 @@ impl Attachment {
 }
 
 fn clip_seconds(media_type: &str, data: &[u8]) -> Option<u32> {
-    let clip = media_type.starts_with("audio/").then(|| audio::probe(data)).flatten()?;
+    let clip = media_type
+        .starts_with("audio/")
+        .then(|| audio::probe(data))
+        .flatten()?;
     clip.ok().map(|clip| clip.seconds)
 }
 
 /// Whether a request message carries an attached audio clip.
 pub(crate) fn has_audio(message: &Value) -> bool {
-    message["content"].as_array().is_some_and(|parts| parts.iter().any(|part| part["type"] == "input_audio"))
+    message["content"]
+        .as_array()
+        .is_some_and(|parts| parts.iter().any(|part| part["type"] == "input_audio"))
 }
 
 /// Replace every attached clip with a line saying why it was left out. A route that cannot take
@@ -353,9 +445,14 @@ fn read_attachment_bytes(file: impl Read) -> std::io::Result<Vec<u8>> {
 
 /// Whether a saved snapshot is a regular file holding exactly the content its name is the hash of.
 fn intact(path: &Path, key: &str) -> bool {
-    let Ok(meta) = fs::symlink_metadata(path) else { return false };
-    meta.file_type().is_file() && meta.len() <= MAX_ATTACHMENT_BYTES
-        && fs::File::open(path).and_then(read_attachment_bytes).is_ok_and(|data| hash(&data) == key)
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    meta.file_type().is_file()
+        && meta.len() <= MAX_ATTACHMENT_BYTES
+        && fs::File::open(path)
+            .and_then(read_attachment_bytes)
+            .is_ok_and(|data| hash(&data) == key)
 }
 
 pub(crate) fn anthropic_user_content(content: &Value) -> Result<Vec<Value>> {
@@ -400,13 +497,32 @@ mod tests {
         let recording = dir.path().join("memo.wav");
         fs::write(&recording, wav(3, 8000)).unwrap();
         let from_file = Attachment::capture(dir.path(), &recording).unwrap();
-        let from_bytes = Attachment::capture_bytes(dir.path(), "song.mp3".into(), &mp3(39)).unwrap();
-        assert_eq!((from_file.media_type.as_str(), from_file.clip_seconds(), from_file.estimated_tokens()), ("audio/wav", Some(3), 30));
-        assert_eq!((from_bytes.media_type.as_str(), from_bytes.clip_seconds()), ("audio/mpeg", Some(2)));
-        assert_eq!(Attachment::preview_bytes("song.mp3".into(), &mp3(39)).unwrap(), from_bytes);
+        let from_bytes =
+            Attachment::capture_bytes(dir.path(), "song.mp3".into(), &mp3(39)).unwrap();
+        assert_eq!(
+            (
+                from_file.media_type.as_str(),
+                from_file.clip_seconds(),
+                from_file.estimated_tokens()
+            ),
+            ("audio/wav", Some(3), 30)
+        );
+        assert_eq!(
+            (from_bytes.media_type.as_str(), from_bytes.clip_seconds()),
+            ("audio/mpeg", Some(2))
+        );
+        assert_eq!(
+            Attachment::preview_bytes("song.mp3".into(), &mp3(39)).unwrap(),
+            from_bytes
+        );
 
-        let content = Attachment::user_content(dir.path(), "Listen", &[from_file.clone(), from_bytes]).unwrap();
-        assert_eq!(content[1], json!({"type":"input_audio","input_audio":{"data":STANDARD.encode(wav(3, 8000)),"format":"wav"}}));
+        let content =
+            Attachment::user_content(dir.path(), "Listen", &[from_file.clone(), from_bytes])
+                .unwrap();
+        assert_eq!(
+            content[1],
+            json!({"type":"input_audio","input_audio":{"data":STANDARD.encode(wav(3, 8000)),"format":"wav"}})
+        );
         assert_eq!(content[2]["input_audio"]["format"], "mp3");
         assert_eq!(
             anthropic_user_content(&content).unwrap_err().to_string(),
@@ -414,24 +530,50 @@ mod tests {
         );
 
         // Damaged, compressed, empty and overlong clips are refused at capture and leave no blob.
-        let saved = || fs::read_dir(dir.path().join("attachments")).unwrap().count();
+        let saved = || {
+            fs::read_dir(dir.path().join("attachments"))
+                .unwrap()
+                .count()
+        };
         let before = saved();
         let mut compressed = wav(1, 8000);
         compressed[20] = 2;
         let long = wav(MAX_CLIP_SECONDS + 1, 100);
-        for (name, data) in [("cut.wav", &wav(1, 8000)[..40]), ("adpcm.wav", &compressed), ("long.wav", &long), ("noise.mp3", &[&mp3(2)[..], &[0x55; 4000]].concat())] {
-            assert!(Attachment::capture_bytes(dir.path(), name.into(), data).is_err(), "{name}");
-            assert!(Attachment::preview_bytes(name.into(), data).is_err(), "{name}");
+        for (name, data) in [
+            ("cut.wav", &wav(1, 8000)[..40]),
+            ("adpcm.wav", &compressed),
+            ("long.wav", &long),
+            ("noise.mp3", &[&mp3(2)[..], &[0x55; 4000]].concat()),
+        ] {
+            assert!(
+                Attachment::capture_bytes(dir.path(), name.into(), data).is_err(),
+                "{name}"
+            );
+            assert!(
+                Attachment::preview_bytes(name.into(), data).is_err(),
+                "{name}"
+            );
         }
         assert_eq!(saved(), before);
         // Text that begins like an MP3 tag is still a text file.
-        let notes = Attachment::capture_bytes(dir.path(), "notes.txt".into(), b"ID3 tags are described below").unwrap();
-        assert_eq!((notes.media_type.as_str(), notes.clip_seconds()), ("text/plain", None));
+        let notes = Attachment::capture_bytes(
+            dir.path(),
+            "notes.txt".into(),
+            b"ID3 tags are described below",
+        )
+        .unwrap();
+        assert_eq!(
+            (notes.media_type.as_str(), notes.clip_seconds()),
+            ("text/plain", None)
+        );
         assert!(!notes.is_audio());
         assert_eq!(notes.estimated_tokens(), 7);
         // Neither valid UTF-8 with a NUL nor invalid UTF-8 without a NUL is a text fallback.
         for binary in [b"ID3\0".as_slice(), b"ID3\xff"] {
-            assert_eq!(media_type(binary).unwrap_err().to_string(), "This MP3 file is damaged");
+            assert_eq!(
+                media_type(binary).unwrap_err().to_string(),
+                "This MP3 file is damaged"
+            );
         }
     }
 
@@ -443,23 +585,33 @@ mod tests {
         assert!(has_audio(&messages[0]));
         omit_audio(&mut messages, "text only");
         assert!(!has_audio(&messages[0]));
-        assert_eq!(messages[0]["content"], json!([
-            text, {"type": "text", "text": "[audio omitted: text only]"}
-        ]));
+        assert_eq!(
+            messages[0]["content"],
+            json!([
+                text, {"type": "text", "text": "[audio omitted: text only]"}
+            ])
+        );
     }
 
     #[test]
     fn a_clip_reference_cannot_lie_about_its_length_or_reach_another_session() {
         use audio::fixtures::wav;
         let (ours, theirs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let clip = Attachment::capture_bytes(ours.path(), "memo.wav".into(), &wav(3, 8000)).unwrap();
+        let clip =
+            Attachment::capture_bytes(ours.path(), "memo.wav".into(), &wav(3, 8000)).unwrap();
         clip.validate_snapshot(ours.path()).unwrap();
         for seconds in [None, Some(0), Some(1), Some(u32::MAX)] {
-            let forged = Attachment { seconds, ..clip.clone() };
+            let forged = Attachment {
+                seconds,
+                ..clip.clone()
+            };
             assert!(forged.data(ours.path()).is_err(), "{seconds:?}");
             assert!(Attachment::user_content(ours.path(), "", &[forged]).is_err());
         }
-        let renamed = Attachment { media_type: "audio/mpeg".into(), ..clip.clone() };
+        let renamed = Attachment {
+            media_type: "audio/mpeg".into(),
+            ..clip.clone()
+        };
         assert!(renamed.data(ours.path()).is_err());
         // The reference names a snapshot in its own session only.
         assert!(clip.data(theirs.path()).is_err());
@@ -489,14 +641,26 @@ mod tests {
     #[test]
     fn attaching_the_original_again_repairs_a_changed_snapshot() {
         let dir = tempfile::tempdir().unwrap();
-        let attach = || Attachment::capture_bytes_with_status(dir.path(), "notes.txt".into(), b"notes").unwrap();
+        let attach = || {
+            Attachment::capture_bytes_with_status(dir.path(), "notes.txt".into(), b"notes").unwrap()
+        };
         let (first, created) = attach();
         assert!(created);
-        assert!(!attach().1, "an existing snapshot must survive a batch rollback");
+        assert!(
+            !attach().1,
+            "an existing snapshot must survive a batch rollback"
+        );
         fs::write(first.snapshot_path(dir.path()).unwrap(), b"other").unwrap();
         let (repaired, created) = attach();
-        assert!(!created, "repairing an existing snapshot does not make it disposable");
-        assert_eq!(repaired.data(dir.path()).unwrap(), b"notes", "the fresh copy replaced the changed one");
+        assert!(
+            !created,
+            "repairing an existing snapshot does not make it disposable"
+        );
+        assert_eq!(
+            repaired.data(dir.path()).unwrap(),
+            b"notes",
+            "the fresh copy replaced the changed one"
+        );
     }
 
     #[test]
@@ -515,14 +679,20 @@ mod tests {
     #[test]
     fn attachment_reads_keep_one_byte_beyond_the_file_limit() {
         let source = std::io::repeat(b'x').take(MAX_ATTACHMENT_BYTES + 2);
-        assert_eq!(read_attachment_bytes(source).unwrap().len() as u64, MAX_ATTACHMENT_BYTES + 1);
+        assert_eq!(
+            read_attachment_bytes(source).unwrap().len() as u64,
+            MAX_ATTACHMENT_BYTES + 1
+        );
     }
 
     #[test]
     fn validated_attachment_reads_reject_growth_past_the_limit() {
         let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
         data.resize(MAX_ATTACHMENT_BYTES as usize, 0);
-        assert_eq!(Attachment::read_validated("large.png", data.as_slice()).unwrap(), data);
+        assert_eq!(
+            Attachment::read_validated("large.png", data.as_slice()).unwrap(),
+            data
+        );
         data.push(0);
         let error = Attachment::read_validated("large.png", data.as_slice()).unwrap_err();
         assert_eq!(error.to_string(), "Attachments must be 4 MiB or smaller");
@@ -535,18 +705,27 @@ mod tests {
         assert!(!dir.path().join("attachments").exists());
         let captured = Attachment::capture_bytes(dir.path(), "notes.txt".into(), b"notes").unwrap();
         assert_eq!(preview, captured);
-        assert_eq!(preview.blob_path(dir.path()), captured.snapshot_path(dir.path()).unwrap());
+        assert_eq!(
+            preview.blob_path(dir.path()),
+            captured.snapshot_path(dir.path()).unwrap()
+        );
         assert_eq!(preview.content_digest(), hash(b"notes"));
         assert_eq!(preview.byte_len(), 5);
         let url = "data:text/plain;base64,bm90ZXM=";
-        assert_eq!(Attachment::preview_data_url("notes.txt".into(), url).unwrap(), captured);
+        assert_eq!(
+            Attachment::preview_data_url("notes.txt".into(), url).unwrap(),
+            captured
+        );
     }
 
     #[test]
     fn attachment_groups_enforce_both_size_and_file_count() {
         let dir = tempfile::tempdir().unwrap();
         let small = Attachment::capture_bytes(dir.path(), "notes.txt".into(), b"notes").unwrap();
-        let large = Attachment { bytes: MAX_ATTACHMENT_BYTES as usize, ..small.clone() };
+        let large = Attachment {
+            bytes: MAX_ATTACHMENT_BYTES as usize,
+            ..small.clone()
+        };
 
         assert!(Attachment::validate_set(&[large.clone(), large.clone()]).is_ok());
         assert!(Attachment::validate_set(&[large.clone(), large, small.clone()]).is_err());

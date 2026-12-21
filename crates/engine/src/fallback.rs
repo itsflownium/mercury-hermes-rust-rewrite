@@ -46,7 +46,8 @@ pub(crate) fn note_failure(provider: &Provider, error: &anyhow::Error) {
     }
     let mut entries = COOLDOWNS.lock().expect("provider cooldowns");
     entries.retain(|_, deadline| *deadline > now);
-    let identity = crate::provider::failed_cooldown_identity(error).unwrap_or_else(|| provider.cooldown_identity());
+    let identity = crate::provider::failed_cooldown_identity(error)
+        .unwrap_or_else(|| provider.cooldown_identity());
     let entry = entries.entry(identity).or_insert(until);
     *entry = (*entry).max(until);
     if entries.len() > 64
@@ -143,7 +144,8 @@ impl RequiredCapabilities {
 
 /// Whether the request carries a clip this profile sends as audio, so a fallback has to accept it.
 pub(crate) fn sends_audio(provider: &Provider, messages: &[serde_json::Value]) -> bool {
-    provider.options().audio_input != crate::settings::AudioInput::Text && messages.iter().any(crate::attachment::has_audio)
+    provider.options().audio_input != crate::settings::AudioInput::Text
+        && messages.iter().any(crate::attachment::has_audio)
 }
 
 pub(crate) fn classify_route(provider: &Provider) -> RouteClassification {
@@ -226,10 +228,15 @@ impl RoutingRule {
             );
         }
         for list in [&self.only, &self.ignore, &self.order] {
-            ensure!(list.len() <= 32, "provider_routing list supports at most 32 entries");
+            ensure!(
+                list.len() <= 32,
+                "provider_routing list supports at most 32 entries"
+            );
             for slug in list {
                 ensure!(
-                    !slug.trim().is_empty() && slug.len() <= 128 && !slug.chars().any(char::is_control),
+                    !slug.trim().is_empty()
+                        && slug.len() <= 128
+                        && !slug.chars().any(char::is_control),
                     "Invalid provider_routing provider slug"
                 );
             }
@@ -240,23 +247,50 @@ impl RoutingRule {
     fn merged_with(&self, override_rule: &Self) -> Self {
         Self {
             sort: override_rule.sort.clone().or_else(|| self.sort.clone()),
-            only: if override_rule.only.is_empty() { self.only.clone() } else { override_rule.only.clone() },
-            ignore: if override_rule.ignore.is_empty() { self.ignore.clone() } else { override_rule.ignore.clone() },
-            order: if override_rule.order.is_empty() { self.order.clone() } else { override_rule.order.clone() },
+            only: if override_rule.only.is_empty() {
+                self.only.clone()
+            } else {
+                override_rule.only.clone()
+            },
+            ignore: if override_rule.ignore.is_empty() {
+                self.ignore.clone()
+            } else {
+                override_rule.ignore.clone()
+            },
+            order: if override_rule.order.is_empty() {
+                self.order.clone()
+            } else {
+                override_rule.order.clone()
+            },
             require_parameters: override_rule.require_parameters.or(self.require_parameters),
-            data_collection: override_rule.data_collection.clone().or_else(|| self.data_collection.clone()),
+            data_collection: override_rule
+                .data_collection
+                .clone()
+                .or_else(|| self.data_collection.clone()),
             free_only: override_rule.free_only.or(self.free_only),
         }
     }
 
     pub fn to_openrouter_json(&self) -> Option<Value> {
         let mut map = Map::new();
-        if let Some(sort) = &self.sort { map.insert("sort".into(), Value::String(sort.clone())); }
-        if !self.only.is_empty() { map.insert("only".into(), serde_json::json!(self.only)); }
-        if !self.ignore.is_empty() { map.insert("ignore".into(), serde_json::json!(self.ignore)); }
-        if !self.order.is_empty() { map.insert("order".into(), serde_json::json!(self.order)); }
-        if let Some(req) = self.require_parameters { map.insert("require_parameters".into(), Value::Bool(req)); }
-        if let Some(dc) = &self.data_collection { map.insert("data_collection".into(), Value::String(dc.clone())); }
+        if let Some(sort) = &self.sort {
+            map.insert("sort".into(), Value::String(sort.clone()));
+        }
+        if !self.only.is_empty() {
+            map.insert("only".into(), serde_json::json!(self.only));
+        }
+        if !self.ignore.is_empty() {
+            map.insert("ignore".into(), serde_json::json!(self.ignore));
+        }
+        if !self.order.is_empty() {
+            map.insert("order".into(), serde_json::json!(self.order));
+        }
+        if let Some(req) = self.require_parameters {
+            map.insert("require_parameters".into(), Value::Bool(req));
+        }
+        if let Some(dc) = &self.data_collection {
+            map.insert("data_collection".into(), Value::String(dc.clone()));
+        }
         (!map.is_empty()).then_some(Value::Object(map))
     }
 }
@@ -284,7 +318,11 @@ fn is_openrouter_url(base_url: &str) -> bool {
 
 fn candidate_slugs(route: &FallbackProvider, config: &Config) -> Vec<String> {
     let mut slugs = vec![route.provider.to_ascii_lowercase()];
-    if let Some(id) = route.provider.strip_prefix("account:").or_else(|| route.provider.strip_prefix("endpoint:")) {
+    if let Some(id) = route
+        .provider
+        .strip_prefix("account:")
+        .or_else(|| route.provider.strip_prefix("endpoint:"))
+    {
         slugs.push(id.to_ascii_lowercase());
     }
     if let Some(group) = &route.provider_group {
@@ -296,7 +334,12 @@ fn candidate_slugs(route: &FallbackProvider, config: &Config) -> Vec<String> {
         let host_lower = host.to_ascii_lowercase();
         slugs.push(host_lower.clone());
         for label in host_lower.split('.') {
-            if !label.is_empty() && !matches!(label, "api" | "www" | "com" | "ai" | "io" | "dev" | "net" | "org") {
+            if !label.is_empty()
+                && !matches!(
+                    label,
+                    "api" | "www" | "com" | "ai" | "io" | "dev" | "net" | "org"
+                )
+            {
                 slugs.push(label.to_owned());
             }
         }
@@ -307,9 +350,15 @@ fn candidate_slugs(route: &FallbackProvider, config: &Config) -> Vec<String> {
 impl ProviderRoutingPolicy {
     pub fn validate(&self) -> Result<()> {
         self.defaults.validate()?;
-        ensure!(self.models.len() <= 64, "provider_routing.models supports at most 64 overrides");
+        ensure!(
+            self.models.len() <= 64,
+            "provider_routing.models supports at most 64 overrides"
+        );
         for (model, rule) in &self.models {
-            ensure!(!model.trim().is_empty() && model.len() <= 256, "Invalid provider_routing model key");
+            ensure!(
+                !model.trim().is_empty() && model.len() <= 256,
+                "Invalid provider_routing model key"
+            );
             rule.validate()?;
         }
         Ok(())
@@ -317,15 +366,12 @@ impl ProviderRoutingPolicy {
 
     pub fn effective_for_model(&self, model: &str) -> RoutingRule {
         let target = normalize_model_key(model);
-        let found = self
-            .models
-            .get(model)
-            .or_else(|| {
-                self.models
-                    .iter()
-                    .find(|(key, _)| normalize_model_key(key) == target)
-                    .map(|(_, rule)| rule)
-            });
+        let found = self.models.get(model).or_else(|| {
+            self.models
+                .iter()
+                .find(|(key, _)| normalize_model_key(key) == target)
+                .map(|(_, rule)| rule)
+        });
         match found {
             Some(override_rule) => self.defaults.merged_with(override_rule),
             None => self.defaults.clone(),
@@ -366,22 +412,35 @@ impl ProviderRoutingPolicy {
         // so do not reject the OpenRouter route itself for lacking an upstream slug in its host name.
         if !openrouter
             && !rule.only.is_empty()
-            && !rule.only.iter().any(|allowed| slugs.iter().any(|s| s == &allowed.to_ascii_lowercase()))
+            && !rule
+                .only
+                .iter()
+                .any(|allowed| slugs.iter().any(|s| s == &allowed.to_ascii_lowercase()))
         {
             return Err("excluded by profile routing allowlist".into());
         }
-        if rule.ignore.iter().any(|blocked| slugs.iter().any(|s| s == &blocked.to_ascii_lowercase())) {
+        if rule
+            .ignore
+            .iter()
+            .any(|blocked| slugs.iter().any(|s| s == &blocked.to_ascii_lowercase()))
+        {
             return Err("blocked by profile routing ignore list".into());
         }
         Ok(rule)
     }
 }
 
-fn check_candidate_cost(rule: &RoutingRule, config: &Config, model: Option<&Model>) -> Result<(), String> {
+fn check_candidate_cost(
+    rule: &RoutingRule,
+    config: &Config,
+    model: Option<&Model>,
+) -> Result<(), String> {
     let confirmed_free = model.is_some_and(|model| model.advertised_free)
         || (is_openrouter_url(&config.base_url) && config.model.trim().ends_with(":free"));
     if rule.free_only == Some(true) && !confirmed_free {
-        return Err("excluded by free_only cost policy (route pricing is not confirmed free)".into());
+        return Err(
+            "excluded by free_only cost policy (route pricing is not confirmed free)".into(),
+        );
     }
     Ok(())
 }
@@ -407,7 +466,9 @@ pub struct ImportedFallbacks {
 }
 
 pub(crate) fn routes(
-    profile: &Path, native: &crate::settings::ProfileSettings, delegated: bool,
+    profile: &Path,
+    native: &crate::settings::ProfileSettings,
+    delegated: bool,
 ) -> Vec<FallbackProvider> {
     if delegated && let Some(routes) = &native.delegation_fallback_providers {
         return routes.clone();
@@ -419,7 +480,11 @@ pub(crate) fn routes(
     if delegated && let Some(routes) = imported.delegation {
         return routes;
     }
-    native.fallback_providers.clone().or(imported.primary).unwrap_or_default()
+    native
+        .fallback_providers
+        .clone()
+        .or(imported.primary)
+        .unwrap_or_default()
 }
 
 /// Whether the primary turn can fall back to another configured provider.
@@ -450,18 +515,27 @@ pub(crate) fn validate(routes: &[FallbackProvider]) -> Result<()> {
     Ok(())
 }
 
-fn configure_selection(config: &mut Config, group: Option<String>, base_url: Option<String>) -> Result<()> {
+fn configure_selection(
+    config: &mut Config,
+    group: Option<String>,
+    base_url: Option<String>,
+) -> Result<()> {
     let mut settings = config.cliproxyapi.as_deref().cloned().unwrap_or_default();
     if let Some(profile) = &settings.imported
         && let Some(base) = &profile.source_base
     {
         config.base_url.clone_from(base);
     }
-    if settings.billing.is_none() && let Some(base) = &base_url {
+    if settings.billing.is_none()
+        && let Some(base) = &base_url
+    {
         config.base_url = root(base)?.to_string();
     }
     if let Some(base_url) = base_url {
-        settings.imported.get_or_insert_with(Default::default).selected = Some(ImportedSelection {
+        settings
+            .imported
+            .get_or_insert_with(Default::default)
+            .selected = Some(ImportedSelection {
             model: Some(config.model.clone()),
             group,
             wire: None,
@@ -481,9 +555,7 @@ fn fallback_options(
     let mut options = GenerationOptions {
         provider_group: group,
         max_output_tokens: base.max_output_tokens,
-        reasoning_effort: proxy
-            .then(|| base.reasoning_effort.clone())
-            .flatten(),
+        reasoning_effort: proxy.then(|| base.reasoning_effort.clone()).flatten(),
         session_id: base.session_id.clone(),
         cache_tier: base.cache_tier,
         audio_input: base.audio_input,
@@ -579,7 +651,11 @@ impl Chain {
         let error = match Provider::new_with_options(config, options) {
             Ok(provider) => match provider.with_model_route().await {
                 // Each fallback already chose its own protocol and credential renewal in next().
-                Ok(provider) => return Ok(provider.override_wire(delegate_wire)?.renewing(&self.primary)),
+                Ok(provider) => {
+                    return Ok(provider
+                        .override_wire(delegate_wire)?
+                        .renewing(&self.primary));
+                }
                 Err(error) => error,
             },
             Err(error) => error,
@@ -593,7 +669,12 @@ impl Chain {
             "Could not start the primary provider. Using fallback model {} for this turn.",
             next.config().model
         )));
-        Ok(next.protect_fallback(self.primary.credential_values().map(str::to_owned).collect()))
+        Ok(next.protect_fallback(
+            self.primary
+                .credential_values()
+                .map(str::to_owned)
+                .collect(),
+        ))
     }
 
     pub(crate) async fn next(
@@ -610,26 +691,40 @@ impl Chain {
                 self.skipped.push(format!("{label}: invalid target"));
                 continue;
             };
-            let chat = ProviderRoute::new(self.primary.clone(), self.options.provider_group.clone())
-                .with_native(self.options.native_route())
-                .with_session(self.options.session_id.clone());
+            let chat =
+                ProviderRoute::new(self.primary.clone(), self.options.provider_group.clone())
+                    .with_native(self.options.native_route())
+                    .with_session(self.options.session_id.clone());
             let Ok(resolved) = target.resolve(profile, Some(&chat), Some(&route.model)) else {
-                self.skipped.push(format!("{label}: route is unavailable in this profile"));
+                self.skipped
+                    .push(format!("{label}: route is unavailable in this profile"));
                 continue;
             };
-            let (mut config, named_group, native) = (resolved.config, resolved.group, resolved.native);
+            let (mut config, named_group, native) =
+                (resolved.config, resolved.group, resolved.native);
             let proxy = config.kind == ProviderKind::CliProxyApi;
-            if !proxy && (route.api_mode.is_some() || route.provider_group.is_some() || route.base_url.is_some()) {
-                self.skipped.push(format!("{label}: proxy-only options on non-proxy route"));
+            if !proxy
+                && (route.api_mode.is_some()
+                    || route.provider_group.is_some()
+                    || route.base_url.is_some())
+            {
+                self.skipped
+                    .push(format!("{label}: proxy-only options on non-proxy route"));
                 continue;
             }
             let group = route.provider_group.clone().or(named_group);
-            if proxy && configure_selection(&mut config, group.clone(), route.base_url.clone()).is_err() {
-                self.skipped.push(format!("{label}: proxy selection failed"));
+            if proxy
+                && configure_selection(&mut config, group.clone(), route.base_url.clone()).is_err()
+            {
+                self.skipped
+                    .push(format!("{label}: proxy selection failed"));
                 continue;
             }
             let effective_zdr = config.commandcode_env_zdr.unwrap_or(native.zdr);
-            let rule = match self.routing.check_candidate_access(&route, &config, effective_zdr) {
+            let rule = match self
+                .routing
+                .check_candidate_access(&route, &config, effective_zdr)
+            {
                 Ok(rule) => rule,
                 Err(reason) => {
                     self.skipped.push(format!("{label}: {reason}"));
@@ -639,9 +734,14 @@ impl Chain {
             let model_meta = if proxy {
                 catalog_model(&config, group.as_deref())
             } else {
-                tokio::time::timeout(std::time::Duration::from_secs(3), crate::models::discover(config.clone()))
-                    .await.ok().and_then(Result::ok)
-                    .and_then(|models| models.into_iter().find(|model| model.id == config.model))
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    crate::models::discover(config.clone()),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|models| models.into_iter().find(|model| model.id == config.model))
             };
             if let Err(reason) = check_candidate_cost(&rule, &config, model_meta.as_ref()) {
                 self.skipped.push(format!("{label}: {reason}"));
@@ -654,29 +754,36 @@ impl Chain {
             let mut options = fallback_options(&self.options, group, &native, proxy);
             options.openrouter_provider = self.routing.openrouter_provider_json(&config.model);
             let Ok(resolved) = Provider::resolve_config(config.clone()).await else {
-                self.skipped.push(format!("{label}: credentials unavailable or expired"));
+                self.skipped
+                    .push(format!("{label}: credentials unavailable or expired"));
                 continue;
             };
             let Ok(provider) = Provider::new_with_options(resolved, options) else {
-                self.skipped.push(format!("{label}: invalid provider options"));
+                self.skipped
+                    .push(format!("{label}: invalid provider options"));
                 continue;
             };
             let Ok(provider) = provider.with_model_route().await else {
-                self.skipped.push(format!("{label}: model route resolution failed"));
+                self.skipped
+                    .push(format!("{label}: model route resolution failed"));
                 continue;
             };
             let Ok(provider) = provider.override_wire(route.api_mode) else {
-                self.skipped.push(format!("{label}: unsupported protocol override"));
+                self.skipped
+                    .push(format!("{label}: unsupported protocol override"));
                 continue;
             };
             let provider = provider.renewing(&config);
             let identity = provider.route_identity();
             if cooling(&provider.cooldown_identity()) {
-                self.skipped.push(format!("{label}: rate limited / cooling down"));
+                self.skipped
+                    .push(format!("{label}: rate limited / cooling down"));
                 continue;
             }
             if seen.insert(identity) {
-                return Some(provider.with_fallback_pdf(model_meta.and_then(|model| model.supports_pdf)));
+                return Some(
+                    provider.with_fallback_pdf(model_meta.and_then(|model| model.supports_pdf)),
+                );
             }
         }
         None
@@ -691,14 +798,26 @@ mod route_selection_tests {
     #[test]
     fn model_routing_overrides_match_aliases_and_keep_unrelated_defaults() {
         let policy = ProviderRoutingPolicy {
-            defaults: RoutingRule { sort: Some("price".into()), ..Default::default() },
+            defaults: RoutingRule {
+                sort: Some("price".into()),
+                ..Default::default()
+            },
             models: BTreeMap::from([(
                 "openrouter/acme/model.4".into(),
-                RoutingRule { sort: Some("throughput".into()), ..Default::default() },
+                RoutingRule {
+                    sort: Some("throughput".into()),
+                    ..Default::default()
+                },
             )]),
         };
-        assert_eq!(policy.effective_for_model(" ACME/Model-4 ").sort.as_deref(), Some("throughput"));
-        assert_eq!(policy.effective_for_model("acme/model-5").sort.as_deref(), Some("price"));
+        assert_eq!(
+            policy.effective_for_model(" ACME/Model-4 ").sort.as_deref(),
+            Some("throughput")
+        );
+        assert_eq!(
+            policy.effective_for_model("acme/model-5").sort.as_deref(),
+            Some("price")
+        );
     }
 
     #[test]
@@ -727,8 +846,11 @@ mod route_selection_tests {
         let mut settings = crate::settings::ProfileSettings::default();
         assert!(!has_primary_fallbacks(profile.path(), &settings));
         settings.fallback_providers = Some(vec![FallbackProvider {
-            provider: "chat".into(), model: "fallback".into(),
-            provider_group: None, api_mode: None, base_url: None,
+            provider: "chat".into(),
+            model: "fallback".into(),
+            provider_group: None,
+            api_mode: None,
+            base_url: None,
         }]);
         assert!(has_primary_fallbacks(profile.path(), &settings));
         settings.fallback_providers = Some(Vec::new());
@@ -746,9 +868,17 @@ mod route_selection_tests {
         ];
         for (audio_input, expected) in [(Auto, true), (Native, true), (Text, false)] {
             let provider = Provider::new_with_options(
-                Config { base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), ..Default::default() },
-                GenerationOptions { audio_input, ..Default::default() },
-            ).unwrap();
+                Config {
+                    base_url: "http://127.0.0.1:1/v1".into(),
+                    model: "fixture".into(),
+                    ..Default::default()
+                },
+                GenerationOptions {
+                    audio_input,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
             assert!(!sends_audio(&provider, &messages[..1]));
             assert_eq!(sends_audio(&provider, &messages), expected);
         }
@@ -780,7 +910,10 @@ mod route_selection_tests {
         assert_eq!(direct.session_id, "ses_fallback");
         assert_eq!(direct.cache_tier, crate::prompt_cache::Tier::OneHour);
         assert_eq!(direct.api_protocol.as_deref(), Some("responses"));
-        assert_eq!(direct.api_base_url.as_deref(), Some("https://native.example/v1"));
+        assert_eq!(
+            direct.api_base_url.as_deref(),
+            Some("https://native.example/v1")
+        );
         assert_eq!(direct.reasoning_effort, None);
         // The profile's choice about clips follows the turn to every fallback.
         assert_eq!(proxy.audio_input, crate::settings::AudioInput::Text);
@@ -791,10 +924,20 @@ mod route_selection_tests {
     fn fallback_keeps_matching_imported_selection_without_explicit_override() {
         let mut settings = CliproxyApiOptions::default();
         settings.imported = Some(ImportedProfile {
-            selected: Some(ImportedSelection { model: Some("model-a".into()), group: Some("team".into()), base_url: Some("http://127.0.0.1:9001".into()), wire: Some(Wire::CodexResponses) }),
+            selected: Some(ImportedSelection {
+                model: Some("model-a".into()),
+                group: Some("team".into()),
+                base_url: Some("http://127.0.0.1:9001".into()),
+                wire: Some(Wire::CodexResponses),
+            }),
             ..Default::default()
         });
-        let mut config = Config { kind: ProviderKind::CliProxyApi, model: "model-a".into(), cliproxyapi: Some(Arc::new(settings)), ..Default::default() };
+        let mut config = Config {
+            kind: ProviderKind::CliProxyApi,
+            model: "model-a".into(),
+            cliproxyapi: Some(Arc::new(settings)),
+            ..Default::default()
+        };
         configure_selection(&mut config, Some("team".into()), None).unwrap();
         let settings = config.cliproxyapi.as_ref().unwrap();
         assert!(settings.selected_route("model-a", Some("team")).is_some());
@@ -808,33 +951,59 @@ mod route_selection_tests {
         std::fs::create_dir_all(dir.path().join("providers")).unwrap();
         std::fs::write(dir.path().join("providers/.sealed-in-tests"), []).unwrap();
         let store = crate::credentials::EndpointStore::open(&dir.path().join("providers")).unwrap();
-        let saved = store.save(None, "Command Code", &Config {
-            base_url: crate::COMMANDCODE.into(),
-            model: "claude-sonnet-5-5".into(),
-            api_key: "cc-fixture-key".into(),
-            kind: ProviderKind::CommandCode,
-            ..Default::default()
-        }).unwrap();
-        store.set_route(&saved.id, Some(&crate::models::NativeRoute {
-            protocol: Some("messages".into()),
-            zdr: false,
-            ..Default::default()
-        })).unwrap();
+        let saved = store
+            .save(
+                None,
+                "Command Code",
+                &Config {
+                    base_url: crate::COMMANDCODE.into(),
+                    model: "claude-sonnet-5-5".into(),
+                    api_key: "cc-fixture-key".into(),
+                    kind: ProviderKind::CommandCode,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .set_route(
+                &saved.id,
+                Some(&crate::models::NativeRoute {
+                    protocol: Some("messages".into()),
+                    zdr: false,
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
 
-        let primary = Config { base_url: "https://api.openai.com/v1".into(), model: "gpt-4o".into(), api_key: "primary-key".into(), ..Default::default() };
-        let mut chain = Chain::new(primary, GenerationOptions::default(), vec![FallbackProvider {
-            provider: format!("endpoint:{}", saved.id),
-            model: "claude-sonnet-5-5".into(),
-            provider_group: None,
-            api_mode: None,
-            base_url: None,
-        }]);
+        let primary = Config {
+            base_url: "https://api.openai.com/v1".into(),
+            model: "gpt-4o".into(),
+            api_key: "primary-key".into(),
+            ..Default::default()
+        };
+        let mut chain = Chain::new(
+            primary,
+            GenerationOptions::default(),
+            vec![FallbackProvider {
+                provider: format!("endpoint:{}", saved.id),
+                model: "claude-sonnet-5-5".into(),
+                provider_group: None,
+                api_mode: None,
+                base_url: None,
+            }],
+        );
         let mut seen = HashSet::new();
-        let provider = chain.next(dir.path(), &mut seen).await.expect("the Command Code endpoint resolves");
+        let provider = chain
+            .next(dir.path(), &mut seen)
+            .await
+            .expect("the Command Code endpoint resolves");
         assert_eq!(provider.config().kind, ProviderKind::CommandCode);
         assert_eq!(provider.endpoint().path(), "/provider/v1/messages");
         assert_eq!(provider.options().api_protocol.as_deref(), Some("messages"));
-        assert!(!provider.options().zdr, "the fallback keeps the endpoint's ZDR posture");
+        assert!(
+            !provider.options().zdr,
+            "the fallback keeps the endpoint's ZDR posture"
+        );
     }
 
     #[test]
@@ -844,10 +1013,18 @@ mod route_selection_tests {
         let refused = Err("model does not advertise PDF input");
         assert_eq!(chain.required.check_route(None), refused);
         for supports_pdf in [None, Some(false)] {
-            let images = Model { supports_vision: Some(true), supports_pdf, ..Default::default() };
+            let images = Model {
+                supports_vision: Some(true),
+                supports_pdf,
+                ..Default::default()
+            };
             assert_eq!(chain.required.check_route(Some(&images)), refused);
         }
-        let pdf = Model { supports_vision: Some(false), supports_pdf: Some(true), ..Default::default() };
+        let pdf = Model {
+            supports_vision: Some(false),
+            supports_pdf: Some(true),
+            ..Default::default()
+        };
         assert!(chain.required.check_route(Some(&pdf)).is_ok());
         chain.set_pdf(false);
         assert!(chain.required.check_route(None).is_ok());
@@ -880,12 +1057,18 @@ mod route_selection_tests {
         assert_eq!(effective.only, vec!["anthropic"]);
         assert_eq!(effective.require_parameters, Some(true));
         assert_eq!(effective.data_collection.as_deref(), Some("deny"));
-        let or_json = policy.openrouter_provider_json("openrouter/anthropic/claude-fable-5-1").unwrap();
+        let or_json = policy
+            .openrouter_provider_json("openrouter/anthropic/claude-fable-5-1")
+            .unwrap();
         assert_eq!(or_json["sort"], "price");
         assert_eq!(or_json["only"], serde_json::json!(["anthropic"]));
         assert_eq!(or_json["require_parameters"], true);
         assert_eq!(or_json["data_collection"], "deny");
-        assert!(ProviderRoutingPolicy::default().openrouter_provider_json("any-model").is_none());
+        assert!(
+            ProviderRoutingPolicy::default()
+                .openrouter_provider_json("any-model")
+                .is_none()
+        );
 
         // Validation rejects invalid sort, data_collection, empty slugs, and empty model keys.
         policy.defaults.sort = Some("fastest".into());
@@ -911,31 +1094,92 @@ mod route_selection_tests {
             free: false,
             ..Default::default()
         };
-        assert!(RequiredCapabilities { tools: true, ..Default::default() }.check_model(&text_only).is_err());
-        assert!(RequiredCapabilities { images: true, ..Default::default() }.check_model(&text_only).is_err());
-        assert!(RequiredCapabilities { reasoning: true, ..Default::default() }.check_model(&text_only).is_err());
-        assert!(RequiredCapabilities { structured_output: true, ..Default::default() }.check_model(&text_only).is_err());
-        let uncataloged = Model { id: "custom".into(), ..Default::default() };
-        assert!(RequiredCapabilities { tools: true, images: true, pdf: false, audio: false, reasoning: true, structured_output: true }.check_model(&uncataloged).is_ok());
+        assert!(
+            RequiredCapabilities {
+                tools: true,
+                ..Default::default()
+            }
+            .check_model(&text_only)
+            .is_err()
+        );
+        assert!(
+            RequiredCapabilities {
+                images: true,
+                ..Default::default()
+            }
+            .check_model(&text_only)
+            .is_err()
+        );
+        assert!(
+            RequiredCapabilities {
+                reasoning: true,
+                ..Default::default()
+            }
+            .check_model(&text_only)
+            .is_err()
+        );
+        assert!(
+            RequiredCapabilities {
+                structured_output: true,
+                ..Default::default()
+            }
+            .check_model(&text_only)
+            .is_err()
+        );
+        let uncataloged = Model {
+            id: "custom".into(),
+            ..Default::default()
+        };
+        assert!(
+            RequiredCapabilities {
+                tools: true,
+                images: true,
+                pdf: false,
+                audio: false,
+                reasoning: true,
+                structured_output: true
+            }
+            .check_model(&uncataloged)
+            .is_ok()
+        );
 
         let mut chain = Chain::new(Config::default(), GenerationOptions::default(), Vec::new());
         assert!(chain.required.check_model(&text_only).is_ok());
         chain.set_tools(true);
-        assert_eq!(chain.required.check_model(&text_only), Err("model does not advertise tool calling"));
+        assert_eq!(
+            chain.required.check_model(&text_only),
+            Err("model does not advertise tool calling")
+        );
         chain.set_tools(false);
         assert!(chain.required.check_model(&text_only).is_ok());
         chain.set_images(true);
-        assert_eq!(chain.required.check_model(&text_only), Err("model does not advertise image input"));
+        assert_eq!(
+            chain.required.check_model(&text_only),
+            Err("model does not advertise image input")
+        );
         chain.set_images(false);
         assert!(chain.required.check_model(&text_only).is_ok());
         // A clip moves only to a model whose catalog entry lists audio: unknown is not enough.
         chain.set_audio(true);
-        assert_eq!(chain.required.check_model(&uncataloged), Err("model does not advertise audio input"));
-        assert_eq!(chain.required.check_model(&text_only), Err("model does not advertise audio input"));
-        let hears = Model { id: "hears".into(), supports_audio: Some(true), ..Default::default() };
+        assert_eq!(
+            chain.required.check_model(&uncataloged),
+            Err("model does not advertise audio input")
+        );
+        assert_eq!(
+            chain.required.check_model(&text_only),
+            Err("model does not advertise audio input")
+        );
+        let hears = Model {
+            id: "hears".into(),
+            supports_audio: Some(true),
+            ..Default::default()
+        };
         assert!(chain.required.check_model(&hears).is_ok());
         // Nor is a route whose catalog has no entry for the model at all.
-        assert_eq!(chain.required.check_route(None), Err("model does not advertise audio input"));
+        assert_eq!(
+            chain.required.check_route(None),
+            Err("model does not advertise audio input")
+        );
         assert!(chain.required.check_route(Some(&hears)).is_ok());
         chain.set_audio(false);
         assert!(chain.required.check_route(None).is_ok());
@@ -943,37 +1187,151 @@ mod route_selection_tests {
 
         // Candidate policy checks free_only (fail-closed for unknown pricing), saved ZDR under
         // data_collection=deny, upstream OpenRouter `only` vs local allowlists, and ignore.
-        let route = FallbackProvider { provider: "endpoint:cc-1".into(), model: "text-only".into(), provider_group: None, api_mode: None, base_url: None };
-        let cc_cfg = Config { kind: ProviderKind::CommandCode, base_url: crate::COMMANDCODE.into(), model: "text-only".into(), commandcode_env_zdr: None, ..Default::default() };
-        let free_policy = ProviderRoutingPolicy { defaults: RoutingRule { free_only: Some(true), ..Default::default() }, ..Default::default() };
-        assert!(free_policy.check_candidate(&route, &cc_cfg, Some(&text_only), true).is_err());
-        let or_route = FallbackProvider { provider: "endpoint:or-1".into(), model: "anthropic/claude-sonnet-4".into(), provider_group: None, api_mode: None, base_url: None };
-        let or_paid = Config { base_url: crate::OPENROUTER.into(), model: "anthropic/claude-sonnet-4".into(), api_key: "sk-or".into(), ..Default::default() };
-        assert!(free_policy.check_candidate(&or_route, &or_paid, None, true).is_err(), "unknown OpenRouter pricing must fail closed under free_only");
-        let or_free = Config { base_url: crate::OPENROUTER.into(), model: "meta-llama/llama-3:free".into(), api_key: "sk-or".into(), ..Default::default() };
-        assert!(free_policy.check_candidate(&or_route, &or_free, None, true).is_ok());
-        let local_proxy = Config {
-            kind: ProviderKind::CliProxyApi, base_url: "http://127.0.0.1:8317/v1".into(),
-            model: "text-only".into(), ..Default::default()
+        let route = FallbackProvider {
+            provider: "endpoint:cc-1".into(),
+            model: "text-only".into(),
+            provider_group: None,
+            api_mode: None,
+            base_url: None,
         };
-        assert!(free_policy.check_candidate(&route, &local_proxy, Some(&text_only), true).is_err());
-        assert!(free_policy.check_candidate(&route, &local_proxy, None, true).is_err());
-        let named_free = Model { free: true, ..text_only.clone() };
-        assert!(free_policy.check_candidate(&route, &local_proxy, Some(&named_free), true).is_err());
-        let cataloged_free = Model { advertised_free: true, ..named_free };
-        assert!(free_policy.check_candidate(&route, &local_proxy, Some(&cataloged_free), true).is_ok());
+        let cc_cfg = Config {
+            kind: ProviderKind::CommandCode,
+            base_url: crate::COMMANDCODE.into(),
+            model: "text-only".into(),
+            commandcode_env_zdr: None,
+            ..Default::default()
+        };
+        let free_policy = ProviderRoutingPolicy {
+            defaults: RoutingRule {
+                free_only: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(
+            free_policy
+                .check_candidate(&route, &cc_cfg, Some(&text_only), true)
+                .is_err()
+        );
+        let or_route = FallbackProvider {
+            provider: "endpoint:or-1".into(),
+            model: "anthropic/claude-sonnet-4".into(),
+            provider_group: None,
+            api_mode: None,
+            base_url: None,
+        };
+        let or_paid = Config {
+            base_url: crate::OPENROUTER.into(),
+            model: "anthropic/claude-sonnet-4".into(),
+            api_key: "sk-or".into(),
+            ..Default::default()
+        };
+        assert!(
+            free_policy
+                .check_candidate(&or_route, &or_paid, None, true)
+                .is_err(),
+            "unknown OpenRouter pricing must fail closed under free_only"
+        );
+        let or_free = Config {
+            base_url: crate::OPENROUTER.into(),
+            model: "meta-llama/llama-3:free".into(),
+            api_key: "sk-or".into(),
+            ..Default::default()
+        };
+        assert!(
+            free_policy
+                .check_candidate(&or_route, &or_free, None, true)
+                .is_ok()
+        );
+        let local_proxy = Config {
+            kind: ProviderKind::CliProxyApi,
+            base_url: "http://127.0.0.1:8317/v1".into(),
+            model: "text-only".into(),
+            ..Default::default()
+        };
+        assert!(
+            free_policy
+                .check_candidate(&route, &local_proxy, Some(&text_only), true)
+                .is_err()
+        );
+        assert!(
+            free_policy
+                .check_candidate(&route, &local_proxy, None, true)
+                .is_err()
+        );
+        let named_free = Model {
+            free: true,
+            ..text_only.clone()
+        };
+        assert!(
+            free_policy
+                .check_candidate(&route, &local_proxy, Some(&named_free), true)
+                .is_err()
+        );
+        let cataloged_free = Model {
+            advertised_free: true,
+            ..named_free
+        };
+        assert!(
+            free_policy
+                .check_candidate(&route, &local_proxy, Some(&cataloged_free), true)
+                .is_ok()
+        );
 
-        let zdr_policy = ProviderRoutingPolicy { defaults: RoutingRule { data_collection: Some("deny".into()), ..Default::default() }, ..Default::default() };
-        assert!(zdr_policy.check_candidate(&route, &cc_cfg, None, false).is_err(), "saved NativeRoute zdr=false is rejected");
-        assert!(zdr_policy.check_candidate(&route, &cc_cfg, None, true).is_ok());
+        let zdr_policy = ProviderRoutingPolicy {
+            defaults: RoutingRule {
+                data_collection: Some("deny".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(
+            zdr_policy
+                .check_candidate(&route, &cc_cfg, None, false)
+                .is_err(),
+            "saved NativeRoute zdr=false is rejected"
+        );
+        assert!(
+            zdr_policy
+                .check_candidate(&route, &cc_cfg, None, true)
+                .is_ok()
+        );
 
-        let allow_policy = ProviderRoutingPolicy { defaults: RoutingRule { only: vec!["anthropic".into()], ..Default::default() }, ..Default::default() };
-        assert!(allow_policy.check_candidate(&route, &cc_cfg, None, true).is_err());
-        assert!(allow_policy.check_candidate(&or_route, &or_paid, None, true).is_ok(), "OpenRouter enforces upstream `only` providers");
-        let ignore_policy = ProviderRoutingPolicy { defaults: RoutingRule { ignore: vec!["cc-1".into()], ..Default::default() }, ..Default::default() };
-        assert!(ignore_policy.check_candidate(&route, &cc_cfg, None, true).is_err());
+        let allow_policy = ProviderRoutingPolicy {
+            defaults: RoutingRule {
+                only: vec!["anthropic".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(
+            allow_policy
+                .check_candidate(&route, &cc_cfg, None, true)
+                .is_err()
+        );
+        assert!(
+            allow_policy
+                .check_candidate(&or_route, &or_paid, None, true)
+                .is_ok(),
+            "OpenRouter enforces upstream `only` providers"
+        );
+        let ignore_policy = ProviderRoutingPolicy {
+            defaults: RoutingRule {
+                ignore: vec!["cc-1".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(
+            ignore_policy
+                .check_candidate(&route, &cc_cfg, None, true)
+                .is_err()
+        );
 
-        let labeled_host = Config { base_url: "https://api.Studio.com./v1".into(), ..cc_cfg };
+        let labeled_host = Config {
+            base_url: "https://api.Studio.com./v1".into(),
+            ..cc_cfg
+        };
         assert_eq!(
             candidate_slugs(&route, &labeled_host),
             ["endpoint:cc-1", "cc-1", "api.studio.com.", "studio"],
@@ -983,36 +1341,70 @@ mod route_selection_tests {
     #[test]
     fn route_classification_covers_protocols_and_auth_families() {
         let local = Provider::new_with_options(
-            Config { base_url: "http://127.0.0.1:11434/v1".into(), model: "llama3".into(), api_key: String::new(), ..Default::default() },
+            Config {
+                base_url: "http://127.0.0.1:11434/v1".into(),
+                model: "llama3".into(),
+                api_key: String::new(),
+                ..Default::default()
+            },
             GenerationOptions::default(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(local.classify().protocol, ProtocolFamily::ChatCompletions);
         assert_eq!(local.classify().auth_family, AuthFamily::Local);
 
         let anthropic = Provider::new_with_options(
-            Config { base_url: crate::ANTHROPIC.into(), model: "claude-sonnet-4".into(), api_key: "sk-ant-fixture".into(), ..Default::default() },
+            Config {
+                base_url: crate::ANTHROPIC.into(),
+                model: "claude-sonnet-4".into(),
+                api_key: "sk-ant-fixture".into(),
+                ..Default::default()
+            },
             GenerationOptions::default(),
-        ).unwrap();
-        assert_eq!(anthropic.classify().protocol, ProtocolFamily::AnthropicMessages);
+        )
+        .unwrap();
+        assert_eq!(
+            anthropic.classify().protocol,
+            ProtocolFamily::AnthropicMessages
+        );
         assert_eq!(anthropic.classify().auth_family, AuthFamily::ApiKey);
 
         let responses = Provider::new_with_options(
-            Config { base_url: "https://chatgpt.com/backend-api/codex".into(), model: "gpt-5.3-codex".into(), api_key: String::new(), ..Default::default() },
+            Config {
+                base_url: "https://chatgpt.com/backend-api/codex".into(),
+                model: "gpt-5.3-codex".into(),
+                api_key: String::new(),
+                ..Default::default()
+            },
             GenerationOptions::default(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(responses.classify().protocol, ProtocolFamily::Responses);
         assert_eq!(responses.classify().auth_family, AuthFamily::ManagedOAuth);
 
         let portal = Provider::new_with_options(
-            Config { base_url: crate::portal::INFERENCE.into(), model: "nous-auto".into(), api_key: String::new(), ..Default::default() },
+            Config {
+                base_url: crate::portal::INFERENCE.into(),
+                model: "nous-auto".into(),
+                api_key: String::new(),
+                ..Default::default()
+            },
             GenerationOptions::default(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(portal.classify().auth_family, AuthFamily::ManagedOAuth);
 
         let proxy = Provider::new_with_options(
-            Config { kind: ProviderKind::CliProxyApi, base_url: "http://127.0.0.1:8317/v1".into(), model: "m".into(), api_key: "k".into(), ..Default::default() },
+            Config {
+                kind: ProviderKind::CliProxyApi,
+                base_url: "http://127.0.0.1:8317/v1".into(),
+                model: "m".into(),
+                api_key: "k".into(),
+                ..Default::default()
+            },
             GenerationOptions::default(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(proxy.classify().auth_family, AuthFamily::PluginProxy);
     }
 
@@ -1024,34 +1416,116 @@ mod route_selection_tests {
             std::fs::create_dir_all(dir.path().join("providers")).unwrap();
             std::fs::write(dir.path().join("providers/.sealed-in-tests"), []).unwrap();
         }
-        let store_a = crate::credentials::EndpointStore::open(&profile_a.path().join("providers")).unwrap();
-        let blocked = store_a.save(None, "Blocked", &Config { base_url: "http://127.0.0.1:9001/v1".into(), model: "m-blocked".into(), api_key: "k1".into(), ..Default::default() }).unwrap();
-        let allowed = store_a.save(None, "Allowed", &Config { base_url: "http://127.0.0.1:9002/v1".into(), model: "m-allowed".into(), api_key: "k2".into(), ..Default::default() }).unwrap();
-        let store_b = crate::credentials::EndpointStore::open(&profile_b.path().join("providers")).unwrap();
-        let other_profile = store_b.save(None, "Profile B Only", &Config { base_url: "http://127.0.0.1:9003/v1".into(), model: "m-other".into(), api_key: "k3".into(), ..Default::default() }).unwrap();
+        let store_a =
+            crate::credentials::EndpointStore::open(&profile_a.path().join("providers")).unwrap();
+        let blocked = store_a
+            .save(
+                None,
+                "Blocked",
+                &Config {
+                    base_url: "http://127.0.0.1:9001/v1".into(),
+                    model: "m-blocked".into(),
+                    api_key: "k1".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let allowed = store_a
+            .save(
+                None,
+                "Allowed",
+                &Config {
+                    base_url: "http://127.0.0.1:9002/v1".into(),
+                    model: "m-allowed".into(),
+                    api_key: "k2".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let store_b =
+            crate::credentials::EndpointStore::open(&profile_b.path().join("providers")).unwrap();
+        let other_profile = store_b
+            .save(
+                None,
+                "Profile B Only",
+                &Config {
+                    base_url: "http://127.0.0.1:9003/v1".into(),
+                    model: "m-other".into(),
+                    api_key: "k3".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
 
-        let primary = Config { base_url: "http://127.0.0.1:9000/v1".into(), model: "m-primary".into(), api_key: "kp".into(), ..Default::default() };
+        let primary = Config {
+            base_url: "http://127.0.0.1:9000/v1".into(),
+            model: "m-primary".into(),
+            api_key: "kp".into(),
+            ..Default::default()
+        };
         let routing = ProviderRoutingPolicy {
-            defaults: RoutingRule { ignore: vec![blocked.id.clone()], ..Default::default() },
+            defaults: RoutingRule {
+                ignore: vec![blocked.id.clone()],
+                ..Default::default()
+            },
             ..Default::default()
         };
         let routes = vec![
-            FallbackProvider { provider: format!("endpoint:{}", other_profile.id), model: "m-other".into(), provider_group: None, api_mode: None, base_url: None },
-            FallbackProvider { provider: format!("endpoint:{}", blocked.id), model: "m-blocked".into(), provider_group: None, api_mode: None, base_url: None },
-            FallbackProvider { provider: format!("endpoint:{}", allowed.id), model: "m-allowed".into(), provider_group: None, api_mode: None, base_url: None },
+            FallbackProvider {
+                provider: format!("endpoint:{}", other_profile.id),
+                model: "m-other".into(),
+                provider_group: None,
+                api_mode: None,
+                base_url: None,
+            },
+            FallbackProvider {
+                provider: format!("endpoint:{}", blocked.id),
+                model: "m-blocked".into(),
+                provider_group: None,
+                api_mode: None,
+                base_url: None,
+            },
+            FallbackProvider {
+                provider: format!("endpoint:{}", allowed.id),
+                model: "m-allowed".into(),
+                provider_group: None,
+                api_mode: None,
+                base_url: None,
+            },
         ];
-        let mut chain = Chain::new(primary.clone(), GenerationOptions::default(), routes.clone()).with_policy(routing.clone());
+        let mut chain = Chain::new(
+            primary.clone(),
+            GenerationOptions::default(),
+            routes.clone(),
+        )
+        .with_policy(routing.clone());
         let mut seen = HashSet::new();
-        let picked = chain.next(profile_a.path(), &mut seen).await.expect("selects profile A's allowed endpoint");
+        let picked = chain
+            .next(profile_a.path(), &mut seen)
+            .await
+            .expect("selects profile A's allowed endpoint");
         assert_eq!(picked.config().model, "m-allowed");
         assert!(chain.next(profile_a.path(), &mut seen).await.is_none());
 
         // When every candidate is ineligible, exhaustion_error reports why none remained.
-        let mut exhausted_chain = Chain::new(primary, GenerationOptions::default(), routes[..2].to_vec()).with_policy(routing);
+        let mut exhausted_chain =
+            Chain::new(primary, GenerationOptions::default(), routes[..2].to_vec())
+                .with_policy(routing);
         let mut seen = HashSet::new();
-        assert!(exhausted_chain.next(profile_a.path(), &mut seen).await.is_none());
-        let message = exhausted_chain.exhaustion_error(anyhow::anyhow!("HTTP 429 rate limited")).to_string();
-        assert!(message.contains("unavailable in this profile") && message.contains("blocked by profile routing ignore list"), "{message}");
+        assert!(
+            exhausted_chain
+                .next(profile_a.path(), &mut seen)
+                .await
+                .is_none()
+        );
+        let message = exhausted_chain
+            .exhaustion_error(anyhow::anyhow!("HTTP 429 rate limited"))
+            .to_string();
+        assert!(
+            message.contains("unavailable in this profile")
+                && message.contains("blocked by profile routing ignore list"),
+            "{message}"
+        );
     }
 
     fn sealed_profile() -> tempfile::TempDir {
@@ -1062,17 +1536,29 @@ mod route_selection_tests {
     }
 
     fn saved_route(profile: &Path, model: &str, key: &str) -> String {
-        crate::credentials::EndpointStore::open(&profile.join("providers")).unwrap()
-            .save(None, "Fixture", &Config {
-                base_url: "http://127.0.0.1:9002/v1".into(), model: model.into(),
-                api_key: key.into(), ..Default::default()
-            }).unwrap().id
+        crate::credentials::EndpointStore::open(&profile.join("providers"))
+            .unwrap()
+            .save(
+                None,
+                "Fixture",
+                &Config {
+                    base_url: "http://127.0.0.1:9002/v1".into(),
+                    model: model.into(),
+                    api_key: key.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
     }
 
     fn commandcode_primary() -> Config {
         Config {
-            kind: ProviderKind::CommandCode, base_url: crate::COMMANDCODE.into(),
-            model: "primary".into(), api_key: "primary-key".into(), ..Default::default()
+            kind: ProviderKind::CommandCode,
+            base_url: crate::COMMANDCODE.into(),
+            model: "primary".into(),
+            api_key: "primary-key".into(),
+            ..Default::default()
         }
     }
 
@@ -1081,19 +1567,40 @@ mod route_selection_tests {
         let profile = sealed_profile();
         let usable = saved_route(profile.path(), "secondary", "fallback-key");
         let primary = Config {
-            base_url: "http://127.0.0.1:9000/v1".into(), model: "primary".into(),
-            api_key: "primary-key".into(), ..Default::default()
+            base_url: "http://127.0.0.1:9000/v1".into(),
+            model: "primary".into(),
+            api_key: "primary-key".into(),
+            ..Default::default()
         };
-        let mut chain = Chain::new(primary.clone(), GenerationOptions::default(), vec![
-            FallbackProvider { provider: format!("endpoint:{usable}"), model: "secondary".into(), provider_group: None, api_mode: None, base_url: None },
-        ]);
+        let mut chain = Chain::new(
+            primary.clone(),
+            GenerationOptions::default(),
+            vec![FallbackProvider {
+                provider: format!("endpoint:{usable}"),
+                model: "secondary".into(),
+                provider_group: None,
+                api_mode: None,
+                base_url: None,
+            }],
+        );
         let (events, received) = async_channel::unbounded();
-        let picked = chain.start_primary(
-            profile.path(), &mut HashSet::new(), primary, GenerationOptions::default(), Some(Wire::AnthropicMessages), &events,
-        ).await.unwrap();
+        let picked = chain
+            .start_primary(
+                profile.path(),
+                &mut HashSet::new(),
+                primary,
+                GenerationOptions::default(),
+                Some(Wire::AnthropicMessages),
+                &events,
+            )
+            .await
+            .unwrap();
         assert_eq!(picked.config().model, "primary");
         assert_eq!(picked.endpoint().path(), "/v1/messages");
-        assert!(received.try_recv().is_err(), "a started primary needs no switch notice");
+        assert!(
+            received.try_recv().is_err(),
+            "a started primary needs no switch notice"
+        );
     }
 
     #[tokio::test]
@@ -1102,22 +1609,57 @@ mod route_selection_tests {
         let usable = saved_route(profile.path(), "secondary", "fallback-key");
         let primary = commandcode_primary();
         // The resolved primary still cannot build its inference client without a key.
-        let broken = Config { api_key: String::new(), ..primary.clone() };
-        let mut chain = Chain::new(primary.clone(), GenerationOptions::default(), vec![
-            FallbackProvider { provider: "endpoint:absent".into(), model: "absent".into(), provider_group: None, api_mode: None, base_url: None },
-            FallbackProvider { provider: format!("endpoint:{usable}"), model: "secondary".into(), provider_group: None, api_mode: None, base_url: None },
-        ]);
+        let broken = Config {
+            api_key: String::new(),
+            ..primary.clone()
+        };
+        let mut chain = Chain::new(
+            primary.clone(),
+            GenerationOptions::default(),
+            vec![
+                FallbackProvider {
+                    provider: "endpoint:absent".into(),
+                    model: "absent".into(),
+                    provider_group: None,
+                    api_mode: None,
+                    base_url: None,
+                },
+                FallbackProvider {
+                    provider: format!("endpoint:{usable}"),
+                    model: "secondary".into(),
+                    provider_group: None,
+                    api_mode: None,
+                    base_url: None,
+                },
+            ],
+        );
         let (events, received) = async_channel::unbounded();
-        let picked = chain.start_primary(
-            profile.path(), &mut HashSet::new(), broken, GenerationOptions::default(), None, &events,
-        ).await.expect("the second fallback starts");
+        let picked = chain
+            .start_primary(
+                profile.path(),
+                &mut HashSet::new(),
+                broken,
+                GenerationOptions::default(),
+                None,
+                &events,
+            )
+            .await
+            .expect("the second fallback starts");
         assert_eq!(picked.config().model, "secondary");
         assert!(
-            picked.failed_credentials().iter().any(|key| key == "primary-key"),
+            picked
+                .failed_credentials()
+                .iter()
+                .any(|key| key == "primary-key"),
             "the primary's credentials stay out of the fallback's failure text"
         );
-        let crate::Event::Warning(notice) = received.try_recv().unwrap() else { panic!("expected a switch notice") };
-        assert!(notice.contains("Could not start the primary provider") && notice.contains("secondary"), "{notice}");
+        let crate::Event::Warning(notice) = received.try_recv().unwrap() else {
+            panic!("expected a switch notice")
+        };
+        assert!(
+            notice.contains("Could not start the primary provider") && notice.contains("secondary"),
+            "{notice}"
+        );
     }
 
     #[tokio::test]
@@ -1125,16 +1667,37 @@ mod route_selection_tests {
         let profile = sealed_profile();
         let usable = saved_route(profile.path(), "secondary", "fallback-key");
         let primary = Config {
-            base_url: crate::portal::INFERENCE.into(), model: String::new(), ..Default::default()
+            base_url: crate::portal::INFERENCE.into(),
+            model: String::new(),
+            ..Default::default()
         };
-        let broken = Config { api_key: "portal-token".into(), ..primary.clone() };
-        let mut chain = Chain::new(primary, GenerationOptions::default(), vec![
-            FallbackProvider { provider: format!("endpoint:{usable}"), model: "secondary".into(), provider_group: None, api_mode: None, base_url: None },
-        ]);
+        let broken = Config {
+            api_key: "portal-token".into(),
+            ..primary.clone()
+        };
+        let mut chain = Chain::new(
+            primary,
+            GenerationOptions::default(),
+            vec![FallbackProvider {
+                provider: format!("endpoint:{usable}"),
+                model: "secondary".into(),
+                provider_group: None,
+                api_mode: None,
+                base_url: None,
+            }],
+        );
         let (events, _received) = async_channel::unbounded();
-        let picked = chain.start_primary(
-            profile.path(), &mut HashSet::new(), broken, GenerationOptions::default(), None, &events,
-        ).await.unwrap();
+        let picked = chain
+            .start_primary(
+                profile.path(),
+                &mut HashSet::new(),
+                broken,
+                GenerationOptions::default(),
+                None,
+                &events,
+            )
+            .await
+            .unwrap();
         assert_eq!(picked.turn_config().model, "secondary");
         assert_eq!(picked.turn_config().api_key, "fallback-key");
     }
@@ -1146,16 +1709,35 @@ mod route_selection_tests {
         // A CLIProxyAPI route resolves after its client is built; no provider plugin is
         // installed in this fixture, so that resolution fails.
         let primary = Config {
-            kind: ProviderKind::CliProxyApi, base_url: "http://127.0.0.1:8317/v1".into(),
-            model: "primary".into(), api_key: "primary-key".into(), ..Default::default()
+            kind: ProviderKind::CliProxyApi,
+            base_url: "http://127.0.0.1:8317/v1".into(),
+            model: "primary".into(),
+            api_key: "primary-key".into(),
+            ..Default::default()
         };
-        let mut chain = Chain::new(primary.clone(), GenerationOptions::default(), vec![
-            FallbackProvider { provider: format!("endpoint:{usable}"), model: "secondary".into(), provider_group: None, api_mode: None, base_url: None },
-        ]);
+        let mut chain = Chain::new(
+            primary.clone(),
+            GenerationOptions::default(),
+            vec![FallbackProvider {
+                provider: format!("endpoint:{usable}"),
+                model: "secondary".into(),
+                provider_group: None,
+                api_mode: None,
+                base_url: None,
+            }],
+        );
         let (events, _received) = async_channel::unbounded();
-        let picked = chain.start_primary(
-            profile.path(), &mut HashSet::new(), primary, GenerationOptions::default(), None, &events,
-        ).await.expect("the fallback starts after the route fails");
+        let picked = chain
+            .start_primary(
+                profile.path(),
+                &mut HashSet::new(),
+                primary,
+                GenerationOptions::default(),
+                None,
+                &events,
+            )
+            .await
+            .expect("the fallback starts after the route fails");
         assert_eq!(picked.config().model, "secondary");
     }
 
@@ -1163,22 +1745,45 @@ mod route_selection_tests {
     async fn a_primary_that_cannot_start_without_an_eligible_route_reports_the_setup_failure() {
         let profile = sealed_profile();
         let primary = commandcode_primary();
-        let broken = Config { api_key: String::new(), ..primary.clone() };
-        let mut chain = Chain::new(primary.clone(), GenerationOptions::default(), vec![
-            FallbackProvider { provider: "endpoint:absent".into(), model: "absent".into(), provider_group: None, api_mode: None, base_url: None },
-        ]);
+        let broken = Config {
+            api_key: String::new(),
+            ..primary.clone()
+        };
+        let mut chain = Chain::new(
+            primary.clone(),
+            GenerationOptions::default(),
+            vec![FallbackProvider {
+                provider: "endpoint:absent".into(),
+                model: "absent".into(),
+                provider_group: None,
+                api_mode: None,
+                base_url: None,
+            }],
+        );
         let (events, received) = async_channel::unbounded();
-        let error = match chain.start_primary(
-            profile.path(), &mut HashSet::new(), broken, GenerationOptions::default(), None, &events,
-        ).await {
+        let error = match chain
+            .start_primary(
+                profile.path(),
+                &mut HashSet::new(),
+                broken,
+                GenerationOptions::default(),
+                None,
+                &events,
+            )
+            .await
+        {
             Ok(_) => panic!("no route should start"),
             Err(error) => error.to_string(),
         };
         assert!(error.contains("Enter your Command Code API key"), "{error}");
         assert!(
-            error.contains("No eligible fallback route remained") && error.contains("route is unavailable in this profile"),
+            error.contains("No eligible fallback route remained")
+                && error.contains("route is unavailable in this profile"),
             "{error}"
         );
-        assert!(received.try_recv().is_err(), "no switch notice is sent when no route answers");
+        assert!(
+            received.try_recv().is_err(),
+            "no switch notice is sent when no route answers"
+        );
     }
 }

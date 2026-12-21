@@ -19,8 +19,8 @@ use std::{
 
 mod consolidation;
 mod index;
-pub use index::description_limit;
 pub(crate) use index::clip as clip_description;
+pub use index::description_limit;
 
 mod curation;
 mod provenance;
@@ -210,10 +210,14 @@ impl Store {
             let limit = description_limit(&self.root);
             for operation in &operations {
                 if let Some(skill) = proposed.get(&operation.name)
-                    && before.get(&operation.name).is_none_or(|old| old.description != skill.description)
+                    && before
+                        .get(&operation.name)
+                        .is_none_or(|old| old.description != skill.description)
                 {
-                    ensure!(skill.description.chars().count() <= limit,
-                        "Skill descriptions must fit the configured index limit of {limit} characters");
+                    ensure!(
+                        skill.description.chars().count() <= limit,
+                        "Skill descriptions must fit the configured index limit of {limit} characters"
+                    );
                 }
             }
             ensure!(proposed.len() <= MAX_SKILLS, "Too many managed skills");
@@ -1001,7 +1005,9 @@ fn frontmatter(name: &str, text: &str) -> Result<String> {
     ensure!(
         !description.is_empty()
             && description.chars().count() <= MAX_DESCRIPTION
-            && !description.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n')),
+            && !description
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\r' | '\n')),
         "SKILL.md description is invalid"
     );
     Ok(description.into())

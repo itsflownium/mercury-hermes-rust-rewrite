@@ -8,12 +8,7 @@ use futures_util::stream;
 use mercury_engine::{CancellationToken, Config, Entry, Session, Status};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use serde_json::{Value, json};
-use std::{
-    convert::Infallible,
-    ffi::OsString,
-    net::SocketAddr,
-    path::Path,
-};
+use std::{convert::Infallible, ffi::OsString, net::SocketAddr, path::Path};
 use tempfile::tempdir;
 
 static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -111,7 +106,10 @@ async fn start_http_provider() -> (SocketAddr, tokio::task::JoinHandle<()>) {
     (addr, server)
 }
 
-async fn start_https_provider(cert_pem: Vec<u8>, key_pem: Vec<u8>) -> (SocketAddr, axum_server::Handle<SocketAddr>) {
+async fn start_https_provider(
+    cert_pem: Vec<u8>,
+    key_pem: Vec<u8>,
+) -> (SocketAddr, axum_server::Handle<SocketAddr>) {
     async fn models() -> Json<Value> {
         Json(json!({
             "data": [
@@ -168,7 +166,10 @@ async fn run_inference_turn(config: Config) -> anyhow::Result<Status> {
         let replied = turn.entries.iter().any(|entry| {
             matches!(entry, Entry::Assistant { text, .. } if text.contains("private-ca-ok"))
         });
-        assert!(replied, "expected assistant reply from fixture CA provider: {turn:?}");
+        assert!(
+            replied,
+            "expected assistant reply from fixture CA provider: {turn:?}"
+        );
     }
     Ok(turn.status)
 }

@@ -38,14 +38,15 @@ fn quoted() -> &'static Regex {
 /// True when a provider's error text says the endpoint does not have the requested model.
 pub(super) fn names_missing_model(message: &str) -> bool {
     let text = message.to_ascii_lowercase();
-    !text.is_empty() && !text.contains("model parameter")
+    !text.is_empty()
+        && !text.contains("model parameter")
         && (PHRASES.iter().any(|phrase| text.contains(phrase)) || quoted().is_match(&text))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::{FailureKind, ProviderFailure, classify_failure, can_fallback};
+    use crate::provider::{FailureKind, ProviderFailure, can_fallback, classify_failure};
     use reqwest::StatusCode;
     use serde_json::json;
 
@@ -53,33 +54,123 @@ mod tests {
     fn structured_model_errors_and_request_shape_errors_take_distinct_routes() {
         use crate::provider::provider_error;
         for (status, code, message, expected, fallback) in [
-            (400, "invalid_request_error", "Tool 'x' does not exist", FailureKind::Rejection, false),
-            (400, "unsupported_parameter", "Invalid model parameter: temperature", FailureKind::Rejection, false),
-            (400, "unsupported_parameter", "Unsupported model parameter: temperature", FailureKind::Rejection, false),
-            (400, "unknown_parameter", "Unknown model parameter: top_p", FailureKind::Rejection, false),
-            (400, "", "Unsupported model parameter: temperature", FailureKind::Rejection, false),
-            (400, "", "Unknown model parameter: top_p", FailureKind::Rejection, false),
-            (400, "unsupported_parameter", "model not found", FailureKind::Rejection, false),
-            (400, "unknown_parameter", "model not found", FailureKind::Rejection, false),
-            (404, "model_not_found", "This deployment is unavailable", FailureKind::ModelNotFound, true),
-            (400, "invalid_request_error", "Unsupported model: retired", FailureKind::ModelNotFound, true),
-            (400, "invalid_request_error", "Unknown model 'retired'", FailureKind::ModelNotFound, true),
-            (400, "authentication_error", "Invalid access token: model 'retired' does not exist", FailureKind::Authentication, true),
+            (
+                400,
+                "invalid_request_error",
+                "Tool 'x' does not exist",
+                FailureKind::Rejection,
+                false,
+            ),
+            (
+                400,
+                "unsupported_parameter",
+                "Invalid model parameter: temperature",
+                FailureKind::Rejection,
+                false,
+            ),
+            (
+                400,
+                "unsupported_parameter",
+                "Unsupported model parameter: temperature",
+                FailureKind::Rejection,
+                false,
+            ),
+            (
+                400,
+                "unknown_parameter",
+                "Unknown model parameter: top_p",
+                FailureKind::Rejection,
+                false,
+            ),
+            (
+                400,
+                "",
+                "Unsupported model parameter: temperature",
+                FailureKind::Rejection,
+                false,
+            ),
+            (
+                400,
+                "",
+                "Unknown model parameter: top_p",
+                FailureKind::Rejection,
+                false,
+            ),
+            (
+                400,
+                "unsupported_parameter",
+                "model not found",
+                FailureKind::Rejection,
+                false,
+            ),
+            (
+                400,
+                "unknown_parameter",
+                "model not found",
+                FailureKind::Rejection,
+                false,
+            ),
+            (
+                404,
+                "model_not_found",
+                "This deployment is unavailable",
+                FailureKind::ModelNotFound,
+                true,
+            ),
+            (
+                400,
+                "invalid_request_error",
+                "Unsupported model: retired",
+                FailureKind::ModelNotFound,
+                true,
+            ),
+            (
+                400,
+                "invalid_request_error",
+                "Unknown model 'retired'",
+                FailureKind::ModelNotFound,
+                true,
+            ),
+            (
+                400,
+                "authentication_error",
+                "Invalid access token: model 'retired' does not exist",
+                FailureKind::Authentication,
+                true,
+            ),
         ] {
-            let error = provider_error(&json!({"status":status,"error":{"code":code,"message":message}}));
-            assert_eq!(error.downcast_ref::<ProviderFailure>().unwrap().kind, expected, "{message}");
+            let error =
+                provider_error(&json!({"status":status,"error":{"code":code,"message":message}}));
+            assert_eq!(
+                error.downcast_ref::<ProviderFailure>().unwrap().kind,
+                expected,
+                "{message}"
+            );
             assert_eq!(can_fallback(&error), fallback, "{message}");
         }
         assert!(names_missing_model("Model 'retired' does not exist"));
         assert!(names_missing_model("Model 'retired' is unavailable"));
         assert!(names_missing_model("Invalid model name: retired"));
-        assert!(!names_missing_model("Unsupported model parameter: temperature"));
+        assert!(!names_missing_model(
+            "Unsupported model parameter: temperature"
+        ));
         assert!(!names_missing_model("Unknown model parameter: top_p"));
-        assert_eq!(kind(StatusCode::BAD_REQUEST, "invalid api key: the provided key does not exist"), FailureKind::Authentication);
+        assert_eq!(
+            kind(
+                StatusCode::BAD_REQUEST,
+                "invalid api key: the provided key does not exist"
+            ),
+            FailureKind::Authentication
+        );
     }
 
     fn kind(status: StatusCode, message: &str) -> FailureKind {
-        classify_failure(Some(status), &json!({"error": {"message": message}}), message, true)
+        classify_failure(
+            Some(status),
+            &json!({"error": {"message": message}}),
+            message,
+            true,
+        )
     }
 
     #[test]
@@ -94,20 +185,41 @@ mod tests {
     #[test]
     fn llama_routers_400_names_the_missing_model_instead_of_a_malformed_request() {
         let message = "model 'Foo-Q4_K_M' not found";
-        assert_eq!(kind(StatusCode::BAD_REQUEST, message), FailureKind::ModelNotFound);
+        assert_eq!(
+            kind(StatusCode::BAD_REQUEST, message),
+            FailureKind::ModelNotFound
+        );
         // The router also types the body `invalid_request_error`; the missing-model verdict wins.
         let body = json!({"error": {"type": "invalid_request_error", "message": message}});
-        assert_eq!(classify_failure(Some(StatusCode::BAD_REQUEST), &body, message, true), FailureKind::ModelNotFound);
-        assert_eq!(kind(StatusCode::NOT_FOUND, "model not found"), FailureKind::ModelNotFound);
+        assert_eq!(
+            classify_failure(Some(StatusCode::BAD_REQUEST), &body, message, true),
+            FailureKind::ModelNotFound
+        );
+        assert_eq!(
+            kind(StatusCode::NOT_FOUND, "model not found"),
+            FailureKind::ModelNotFound
+        );
     }
 
     #[test]
     fn a_request_shape_error_still_lets_command_code_reresolve_its_wire() {
-        let unsupported = kind(StatusCode::BAD_REQUEST, "model 'deepseek/deepseek-v4.1-flash' not found");
+        let unsupported = kind(
+            StatusCode::BAD_REQUEST,
+            "model 'deepseek/deepseek-v4.1-flash' not found",
+        );
         assert_eq!(unsupported, FailureKind::ModelNotFound);
-        assert!(matches!(unsupported, FailureKind::Rejection | FailureKind::ModelNotFound));
-        assert_eq!(kind(StatusCode::BAD_REQUEST, "tool 'x' not found"), FailureKind::Rejection);
-        assert_eq!(kind(StatusCode::BAD_REQUEST, "invalid temperature value"), FailureKind::Rejection);
+        assert!(matches!(
+            unsupported,
+            FailureKind::Rejection | FailureKind::ModelNotFound
+        ));
+        assert_eq!(
+            kind(StatusCode::BAD_REQUEST, "tool 'x' not found"),
+            FailureKind::Rejection
+        );
+        assert_eq!(
+            kind(StatusCode::BAD_REQUEST, "invalid temperature value"),
+            FailureKind::Rejection
+        );
     }
 
     #[test]
@@ -115,6 +227,9 @@ mod tests {
         let failure: anyhow::Error =
             ProviderFailure::new(FailureKind::ModelNotFound, "model not found").into();
         assert!(can_fallback(&failure));
-        assert_eq!(failure.downcast_ref::<ProviderFailure>().unwrap().kind, FailureKind::ModelNotFound);
+        assert_eq!(
+            failure.downcast_ref::<ProviderFailure>().unwrap().kind,
+            FailureKind::ModelNotFound
+        );
     }
 }

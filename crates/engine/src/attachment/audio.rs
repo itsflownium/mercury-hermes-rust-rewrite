@@ -15,14 +15,23 @@ pub(super) struct Clip {
 /// The clip `data` holds, `None` when it is neither format, or why it cannot be sent.
 pub(super) fn probe(data: &[u8]) -> Option<Result<Clip>> {
     let clip = if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") {
-        wav_seconds(data).map(|seconds| Clip { media_type: "audio/wav", seconds })
+        wav_seconds(data).map(|seconds| Clip {
+            media_type: "audio/wav",
+            seconds,
+        })
     } else if data.starts_with(b"ID3") || frame(data).is_some() {
-        mp3_seconds(data).map(|seconds| Clip { media_type: "audio/mpeg", seconds })
+        mp3_seconds(data).map(|seconds| Clip {
+            media_type: "audio/mpeg",
+            seconds,
+        })
     } else {
         return None;
     };
     Some(clip.and_then(|clip| {
-        ensure!(clip.seconds <= MAX_CLIP_SECONDS, "Audio clips must be 20 minutes or shorter");
+        ensure!(
+            clip.seconds <= MAX_CLIP_SECONDS,
+            "Audio clips must be 20 minutes or shorter"
+        );
         Ok(clip)
     }))
 }
@@ -50,13 +59,22 @@ fn wav_seconds(data: &[u8]) -> Result<u32> {
                 let tag = u16::from_le_bytes([format[0], format[1]]);
                 let channels = u16::from_le_bytes([format[2], format[3]]);
                 let sample_rate = u32::from_le_bytes([format[4], format[5], format[6], format[7]]);
-                let bytes_a_second = u32::from_le_bytes([format[8], format[9], format[10], format[11]]);
-                ensure!(matches!(tag, 1 | 3 | 0xfffe), "Attach a PCM WAV file or an MP3");
-                ensure!((1..=8).contains(&channels) && sample_rate > 0 && bytes_a_second > 0, DAMAGED);
+                let bytes_a_second =
+                    u32::from_le_bytes([format[8], format[9], format[10], format[11]]);
+                ensure!(
+                    matches!(tag, 1 | 3 | 0xfffe),
+                    "Attach a PCM WAV file or an MP3"
+                );
+                ensure!(
+                    (1..=8).contains(&channels) && sample_rate > 0 && bytes_a_second > 0,
+                    DAMAGED
+                );
                 byte_rate = Some(u64::from(bytes_a_second));
             }
             b"data" => {
-                let Some(byte_rate) = byte_rate else { bail!(DAMAGED) };
+                let Some(byte_rate) = byte_rate else {
+                    bail!(DAMAGED)
+                };
                 // A recorder that was cut off leaves the size it reserved, not the size it wrote.
                 let samples = size.min(data.len() - body.min(data.len()));
                 return whole_seconds(samples as u64, byte_rate);
@@ -64,7 +82,12 @@ fn wav_seconds(data: &[u8]) -> Result<u32> {
             _ => {}
         }
         // Chunks are padded to an even length.
-        let Some(next) = body.checked_add(size).and_then(|end| end.checked_add(size % 2)) else { bail!(DAMAGED) };
+        let Some(next) = body
+            .checked_add(size)
+            .and_then(|end| end.checked_add(size % 2))
+        else {
+            bail!(DAMAGED)
+        };
         at = next;
     }
     bail!(DAMAGED)
@@ -91,7 +114,9 @@ fn frame(data: &[u8]) -> Option<Frame> {
     };
     let first = version == 3;
     let kilobits: [usize; 14] = if first {
-        [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+        [
+            32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+        ]
     } else {
         [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
     };
@@ -100,7 +125,11 @@ fn frame(data: &[u8]) -> Option<Frame> {
     let samples: u64 = if first { 1152 } else { 576 };
     let padding = usize::from((header[2] >> 1) & 1);
     let bytes = samples as usize / 8 * bitrate / rate as usize + padding;
-    Some(Frame { bytes: std::num::NonZeroUsize::new(bytes)?, samples, rate })
+    Some(Frame {
+        bytes: std::num::NonZeroUsize::new(bytes)?,
+        samples,
+        rate,
+    })
 }
 
 /// Walk every frame: the playing time of a variable-bitrate file is not in its first header.
@@ -108,14 +137,20 @@ fn mp3_seconds(data: &[u8]) -> Result<u32> {
     const DAMAGED: &str = "This MP3 file is damaged";
     let mut at = 0;
     if data.starts_with(b"ID3") {
-        let tag = data.get(..10).filter(|tag| tag[6..].iter().all(|byte| byte & 0x80 == 0));
+        let tag = data
+            .get(..10)
+            .filter(|tag| tag[6..].iter().all(|byte| byte & 0x80 == 0));
         let Some(tag) = tag else { bail!(DAMAGED) };
         // ID3 stores the size as four base-128 digits, most significant first.
-        let size = tag[6..].iter().fold(0usize, |size, byte| (size << 7) + usize::from(*byte));
+        let size = tag[6..]
+            .iter()
+            .fold(0usize, |size, byte| (size << 7) + usize::from(*byte));
         at = 10 + size + if tag[5] & 0x10 != 0 { 10 } else { 0 };
     }
     let audio = data.get(at..).unwrap_or_default();
-    let Some(Frame { rate, .. }) = frame(audio) else { bail!(DAMAGED) };
+    let Some(Frame { rate, .. }) = frame(audio) else {
+        bail!(DAMAGED)
+    };
     let (mut rest, mut samples) = (audio, 0u64);
     while let Some(next) = frame(rest) {
         // The three MPEG versions have disjoint sample rates.
@@ -124,7 +159,9 @@ fn mp3_seconds(data: &[u8]) -> Result<u32> {
         rest = rest.get(next.bytes.get()..).unwrap_or_default();
     }
     // What follows the last frame is a trailing tag, or the file is not what its start claims.
-    let tagged = [&b"TAG"[..], b"APETAGEX", b"LYRICSBEGIN"].iter().any(|tag| rest.starts_with(tag));
+    let tagged = [&b"TAG"[..], b"APETAGEX", b"LYRICSBEGIN"]
+        .iter()
+        .any(|tag| rest.starts_with(tag));
     ensure!(tagged || rest.len() * 10 <= audio.len(), DAMAGED);
     whole_seconds(samples, rate)
 }
@@ -160,10 +197,15 @@ pub(crate) mod fixtures {
 
 #[cfg(test)]
 mod tests {
-    use super::{fixtures::{mp3, wav}, *};
+    use super::{
+        fixtures::{mp3, wav},
+        *,
+    };
 
     fn clip(data: &[u8]) -> Clip {
-        probe(data).expect("an audio file").expect("a clip that can be sent")
+        probe(data)
+            .expect("an audio file")
+            .expect("a clip that can be sent")
     }
 
     fn refused(data: &[u8]) -> String {
@@ -172,10 +214,19 @@ mod tests {
 
     #[test]
     fn a_wav_reports_its_playing_time_from_its_header() {
-        assert_eq!(clip(&wav(3, 8000)), Clip { media_type: "audio/wav", seconds: 3 });
+        assert_eq!(
+            clip(&wav(3, 8000)),
+            Clip {
+                media_type: "audio/wav",
+                seconds: 3
+            }
+        );
         // A list chunk before the samples, and a recording cut off before its declared end.
         let mut tagged = wav(2, 8000);
-        tagged.splice(36..36, [&b"LIST"[..], &3u32.to_le_bytes(), b"abc\0"].concat());
+        tagged.splice(
+            36..36,
+            [&b"LIST"[..], &3u32.to_le_bytes(), b"abc\0"].concat(),
+        );
         assert_eq!(clip(&tagged).seconds, 2);
         let mut cut = wav(4, 8000);
         cut.truncate(44 + 8000);
@@ -210,12 +261,19 @@ mod tests {
             (0xe3, 0x88, 576, 576, 8_000),
         ] {
             let header = frame(&[0xff, version, encoding, 0]).unwrap();
-            assert_eq!((header.bytes.get(), header.samples, header.rate), (bytes, samples, rate));
+            assert_eq!(
+                (header.bytes.get(), header.samples, header.rate),
+                (bytes, samples, rate)
+            );
         }
         // Each invalid field must reject the frame independently.
         for header in [
-            [0xfe, 0xfb, 0x90, 0], [0xff, 0x1b, 0x90, 0], [0xff, 0xfd, 0x90, 0],
-            [0xff, 0xeb, 0x90, 0], [0xff, 0xfb, 0x9c, 0], [0xff, 0xfb, 0xf0, 0],
+            [0xfe, 0xfb, 0x90, 0],
+            [0xff, 0x1b, 0x90, 0],
+            [0xff, 0xfd, 0x90, 0],
+            [0xff, 0xeb, 0x90, 0],
+            [0xff, 0xfb, 0x9c, 0],
+            [0xff, 0xfb, 0xf0, 0],
         ] {
             assert!(frame(&header).is_none(), "{header:x?}");
         }
@@ -233,7 +291,13 @@ mod tests {
     #[test]
     fn an_mp3_reports_the_time_its_frames_add_up_to() {
         // 39 frames of 1152 samples at 44.1 kHz are a little over one second.
-        assert_eq!(clip(&mp3(39)), Clip { media_type: "audio/mpeg", seconds: 2 });
+        assert_eq!(
+            clip(&mp3(39)),
+            Clip {
+                media_type: "audio/mpeg",
+                seconds: 2
+            }
+        );
         let mut tagged = [&b"ID3\x04\0\0\0\0\0\x05"[..], b"title"].concat();
         tagged.extend(mp3(20));
         tagged.extend(b"TAG");
@@ -249,8 +313,14 @@ mod tests {
         let mut junk = mp3(4);
         junk.extend(vec![0x55; 4000]);
         assert_eq!(refused(&junk), "This MP3 file is damaged");
-        assert_eq!(refused(b"ID3\x04\0\0\0\0\0\x05title and nothing else"), "This MP3 file is damaged");
-        assert_eq!(refused(b"ID3\x04\0\0\xff\0\0\x05"), "This MP3 file is damaged");
+        assert_eq!(
+            refused(b"ID3\x04\0\0\0\0\0\x05title and nothing else"),
+            "This MP3 file is damaged"
+        );
+        assert_eq!(
+            refused(b"ID3\x04\0\0\xff\0\0\x05"),
+            "This MP3 file is damaged"
+        );
         let mut mixed = mp3(4);
         mixed.extend([0xff, 0xf3, 0x90, 0x00]);
         mixed.resize(mixed.len() + 2000, 0);
@@ -268,7 +338,13 @@ mod tests {
         assert_eq!(refused(&long), "Audio clips must be 20 minutes or shorter");
         long.truncate(44 + 2000 * 1200);
         assert_eq!(clip(&long).seconds, 1200);
-        for other in [&b"plain text"[..], b"\x89PNG\r\n\x1a\n", b"RIFF\0\0\0\0WEBP", b"", b"\xff\xd8\xff\xe0"] {
+        for other in [
+            &b"plain text"[..],
+            b"\x89PNG\r\n\x1a\n",
+            b"RIFF\0\0\0\0WEBP",
+            b"",
+            b"\xff\xd8\xff\xe0",
+        ] {
             assert!(probe(other).is_none(), "{other:?}");
         }
     }

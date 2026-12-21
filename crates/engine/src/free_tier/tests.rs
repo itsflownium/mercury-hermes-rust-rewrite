@@ -15,22 +15,43 @@ struct Script {
     calls: Vec<(String, Value)>,
 }
 
-struct Fake { portal: String, script: Arc<std::sync::Mutex<Script>>, _server: tokio::task::JoinHandle<()> }
+struct Fake {
+    portal: String,
+    script: Arc<std::sync::Mutex<Script>>,
+    _server: tokio::task::JoinHandle<()>,
+}
 
 impl Fake {
     async fn start() -> Self {
-        async fn reply(script: &std::sync::Mutex<Script>, route: &str, body: Value) -> (axum::http::StatusCode, HeaderMap, Json<Value>) {
+        async fn reply(
+            script: &std::sync::Mutex<Script>,
+            route: &str,
+            body: Value,
+        ) -> (axum::http::StatusCode, HeaderMap, Json<Value>) {
             let mut script = script.lock().unwrap();
             script.calls.push((route.into(), body));
             let next = match route {
                 "create" => script.create.pop_front(),
                 "token" => script.token.pop_front(),
-                _ => Some((200, script.status.pop_front().unwrap_or(json!({"status":"none"})), None)),
+                _ => Some((
+                    200,
+                    script
+                        .status
+                        .pop_front()
+                        .unwrap_or(json!({"status":"none"})),
+                    None,
+                )),
             };
             let (status, body, retry) = next.unwrap_or((500, json!({}), None));
             let mut headers = HeaderMap::new();
-            if let Some(retry) = retry { headers.insert("retry-after", retry.parse().unwrap()); }
-            (axum::http::StatusCode::from_u16(status).unwrap(), headers, Json(body))
+            if let Some(retry) = retry {
+                headers.insert("retry-after", retry.parse().unwrap());
+            }
+            (
+                axum::http::StatusCode::from_u16(status).unwrap(),
+                headers,
+                Json(body),
+            )
         }
         let script = Arc::new(std::sync::Mutex::new(Script::default()));
         let app = Router::new()
@@ -43,20 +64,47 @@ impl Fake {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         *LAST_FAILURE.lock().unwrap() = None;
         *PENDING.lock().unwrap() = None;
-        Self { portal, script, _server: server }
+        Self {
+            portal,
+            script,
+            _server: server,
+        }
     }
-    fn calls(&self, route: &str) -> usize { self.script.lock().unwrap().calls.iter().filter(|(r, _)| r == route).count() }
+    fn calls(&self, route: &str) -> usize {
+        self.script
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|(r, _)| r == route)
+            .count()
+    }
 }
 
-const FRESH: Install = Install { signed_in: false, provider_configured: false };
+const FRESH: Install = Install {
+    signed_in: false,
+    provider_configured: false,
+};
 
 fn fresh(dir: &std::path::Path, portal: &str) -> FreeTier {
     let tier = FreeTier::at(dir, portal).unwrap();
     tier.reserve().unwrap();
     tier
 }
-fn minted() -> Reply { (201, json!({"user_id":"u1","org_id":"o1","token":"anon_fixture","idle_ttl_days":30}), None) }
-fn exchanged(host: &str) -> Reply { (200, json!({"access_token":"jwt-fixture","expires_in":900,"inference_base_url":host}), None) }
+fn minted() -> Reply {
+    (
+        201,
+        json!({"user_id":"u1","org_id":"o1","token":"anon_fixture","idle_ttl_days":30}),
+        None,
+    )
+}
+fn exchanged(host: &str) -> Reply {
+    (
+        200,
+        json!({"access_token":"jwt-fixture","expires_in":900,"inference_base_url":host}),
+        None,
+    )
+}
 
 #[tokio::test]
 async fn a_fresh_install_claims_the_trial_once_and_runs_on_the_welcome_host() {
@@ -64,33 +112,75 @@ async fn a_fresh_install_claims_the_trial_once_and_runs_on_the_welcome_host() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let used = FreeTier::at(dir.path(), &fake.portal).unwrap();
-    assert_eq!(used.blocker(FRESH), Some("Mercury was used on this machine"), "no first-launch reservation");
+    assert_eq!(
+        used.blocker(FRESH),
+        Some("Mercury was used on this machine"),
+        "no first-launch reservation"
+    );
     let tier = fresh(dir.path(), &fake.portal);
-    assert!(tier.status(FRESH).enabled && !tier.status(FRESH).available, "claimable before the claim");
-    for blocked in [Install { signed_in: true, ..FRESH }, Install { provider_configured: true, ..FRESH }] {
+    assert!(
+        tier.status(FRESH).enabled && !tier.status(FRESH).available,
+        "claimable before the claim"
+    );
+    for blocked in [
+        Install {
+            signed_in: true,
+            ..FRESH
+        },
+        Install {
+            provider_configured: true,
+            ..FRESH
+        },
+    ] {
         assert!(tier.blocker(blocked).is_some());
         assert!(!tier.claim(blocked, false).await.unwrap().has_guest);
     }
-    assert_eq!(fake.calls("create"), 0, "a blocked claim never reaches the service");
+    assert_eq!(
+        fake.calls("create"),
+        0,
+        "a blocked claim never reaches the service"
+    );
 
     fake.script.lock().unwrap().create.push_back(minted());
     let status = tier.claim(FRESH, false).await.unwrap();
     assert!(status.available && status.has_guest && status.notice_pending);
     // An exchange that names another host still routes to the welcome host only.
-    fake.script.lock().unwrap().token.push_back(exchanged("https://elsewhere.example/v1"));
+    fake.script
+        .lock()
+        .unwrap()
+        .token
+        .push_back(exchanged("https://elsewhere.example/v1"));
     let (token, base) = tier.inference().await.unwrap().unwrap();
-    assert_eq!((token.as_str(), base.as_str()), ("jwt-fixture", crate::portal::WELCOME));
+    assert_eq!(
+        (token.as_str(), base.as_str()),
+        ("jwt-fixture", crate::portal::WELCOME)
+    );
     tier.inference().await.unwrap().unwrap();
     assert_eq!(fake.calls("token"), 1, "a live token is reused");
-    let exchange = &fake.script.lock().unwrap().calls.iter().find(|(r, _)| r == "token").unwrap().1.clone();
-    assert_eq!((exchange["token"].as_str(), exchange["purpose"].as_str()), (Some("anon_fixture"), Some("inference")));
+    let exchange = &fake
+        .script
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .find(|(r, _)| r == "token")
+        .unwrap()
+        .1
+        .clone();
+    assert_eq!(
+        (exchange["token"].as_str(), exchange["purpose"].as_str()),
+        (Some("anon_fixture"), Some("inference"))
+    );
 
     assert!(tier.ack_notice().unwrap());
     assert!(!tier.status(FRESH).notice_pending);
     // Signing in replaces the identity; the claim is never made again for this OS user.
     tier.forget().unwrap();
     assert!(!tier.active() && tier.inference().await.unwrap().is_none());
-    assert_eq!(tier.blocker(FRESH), Some("Mercury was used on this machine"));
+    assert_eq!(
+        tier.blocker(FRESH),
+        Some("Mercury was used on this machine")
+    );
     assert_eq!(fake.calls("create"), 1);
 }
 
@@ -100,19 +190,48 @@ async fn a_refused_claim_reports_its_code_and_waits_out_its_cooldown_unless_retr
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let tier = fresh(dir.path(), &fake.portal);
-    fake.script.lock().unwrap().create.push_back((429, json!({"error":"temporarily_unavailable"}), Some("120")));
+    fake.script.lock().unwrap().create.push_back((
+        429,
+        json!({"error":"temporarily_unavailable"}),
+        Some("120"),
+    ));
     let status = tier.claim(FRESH, false).await.unwrap();
     let failure = status.failure.clone().unwrap();
-    assert_eq!((failure.error_code.as_str(), failure.retryable, failure.retry_after), (RATE_LIMITED, true, Some(120.0)));
-    assert!(failure.error.contains("about 2 minutes"), "{}", failure.error);
+    assert_eq!(
+        (
+            failure.error_code.as_str(),
+            failure.retryable,
+            failure.retry_after
+        ),
+        (RATE_LIMITED, true, Some(120.0))
+    );
+    assert!(
+        failure.error.contains("about 2 minutes"),
+        "{}",
+        failure.error
+    );
     assert_eq!(status.to_json()["error_code"], RATE_LIMITED);
     let memo = tier.claim(FRESH, false).await.unwrap_err();
-    assert_eq!(memo.downcast_ref::<Failure>().unwrap().error_code, RATE_LIMITED);
-    assert_eq!(fake.calls("create"), 1, "inside the cooldown nothing is sent");
+    assert_eq!(
+        memo.downcast_ref::<Failure>().unwrap().error_code,
+        RATE_LIMITED
+    );
+    assert_eq!(
+        fake.calls("create"),
+        1,
+        "inside the cooldown nothing is sent"
+    );
     // The user's own retry goes through, and a terminal refusal says so.
-    fake.script.lock().unwrap().create.push_back((404, json!({"error":"not_found"}), None));
+    fake.script
+        .lock()
+        .unwrap()
+        .create
+        .push_back((404, json!({"error":"not_found"}), None));
     let closed = tier.claim(FRESH, true).await.unwrap().failure.unwrap();
-    assert_eq!((closed.error_code.as_str(), closed.retryable), (GATE_CLOSED, false));
+    assert_eq!(
+        (closed.error_code.as_str(), closed.retryable),
+        (GATE_CLOSED, false)
+    );
     fake.script.lock().unwrap().create.push_back(minted());
     assert!(tier.claim(FRESH, true).await.unwrap().available);
 }
@@ -128,25 +247,49 @@ async fn a_browser_check_is_published_while_it_is_worked_then_the_exchange_retri
     let url = format!("{}/challenge/abc", fake.portal);
     {
         let mut script = fake.script.lock().unwrap();
-        script.token.push_back((428, json!({"error":"challenge_required","challenges":[
+        script.token.push_back((
+            428,
+            json!({"error":"challenge_required","challenges":[
             {"type":"browser","url":"https://evil.example/c","required":true},
-            {"type":"browser","url":url,"required":true,"interval":1,"expires_in":60}]}), None));
+            {"type":"browser","url":url,"required":true,"interval":1,"expires_in":60}]}),
+            None,
+        ));
         script.token.push_back(exchanged(crate::portal::WELCOME));
-        script.status.extend([json!({"status":"pending"}), json!({"status":"pending"}), json!({"status":"none"})]);
+        script.status.extend([
+            json!({"status":"pending"}),
+            json!({"status":"pending"}),
+            json!({"status":"none"}),
+        ]);
     }
-    let worker = tokio::spawn({ let tier = tier.clone(); async move { tier.inference().await } });
+    let worker = tokio::spawn({
+        let tier = tier.clone();
+        async move { tier.inference().await }
+    });
     let mut seen = None;
     for _ in 0..50 {
-        if let Some(challenge) = pending_challenge() { seen = Some(challenge); break; }
+        if let Some(challenge) = pending_challenge() {
+            seen = Some(challenge);
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let seen = seen.expect("the check is published while it is pending");
-    assert_eq!(seen.url, url, "only a URL on the portal's own origin is offered");
+    assert_eq!(
+        seen.url, url,
+        "only a URL on the portal's own origin is offered"
+    );
     assert_eq!(tier.status(FRESH).to_json()["challenge"]["url"], url);
-    assert!(!record_challenge_outcome("https://evil.example/c", seen.attempt, "passed"));
+    assert!(!record_challenge_outcome(
+        "https://evil.example/c",
+        seen.attempt,
+        "passed"
+    ));
     let (token, _) = worker.await.unwrap().unwrap().unwrap();
     assert_eq!(token, "jwt-fixture");
-    assert!(pending_challenge().is_none(), "a finished check is no longer offered");
+    assert!(
+        pending_challenge().is_none(),
+        "a finished check is no longer offered"
+    );
     assert_eq!(fake.calls("token"), 2);
 }
 
@@ -161,12 +304,25 @@ async fn a_challenge_off_the_portal_origin_or_a_dead_credential_ends_in_a_sign_i
     fake.script.lock().unwrap().token.push_back((428, json!({"error":"challenge_required","message":"Sign in to keep going.","challenges":[{"type":"browser","url":"https://evil.example/c"}]}), None));
     let refused = tier.inference().await.unwrap_err();
     let refused = refused.downcast_ref::<Failure>().unwrap();
-    assert_eq!((refused.error_code.as_str(), refused.error.as_str()), (SIGNIN_REQUIRED, "Sign in to keep going."));
+    assert_eq!(
+        (refused.error_code.as_str(), refused.error.as_str()),
+        (SIGNIN_REQUIRED, "Sign in to keep going.")
+    );
     assert!(tier.active(), "a refusal keeps the identity");
-    fake.script.lock().unwrap().token.push_back((404, json!({"error":"unknown_token"}), None));
+    fake.script
+        .lock()
+        .unwrap()
+        .token
+        .push_back((404, json!({"error":"unknown_token"}), None));
     let dead = tier.inference().await.unwrap_err();
-    assert_eq!(dead.downcast_ref::<Failure>().unwrap().error_code, CREDENTIAL_DEAD);
-    assert!(!tier.active() && !tier.status(FRESH).enabled, "a lost claim is never made again");
+    assert_eq!(
+        dead.downcast_ref::<Failure>().unwrap().error_code,
+        CREDENTIAL_DEAD
+    );
+    assert!(
+        !tier.active() && !tier.status(FRESH).enabled,
+        "a lost claim is never made again"
+    );
 }
 
 #[test]

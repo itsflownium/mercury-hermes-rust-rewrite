@@ -133,7 +133,11 @@ impl CliproxyApiOptions {
     }
 
     pub fn validate(&self, client_key: &str) -> Result<()> {
-        if let Some(error) = self.imported.as_ref().and_then(|profile| profile.error.as_deref()) {
+        if let Some(error) = self
+            .imported
+            .as_ref()
+            .and_then(|profile| profile.error.as_deref())
+        {
             anyhow::bail!("{error}");
         }
         ensure!(
@@ -194,7 +198,9 @@ impl CliproxyApiOptions {
             .map(|group| group.billing_api_key.trim())
             .filter(|key| !key.is_empty());
         if group.is_some_and(|name| {
-            self.imported.as_ref().is_some_and(|profile| profile.group_key_envs.contains_key(name))
+            self.imported
+                .as_ref()
+                .is_some_and(|profile| profile.group_key_envs.contains_key(name))
         }) {
             return override_key;
         }
@@ -207,9 +213,13 @@ impl CliproxyApiOptions {
     pub fn source_client_key<'a>(&self, key: &'a str) -> Result<&'a str> {
         let key = key.trim();
         if let Some(profile) = &self.imported
-            && key.is_empty() && !profile.source_key_env.is_empty()
+            && key.is_empty()
+            && !profile.source_key_env.is_empty()
         {
-            anyhow::bail!("Set {} to a valid CLIProxyAPI client key", profile.source_key_env);
+            anyhow::bail!(
+                "Set {} to a valid CLIProxyAPI client key",
+                profile.source_key_env
+            );
         }
         Ok(key)
     }
@@ -217,11 +227,14 @@ impl CliproxyApiOptions {
     pub(crate) fn inference_billing_key(&self, group: Option<&str>) -> Result<&str> {
         self.billing_key(group).ok_or_else(|| {
             let variable = self.imported.as_ref().and_then(|profile| {
-                group.and_then(|name| profile.group_key_envs.get(name))
+                group
+                    .and_then(|name| profile.group_key_envs.get(name))
                     .or(profile.billing_key_env.as_ref())
             });
             match variable.filter(|name| !name.is_empty()) {
-                Some(name) => anyhow!("Set {name} to a valid billing gateway key for the selected route"),
+                Some(name) => {
+                    anyhow!("Set {name} to a valid billing gateway key for the selected route")
+                }
                 None => anyhow!("Set a valid billing gateway key for the selected route"),
             }
         })
@@ -238,7 +251,7 @@ impl CliproxyApiOptions {
         let route = self.imported.as_ref()?.selected.as_ref()?;
         (route.group.as_deref() == group
             && route.model.as_deref().is_none_or(|chosen| chosen == model))
-            .then_some(route)
+        .then_some(route)
     }
 
     pub fn group_label<'a>(&'a self, name: &'a str) -> &'a str {

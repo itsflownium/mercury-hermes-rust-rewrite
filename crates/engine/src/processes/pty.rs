@@ -18,10 +18,14 @@ pub(super) struct PendingLaunch(Option<(Core, String)>);
 
 impl PendingLaunch {
     pub fn new(core: &Core, id: String) -> Result<Self> {
-        Ok(Self(core.lookup(&id)?.is_none().then(|| (core.clone(), id))))
+        Ok(Self(
+            core.lookup(&id)?.is_none().then(|| (core.clone(), id)),
+        ))
     }
 
-    pub fn attached(&mut self) { self.0 = None; }
+    pub fn attached(&mut self) {
+        self.0 = None;
+    }
 }
 
 impl Drop for PendingLaunch {
@@ -242,9 +246,15 @@ mod tests {
         })
         .await;
         let output = output??;
-        assert!(output.contains("GOT:works"), "PTY did not report the submitted input: {output}");
+        assert!(
+            output.contains("GOT:works"),
+            "PTY did not report the submitted input: {output}"
+        );
         let cwd_evidence = std::fs::read_to_string(cwd.join("cwd-proof.txt"))?;
-        assert!(cwd_evidence.contains("agent-cwd"), "PTY did not start in its requested cwd: {cwd_evidence}");
+        assert!(
+            cwd_evidence.contains("agent-cwd"),
+            "PTY did not start in its requested cwd: {cwd_evidence}"
+        );
         resumed
             .invoke(
                 Request::parse("process_manage", json!({"action":"close","session_id":id}))?,
@@ -253,18 +263,26 @@ mod tests {
                 None,
             )
             .await?;
-        assert!(resumed
-            .invoke(
-                Request::parse("process_manage", json!({"action":"submit","session_id":id,"data":"too-late"}))?,
-                1,
-                "after-eof",
-                None,
-            )
-            .await
-            .is_err());
+        assert!(
+            resumed
+                .invoke(
+                    Request::parse(
+                        "process_manage",
+                        json!({"action":"submit","session_id":id,"data":"too-late"})
+                    )?,
+                    1,
+                    "after-eof",
+                    None,
+                )
+                .await
+                .is_err()
+        );
         let exited = resumed
             .invoke(
-                Request::parse("process_manage", json!({"action":"wait","session_id":id,"timeout":10}))?,
+                Request::parse(
+                    "process_manage",
+                    json!({"action":"wait","session_id":id,"timeout":10}),
+                )?,
                 1,
                 "wait-after-eof",
                 None,

@@ -21,8 +21,14 @@ pub use wire::{Attach, Frame};
 
 /// Core relaunches the same executable for its server and holder. Dispatch before Tokio or Iced.
 pub fn dispatch_role() -> Option<i32> {
-    #[cfg(feature="embedded-herdr")]
-    if matches!(std::env::args_os().nth(1).as_deref().and_then(|s|s.to_str()), Some("connect"|"serve"|"hold"|"--hc-launchd"|"--licenses")) {
+    #[cfg(feature = "embedded-herdr")]
+    if matches!(
+        std::env::args_os()
+            .nth(1)
+            .as_deref()
+            .and_then(|s| s.to_str()),
+        Some("connect" | "serve" | "hold" | "--hc-launchd" | "--licenses")
+    ) {
         return Some(herdr_core::cli::main());
     }
     None
@@ -71,9 +77,9 @@ impl Core {
     pub fn new(profile_root: &Path) -> Result<Self> {
         let binary = match crate::environment::var_os("MERCURY_HERDR_CORE") {
             Some(executable) => PathBuf::from(executable),
-            #[cfg(feature="embedded-herdr")]
+            #[cfg(feature = "embedded-herdr")]
             None => std::env::current_exe()?,
-            #[cfg(not(feature="embedded-herdr"))]
+            #[cfg(not(feature = "embedded-herdr"))]
             None => std::env::current_exe()?
                 .with_file_name(format!("herdr-core{}", std::env::consts::EXE_SUFFIX)),
         };
@@ -175,7 +181,9 @@ impl Core {
             return Ok(None);
         }
         let path = self.record_path(id)?;
-        if path.with_extension("ended").exists() { return Ok(None); }
+        if path.with_extension("ended").exists() {
+            return Ok(None);
+        }
         match fs::File::open(path) {
             Ok(f) => {
                 let t: Terminal = serde_json::from_reader(f)?;
@@ -193,7 +201,8 @@ impl Core {
             if path.extension().is_some_and(|ext| ext == "json")
                 && let Some(id) = path.file_stem().and_then(|s| s.to_str())
                 && let Some(terminal) = self.lookup(id)?
-                && terminal.conversation_id.as_deref() == Some(conversation) {
+                && terminal.conversation_id.as_deref() == Some(conversation)
+            {
                 terminals.push(terminal);
             }
         }
@@ -246,7 +255,8 @@ impl Core {
             Some(key) => self.shell_launch_id(key),
             None => random_id()?,
         };
-        self.launch(id, cwd, &[shell], None, None, None, cols, rows).await
+        self.launch(id, cwd, &[shell], None, None, None, cols, rows)
+            .await
     }
     pub async fn launch_agent_pty(
         &self,
@@ -255,7 +265,8 @@ impl Core {
         cwd: &Path,
         argv: &[String],
     ) -> Result<String> {
-        self.launch_agent_pty_for_turn(conversation_id, tool_call_id, cwd, argv, None).await
+        self.launch_agent_pty_for_turn(conversation_id, tool_call_id, cwd, argv, None)
+            .await
     }
 
     pub(crate) fn agent_launch_id(&self, conversation: &str, call: &str) -> Result<String> {
@@ -264,7 +275,11 @@ impl Core {
     }
 
     pub(crate) async fn launch_agent_pty_for_turn(
-        &self, conversation_id: &str, tool_call_id: &str, cwd: &Path, argv: &[String],
+        &self,
+        conversation_id: &str,
+        tool_call_id: &str,
+        cwd: &Path,
+        argv: &[String],
         release_turn: Option<usize>,
     ) -> Result<String> {
         ensure!(
@@ -433,7 +448,9 @@ mod tests {
             let mut core = Core::new(profile.path())?;
             let home = profile.path().join("terminal-host");
             let binary = home.join("fixture-core");
-            fs::write(&binary, r#"#!/bin/sh
+            fs::write(
+                &binary,
+                r#"#!/bin/sh
 while IFS= read -r query; do
     case "$query" in
         *'"method":"hello"'*)
@@ -455,23 +472,35 @@ while IFS= read -r query; do
         *) exit 1 ;;
     esac
 done
-"#)?;
+"#,
+            )?;
             fs::set_permissions(&binary, fs::Permissions::from_mode(0o700))?;
             core.binary = binary;
-            if cancelled { fs::write(home.join("cancel"), "")?; }
+            if cancelled {
+                fs::write(home.join("cancel"), "")?;
+            }
             let id = core.agent_launch_id("chat", "7:call")?;
             let mut registry = Registry::new(profile.path(), profile.path())
                 .with_terminals(Some((core.clone(), "chat".into())));
-            let request = Request::parse("terminal", json!({"command":"sleep 30","pty":true,"background":true}))?;
+            let request = Request::parse(
+                "terminal",
+                json!({"command":"sleep 30","pty":true,"background":true}),
+            )?;
             let task = tokio::spawn(async move { registry.invoke(request, 7, "call", None).await });
             tokio::time::timeout(Duration::from_secs(5), async {
                 while !home.join("attaching").exists() {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-            }).await?;
+            })
+            .await?;
             assert!(home.join("launched").exists());
             if cancelled {
-                assert_eq!(core.lookup(&id)?.context("Missing pending launch")?.release_turn, Some(7));
+                assert_eq!(
+                    core.lookup(&id)?
+                        .context("Missing pending launch")?
+                        .release_turn,
+                    Some(7)
+                );
                 task.abort();
                 assert!(task.await.unwrap_err().is_cancelled());
             } else {
@@ -482,8 +511,12 @@ done
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
                 Ok::<_, anyhow::Error>(())
-            }).await;
-            assert!(stopped.is_ok(), "The new terminal survived failed or cancelled attachment");
+            })
+            .await;
+            assert!(
+                stopped.is_ok(),
+                "The new terminal survived failed or cancelled attachment"
+            );
             stopped??;
         }
         Ok(())

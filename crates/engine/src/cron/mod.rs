@@ -6,12 +6,18 @@ mod runner;
 mod schedule;
 mod script;
 mod store;
-pub use runner::{assistant_output, could_be_quiet_reply, execute, is_quiet_reply, prepare_job, quiet_turn, replies};
-pub use script::{Preflight, has_preflight, preflight, preflight_with_cancel};
+pub use runner::{
+    assistant_output, could_be_quiet_reply, execute, is_quiet_reply, prepare_job, quiet_turn,
+    replies,
+};
 pub use schedule::{Schedule, instant, stamp};
+pub use script::{Preflight, has_preflight, preflight, preflight_with_cancel};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
-pub use store::{DraftConflict, DraftExpired, draft_key_expired, is_draft_key, ExternalFire, ExternalReceipt, ExternalTicket, Store, export};
+pub use store::{
+    DraftConflict, DraftExpired, ExternalFire, ExternalReceipt, ExternalTicket, Store,
+    draft_key_expired, export, is_draft_key,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Repeat {
@@ -80,18 +86,30 @@ impl Job {
         self.deliver.eq_ignore_ascii_case("inbox")
     }
     pub fn provider_pinned(&self) -> bool {
-        self.provider.as_deref().is_some_and(|provider| !provider.is_empty())
-            || self.extra.get("base_url").and_then(serde_json::Value::as_str).is_some_and(|base| !base.is_empty())
+        self.provider
+            .as_deref()
+            .is_some_and(|provider| !provider.is_empty())
+            || self
+                .extra
+                .get("base_url")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|base| !base.is_empty())
     }
 
     /// At most 180 bytes: chat titles built from it ("Run · …") must fit their 200-character limit,
     /// or every attempt to open the run's chat fails while the run stays live.
     pub fn title(&self) -> &str {
-        let title = if self.name.trim().is_empty() { &self.prompt } else { &self.name };
+        let title = if self.name.trim().is_empty() {
+            &self.prompt
+        } else {
+            &self.name
+        };
         &title[..title.floor_char_boundary(180)]
     }
     /// A script-only job: it runs no model.
-    pub fn no_agent(&self) -> bool { script::no_agent(self) }
+    pub fn no_agent(&self) -> bool {
+        script::no_agent(self)
+    }
     pub fn timezone(&self) -> &str {
         self.timezone.as_deref().unwrap_or("UTC")
     }
@@ -120,7 +138,10 @@ impl Job {
             paused: self.paused_at.is_some() || (!self.enabled && self.state != "completed"),
             script: script::field(self, "script").unwrap_or_default().into(),
             no_agent: script::no_agent(self),
-            monitor: script::field(self, "monitor_script").or(script::field(self, "monitor_url")).unwrap_or_default().into(),
+            monitor: script::field(self, "monitor_script")
+                .or(script::field(self, "monitor_url"))
+                .unwrap_or_default()
+                .into(),
             required_skills: match self.extra.get("required_skills") {
                 Some(value) => serde_json::from_value(value.clone()).unwrap_or_default(),
                 None => crate::skill_catalog::legacy_routine_skills(&self.prompt),

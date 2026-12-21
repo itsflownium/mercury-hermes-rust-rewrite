@@ -141,11 +141,17 @@ pub fn cliproxyapi_credential_variables(profile: &std::path::Path) -> Vec<String
 }
 
 pub fn cliproxyapi_command_enabled(profile: &std::path::Path) -> bool {
-    CATALOG.get().is_some_and(|provider| provider.command_enabled(profile))
+    CATALOG
+        .get()
+        .is_some_and(|provider| provider.command_enabled(profile))
 }
 
-pub(crate) fn cliproxyapi_fallbacks(profile: &std::path::Path) -> crate::fallback::ImportedFallbacks {
-    CATALOG.get().map_or_else(Default::default, |provider| provider.fallbacks(profile))
+pub(crate) fn cliproxyapi_fallbacks(
+    profile: &std::path::Path,
+) -> crate::fallback::ImportedFallbacks {
+    CATALOG
+        .get()
+        .map_or_else(Default::default, |provider| provider.fallbacks(profile))
 }
 
 pub fn catalog_storage_root() -> Result<std::path::PathBuf> {
@@ -200,19 +206,29 @@ pub fn group_label(group: &str) -> &str {
 
 pub async fn command(root: &std::path::Path, config: Config, args: &str) -> Result<String> {
     let provider = installed()?;
-    ensure!(provider.command_enabled(root), "The CLIProxyAPI status command is disabled for this profile");
+    ensure!(
+        provider.command_enabled(root),
+        "The CLIProxyAPI status command is disabled for this profile"
+    );
     provider.command(root, config, args).await
 }
 
 fn management_base(config: &Config) -> &str {
-    config.cliproxyapi.as_deref().and_then(|settings| settings.imported.as_ref())
+    config
+        .cliproxyapi
+        .as_deref()
+        .and_then(|settings| settings.imported.as_ref())
         .and_then(|profile| profile.source_base.as_deref())
         .unwrap_or(&config.base_url)
 }
 
 pub fn management_root(config: &Config) -> Option<String> {
     (config.kind == ProviderKind::CliProxyApi)
-        .then(|| root(management_base(config)).ok().map(|url| url.to_string()))
+        .then(|| {
+            root(management_base(config))
+                .ok()
+                .map(|url| url.to_string())
+        })
         .flatten()
 }
 

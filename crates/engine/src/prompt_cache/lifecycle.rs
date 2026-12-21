@@ -54,7 +54,10 @@ pub(crate) fn validate(rates: &[Rates]) -> Result<()> {
     ensure!(rates.len() <= 32, "Set at most 32 cache prices");
     let mut seen = HashSet::new();
     for rate in rates {
-        ensure!(rate.prepare_summary_budget_micros <= 10_000_000, "Invalid prepared summary budget");
+        ensure!(
+            rate.prepare_summary_budget_micros <= 10_000_000,
+            "Invalid prepared summary budget"
+        );
         ensure!(
             rate.base_url == scope_for(&rate.base_url, ProviderKind::Auto)?
                 && !rate.model.trim().is_empty()

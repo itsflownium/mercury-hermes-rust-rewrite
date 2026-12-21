@@ -23,8 +23,14 @@ pub struct Frame {
 impl Frame {
     fn new(width: u16, height: u16) -> Self {
         let mut rgba = vec![0; width as usize * height as usize * 4];
-        for pixel in rgba.chunks_exact_mut(4) { pixel[3] = 255; }
-        Self { width: width.into(), height: height.into(), rgba }
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        Self {
+            width: width.into(),
+            height: height.into(),
+            rgba,
+        }
     }
     fn contains(&self, x: u16, y: u16, w: u16, h: u16) -> bool {
         u32::from(x) + u32::from(w) <= self.width && u32::from(y) + u32::from(h) <= self.height
@@ -33,12 +39,31 @@ impl Frame {
 
 /// What one server message changed.
 #[derive(Debug, PartialEq)]
-pub enum Update { Drawn, Resized, Other }
+pub enum Update {
+    Drawn,
+    Resized,
+    Other,
+}
 
-fn u8_(r: &mut impl Read) -> Result<u8> { let mut b = [0; 1]; r.read_exact(&mut b)?; Ok(b[0]) }
-fn u16_(r: &mut impl Read) -> Result<u16> { let mut b = [0; 2]; r.read_exact(&mut b)?; Ok(u16::from_be_bytes(b)) }
-fn u32_(r: &mut impl Read) -> Result<u32> { let mut b = [0; 4]; r.read_exact(&mut b)?; Ok(u32::from_be_bytes(b)) }
-fn skip(r: &mut impl Read, n: u64) -> Result<()> { std::io::copy(&mut r.take(n), &mut std::io::sink())?; Ok(()) }
+fn u8_(r: &mut impl Read) -> Result<u8> {
+    let mut b = [0; 1];
+    r.read_exact(&mut b)?;
+    Ok(b[0])
+}
+fn u16_(r: &mut impl Read) -> Result<u16> {
+    let mut b = [0; 2];
+    r.read_exact(&mut b)?;
+    Ok(u16::from_be_bytes(b))
+}
+fn u32_(r: &mut impl Read) -> Result<u32> {
+    let mut b = [0; 4];
+    r.read_exact(&mut b)?;
+    Ok(u32::from_be_bytes(b))
+}
+fn skip(r: &mut impl Read, n: u64) -> Result<()> {
+    std::io::copy(&mut r.take(n), &mut std::io::sink())?;
+    Ok(())
+}
 fn reason(r: &mut impl Read) -> Result<String> {
     let len = u32_(r)?.min(4096);
     let mut text = vec![0; len as usize];
@@ -50,26 +75,45 @@ fn reason(r: &mut impl Read) -> Result<String> {
 /// Returns the blank frame at the server's size.
 pub fn handshake(stream: &mut (impl Read + Write)) -> Result<Frame> {
     let mut version = [0; 12];
-    stream.read_exact(&mut version).context("the screen did not answer")?;
+    stream
+        .read_exact(&mut version)
+        .context("the screen did not answer")?;
     ensure!(version.starts_with(b"RFB 003."), "not a VNC server");
     stream.write_all(b"RFB 003.008\n")?;
     let count = u8_(stream)?;
-    if count == 0 { bail!("the screen refused the connection: {}", reason(stream)?); }
+    if count == 0 {
+        bail!("the screen refused the connection: {}", reason(stream)?);
+    }
     let mut types = vec![0; count as usize];
     stream.read_exact(&mut types)?;
-    ensure!(types.contains(&1), "the screen asks for a password, which a bot's screen never has");
+    ensure!(
+        types.contains(&1),
+        "the screen asks for a password, which a bot's screen never has"
+    );
     stream.write_all(&[1])?;
-    if u32_(stream)? != 0 { bail!("the screen refused the connection: {}", reason(stream).unwrap_or_default()); }
+    if u32_(stream)? != 0 {
+        bail!(
+            "the screen refused the connection: {}",
+            reason(stream).unwrap_or_default()
+        );
+    }
     stream.write_all(&[1])?; // shared: the agent and the viewer see one screen
     let (width, height) = (u16_(stream)?, u16_(stream)?);
-    ensure!(width > 0 && height > 0 && width <= MAX_SIDE && height <= MAX_SIDE, "the screen reported a size of {width}×{height}");
+    ensure!(
+        width > 0 && height > 0 && width <= MAX_SIDE && height <= MAX_SIDE,
+        "the screen reported a size of {width}×{height}"
+    );
     skip(stream, 16)?; // its own pixel format; replaced below
     let name = u32_(stream)?;
     skip(stream, u64::from(name))?;
     // 32 bpp, depth 24, little-endian, true colour, 8 bits each: memory order B, G, R, unused.
-    stream.write_all(&[0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0])?;
+    stream.write_all(&[
+        0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0,
+    ])?;
     let mut encodings = vec![2, 0, 0, 3];
-    for encoding in [COPY_RECT, RAW, DESKTOP_SIZE] { encodings.extend(encoding.to_be_bytes()); }
+    for encoding in [COPY_RECT, RAW, DESKTOP_SIZE] {
+        encodings.extend(encoding.to_be_bytes());
+    }
     stream.write_all(&encodings)?;
     stream.flush()?;
     Ok(Frame::new(width, height))
@@ -77,10 +121,23 @@ pub fn handshake(stream: &mut (impl Read + Write)) -> Result<Frame> {
 
 pub fn request(frame: &Frame, incremental: bool) -> [u8; 10] {
     let (w, h) = (frame.width as u16, frame.height as u16);
-    [3, incremental.into(), 0, 0, 0, 0, (w >> 8) as u8, w as u8, (h >> 8) as u8, h as u8]
+    [
+        3,
+        incremental.into(),
+        0,
+        0,
+        0,
+        0,
+        (w >> 8) as u8,
+        w as u8,
+        (h >> 8) as u8,
+        h as u8,
+    ]
 }
 
-pub fn pointer(buttons: u8, x: u16, y: u16) -> [u8; 6] { [5, buttons, (x >> 8) as u8, x as u8, (y >> 8) as u8, y as u8] }
+pub fn pointer(buttons: u8, x: u16, y: u16) -> [u8; 6] {
+    [5, buttons, (x >> 8) as u8, x as u8, (y >> 8) as u8, y as u8]
+}
 
 pub fn key(down: bool, keysym: u32) -> [u8; 8] {
     let k = keysym.to_be_bytes();
@@ -102,8 +159,12 @@ pub fn read(stream: &mut impl Read, frame: &mut Frame) -> Result<Update> {
                         let mut row = vec![0; w as usize * 4];
                         for line in 0..h as usize {
                             stream.read_exact(&mut row)?;
-                            let start = ((y as usize + line) * frame.width as usize + x as usize) * 4;
-                            for (to, from) in frame.rgba[start..start + row.len()].chunks_exact_mut(4).zip(row.chunks_exact(4)) {
+                            let start =
+                                ((y as usize + line) * frame.width as usize + x as usize) * 4;
+                            for (to, from) in frame.rgba[start..start + row.len()]
+                                .chunks_exact_mut(4)
+                                .zip(row.chunks_exact(4))
+                            {
                                 to.copy_from_slice(&[from[2], from[1], from[0], 255]);
                             }
                         }
@@ -111,18 +172,25 @@ pub fn read(stream: &mut impl Read, frame: &mut Frame) -> Result<Update> {
                     }
                     COPY_RECT => {
                         let (sx, sy) = (u16_(stream)?, u16_(stream)?);
-                        ensure!(frame.contains(x, y, w, h) && frame.contains(sx, sy, w, h), "the screen copied outside itself");
+                        ensure!(
+                            frame.contains(x, y, w, h) && frame.contains(sx, sy, w, h),
+                            "the screen copied outside itself"
+                        );
                         let source = frame.rgba.clone();
                         let stride = frame.width as usize * 4;
                         for line in 0..h as usize {
                             let from = (sy as usize + line) * stride + sx as usize * 4;
                             let to = (y as usize + line) * stride + x as usize * 4;
-                            frame.rgba[to..to + w as usize * 4].copy_from_slice(&source[from..from + w as usize * 4]);
+                            frame.rgba[to..to + w as usize * 4]
+                                .copy_from_slice(&source[from..from + w as usize * 4]);
                         }
                         result = Update::Drawn;
                     }
                     DESKTOP_SIZE => {
-                        ensure!(w > 0 && h > 0 && w <= MAX_SIDE && h <= MAX_SIDE, "the screen resized to {w}×{h}");
+                        ensure!(
+                            w > 0 && h > 0 && w <= MAX_SIDE && h <= MAX_SIDE,
+                            "the screen resized to {w}×{h}"
+                        );
                         *frame = Frame::new(w, h);
                         result = Update::Resized;
                     }
@@ -131,9 +199,19 @@ pub fn read(stream: &mut impl Read, frame: &mut Frame) -> Result<Update> {
             }
             Ok(result)
         }
-        1 => { skip(stream, 3)?; let n = u16_(stream)?; skip(stream, u64::from(n) * 6)?; Ok(Update::Other) }
+        1 => {
+            skip(stream, 3)?;
+            let n = u16_(stream)?;
+            skip(stream, u64::from(n) * 6)?;
+            Ok(Update::Other)
+        }
         2 => Ok(Update::Other),
-        3 => { skip(stream, 3)?; let n = u32_(stream)?.min(1 << 20); skip(stream, u64::from(n))?; Ok(Update::Other) }
+        3 => {
+            skip(stream, 3)?;
+            let n = u32_(stream)?.min(1 << 20);
+            skip(stream, u64::from(n))?;
+            Ok(Update::Other)
+        }
         other => bail!("unknown message {other} from the screen"),
     }
 }

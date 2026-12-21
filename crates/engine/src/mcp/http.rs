@@ -208,7 +208,13 @@ impl ParallelCall {
             self.http.check_status(&self.method, response.status())?;
             let reply = self
                 .http
-                .read(response, self.id, &self.version, self.admission.as_ref(), Some(&self.authority))
+                .read(
+                    response,
+                    self.id,
+                    &self.version,
+                    self.admission.as_ref(),
+                    Some(&self.authority),
+                )
                 .await?;
             ensure!(
                 reply["id"] == self.id && acknowledges_effect(&reply),
@@ -221,8 +227,7 @@ impl ParallelCall {
             if let Some(error) = reply.get("error") {
                 return Err(AcknowledgedError(format!(
                     "MCP {} failed (code {})",
-                    self.method,
-                    error["code"]
+                    self.method, error["code"]
                 ))
                 .into());
             }

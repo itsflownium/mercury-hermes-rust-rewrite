@@ -66,30 +66,63 @@ const LEGACY: &str = "jobs.json";
 impl Document {
     fn from_saved(saved: &db::Document) -> Result<Self> {
         const DAMAGED: &str = "Could not read scheduled jobs; the saved jobs were left untouched";
-        fn rows<T: serde::de::DeserializeOwned>(saved: &db::Document, wanted: &str) -> Result<Vec<T>> {
-            saved.records.iter().filter(|(kind, ..)| kind == wanted)
-                .map(|(.., body)| serde_json::from_str(body)).collect::<serde_json::Result<_>>().context(DAMAGED)
+        fn rows<T: serde::de::DeserializeOwned>(
+            saved: &db::Document,
+            wanted: &str,
+        ) -> Result<Vec<T>> {
+            saved
+                .records
+                .iter()
+                .filter(|(kind, ..)| kind == wanted)
+                .map(|(.., body)| serde_json::from_str(body))
+                .collect::<serde_json::Result<_>>()
+                .context(DAMAGED)
         }
-        Ok(Self { jobs: rows(saved, "job")?, runs: rows(saved, "run")?, inbox: rows(saved, "inbox")?, extra: serde_json::from_str(&saved.body).context(DAMAGED)? })
+        Ok(Self {
+            jobs: rows(saved, "job")?,
+            runs: rows(saved, "run")?,
+            inbox: rows(saved, "inbox")?,
+            extra: serde_json::from_str(&saved.body).context(DAMAGED)?,
+        })
     }
     fn to_saved(&self) -> Result<db::Document> {
         let mut records = Vec::with_capacity(self.jobs.len() + self.runs.len() + self.inbox.len());
         for job in &self.jobs {
-            records.push(("job".to_owned(), job.id.clone(), serde_json::to_string(job)?));
+            records.push((
+                "job".to_owned(),
+                job.id.clone(),
+                serde_json::to_string(job)?,
+            ));
         }
         for run in &self.runs {
-            records.push(("run".to_owned(), run.id.clone(), serde_json::to_string(run)?));
+            records.push((
+                "run".to_owned(),
+                run.id.clone(),
+                serde_json::to_string(run)?,
+            ));
         }
         for item in &self.inbox {
-            records.push(("inbox".to_owned(), item.id.clone(), serde_json::to_string(item)?));
+            records.push((
+                "inbox".to_owned(),
+                item.id.clone(),
+                serde_json::to_string(item)?,
+            ));
         }
-        Ok(db::Document { body: serde_json::to_string(&self.extra)?, records })
+        Ok(db::Document {
+            body: serde_json::to_string(&self.extra)?,
+            records,
+        })
     }
 }
 fn read(profile: &Path) -> Result<Option<Document>> {
     let load = || -> Result<Option<Document>> {
-        let Some(mut db) = db::open_existing(profile)? else { return Ok(None) };
-        db::read_document(&mut db, DOCUMENT)?.as_ref().map(Document::from_saved).transpose()
+        let Some(mut db) = db::open_existing(profile)? else {
+            return Ok(None);
+        };
+        db::read_document(&mut db, DOCUMENT)?
+            .as_ref()
+            .map(Document::from_saved)
+            .transpose()
     };
     if let Some(document) = load()? {
         return Ok(Some(document));
@@ -123,7 +156,9 @@ fn read_legacy(root: &Path) -> Result<Option<Document>> {
 }
 /// Routines and their runs as a backup keeps them.
 pub fn export(profile: &Path) -> Result<Option<Vec<u8>>> {
-    Ok(read(profile)?.map(|document| serde_json::to_vec_pretty(&document)).transpose()?)
+    Ok(read(profile)?
+        .map(|document| serde_json::to_vec_pretty(&document))
+        .transpose()?)
 }
 static NEXT: AtomicU64 = AtomicU64::new(1);
 fn id() -> String {
@@ -166,7 +201,6 @@ fn lock_file(path: &Path) -> Result<File> {
     Ok(options.open(path)?)
 }
 impl Store {
-
     pub fn open(profile_root: &Path) -> Result<Self> {
         Self::open_mode(profile_root, false, false)
     }
@@ -177,29 +211,47 @@ impl Store {
     /// Acquire the runner lock and adopt durable gateway claims for reconciliation.
     pub fn open_gateway(profile_root: &Path) -> Result<Self> {
         let store = Self::open_mode(profile_root, true, false)?;
-        ensure!(store.owns_scheduler(), "Another process owns this profile's scheduler");
+        ensure!(
+            store.owns_scheduler(),
+            "Another process owns this profile's scheduler"
+        );
         Ok(store)
     }
     fn open_mode(profile_root: &Path, gateway: bool, view: bool) -> Result<Self> {
-        let profile = profile_root.canonicalize().context("Could not open profile directory")?;
+        let profile = profile_root
+            .canonicalize()
+            .context("Could not open profile directory")?;
         let root = profile.join("cron");
         private_dir(&root)?;
         private_dir(&root.join("runs"))?;
-        let lock = if view { None } else {
+        let lock = if view {
+            None
+        } else {
             let lock = lock_file(&root.join(".runner.lock"))?;
             match lock.try_lock_exclusive() {
                 Ok(()) => Some(lock),
-                Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => None,
+                Err(error)
+                    if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
+                {
+                    None
+                }
                 Err(error) => return Err(error).context("Could not acquire the scheduler lock"),
             }
         };
-        let store = Self { root, profile, owner: Arc::new(Owner { id: id(), lock }), gateway };
+        let store = Self {
+            root,
+            profile,
+            owner: Arc::new(Owner { id: id(), lock }),
+            gateway,
+        };
         if store.owns_scheduler() {
             store.transaction(|document| {
                 recover(document, Utc::now(), gateway);
                 if gateway {
                     for run in &mut document.runs {
-                        if (run.status.live() || run.has_pending_delivery()) && run.gateway_job.is_some() {
+                        if (run.status.live() || run.has_pending_delivery())
+                            && run.gateway_job.is_some()
+                        {
                             run.owner = store.owner.id.clone();
                         }
                     }
@@ -211,11 +263,25 @@ impl Store {
     }
     /// Gateway claims retain their original definition across owner restarts.
     pub fn gateway_claims(&self) -> Result<Vec<Claim>> {
-        ensure!(self.gateway && self.owns_scheduler(), "Gateway scheduler does not own this profile");
-        Ok(self.read()?.runs.into_iter().filter_map(|run| {
-            if !(run.status.live() || run.has_pending_delivery()) || run.owner != self.owner.id { return None; }
-            run.gateway_job.as_ref().map(|job| Claim { job: (**job).clone(), run: run.clone() })
-        }).collect())
+        ensure!(
+            self.gateway && self.owns_scheduler(),
+            "Gateway scheduler does not own this profile"
+        );
+        Ok(self
+            .read()?
+            .runs
+            .into_iter()
+            .filter_map(|run| {
+                if !(run.status.live() || run.has_pending_delivery()) || run.owner != self.owner.id
+                {
+                    return None;
+                }
+                run.gateway_job.as_ref().map(|job| Claim {
+                    job: (**job).clone(),
+                    run: run.clone(),
+                })
+            })
+            .collect())
     }
     pub fn bind_gateway_session(&self, run_id: &str, session_id: &str) -> Result<()> {
         self.bind_gateway_chat(run_id, session_id, |run| &mut run.gateway_session)
@@ -231,13 +297,26 @@ impl Store {
         session_id: &str,
         binding: impl FnOnce(&mut Run) -> &mut Option<String>,
     ) -> Result<()> {
-        ensure!(self.gateway && self.owns_scheduler(), "Gateway scheduler does not own this profile");
+        ensure!(
+            self.gateway && self.owns_scheduler(),
+            "Gateway scheduler does not own this profile"
+        );
         self.transaction(|document| {
-            let run = document.runs.iter_mut().find(|run| run.id == run_id).context("Run no longer exists")?;
-            ensure!(run.status.live() && run.owner == self.owner.id && run.gateway_job.is_some(), "Run claim is stale");
+            let run = document
+                .runs
+                .iter_mut()
+                .find(|run| run.id == run_id)
+                .context("Run no longer exists")?;
+            ensure!(
+                run.status.live() && run.owner == self.owner.id && run.gateway_job.is_some(),
+                "Run claim is stale"
+            );
             let target = binding(run);
             if let Some(existing) = target {
-                ensure!(existing == session_id, "Run is already bound to another session");
+                ensure!(
+                    existing == session_id,
+                    "Run is already bound to another session"
+                );
             } else {
                 *target = Some(session_id.to_owned());
             }
@@ -259,14 +338,20 @@ impl Store {
             Some(saved) => Document::from_saved(saved)?,
             None => read_legacy(&self.root)?.unwrap_or_default(),
         };
-        let previously_live: HashSet<_> = document.runs.iter()
+        let previously_live: HashSet<_> = document
+            .runs
+            .iter()
             .filter(|run| run.status.live())
-            .map(|run| run.id.clone()).collect();
-        let previously_active: HashSet<_> = document.runs.iter()
+            .map(|run| run.id.clone())
+            .collect();
+        let previously_active: HashSet<_> = document
+            .runs
+            .iter()
             .filter(|run| run.status.live() || run.has_pending_delivery())
-            .map(|run| run.id.clone()).collect();
-        let previously_inbox: HashSet<_> = document.inbox.iter()
-            .map(|item| item.id.clone()).collect();
+            .map(|run| run.id.clone())
+            .collect();
+        let previously_inbox: HashSet<_> =
+            document.inbox.iter().map(|item| item.id.clone()).collect();
         let value = operation(&mut document)?;
         ensure!(
             document.jobs.len() <= MAX_JOBS && document.runs.len() <= MAX_RUNS + 32,
@@ -274,43 +359,81 @@ impl Store {
         );
         // An Inbox-bound run reserves room for both records while live. Finishing its
         // output then frees the completion allowance even before the Inbox item is added.
-        let reserved: usize = document.runs.iter().map(|run| {
-            if run.status.live() {
-                let inbox = run.gateway_job.as_ref().is_some_and(|job| job.delivers_to_inbox());
-                RUN_COMPLETION_RESERVE * (1 + usize::from(inbox))
-            } else if let Some(delivery) = &run.delivery && delivery.status == DeliveryStatus::Pending {
-                if delivery.route == "inbox" { RUN_COMPLETION_RESERVE } else { 1024 }
-            } else {
-                0
-            }
-        }).sum();
+        let reserved: usize = document
+            .runs
+            .iter()
+            .map(|run| {
+                if run.status.live() {
+                    let inbox = run
+                        .gateway_job
+                        .as_ref()
+                        .is_some_and(|job| job.delivers_to_inbox());
+                    RUN_COMPLETION_RESERVE * (1 + usize::from(inbox))
+                } else if let Some(delivery) = &run.delivery
+                    && delivery.status == DeliveryStatus::Pending
+                {
+                    if delivery.route == "inbox" {
+                        RUN_COMPLETION_RESERVE
+                    } else {
+                        1024
+                    }
+                } else {
+                    0
+                }
+            })
+            .sum();
         let limit = (MAX_BYTES as usize).saturating_sub(reserved);
         let mut next = document.to_saved()?;
-        let inbox_read_state: HashMap<_, _> = document.inbox.iter()
-            .map(|item| (item.id.as_str(), inbox_read_state_bytes(item))).collect();
+        let inbox_read_state: HashMap<_, _> = document
+            .inbox
+            .iter()
+            .map(|item| (item.id.as_str(), inbox_read_state_bytes(item)))
+            .collect();
         let read_state_bytes: usize = inbox_read_state.values().sum();
-        let mut excess = saved_size(&next).saturating_sub(read_state_bytes).saturating_sub(limit);
+        let mut excess = saved_size(&next)
+            .saturating_sub(read_state_bytes)
+            .saturating_sub(limit);
         if excess > 0 {
-            let runs: HashMap<_, _> = document.runs.iter().map(|run| (run.id.as_str(), run)).collect();
+            let runs: HashMap<_, _> = document
+                .runs
+                .iter()
+                .map(|run| (run.id.as_str(), run))
+                .collect();
             next.records.retain(|(kind, id, body)| {
-                if excess == 0 || kind != "run" { return true; }
+                if excess == 0 || kind != "run" {
+                    return true;
+                }
                 let run = runs[id.as_str()];
-                if run.status.live() || run.has_pending_delivery() || run.gateway_request_id.is_some() || previously_active.contains(id) { return true; }
+                if run.status.live()
+                    || run.has_pending_delivery()
+                    || run.gateway_request_id.is_some()
+                    || previously_active.contains(id)
+                {
+                    return true;
+                }
                 excess = excess.saturating_sub(body.len());
                 false
             });
             // Evict older Inbox items before shortening or failing when shared store space is tight.
             next.records.retain(|(kind, id, body)| {
-                if excess == 0 || kind != "inbox" || !previously_inbox.contains(id) { return true; }
+                if excess == 0 || kind != "inbox" || !previously_inbox.contains(id) {
+                    return true;
+                }
                 let output_bytes = body.len().saturating_sub(inbox_read_state[id.as_str()]);
                 excess = excess.saturating_sub(output_bytes);
                 false
             });
             // Preserve an acknowledged keyed result. Only the result currently being committed
             // may be shortened when old history cannot be evicted.
-            let inbox_by_id: HashMap<_, _> = document.inbox.iter().map(|item| (item.id.as_str(), item)).collect();
+            let inbox_by_id: HashMap<_, _> = document
+                .inbox
+                .iter()
+                .map(|item| (item.id.as_str(), item))
+                .collect();
             for (kind, id, body) in &mut next.records {
-                if excess == 0 { break; }
+                if excess == 0 {
+                    break;
+                }
                 if kind == "inbox" && !previously_inbox.contains(id) {
                     if let Some(item) = inbox_by_id.get(id.as_str())
                         && item.output.len() > 4096
@@ -318,7 +441,10 @@ impl Store {
                         const SHORTENED: &str = "… (output shortened)";
                         const KEEP: usize = 4096 - SHORTENED.len() - 2; // JSON escapes the newline using two bytes.
                         let mut compact = (*item).clone();
-                        compact.output = format!("{}\n{SHORTENED}", &item.output[..item.output.floor_char_boundary(KEEP)]);
+                        compact.output = format!(
+                            "{}\n{SHORTENED}",
+                            &item.output[..item.output.floor_char_boundary(KEEP)]
+                        );
                         let encoded = serde_json::to_string(&compact)?;
                         excess = excess.saturating_sub(body.len().saturating_sub(encoded.len()));
                         *body = encoded;
@@ -328,21 +454,32 @@ impl Store {
                 // A live run that completes in this transaction keeps the existing bounded
                 // completion behavior, even if it gained a Pending publication receipt. A
                 // receipt that was already pending is immutable until it is recorded.
-                if kind != "run" || !previously_live.contains(id) { continue; }
+                if kind != "run" || !previously_live.contains(id) {
+                    continue;
+                }
                 let run = runs[id.as_str()];
-                if run.status.live() || run.output.is_empty() { continue; }
+                if run.status.live() || run.output.is_empty() {
+                    continue;
+                }
                 let mut compact = run.clone();
                 let keep = run.output.len().min(4096);
-                compact.output = format!("{}\n… (output shortened)", &run.output[..run.output.floor_char_boundary(keep)]);
+                compact.output = format!(
+                    "{}\n… (output shortened)",
+                    &run.output[..run.output.floor_char_boundary(keep)]
+                );
                 let encoded = serde_json::to_string(&compact)?;
                 if encoded.len() < body.len() {
                     excess = excess.saturating_sub(body.len() - encoded.len());
                     *body = encoded;
                 }
             }
-            ensure!(excess == 0, "Scheduled jobs store is full; remove older run records first");
+            ensure!(
+                excess == 0,
+                "Scheduled jobs store is full; remove older run records first"
+            );
         }
-        db::write_document(&mut db, DOCUMENT, saved.as_ref(), &next).context("Could not save scheduled jobs")?;
+        db::write_document(&mut db, DOCUMENT, saved.as_ref(), &next)
+            .context("Could not save scheduled jobs")?;
         if saved.is_none() {
             db::retire(&self.root.join(LEGACY));
         }
@@ -367,7 +504,12 @@ impl Store {
     }
     /// Runs claimed or running now, whoever owns them.
     pub fn live_runs(&self) -> Result<Vec<Run>> {
-        Ok(self.read()?.runs.into_iter().filter(|run| run.status.live()).collect())
+        Ok(self
+            .read()?
+            .runs
+            .into_iter()
+            .filter(|run| run.status.live())
+            .collect())
     }
     /// Saved run history for every routine, newest first.
     pub fn all_runs(&self) -> Result<Vec<Run>> {
@@ -376,7 +518,11 @@ impl Store {
         Ok(runs)
     }
     pub fn runs(&self, job_id: &str) -> Result<Vec<Run>> {
-        Ok(self.all_runs()?.into_iter().filter(|run| run.job_id == job_id).collect())
+        Ok(self
+            .all_runs()?
+            .into_iter()
+            .filter(|run| run.job_id == job_id)
+            .collect())
     }
     pub fn create(&self, draft: Draft, now: DateTime<Utc>) -> Result<Job> {
         let job = build(draft, now, None)?;
@@ -413,7 +559,10 @@ impl Store {
     pub fn resume(&self, id: &str, now: DateTime<Utc>) -> Result<()> {
         self.transaction(|document| {
             let job = find(document, id)?;
-            ensure!(!job.import_review_pending(), "Review and activate the imported routine first");
+            ensure!(
+                !job.import_review_pending(),
+                "Review and activate the imported routine first"
+            );
             // Resuming a job that is already running on schedule keeps its next run.
             if job.enabled && job.next_run_at.is_some() {
                 return Ok(());
@@ -472,14 +621,28 @@ impl Store {
     }
     /// When the next enabled job is due.
     pub fn next_due_after(&self, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> {
-        Ok(self.read()?.jobs.iter().filter(|job| job.enabled)
-            .filter_map(|job| job.next_run_at.as_deref().and_then(|value| instant(value).ok())).filter(|at| *at > now).min())
+        Ok(self
+            .read()?
+            .jobs
+            .iter()
+            .filter(|job| job.enabled)
+            .filter_map(|job| {
+                job.next_run_at
+                    .as_deref()
+                    .and_then(|value| instant(value).ok())
+            })
+            .filter(|at| *at > now)
+            .min())
     }
     pub fn claim_due(&self, now: DateTime<Utc>) -> Result<Vec<Claim>> {
         self.claim_due_matching(now, |_| true)
     }
     /// Claim only the due jobs `eligible` accepts: without a usable model, script-only jobs still run.
-    pub fn claim_due_matching(&self, now: DateTime<Utc>, eligible: impl Fn(&Job) -> bool) -> Result<Vec<Claim>> {
+    pub fn claim_due_matching(
+        &self,
+        now: DateTime<Utc>,
+        eligible: impl Fn(&Job) -> bool,
+    ) -> Result<Vec<Claim>> {
         if !self.owns_scheduler() {
             return Ok(Vec::new());
         }
@@ -496,11 +659,20 @@ impl Store {
         }
         self.transaction(|document| {
             let mut claims = Vec::new();
-            let already_running = document.runs.iter().filter(|run| run.status.live() || run.has_pending_delivery()).count();
+            let already_running = document
+                .runs
+                .iter()
+                .filter(|run| run.status.live() || run.has_pending_delivery())
+                .count();
             // Longest-waiting first: in creation order, two jobs that overrun their intervals would
             // take both slots every time and starve a later job.
             let mut order: Vec<usize> = (0..document.jobs.len()).collect();
-            order.sort_by_key(|&index| document.jobs[index].next_run_at.as_deref().and_then(|value| instant(value).ok()));
+            order.sort_by_key(|&index| {
+                document.jobs[index]
+                    .next_run_at
+                    .as_deref()
+                    .and_then(|value| instant(value).ok())
+            });
             for index in order {
                 if claims.len() + already_running >= 2 {
                     break;
@@ -512,10 +684,9 @@ impl Store {
                 if !job.enabled
                     || job.paused_at.is_some()
                     || exhausted(job)
-                    || document
-                        .runs
-                        .iter()
-                        .any(|run| run.job_id == job.id && (run.status.live() || run.has_pending_delivery()))
+                    || document.runs.iter().any(|run| {
+                        run.job_id == job.id && (run.status.live() || run.has_pending_delivery())
+                    })
                 {
                     continue;
                 }
@@ -544,7 +715,16 @@ impl Store {
                     }
                     continue;
                 }
-                let claim = claim(document, index, false, now, &self.owner.id, &self.root, self.gateway, None)?;
+                let claim = claim(
+                    document,
+                    index,
+                    false,
+                    now,
+                    &self.owner.id,
+                    &self.root,
+                    self.gateway,
+                    None,
+                )?;
                 claims.push(claim);
             }
             prune(document);
@@ -563,19 +743,32 @@ impl Store {
                 .position(|job| job.id == id)
                 .context("Scheduled job not found")?;
             ensure!(
-                !document
-                    .runs
-                    .iter()
-                    .any(|run| run.job_id == id && (run.status.live() || run.has_pending_delivery())),
+                !document.runs.iter().any(
+                    |run| run.job_id == id && (run.status.live() || run.has_pending_delivery())
+                ),
                 "This job already has a running occurrence"
             );
-            let claim = claim(document, index, true, now, &self.owner.id, &self.root, self.gateway, None)?;
+            let claim = claim(
+                document,
+                index,
+                true,
+                now,
+                &self.owner.id,
+                &self.root,
+                self.gateway,
+                None,
+            )?;
             prune(document);
             Ok(claim)
         })
     }
     /// A manual trigger may be retried with the same request identity.
-    pub fn claim_gateway_now(&self, job_id: &str, request_id: &str, now: DateTime<Utc>) -> Result<Claim> {
+    pub fn claim_gateway_now(
+        &self,
+        job_id: &str,
+        request_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Claim> {
         self.claim_gateway_now_with_extra(job_id, request_id, now, None)
     }
     /// Admit one firing under the caller's request identity, optionally
@@ -585,22 +778,64 @@ impl Store {
     /// later identity `cron.recover` can refuse a mismatched extra. A
     /// retry with the same request identity returns the original claim
     /// unchanged, extra included.
-    pub fn claim_gateway_now_with_extra(&self, job_id: &str, request_id: &str, now: DateTime<Utc>, extra_prompt: Option<&str>) -> Result<Claim> {
-        ensure!(self.gateway && self.owns_scheduler(), "Gateway scheduler does not own this profile");
-        ensure!(!request_id.is_empty() && request_id.len() <= 200, "Invalid trigger identity");
+    pub fn claim_gateway_now_with_extra(
+        &self,
+        job_id: &str,
+        request_id: &str,
+        now: DateTime<Utc>,
+        extra_prompt: Option<&str>,
+    ) -> Result<Claim> {
+        ensure!(
+            self.gateway && self.owns_scheduler(),
+            "Gateway scheduler does not own this profile"
+        );
+        ensure!(
+            !request_id.is_empty() && request_id.len() <= 200,
+            "Invalid trigger identity"
+        );
         let extra_prompt = extra_prompt.filter(|extra| !extra.trim().is_empty());
         self.transaction(|document| {
-            if let Some(run) = document.runs.iter().find(|run| run.gateway_request_id.as_deref() == Some(request_id)) {
-                ensure!(run.job_id == job_id, "Trigger identity was used for another job");
-                let job = run.gateway_job.as_ref().context("Trigger has no frozen job")?;
-                return Ok(Claim { job: (**job).clone(), run: run.clone() });
+            if let Some(run) = document
+                .runs
+                .iter()
+                .find(|run| run.gateway_request_id.as_deref() == Some(request_id))
+            {
+                ensure!(
+                    run.job_id == job_id,
+                    "Trigger identity was used for another job"
+                );
+                let job = run
+                    .gateway_job
+                    .as_ref()
+                    .context("Trigger has no frozen job")?;
+                return Ok(Claim {
+                    job: (**job).clone(),
+                    run: run.clone(),
+                });
             }
-            let index = document.jobs.iter().position(|job| job.id == job_id).context("Scheduled job not found")?;
+            let index = document
+                .jobs
+                .iter()
+                .position(|job| job.id == job_id)
+                .context("Scheduled job not found")?;
             ensure!(
-                !document.runs.iter().any(|run| run.job_id == job_id && (run.status.live() || run.has_pending_delivery())),
+                !document
+                    .runs
+                    .iter()
+                    .any(|run| run.job_id == job_id
+                        && (run.status.live() || run.has_pending_delivery())),
                 "This job already has a running occurrence"
             );
-            let mut claim = claim(document, index, true, now, &self.owner.id, &self.root, true, Some(request_id))?;
+            let mut claim = claim(
+                document,
+                index,
+                true,
+                now,
+                &self.owner.id,
+                &self.root,
+                true,
+                Some(request_id),
+            )?;
             if let Some(extra) = extra_prompt {
                 claim.job.prompt = append_extra_prompt(&claim.job.prompt, extra);
                 claim.run.gateway_extra_prompt = Some(extra.to_owned());
@@ -636,7 +871,12 @@ impl Store {
         self.transaction(|document| finish(document, &self.owner.id, claim, outcome, None, now))
     }
     /// Save successful gateway output and the frozen channel publication checkpoint together.
-    pub fn finish_gateway_output(&self, claim: &Claim, output: String, now: DateTime<Utc>) -> Result<()> {
+    pub fn finish_gateway_output(
+        &self,
+        claim: &Claim,
+        output: String,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
         self.finish_gateway_run_output(claim, output, None, now)
     }
 
@@ -659,17 +899,28 @@ impl Store {
         publication: Option<RunDelivery>,
         now: DateTime<Utc>,
     ) -> Result<()> {
-        ensure!(self.gateway && self.owns_scheduler(), "Gateway scheduler does not own this profile");
+        ensure!(
+            self.gateway && self.owns_scheduler(),
+            "Gateway scheduler does not own this profile"
+        );
         self.transaction(|document| {
-            let run = document.runs.iter().find(|run| run.id == claim.run.id)
+            let run = document
+                .runs
+                .iter()
+                .find(|run| run.id == claim.run.id)
                 .context("Run no longer exists")?;
-            let deliver = &run.gateway_job.as_ref()
+            let deliver = &run
+                .gateway_job
+                .as_ref()
                 .context("Run has no frozen gateway job")?
                 .deliver;
             let route = publication_route(deliver);
             let delivery = match publication {
                 Some(delivery) => {
-                    ensure!(route == Some(delivery.route.as_str()), "Publication route differs from the frozen job");
+                    ensure!(
+                        route == Some(delivery.route.as_str()),
+                        "Publication route differs from the frozen job"
+                    );
                     Some(delivery)
                 }
                 None => route.map(|route| RunDelivery {
@@ -678,16 +929,42 @@ impl Store {
                     intent_id: None,
                 }),
             };
-            finish(document, &self.owner.id, claim, Outcome::Completed { output }, delivery, now)
+            finish(
+                document,
+                &self.owner.id,
+                claim,
+                Outcome::Completed { output },
+                delivery,
+                now,
+            )
         })
     }
     /// Atomically finish an inbox-bound gateway run and publish its single durable Inbox item.
-    pub fn finish_gateway_inbox(&self, claim: &Claim, output: String, now: DateTime<Utc>) -> Result<InboxItem> {
-        ensure!(self.gateway && self.owns_scheduler(), "Gateway scheduler does not own this profile");
+    pub fn finish_gateway_inbox(
+        &self,
+        claim: &Claim,
+        output: String,
+        now: DateTime<Utc>,
+    ) -> Result<InboxItem> {
+        ensure!(
+            self.gateway && self.owns_scheduler(),
+            "Gateway scheduler does not own this profile"
+        );
         self.transaction(|document| {
-            let run = document.runs.iter().find(|run| run.id == claim.run.id).context("Run no longer exists")?;
-            let frozen = run.gateway_job.as_ref().context("Run has no frozen gateway job")?.clone();
-            ensure!(frozen.delivers_to_inbox(), "Publication route is not the profile Inbox");
+            let run = document
+                .runs
+                .iter()
+                .find(|run| run.id == claim.run.id)
+                .context("Run no longer exists")?;
+            let frozen = run
+                .gateway_job
+                .as_ref()
+                .context("Run has no frozen gateway job")?
+                .clone();
+            ensure!(
+                frozen.delivers_to_inbox(),
+                "Publication route is not the profile Inbox"
+            );
             let session_id = run.gateway_session.clone();
             let routine_session_id = run.gateway_routine_session.clone();
             let item = upsert_inbox_item(
@@ -704,20 +981,43 @@ impl Store {
                 status: DeliveryStatus::Delivered,
                 intent_id: Some(item.id.clone()),
             };
-            finish(document, &self.owner.id, claim, Outcome::Completed { output }, Some(delivery), now)?;
+            finish(
+                document,
+                &self.owner.id,
+                claim,
+                Outcome::Completed { output },
+                Some(delivery),
+                now,
+            )?;
             Ok(item)
         })
     }
     /// Publish a completed run whose Inbox delivery was still `Pending` (for example after a crash
     /// between committing run output and publication). Idempotent by `run_id`.
     pub fn publish_inbox_delivery(&self, run_id: &str, now: DateTime<Utc>) -> Result<InboxItem> {
-        ensure!(self.gateway && self.owns_scheduler(), "Gateway scheduler does not own this profile");
+        ensure!(
+            self.gateway && self.owns_scheduler(),
+            "Gateway scheduler does not own this profile"
+        );
         self.transaction(|document| {
-            let run = document.runs.iter_mut().find(|run| run.id == run_id).context("Run no longer exists")?;
-            ensure!(run.owner == self.owner.id && run.gateway_job.is_some(), "Run owner changed");
-            ensure!(run.status == RunStatus::Completed && !run.output.trim().is_empty(), "Run has no successful output");
+            let run = document
+                .runs
+                .iter_mut()
+                .find(|run| run.id == run_id)
+                .context("Run no longer exists")?;
+            ensure!(
+                run.owner == self.owner.id && run.gateway_job.is_some(),
+                "Run owner changed"
+            );
+            ensure!(
+                run.status == RunStatus::Completed && !run.output.trim().is_empty(),
+                "Run has no successful output"
+            );
             let frozen = run.gateway_job.as_ref().expect("checked above").clone();
-            ensure!(frozen.delivers_to_inbox(), "Run does not target the profile Inbox");
+            ensure!(
+                frozen.delivers_to_inbox(),
+                "Run does not target the profile Inbox"
+            );
             let item = upsert_inbox_item(
                 &mut document.inbox,
                 &run.id,
@@ -727,7 +1027,10 @@ impl Store {
                 &run.output,
                 now,
             );
-            let delivery = run.delivery.as_mut().context("Run has no pending delivery")?;
+            let delivery = run
+                .delivery
+                .as_mut()
+                .context("Run has no pending delivery")?;
             ensure!(delivery.route == "inbox", "Run delivery route is not inbox");
             delivery.status = DeliveryStatus::Delivered;
             delivery.intent_id = Some(item.id.clone());
@@ -742,23 +1045,37 @@ impl Store {
     /// List a paginated slice of durable Inbox items newest-first so every retained item is reachable.
     pub fn inbox_page(&self, limit: usize, offset: usize) -> Result<InboxPage> {
         let mut items = self.read()?.inbox;
-        items.sort_by(|a, b| b.delivered_at.cmp(&a.delivered_at).then_with(|| b.id.cmp(&a.id)));
+        items.sort_by(|a, b| {
+            b.delivered_at
+                .cmp(&a.delivered_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         let total_count = items.len();
         let unread_count = items.iter().filter(|item| item.unread).count();
         let start = offset.min(total_count);
         let take = limit.clamp(1, INBOX_LIST_MAX);
         let page_items: Vec<InboxItem> = items.into_iter().skip(start).take(take).collect();
-        let next_offset = (start + page_items.len() < total_count).then_some(start + page_items.len());
-        Ok(InboxPage { items: page_items, unread_count, total_count, offset: start, next_offset })
+        let next_offset =
+            (start + page_items.len() < total_count).then_some(start + page_items.len());
+        Ok(InboxPage {
+            items: page_items,
+            unread_count,
+            total_count,
+            offset: start,
+            next_offset,
+        })
     }
     /// Mark an Inbox item read or unread by item/run ID or its run's session ID.
     /// Returns `Ok(None)` when the item does not exist in this profile's Inbox.
-    pub fn set_inbox_read(&self, id: &str, read: bool, now: DateTime<Utc>) -> Result<Option<InboxItem>> {
+    pub fn set_inbox_read(
+        &self,
+        id: &str,
+        read: bool,
+        now: DateTime<Utc>,
+    ) -> Result<Option<InboxItem>> {
         self.transaction(|document| {
             let Some(item) = document.inbox.iter_mut().find(|item| {
-                item.id == id
-                    || item.run_id == id
-                    || item.session_id.as_deref() == Some(id)
+                item.id == id || item.run_id == id || item.session_id.as_deref() == Some(id)
             }) else {
                 return Ok(None);
             };
@@ -768,16 +1085,40 @@ impl Store {
         })
     }
     /// Record the one durable outcome of a pending gateway publication.
-    pub fn record_gateway_delivery(&self, run_id: &str, status: DeliveryStatus, intent_id: Option<String>) -> Result<()> {
-        ensure!(self.gateway && self.owns_scheduler(), "Gateway scheduler does not own this profile");
+    pub fn record_gateway_delivery(
+        &self,
+        run_id: &str,
+        status: DeliveryStatus,
+        intent_id: Option<String>,
+    ) -> Result<()> {
+        ensure!(
+            self.gateway && self.owns_scheduler(),
+            "Gateway scheduler does not own this profile"
+        );
         validate_gateway_delivery(status, intent_id.as_deref())?;
         self.transaction(|document| {
-            let run = document.runs.iter_mut().find(|run| run.id == run_id).context("Run no longer exists")?;
-            ensure!(run.owner == self.owner.id && run.gateway_job.is_some(), "Run owner changed");
-            ensure!(run.status == RunStatus::Completed && !run.output.trim().is_empty(), "Run has no successful output");
-            let delivery = run.delivery.as_mut().context("Run has no pending delivery")?;
+            let run = document
+                .runs
+                .iter_mut()
+                .find(|run| run.id == run_id)
+                .context("Run no longer exists")?;
+            ensure!(
+                run.owner == self.owner.id && run.gateway_job.is_some(),
+                "Run owner changed"
+            );
+            ensure!(
+                run.status == RunStatus::Completed && !run.output.trim().is_empty(),
+                "Run has no successful output"
+            );
+            let delivery = run
+                .delivery
+                .as_mut()
+                .context("Run has no pending delivery")?;
             if delivery.status != DeliveryStatus::Pending {
-                ensure!(delivery.status == status && delivery.intent_id == intent_id, "Delivery was already recorded differently");
+                ensure!(
+                    delivery.status == status && delivery.intent_id == intent_id,
+                    "Delivery was already recorded differently"
+                );
                 return Ok(());
             }
             delivery.status = status;
@@ -791,7 +1132,9 @@ fn publication_route(deliver: &str) -> Option<&str> {
     if deliver.eq_ignore_ascii_case("inbox") {
         Some("inbox")
     } else {
-        deliver.strip_prefix("channel:").filter(|route| !route.is_empty())
+        deliver
+            .strip_prefix("channel:")
+            .filter(|route| !route.is_empty())
     }
 }
 
@@ -819,7 +1162,11 @@ fn upsert_inbox_item(
         job.name.clone()
     };
     let bounded_output = bounded(output, 262144);
-    let preview: String = bounded_output.trim().chars().take(INBOX_PREVIEW_CHARS).collect();
+    let preview: String = bounded_output
+        .trim()
+        .chars()
+        .take(INBOX_PREVIEW_CHARS)
+        .collect();
     let item = InboxItem {
         id: run_id.to_owned(),
         run_id: run_id.to_owned(),
@@ -850,13 +1197,18 @@ fn inbox_item_bytes(item: &InboxItem) -> usize {
         item.preview.len(),
         item.output.len(),
         128,
-    ].into_iter().sum()
+    ]
+    .into_iter()
+    .sum()
 }
 
 /// Allow bounded read receipts in addition to the result budget so opening a retained item does
 /// not evict history. The JSON field and the extra byte in false are included in the allowance.
 fn inbox_read_state_bytes(item: &InboxItem) -> usize {
-    let timestamp = item.read_at.as_ref().map_or(0, |time| time.len() + ",\"read_at\":\"\"".len());
+    let timestamp = item
+        .read_at
+        .as_ref()
+        .map_or(0, |time| time.len() + ",\"read_at\":\"\"".len());
     (usize::from(!item.unread) + timestamp).min(64)
 }
 
@@ -875,7 +1227,9 @@ fn validate_gateway_delivery(status: DeliveryStatus, intent_id: Option<&str>) ->
             intent_id.is_some_and(|id| !id.is_empty()),
             "Queued, delivered, or held delivery needs an intent ID"
         ),
-        DeliveryStatus::MissingRoute => ensure!(intent_id.is_none(), "Missing route has no delivery intent"),
+        DeliveryStatus::MissingRoute => {
+            ensure!(intent_id.is_none(), "Missing route has no delivery intent")
+        }
         DeliveryStatus::Pending => anyhow::bail!("Pending delivery is not a recorded publication"),
     }
     Ok(())
@@ -890,7 +1244,10 @@ fn finish(
     now: DateTime<Utc>,
 ) -> Result<()> {
     let (runs, jobs) = (&mut document.runs, &mut document.jobs);
-    let run = runs.iter_mut().find(|run| run.id == claim.run.id).context("Run no longer exists")?;
+    let run = runs
+        .iter_mut()
+        .find(|run| run.id == claim.run.id)
+        .context("Run no longer exists")?;
     ensure!(run.owner == owner, "Run owner changed");
     if !run.status.live() {
         return Ok(());
@@ -920,7 +1277,12 @@ fn finish(
     Ok(())
 }
 fn saved_size(saved: &db::Document) -> usize {
-    saved.body.len() + saved.records.iter().map(|(.., body)| body.len()).sum::<usize>()
+    saved.body.len()
+        + saved
+            .records
+            .iter()
+            .map(|(.., body)| body.len())
+            .sum::<usize>()
 }
 
 fn bounded(value: &str, max: usize) -> String {
@@ -951,20 +1313,34 @@ fn first(schedule: &Schedule, now: DateTime<Utc>, zone: &str) -> Result<Option<D
     }
 }
 fn build(mut draft: Draft, now: DateTime<Utc>, previous: Option<&Job>) -> Result<Job> {
-    let (script, monitor) = (draft.script.trim().to_owned(), draft.monitor.trim().to_owned());
+    let (script, monitor) = (
+        draft.script.trim().to_owned(),
+        draft.monitor.trim().to_owned(),
+    );
     ensure!(
         (draft.no_agent || !draft.prompt.trim().is_empty()) && draft.prompt.len() <= 65536,
         "Prompt is required (maximum 64 KiB)"
     );
-    ensure!(!draft.no_agent || !script.is_empty(), "A script-only job needs a script");
-    ensure!(script.len() <= 1024 && monitor.len() <= 2048, "The script or monitor is too long");
+    ensure!(
+        !draft.no_agent || !script.is_empty(),
+        "A script-only job needs a script"
+    );
+    ensure!(
+        script.len() <= 1024 && monitor.len() <= 2048,
+        "The script or monitor is too long"
+    );
     if previous.is_some_and(Job::import_review_pending) {
-        ensure!(draft.paused && script.is_empty() && monitor.is_empty() && !draft.no_agent,
-            "Keep the import paused and free of scripts until it is reviewed");
+        ensure!(
+            draft.paused && script.is_empty() && monitor.is_empty() && !draft.no_agent,
+            "Keep the import paused and free of scripts until it is reviewed"
+        );
     }
     let mut extra = previous.map_or_else(BTreeMap::new, |job| job.extra.clone());
     // An explicit empty list distinguishes a new scratch job from an old briefing.
-    extra.insert("required_skills".into(), serde_json::json!(draft.required_skills));
+    extra.insert(
+        "required_skills".into(),
+        serde_json::json!(draft.required_skills),
+    );
     let web = monitor.starts_with("http://") || monitor.starts_with("https://");
     for (name, value) in [
         ("script", script.as_str()),
@@ -985,7 +1361,9 @@ fn build(mut draft: Draft, now: DateTime<Utc>, previous: Option<&Job>) -> Result
         draft.model.as_ref().is_none_or(|model| model.len() <= 256),
         "Model ID is too long"
     );
-    let channel = draft.deliver.strip_prefix("channel:route-")
+    let channel = draft
+        .deliver
+        .strip_prefix("channel:route-")
         .is_some_and(|id| id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
     ensure!(
         draft.deliver == "local" || draft.deliver == "inbox" || channel,
@@ -1011,7 +1389,8 @@ fn build(mut draft: Draft, now: DateTime<Utc>, previous: Option<&Job>) -> Result
         .or_else(|| schedule.is_once().then_some(1));
     // A one-shot names an absolute instant, so its timezone alone does not move it.
     let changed = previous.is_none_or(|job| {
-        !same_timing(&job.schedule, &schedule) || (!schedule.is_once() && job.timezone() != draft.timezone)
+        !same_timing(&job.schedule, &schedule)
+            || (!schedule.is_once() && job.timezone() != draft.timezone)
     });
     // A one-shot given a new time is a new occurrence, so its single run is owed again, and a
     // one-shot made recurring starts counting afresh: its single run was the one-shot's.
@@ -1022,7 +1401,9 @@ fn build(mut draft: Draft, now: DateTime<Utc>, previous: Option<&Job>) -> Result
     // An unchanged schedule keeps its next run. A recurring one without one (a paused job being
     // enabled, or a finished one given more repeats) is owed its next occurrence; an unchanged
     // one-shot that has run stays finished.
-    let kept = previous.filter(|_| !changed).map(|job| job.next_run_at.clone());
+    let kept = previous
+        .filter(|_| !changed)
+        .map(|job| job.next_run_at.clone());
     let next = match kept {
         _ if draft.paused => None,
         Some(Some(next)) => Some(next),
@@ -1030,7 +1411,11 @@ fn build(mut draft: Draft, now: DateTime<Utc>, previous: Option<&Job>) -> Result
         _ => first(&schedule, now, &draft.timezone)?.map(stamp),
     };
     let name = if draft.name.trim().is_empty() {
-        let source = if draft.prompt.trim().is_empty() { &script } else { &draft.prompt };
+        let source = if draft.prompt.trim().is_empty() {
+            &script
+        } else {
+            &draft.prompt
+        };
         source.chars().take(50).collect()
     } else {
         draft.name.trim().into()
@@ -1122,7 +1507,10 @@ fn claim(
     request_id: Option<&str>,
 ) -> Result<Claim> {
     let job = &mut document.jobs[index];
-    ensure!(!job.import_review_pending(), "Review and activate the imported routine first");
+    ensure!(
+        !job.import_review_pending(),
+        "Review and activate the imported routine first"
+    );
     let run_id = id();
     let scheduled_instant = if manual {
         None
@@ -1244,7 +1632,11 @@ fn prune(document: &mut Document) {
         let mut remove = document.runs.len() - MAX_RUNS;
         document.runs.retain(|run| {
             // Request identities must remain resolvable; refuse new work when the bounded store is full rather than silently duplicating a retry.
-            if remove > 0 && !run.status.live() && !run.has_pending_delivery() && run.gateway_request_id.is_none() {
+            if remove > 0
+                && !run.status.live()
+                && !run.has_pending_delivery()
+                && run.gateway_request_id.is_none()
+            {
                 remove -= 1;
                 false
             } else {
@@ -1262,7 +1654,10 @@ mod gateway_recovery_tests {
     fn routine_skill_metadata_distinguishes_new_drafts_from_legacy_jobs() {
         let now = Utc::now();
         let [current, previous] = crate::skill_catalog::workspace_ids();
-        let draft = Draft { prompt: format!("Write about catalog:{previous}"), ..Default::default() };
+        let draft = Draft {
+            prompt: format!("Write about catalog:{previous}"),
+            ..Default::default()
+        };
         let mut job = build(draft, now, None).unwrap();
         assert!(job.draft().required_skills.is_empty());
         job.extra.remove("required_skills");
@@ -1283,19 +1678,72 @@ mod gateway_recovery_tests {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::open(temp.path()).unwrap();
         let now = instant("2026-12-01T10:00:00Z").unwrap();
-        let draft = || Draft { prompt: "example".into(), schedule: "every 30 minutes".into(), ..Default::default() };
-        let paused = store.create(Draft { paused: true, ..draft() }, now).unwrap();
+        let draft = || Draft {
+            prompt: "example".into(),
+            schedule: "every 30 minutes".into(),
+            ..Default::default()
+        };
+        let paused = store
+            .create(
+                Draft {
+                    paused: true,
+                    ..draft()
+                },
+                now,
+            )
+            .unwrap();
         let enabled = store.update(&paused.id, draft(), now).unwrap();
-        assert_eq!((enabled.state.as_str(), enabled.next_run_at.as_deref()), ("scheduled", Some("2026-12-01T10:30:00Z")));
-        let finite = store.create(Draft { repeat: Some(1), ..draft() }, now).unwrap();
+        assert_eq!(
+            (enabled.state.as_str(), enabled.next_run_at.as_deref()),
+            ("scheduled", Some("2026-12-01T10:30:00Z"))
+        );
+        let finite = store
+            .create(
+                Draft {
+                    repeat: Some(1),
+                    ..draft()
+                },
+                now,
+            )
+            .unwrap();
         let now = now + Duration::minutes(30);
-        let claim = store.claim_due(now).unwrap().into_iter().find(|claim| claim.job.id == finite.id).unwrap();
+        let claim = store
+            .claim_due(now)
+            .unwrap()
+            .into_iter()
+            .find(|claim| claim.job.id == finite.id)
+            .unwrap();
         store.begin(&claim, now).unwrap();
-        store.finish(&claim, Outcome::Completed { output: "done".into() }, now).unwrap();
-        let finished = store.jobs().unwrap().into_iter().find(|job| job.id == finite.id).unwrap();
+        store
+            .finish(
+                &claim,
+                Outcome::Completed {
+                    output: "done".into(),
+                },
+                now,
+            )
+            .unwrap();
+        let finished = store
+            .jobs()
+            .unwrap()
+            .into_iter()
+            .find(|job| job.id == finite.id)
+            .unwrap();
         assert_eq!(finished.state, "completed");
-        let more = store.update(&finite.id, Draft { repeat: Some(3), ..finished.draft() }, now).unwrap();
-        assert_eq!((more.state.as_str(), more.next_run_at.as_deref()), ("scheduled", Some("2026-12-01T11:00:00Z")));
+        let more = store
+            .update(
+                &finite.id,
+                Draft {
+                    repeat: Some(3),
+                    ..finished.draft()
+                },
+                now,
+            )
+            .unwrap();
+        assert_eq!(
+            (more.state.as_str(), more.next_run_at.as_deref()),
+            ("scheduled", Some("2026-12-01T11:00:00Z"))
+        );
     }
 
     #[test]
@@ -1303,19 +1751,66 @@ mod gateway_recovery_tests {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::open(temp.path()).unwrap();
         let now = instant("2026-12-01T10:00:00Z").unwrap();
-        let once = || Draft { prompt: "once".into(), schedule: "2026-12-01T12:00:00Z".into(), ..Default::default() };
+        let once = || Draft {
+            prompt: "once".into(),
+            schedule: "2026-12-01T12:00:00Z".into(),
+            ..Default::default()
+        };
         let pending = store.create(once(), now).unwrap();
-        let recurring = store.update(&pending.id, Draft { schedule: "every 1m".into(), ..pending.draft() }, now).unwrap();
+        let recurring = store
+            .update(
+                &pending.id,
+                Draft {
+                    schedule: "every 1m".into(),
+                    ..pending.draft()
+                },
+                now,
+            )
+            .unwrap();
         assert_eq!((recurring.repeat.times, recurring.enabled), (None, true));
         let done = store.create(once(), now).unwrap();
         let now = now + Duration::hours(2);
-        let claim = store.claim_due(now).unwrap().into_iter().find(|claim| claim.job.id == done.id).unwrap();
+        let claim = store
+            .claim_due(now)
+            .unwrap()
+            .into_iter()
+            .find(|claim| claim.job.id == done.id)
+            .unwrap();
         store.begin(&claim, now).unwrap();
-        store.finish(&claim, Outcome::Completed { output: "ran".into() }, now).unwrap();
-        let done = store.jobs().unwrap().into_iter().find(|job| job.id == done.id).unwrap();
+        store
+            .finish(
+                &claim,
+                Outcome::Completed {
+                    output: "ran".into(),
+                },
+                now,
+            )
+            .unwrap();
+        let done = store
+            .jobs()
+            .unwrap()
+            .into_iter()
+            .find(|job| job.id == done.id)
+            .unwrap();
         assert_eq!(done.repeat.completed, 1);
-        let recurring = store.update(&done.id, Draft { schedule: "every 1m".into(), ..done.draft() }, now).unwrap();
-        assert_eq!((recurring.repeat.times, recurring.repeat.completed, recurring.enabled), (None, 0, true));
+        let recurring = store
+            .update(
+                &done.id,
+                Draft {
+                    schedule: "every 1m".into(),
+                    ..done.draft()
+                },
+                now,
+            )
+            .unwrap();
+        assert_eq!(
+            (
+                recurring.repeat.times,
+                recurring.repeat.completed,
+                recurring.enabled
+            ),
+            (None, 0, true)
+        );
     }
 
     #[test]
@@ -1323,12 +1818,40 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let now = instant("2026-12-01T10:00:00Z").unwrap();
-        let job = store.create(Draft { prompt: "reminder".into(), schedule: "every 1h".into(), ..Default::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "reminder".into(),
+                    schedule: "every 1h".into(),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
         store.resume(&job.id, now + Duration::minutes(30)).unwrap();
-        assert_eq!(store.jobs().unwrap()[0].next_run_at.as_deref(), Some("2026-12-01T11:00:00Z"));
-        assert_eq!(Schedule::parse("EVERY 30 MINUTES", now, "UTC").unwrap(), Schedule::parse("every 30 minutes", now, "UTC").unwrap());
-        let fast = store.create(Draft { prompt: "tick".into(), schedule: "* * * * * */5".into(), ..Default::default() }, now).unwrap();
-        assert_eq!(store.next_due_after(now).unwrap(), Some(instant(fast.next_run_at.as_deref().unwrap()).unwrap()), "the scheduler wakes for it");
+        assert_eq!(
+            store.jobs().unwrap()[0].next_run_at.as_deref(),
+            Some("2026-12-01T11:00:00Z")
+        );
+        assert_eq!(
+            Schedule::parse("EVERY 30 MINUTES", now, "UTC").unwrap(),
+            Schedule::parse("every 30 minutes", now, "UTC").unwrap()
+        );
+        let fast = store
+            .create(
+                Draft {
+                    prompt: "tick".into(),
+                    schedule: "* * * * * */5".into(),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
+        assert_eq!(
+            store.next_due_after(now).unwrap(),
+            Some(instant(fast.next_run_at.as_deref().unwrap()).unwrap()),
+            "the scheduler wakes for it"
+        );
     }
 
     #[test]
@@ -1336,21 +1859,34 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_gateway(dir.path()).unwrap();
         let now = Utc::now();
-        let job = store.create(Draft { prompt: "report".into(), deliver: channel(), ..Default::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "report".into(),
+                    deliver: channel(),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
         let claim = store.claim_gateway_now(&job.id, "current", now).unwrap();
         store.begin(&claim, now).unwrap();
-        store.transaction(|doc| {
-            for i in 0..128 {
-                let mut run = claim.run.clone();
-                run.id = format!("past-{i}");
-                run.status = RunStatus::Completed;
-                run.gateway_request_id = None;
-                run.output = "x".repeat(260_550);
-                doc.runs.push(run);
-            }
-            Ok(())
-        }).unwrap();
-        store.finish_gateway_output(&claim, "y".repeat(262_144), now).unwrap();
+        store
+            .transaction(|doc| {
+                for i in 0..128 {
+                    let mut run = claim.run.clone();
+                    run.id = format!("past-{i}");
+                    run.status = RunStatus::Completed;
+                    run.gateway_request_id = None;
+                    run.output = "x".repeat(260_550);
+                    doc.runs.push(run);
+                }
+                Ok(())
+            })
+            .unwrap();
+        store
+            .finish_gateway_output(&claim, "y".repeat(262_144), now)
+            .unwrap();
         let runs = store.runs(&job.id).unwrap();
         let finished = runs.iter().find(|run| run.id == claim.run.id).unwrap();
         assert_eq!(finished.status, RunStatus::Completed);
@@ -1364,21 +1900,42 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let now = Utc::now();
         let store = Store::open_gateway(dir.path()).unwrap();
-        let job = store.create(Draft { prompt: "report".into(), deliver: channel(), paused: true, ..Default::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "report".into(),
+                    deliver: channel(),
+                    paused: true,
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
         let claim = store.claim_gateway_now(&job.id, "once", now).unwrap();
         store.begin(&claim, now).unwrap();
         let mut changed = job.draft();
         changed.deliver = "local".into();
         store.update(&job.id, changed, now).unwrap();
-        store.finish_gateway_output(&claim, "saved output".into(), now).unwrap();
+        store
+            .finish_gateway_output(&claim, "saved output".into(), now)
+            .unwrap();
 
         let saved = store.runs(&job.id).unwrap().remove(0);
         assert_eq!(saved.status, RunStatus::Completed);
         assert_eq!(saved.output, "saved output");
         let expected_route = channel();
-        assert_eq!(saved.delivery.as_ref().map(|delivery| delivery.route.as_str()), Some(&expected_route[8..]));
+        assert_eq!(
+            saved
+                .delivery
+                .as_ref()
+                .map(|delivery| delivery.route.as_str()),
+            Some(&expected_route[8..])
+        );
         assert!(saved.has_pending_delivery());
-        assert!(store.claim_gateway_now(&job.id, "another", now).is_err(), "pending publication keeps the job exclusive");
+        assert!(
+            store.claim_gateway_now(&job.id, "another", now).is_err(),
+            "pending publication keeps the job exclusive"
+        );
         drop(store);
 
         let restarted = Store::open_gateway(dir.path()).unwrap();
@@ -1386,9 +1943,29 @@ mod gateway_recovery_tests {
         assert_eq!(recovered.len(), 1);
         assert_eq!(recovered[0].run.id, claim.run.id);
         assert!(recovered[0].run.has_pending_delivery());
-        restarted.record_gateway_delivery(&claim.run.id, DeliveryStatus::Queued, Some("intent-1".into())).unwrap();
-        restarted.record_gateway_delivery(&claim.run.id, DeliveryStatus::Queued, Some("intent-1".into())).unwrap();
-        assert!(restarted.record_gateway_delivery(&claim.run.id, DeliveryStatus::Held, Some("intent-1".into())).is_err());
+        restarted
+            .record_gateway_delivery(
+                &claim.run.id,
+                DeliveryStatus::Queued,
+                Some("intent-1".into()),
+            )
+            .unwrap();
+        restarted
+            .record_gateway_delivery(
+                &claim.run.id,
+                DeliveryStatus::Queued,
+                Some("intent-1".into()),
+            )
+            .unwrap();
+        assert!(
+            restarted
+                .record_gateway_delivery(
+                    &claim.run.id,
+                    DeliveryStatus::Held,
+                    Some("intent-1".into())
+                )
+                .is_err()
+        );
         assert!(restarted.gateway_claims().unwrap().is_empty());
         assert!(restarted.claim_gateway_now(&job.id, "another", now).is_ok());
     }
@@ -1398,11 +1975,26 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let now = Utc::now();
         let store = Store::open_gateway(dir.path()).unwrap();
-        let job = store.create(Draft { prompt: "report".into(), paused: true, ..Default::default() }, now).unwrap();
-        let claim = store.claim_gateway_now_with_extra(&job.id, "extra-1", now, Some("EXTRA_ONE")).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "report".into(),
+                    paused: true,
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
+        let claim = store
+            .claim_gateway_now_with_extra(&job.id, "extra-1", now, Some("EXTRA_ONE"))
+            .unwrap();
         assert_eq!(claim.job.prompt, "report\n\nEXTRA_ONE");
         assert_eq!(claim.run.gateway_extra_prompt.as_deref(), Some("EXTRA_ONE"));
-        assert_eq!(store.jobs().unwrap()[0].prompt, "report", "the job definition is untouched");
+        assert_eq!(
+            store.jobs().unwrap()[0].prompt,
+            "report",
+            "the job definition is untouched"
+        );
         drop(store);
 
         // The frozen prompt and the recorded extra survive a reopen, and
@@ -1412,15 +2004,31 @@ mod gateway_recovery_tests {
         let adopted = restarted.gateway_claims().unwrap();
         assert_eq!(adopted.len(), 1);
         assert_eq!(adopted[0].job.prompt, "report\n\nEXTRA_ONE");
-        assert_eq!(adopted[0].run.gateway_extra_prompt.as_deref(), Some("EXTRA_ONE"));
-        let again = restarted.claim_gateway_now_with_extra(&job.id, "extra-1", now, Some("EXTRA_TWO")).unwrap();
+        assert_eq!(
+            adopted[0].run.gateway_extra_prompt.as_deref(),
+            Some("EXTRA_ONE")
+        );
+        let again = restarted
+            .claim_gateway_now_with_extra(&job.id, "extra-1", now, Some("EXTRA_TWO"))
+            .unwrap();
         assert_eq!(again.run.id, claim.run.id);
         assert_eq!(again.job.prompt, "report\n\nEXTRA_ONE");
 
         // No extra (or an empty one) leaves the prompt unchanged and
         // records nothing.
-        let plain_job = restarted.create(Draft { prompt: "plain".into(), paused: true, ..Default::default() }, now).unwrap();
-        let plain = restarted.claim_gateway_now_with_extra(&plain_job.id, "plain-1", now, Some("")).unwrap();
+        let plain_job = restarted
+            .create(
+                Draft {
+                    prompt: "plain".into(),
+                    paused: true,
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
+        let plain = restarted
+            .claim_gateway_now_with_extra(&plain_job.id, "plain-1", now, Some(""))
+            .unwrap();
         assert_eq!(plain.job.prompt, "plain");
         assert!(plain.run.gateway_extra_prompt.is_none());
     }
@@ -1430,15 +2038,44 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let now = Utc::now();
         let store = Store::open_gateway(dir.path()).unwrap();
-        let job = store.create(Draft { prompt: "report".into(), deliver: channel(), paused: true, ..Default::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "report".into(),
+                    deliver: channel(),
+                    paused: true,
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
         let claim = store.claim_gateway_now(&job.id, "once", now).unwrap();
         store.begin(&claim, now).unwrap();
-        store.finish_gateway_output(&claim, "saved output".into(), now).unwrap();
-        assert!(store.record_gateway_delivery(&claim.run.id, DeliveryStatus::Queued, None).is_err());
-        assert!(store.record_gateway_delivery(&claim.run.id, DeliveryStatus::MissingRoute, Some("intent-1".into())).is_err());
-        store.record_gateway_delivery(&claim.run.id, DeliveryStatus::MissingRoute, None).unwrap();
+        store
+            .finish_gateway_output(&claim, "saved output".into(), now)
+            .unwrap();
+        assert!(
+            store
+                .record_gateway_delivery(&claim.run.id, DeliveryStatus::Queued, None)
+                .is_err()
+        );
+        assert!(
+            store
+                .record_gateway_delivery(
+                    &claim.run.id,
+                    DeliveryStatus::MissingRoute,
+                    Some("intent-1".into())
+                )
+                .is_err()
+        );
+        store
+            .record_gateway_delivery(&claim.run.id, DeliveryStatus::MissingRoute, None)
+            .unwrap();
         let saved = store.runs(&job.id).unwrap().remove(0);
-        assert_eq!(saved.delivery.as_ref().map(|delivery| &delivery.status), Some(&DeliveryStatus::MissingRoute));
+        assert_eq!(
+            saved.delivery.as_ref().map(|delivery| &delivery.status),
+            Some(&DeliveryStatus::MissingRoute)
+        );
 
         let mut legacy = serde_json::to_value(&saved).unwrap();
         legacy.as_object_mut().unwrap().remove("delivery");
@@ -1450,33 +2087,57 @@ mod gateway_recovery_tests {
     fn routines_move_from_their_file_once_with_their_runs() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
-        let job = store.create(Draft { name: "Fixture".into(), prompt: "hello".into(), schedule: "every 1h".into(), ..Default::default() }, Utc::now()).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    name: "Fixture".into(),
+                    prompt: "hello".into(),
+                    schedule: "every 1h".into(),
+                    ..Default::default()
+                },
+                Utc::now(),
+            )
+            .unwrap();
         store.claim_now(&job.id, Utc::now()).unwrap();
         drop(store);
         // As an earlier version left it, with a field this one does not know.
-        let mut saved: serde_json::Value = serde_json::from_slice(&export(dir.path()).unwrap().unwrap()).unwrap();
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&export(dir.path()).unwrap().unwrap()).unwrap();
         saved["future"] = serde_json::json!({"kept": true});
-        db::open(dir.path()).unwrap().execute("DELETE FROM documents", []).unwrap();
+        db::open(dir.path())
+            .unwrap()
+            .execute("DELETE FROM documents", [])
+            .unwrap();
         let file = dir.path().join("cron").join(LEGACY);
         let bytes = serde_json::to_vec_pretty(&saved).unwrap();
         fs::write(&file, &bytes).unwrap();
 
         // Looking does not move it.
-        assert_eq!(Store::open_view(dir.path()).unwrap().jobs().unwrap()[0].id, job.id);
+        assert_eq!(
+            Store::open_view(dir.path()).unwrap().jobs().unwrap()[0].id,
+            job.id
+        );
         assert!(file.is_file());
         let store = Store::open(dir.path()).unwrap();
         store.pause(&job.id, Utc::now()).unwrap();
         assert!(!file.exists());
-        assert_eq!(fs::read(dir.path().join("cron/jobs.json.before-sqlite")).unwrap(), bytes);
+        assert_eq!(
+            fs::read(dir.path().join("cron/jobs.json.before-sqlite")).unwrap(),
+            bytes
+        );
         assert_eq!(store.runs(&job.id).unwrap().len(), 1);
-        let now: serde_json::Value = serde_json::from_slice(&export(dir.path()).unwrap().unwrap()).unwrap();
+        let now: serde_json::Value =
+            serde_json::from_slice(&export(dir.path()).unwrap().unwrap()).unwrap();
         assert_eq!(now["future"], saved["future"]);
         // A damaged file is reported and kept.
         let other = tempfile::tempdir().unwrap();
         fs::create_dir(other.path().join("cron")).unwrap();
         fs::write(other.path().join("cron").join(LEGACY), b"{").unwrap();
         assert!(Store::open(other.path()).is_err());
-        assert_eq!(fs::read(other.path().join("cron").join(LEGACY)).unwrap(), b"{");
+        assert_eq!(
+            fs::read(other.path().join("cron").join(LEGACY)).unwrap(),
+            b"{"
+        );
     }
 
     #[test]
@@ -1484,11 +2145,30 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let now = Utc::now();
         let store = Store::open_gateway(dir.path()).unwrap();
-        let job = store.create(Draft { name: "original".into(), prompt: "first".into(), ..Draft::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    name: "original".into(),
+                    prompt: "first".into(),
+                    ..Draft::default()
+                },
+                now,
+            )
+            .unwrap();
         let claim = store.claim_now(&job.id, now).unwrap();
         store.bind_gateway_session(&claim.run.id, "chat-1").unwrap();
         store.begin(&claim, now).unwrap();
-        store.update(&job.id, Draft { name: "edited".into(), prompt: "second".into(), ..Draft::default() }, now).unwrap();
+        store
+            .update(
+                &job.id,
+                Draft {
+                    name: "edited".into(),
+                    prompt: "second".into(),
+                    ..Draft::default()
+                },
+                now,
+            )
+            .unwrap();
         let view = Store::open_view(dir.path()).unwrap();
         assert!(!view.owns_scheduler());
         assert_eq!(view.runs(&job.id).unwrap()[0].status, RunStatus::Running);
@@ -1501,15 +2181,43 @@ mod gateway_recovery_tests {
         assert_eq!(claims[0].run.gateway_session.as_deref(), Some("chat-1"));
         assert_eq!(claims[0].job.prompt, "first");
         assert_eq!(claims[0].run.status, RunStatus::Running);
-        assert!(restarted.bind_gateway_session(&claim.run.id, "other").is_err());
-        restarted.finish(&claims[0], Outcome::Completed { output: "done".into() }, now).unwrap();
+        assert!(
+            restarted
+                .bind_gateway_session(&claim.run.id, "other")
+                .is_err()
+        );
+        restarted
+            .finish(
+                &claims[0],
+                Outcome::Completed {
+                    output: "done".into(),
+                },
+                now,
+            )
+            .unwrap();
         assert!(restarted.gateway_claims().unwrap().is_empty());
     }
 
     fn one_shot(store: &Store, at: DateTime<Utc>, now: DateTime<Utc>) -> Job {
-        store.create(Draft { prompt: "remind me".into(), schedule: stamp(at), ..Default::default() }, now).unwrap()
+        store
+            .create(
+                Draft {
+                    prompt: "remind me".into(),
+                    schedule: stamp(at),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap()
     }
-    fn job(store: &Store, id: &str) -> Job { store.jobs().unwrap().into_iter().find(|job| job.id == id).unwrap() }
+    fn job(store: &Store, id: &str) -> Job {
+        store
+            .jobs()
+            .unwrap()
+            .into_iter()
+            .find(|job| job.id == id)
+            .unwrap()
+    }
 
     #[test]
     fn one_shot_edits_keep_pauses_and_new_times() {
@@ -1526,39 +2234,108 @@ mod gateway_recovery_tests {
         let mut draft = job(&store, &moved.id).draft();
         draft.schedule = stamp(later);
         store.update(&moved.id, draft, at).unwrap();
-        store.finish(&claim, Outcome::Completed { output: "done".into() }, at).unwrap();
+        store
+            .finish(
+                &claim,
+                Outcome::Completed {
+                    output: "done".into(),
+                },
+                at,
+            )
+            .unwrap();
         let after = job(&store, &moved.id);
-        assert_eq!((after.enabled, after.next_run_at.clone()), (true, Some(stamp(later))), "the new occurrence survives");
+        assert_eq!(
+            (after.enabled, after.next_run_at.clone()),
+            (true, Some(stamp(later))),
+            "the new occurrence survives"
+        );
 
         // 43: paused while it ran, then given a new time.
         let paused = one_shot(&store, at, now);
-        let claim = store.claim_due(at).unwrap().into_iter().find(|c| c.job.id == paused.id).unwrap();
+        let claim = store
+            .claim_due(at)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.job.id == paused.id)
+            .unwrap();
         store.begin(&claim, at).unwrap();
         store.pause(&paused.id, at).unwrap();
-        store.finish(&claim, Outcome::Completed { output: "done".into() }, at).unwrap();
+        store
+            .finish(
+                &claim,
+                Outcome::Completed {
+                    output: "done".into(),
+                },
+                at,
+            )
+            .unwrap();
         let mut draft = job(&store, &paused.id).draft();
         draft.schedule = stamp(later);
         let edited = store.update(&paused.id, draft, at).unwrap();
-        assert!(!edited.enabled && edited.next_run_at.is_none(), "the pause holds");
+        assert!(
+            !edited.enabled && edited.next_run_at.is_none(),
+            "the pause holds"
+        );
 
         // 44: an extra manual run of a finished one-shot, then a new time.
         let finished = one_shot(&store, at, now);
-        let claim = store.claim_due(at).unwrap().into_iter().find(|c| c.job.id == finished.id).unwrap();
+        let claim = store
+            .claim_due(at)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.job.id == finished.id)
+            .unwrap();
         store.begin(&claim, at).unwrap();
-        store.finish(&claim, Outcome::Completed { output: "done".into() }, at).unwrap();
+        store
+            .finish(
+                &claim,
+                Outcome::Completed {
+                    output: "done".into(),
+                },
+                at,
+            )
+            .unwrap();
         let extra = store.claim_now(&finished.id, at).unwrap();
         store.begin(&extra, at).unwrap();
-        store.finish(&extra, Outcome::Completed { output: "again".into() }, at).unwrap();
-        assert_eq!(job(&store, &finished.id).state, "completed", "a manual run does not pause it");
+        store
+            .finish(
+                &extra,
+                Outcome::Completed {
+                    output: "again".into(),
+                },
+                at,
+            )
+            .unwrap();
+        assert_eq!(
+            job(&store, &finished.id).state,
+            "completed",
+            "a manual run does not pause it"
+        );
         let mut draft = job(&store, &finished.id).draft();
         draft.schedule = stamp(later);
-        assert!(store.update(&finished.id, draft, at).unwrap().enabled, "it can be rescheduled");
+        assert!(
+            store.update(&finished.id, draft, at).unwrap().enabled,
+            "it can be rescheduled"
+        );
 
         // 57: a finished one-shot whose timezone alone changes, well after it ran.
         let done = one_shot(&store, at, now);
-        let claim = store.claim_due(at).unwrap().into_iter().find(|c| c.job.id == done.id).unwrap();
+        let claim = store
+            .claim_due(at)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.job.id == done.id)
+            .unwrap();
         store.begin(&claim, at).unwrap();
-        store.finish(&claim, Outcome::Completed { output: "done".into() }, at).unwrap();
+        store
+            .finish(
+                &claim,
+                Outcome::Completed {
+                    output: "done".into(),
+                },
+                at,
+            )
+            .unwrap();
         let mut draft = job(&store, &done.id).draft();
         draft.timezone = "America/New_York".into();
         let kept = store.update(&done.id, draft, later).unwrap();
@@ -1572,11 +2349,19 @@ mod gateway_recovery_tests {
         let now = Utc::now();
         let at = now + Duration::minutes(5);
         let missed = one_shot(&store, at, now);
-        assert!(store.claim_due(at + Duration::hours(3)).unwrap().is_empty(), "outside the catch-up window");
+        assert!(
+            store.claim_due(at + Duration::hours(3)).unwrap().is_empty(),
+            "outside the catch-up window"
+        );
         let mut draft = job(&store, &missed.id).draft();
         draft.name = "Renamed".into();
-        let renamed = store.update(&missed.id, draft, at + Duration::hours(3)).unwrap();
-        assert_eq!((renamed.enabled, renamed.state.as_str(), renamed.next_run_at), (false, "completed", None));
+        let renamed = store
+            .update(&missed.id, draft, at + Duration::hours(3))
+            .unwrap();
+        assert_eq!(
+            (renamed.enabled, renamed.state.as_str(), renamed.next_run_at),
+            (false, "completed", None)
+        );
     }
 
     #[test]
@@ -1584,15 +2369,37 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let now = Utc::now();
-        let jobs: Vec<_> = (0..3).map(|n| store.create(Draft { prompt: format!("job {n}"), schedule: "every 1m".into(), catch_up: Some(true), ..Default::default() }, now).unwrap()).collect();
+        let jobs: Vec<_> = (0..3)
+            .map(|n| {
+                store
+                    .create(
+                        Draft {
+                            prompt: format!("job {n}"),
+                            schedule: "every 1m".into(),
+                            catch_up: Some(true),
+                            ..Default::default()
+                        },
+                        now,
+                    )
+                    .unwrap()
+            })
+            .collect();
         // The third job has waited longest.
         for (job, minutes) in jobs.iter().zip([1, 1, 30]) {
-            store.transaction(|document| {
-                find(document, &job.id)?.next_run_at = Some(stamp(now - Duration::minutes(minutes)));
-                Ok(())
-            }).unwrap();
+            store
+                .transaction(|document| {
+                    find(document, &job.id)?.next_run_at =
+                        Some(stamp(now - Duration::minutes(minutes)));
+                    Ok(())
+                })
+                .unwrap();
         }
-        let claimed: Vec<_> = store.claim_due(now).unwrap().into_iter().map(|claim| claim.job.id).collect();
+        let claimed: Vec<_> = store
+            .claim_due(now)
+            .unwrap()
+            .into_iter()
+            .map(|claim| claim.job.id)
+            .collect();
         assert!(claimed.contains(&jobs[2].id), "{claimed:?}");
     }
 
@@ -1602,10 +2409,27 @@ mod gateway_recovery_tests {
         let store = Store::open(dir.path()).unwrap();
         let now = Utc::now();
         let at = now + Duration::minutes(5);
-        let job = store.create(Draft { prompt: "remind me".into(), schedule: stamp(at), ..Default::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "remind me".into(),
+                    schedule: stamp(at),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
         let claims = store.claim_due(at).unwrap();
         store.begin(&claims[0], at).unwrap();
-        store.finish(&claims[0], Outcome::Completed { output: "done".into() }, at).unwrap();
+        store
+            .finish(
+                &claims[0],
+                Outcome::Completed {
+                    output: "done".into(),
+                },
+                at,
+            )
+            .unwrap();
         let done = store.jobs().unwrap().remove(0);
         assert_eq!((done.enabled, done.state.as_str()), (false, "completed"));
 
@@ -1619,18 +2443,38 @@ mod gateway_recovery_tests {
         let mut moved = kept.draft();
         moved.schedule = stamp(later);
         let rescheduled = store.update(&job.id, moved, at).unwrap();
-        assert_eq!((rescheduled.enabled, rescheduled.state.as_str()), (true, "scheduled"));
+        assert_eq!(
+            (rescheduled.enabled, rescheduled.state.as_str()),
+            (true, "scheduled")
+        );
         assert_eq!(rescheduled.next_run_at, Some(stamp(later)));
         assert_eq!(store.claim_due(later).unwrap().len(), 1);
 
         // A paused job stays paused through an edit.
-        let paused = store.create(Draft { prompt: "later".into(), schedule: "every 1h".into(), ..Default::default() }, now).unwrap();
+        let paused = store
+            .create(
+                Draft {
+                    prompt: "later".into(),
+                    schedule: "every 1h".into(),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
         store.pause(&paused.id, now).unwrap();
-        let paused = store.jobs().unwrap().into_iter().find(|j| j.id == paused.id).unwrap();
+        let paused = store
+            .jobs()
+            .unwrap()
+            .into_iter()
+            .find(|j| j.id == paused.id)
+            .unwrap();
         let mut edited = paused.draft();
         edited.schedule = "every 2h".into();
         let edited = store.update(&paused.id, edited, now).unwrap();
-        assert_eq!((edited.enabled, edited.next_run_at.as_deref()), (false, None));
+        assert_eq!(
+            (edited.enabled, edited.next_run_at.as_deref()),
+            (false, None)
+        );
     }
 
     #[test]
@@ -1638,28 +2482,73 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let now = Utc::now();
-        let job = store.create(Draft { name: "Fixture".into(), prompt: "Summarize".into(), paused: true, ..Default::default() }, now).unwrap();
-        store.transaction(|doc| {
-            upsert_inbox_item(&mut doc.inbox, "old-result", &job, None, None, "Earlier output", now);
-            upsert_inbox_item(&mut doc.inbox, "new-run", &job, None, None, "Latest output", now);
-            doc.inbox.last_mut().unwrap().id = "new-result".into();
-            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
-            let remaining = MAX_BYTES as usize - saved_size(&doc.to_saved()?);
-            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
-            Ok(())
-        }).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    name: "Fixture".into(),
+                    prompt: "Summarize".into(),
+                    paused: true,
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
+        store
+            .transaction(|doc| {
+                upsert_inbox_item(
+                    &mut doc.inbox,
+                    "old-result",
+                    &job,
+                    None,
+                    None,
+                    "Earlier output",
+                    now,
+                );
+                upsert_inbox_item(
+                    &mut doc.inbox,
+                    "new-run",
+                    &job,
+                    None,
+                    None,
+                    "Latest output",
+                    now,
+                );
+                doc.inbox.last_mut().unwrap().id = "new-result".into();
+                doc.extra
+                    .insert("fixture_padding".into(), serde_json::json!(""));
+                let remaining = MAX_BYTES as usize - saved_size(&doc.to_saved()?);
+                doc.extra.insert(
+                    "fixture_padding".into(),
+                    serde_json::json!("x".repeat(remaining)),
+                );
+                Ok(())
+            })
+            .unwrap();
 
-        let marked = store.set_inbox_read("new-result", true, now).unwrap()
+        let marked = store
+            .set_inbox_read("new-result", true, now)
+            .unwrap()
             .expect("the item ID identifies the result independently of its run ID");
         assert!(!marked.unread && marked.read_at.is_some());
         drop(store);
         let store = Store::open(dir.path()).unwrap();
         let page = store.inbox_page(2, 0).unwrap();
         assert_eq!((page.total_count, page.unread_count), (2, 1));
-        assert!(page.items.iter().any(|item| item.id == "old-result" && item.unread && item.output == "Earlier output"));
-        assert!(page.items.iter().any(|item| item.id == "new-result" && !item.unread && item.output == "Latest output"));
+        assert!(
+            page.items.iter().any(|item| item.id == "old-result"
+                && item.unread
+                && item.output == "Earlier output")
+        );
+        assert!(
+            page.items.iter().any(|item| item.id == "new-result"
+                && !item.unread
+                && item.output == "Latest output")
+        );
         assert_eq!(store.inbox_page(1, 1).unwrap().next_offset, None);
-        let unmarked = store.set_inbox_read("new-run", false, now).unwrap().unwrap();
+        let unmarked = store
+            .set_inbox_read("new-run", false, now)
+            .unwrap()
+            .unwrap();
         assert_eq!(unmarked.id, "new-result");
         assert!(unmarked.unread && unmarked.read_at.is_none());
     }
@@ -1669,7 +2558,16 @@ mod gateway_recovery_tests {
         let now = Utc::now();
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
-        let job = store.create(Draft { prompt: "Summarize".into(), paused: true, ..Default::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "Summarize".into(),
+                    paused: true,
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
         let mut inbox = Vec::new();
         upsert_inbox_item(&mut inbox, "first", &job, None, None, "Earlier", now);
         upsert_inbox_item(&mut inbox, "second", &job, None, None, "Latest", now);
@@ -1686,7 +2584,11 @@ mod gateway_recovery_tests {
         retain_inbox_within_budget(&mut inbox, 1, usize::MAX);
         assert_eq!(inbox.len(), 1);
         retain_inbox_within_budget(&mut inbox, 1, 0);
-        assert_eq!(inbox.len(), 1, "the newest item survives an exhausted byte budget");
+        assert_eq!(
+            inbox.len(),
+            1,
+            "the newest item survives an exhausted byte budget"
+        );
         assert_eq!(inbox[0].id, "third");
     }
 
@@ -1697,7 +2599,9 @@ mod gateway_recovery_tests {
         let now = Utc::now();
         for invalid in ["a".repeat(63), "z".repeat(64)] {
             let draft = Draft {
-                prompt: "Summarize".into(), paused: true, deliver: format!("channel:route-{invalid}"),
+                prompt: "Summarize".into(),
+                paused: true,
+                deliver: format!("channel:route-{invalid}"),
                 ..Default::default()
             };
             assert!(store.create(draft, now).is_err());
@@ -1709,20 +2613,61 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let now = Utc::now();
-        let job = store.create(Draft { prompt: "Summarize".into(), paused: true, ..Default::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "Summarize".into(),
+                    paused: true,
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
         assert!(!job.delivers_to_inbox());
-        store.transaction(|doc| {
-            upsert_inbox_item(&mut doc.inbox, "older", &job, None, None, &"first".repeat(3000), now);
-            upsert_inbox_item(&mut doc.inbox, "retained", &job, None, None, "Retained result", now + Duration::seconds(1));
-            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
-            let remaining = MAX_BYTES as usize - saved_size(&doc.to_saved()?);
-            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
-            Ok(())
-        }).unwrap();
-        store.transaction(|doc| {
-            upsert_inbox_item(&mut doc.inbox, "latest", &job, None, None, "Complete result", now + Duration::seconds(2));
-            Ok(())
-        }).unwrap();
+        store
+            .transaction(|doc| {
+                upsert_inbox_item(
+                    &mut doc.inbox,
+                    "older",
+                    &job,
+                    None,
+                    None,
+                    &"first".repeat(3000),
+                    now,
+                );
+                upsert_inbox_item(
+                    &mut doc.inbox,
+                    "retained",
+                    &job,
+                    None,
+                    None,
+                    "Retained result",
+                    now + Duration::seconds(1),
+                );
+                doc.extra
+                    .insert("fixture_padding".into(), serde_json::json!(""));
+                let remaining = MAX_BYTES as usize - saved_size(&doc.to_saved()?);
+                doc.extra.insert(
+                    "fixture_padding".into(),
+                    serde_json::json!("x".repeat(remaining)),
+                );
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(|doc| {
+                upsert_inbox_item(
+                    &mut doc.inbox,
+                    "latest",
+                    &job,
+                    None,
+                    None,
+                    "Complete result",
+                    now + Duration::seconds(2),
+                );
+                Ok(())
+            })
+            .unwrap();
         let items = store.inbox_items(10).unwrap().0;
         assert_eq!(items.len(), 2, "eviction stops after freeing enough space");
         assert_eq!(items[0].id, "latest");
@@ -1736,27 +2681,67 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let now = Utc::now();
-        let job = store.create(Draft { prompt: "Summarize".into(), paused: true, ..Default::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "Summarize".into(),
+                    paused: true,
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
         let cutoff_result = format!("{}{}", "x".repeat(4064), "\"".repeat(32));
         let full = store.transaction(|doc| {
-            upsert_inbox_item(&mut doc.inbox, "at-cutoff", &job, None, None, &cutoff_result, now);
-            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
+            upsert_inbox_item(
+                &mut doc.inbox,
+                "at-cutoff",
+                &job,
+                None,
+                None,
+                &cutoff_result,
+                now,
+            );
+            doc.extra
+                .insert("fixture_padding".into(), serde_json::json!(""));
             let remaining = MAX_BYTES as usize + 1 - saved_size(&doc.to_saved()?);
-            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
+            doc.extra.insert(
+                "fixture_padding".into(),
+                serde_json::json!("x".repeat(remaining)),
+            );
             Ok(())
         });
-        assert!(full.is_err(), "an output at the compaction cutoff remains intact");
+        assert!(
+            full.is_err(),
+            "an output at the compaction cutoff remains intact"
+        );
         assert!(store.inbox_items(10).unwrap().0.is_empty());
-        store.transaction(|doc| {
-            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
-            let remaining = MAX_BYTES as usize - 6144 - saved_size(&doc.to_saved()?);
-            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
-            Ok(())
-        }).unwrap();
-        store.transaction(|doc| {
-            upsert_inbox_item(&mut doc.inbox, "large-result", &job, None, None, &"内容".repeat(2000), now);
-            Ok(())
-        }).unwrap();
+        store
+            .transaction(|doc| {
+                doc.extra
+                    .insert("fixture_padding".into(), serde_json::json!(""));
+                let remaining = MAX_BYTES as usize - 6144 - saved_size(&doc.to_saved()?);
+                doc.extra.insert(
+                    "fixture_padding".into(),
+                    serde_json::json!("x".repeat(remaining)),
+                );
+                Ok(())
+            })
+            .unwrap();
+        store
+            .transaction(|doc| {
+                upsert_inbox_item(
+                    &mut doc.inbox,
+                    "large-result",
+                    &job,
+                    None,
+                    None,
+                    &"内容".repeat(2000),
+                    now,
+                );
+                Ok(())
+            })
+            .unwrap();
         let item = store.inbox_items(10).unwrap().0.pop().unwrap();
         assert_eq!(item.id, "large-result");
         assert!(item.output.starts_with("内容"));
@@ -1769,17 +2754,37 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let now = Utc::now();
         let store = Store::open_gateway(dir.path()).unwrap();
-        let job = store.create(Draft { prompt: "report".into(), deliver: channel(), ..Default::default() }, now).unwrap();
-        let claim = store.claim_gateway_now(&job.id, "script-report", now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "report".into(),
+                    deliver: channel(),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
+        let claim = store
+            .claim_gateway_now(&job.id, "script-report", now)
+            .unwrap();
         store.begin(&claim, now).unwrap();
-        store.transaction(|doc| {
-            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
-            let remaining = MAX_BYTES as usize - RUN_COMPLETION_RESERVE - saved_size(&doc.to_saved()?);
-            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
-            Ok(())
-        }).unwrap();
+        store
+            .transaction(|doc| {
+                doc.extra
+                    .insert("fixture_padding".into(), serde_json::json!(""));
+                let remaining =
+                    MAX_BYTES as usize - RUN_COMPLETION_RESERVE - saved_size(&doc.to_saved()?);
+                doc.extra.insert(
+                    "fixture_padding".into(),
+                    serde_json::json!("x".repeat(remaining)),
+                );
+                Ok(())
+            })
+            .unwrap();
 
-        store.finish_gateway_output(&claim, "result".repeat(20_000), now).unwrap();
+        store
+            .finish_gateway_output(&claim, "result".repeat(20_000), now)
+            .unwrap();
         let run = store.runs(&job.id).unwrap().pop().unwrap();
         assert_eq!(run.status, RunStatus::Completed);
         assert!(run.has_pending_delivery());
@@ -1791,19 +2796,38 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let now = Utc::now();
         let store = Store::open_gateway(dir.path()).unwrap();
-        let job = store.create(Draft { prompt: "report".into(), deliver: "inbox".into(), ..Default::default() }, now).unwrap();
-        let claim = store.claim_gateway_now(&job.id, "script-report", now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "report".into(),
+                    deliver: "inbox".into(),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
+        let claim = store
+            .claim_gateway_now(&job.id, "script-report", now)
+            .unwrap();
         store.begin(&claim, now).unwrap();
         let output = "a".repeat(8192);
-        let fill = |headroom| store.transaction(|doc| {
-            doc.extra.insert("fixture_padding".into(), serde_json::json!(""));
-            let remaining = MAX_BYTES as usize - headroom - saved_size(&doc.to_saved()?);
-            doc.extra.insert("fixture_padding".into(), serde_json::json!("x".repeat(remaining)));
-            Ok(())
-        });
+        let fill = |headroom| {
+            store.transaction(|doc| {
+                doc.extra
+                    .insert("fixture_padding".into(), serde_json::json!(""));
+                let remaining = MAX_BYTES as usize - headroom - saved_size(&doc.to_saved()?);
+                doc.extra.insert(
+                    "fixture_padding".into(),
+                    serde_json::json!("x".repeat(remaining)),
+                );
+                Ok(())
+            })
+        };
         assert!(fill(96 * 1024).is_err());
         fill(128 * 1024).unwrap();
-        store.finish_gateway_output(&claim, output.clone(), now).unwrap();
+        store
+            .finish_gateway_output(&claim, output.clone(), now)
+            .unwrap();
         assert!(fill(1024).is_err());
         fill(64 * 1024).unwrap();
         store.publish_inbox_delivery(&claim.run.id, now).unwrap();
@@ -1815,15 +2839,34 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let now = Utc::now();
         let store = Store::open_gateway(dir.path()).unwrap();
-        let job = store.create(Draft { name: "Morning brief".into(), prompt: "summarize".into(), deliver: "inbox".into(), paused: true, ..Default::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    name: "Morning brief".into(),
+                    prompt: "summarize".into(),
+                    deliver: "inbox".into(),
+                    paused: true,
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
         assert!(job.delivers_to_inbox());
 
         // Interrupt after committing run output and before Inbox publication.
-        let claim = store.claim_gateway_now(&job.id, "pending-inbox", now).unwrap();
-        store.bind_gateway_session(&claim.run.id, "run-chat-1").unwrap();
-        store.bind_gateway_routine(&claim.run.id, "routine-chat-1").unwrap();
+        let claim = store
+            .claim_gateway_now(&job.id, "pending-inbox", now)
+            .unwrap();
+        store
+            .bind_gateway_session(&claim.run.id, "run-chat-1")
+            .unwrap();
+        store
+            .bind_gateway_routine(&claim.run.id, "routine-chat-1")
+            .unwrap();
         store.begin(&claim, now).unwrap();
-        store.finish_gateway_output(&claim, "a".repeat(320), now).unwrap();
+        store
+            .finish_gateway_output(&claim, "a".repeat(320), now)
+            .unwrap();
         assert!(store.inbox_items(10).unwrap().0.is_empty());
         drop(store);
 
@@ -1831,8 +2874,17 @@ mod gateway_recovery_tests {
         let restarted = Store::open_gateway(dir.path()).unwrap();
         let claims = restarted.gateway_claims().unwrap();
         assert_eq!(claims.len(), 1);
-        assert_eq!(claims[0].run.delivery.as_ref().map(|d| (d.route.as_str(), d.status)), Some(("inbox", DeliveryStatus::Pending)));
-        let item = restarted.publish_inbox_delivery(&claim.run.id, now + Duration::seconds(1)).unwrap();
+        assert_eq!(
+            claims[0]
+                .run
+                .delivery
+                .as_ref()
+                .map(|d| (d.route.as_str(), d.status)),
+            Some(("inbox", DeliveryStatus::Pending))
+        );
+        let item = restarted
+            .publish_inbox_delivery(&claim.run.id, now + Duration::seconds(1))
+            .unwrap();
         assert_eq!(item.run_id, claim.run.id);
         assert_eq!(item.job_id, job.id);
         assert_eq!(item.job_name, "Morning brief");
@@ -1844,33 +2896,68 @@ mod gateway_recovery_tests {
         assert!(restarted.gateway_claims().unwrap().is_empty());
 
         // Read/unread transitions work by item ID or linked session ID; unknown ID returns None.
-        let read = restarted.set_inbox_read(&item.id, true, now + Duration::seconds(2)).unwrap().unwrap();
+        let read = restarted
+            .set_inbox_read(&item.id, true, now + Duration::seconds(2))
+            .unwrap()
+            .unwrap();
         assert!(!read.unread && read.read_at.is_some());
         assert_eq!(restarted.inbox_items(10).unwrap().1, 0);
         // Retrying publication after read never duplicates the item or resets read state.
-        let retried = restarted.publish_inbox_delivery(&claim.run.id, now + Duration::seconds(3)).unwrap();
+        let retried = restarted
+            .publish_inbox_delivery(&claim.run.id, now + Duration::seconds(3))
+            .unwrap();
         assert_eq!(retried.id, item.id);
         assert!(!retried.unread);
         assert_eq!(restarted.inbox_items(10).unwrap().0.len(), 1);
 
-        let unread = restarted.set_inbox_read("run-chat-1", false, now + Duration::seconds(4)).unwrap().unwrap();
+        let unread = restarted
+            .set_inbox_read("run-chat-1", false, now + Duration::seconds(4))
+            .unwrap()
+            .unwrap();
         assert!(unread.unread && unread.read_at.is_none());
         assert_eq!(restarted.inbox_items(10).unwrap().1, 1);
-        assert!(restarted.set_inbox_read("unknown-id", true, now).unwrap().is_none());
+        assert!(
+            restarted
+                .set_inbox_read("unknown-id", true, now)
+                .unwrap()
+                .is_none()
+        );
 
         // Atomic agent finish_gateway_inbox links chats and marks Delivered.
-        let claim2 = restarted.claim_gateway_now(&job.id, "agent-inbox", now + Duration::seconds(5)).unwrap();
-        restarted.bind_gateway_session(&claim2.run.id, "run-chat-2").unwrap();
-        restarted.bind_gateway_routine(&claim2.run.id, "routine-chat-1").unwrap();
-        restarted.begin(&claim2, now + Duration::seconds(5)).unwrap();
-        let item2 = restarted.finish_gateway_inbox(&claim2, "second brief".into(), now + Duration::seconds(6)).unwrap();
+        let claim2 = restarted
+            .claim_gateway_now(&job.id, "agent-inbox", now + Duration::seconds(5))
+            .unwrap();
+        restarted
+            .bind_gateway_session(&claim2.run.id, "run-chat-2")
+            .unwrap();
+        restarted
+            .bind_gateway_routine(&claim2.run.id, "routine-chat-1")
+            .unwrap();
+        restarted
+            .begin(&claim2, now + Duration::seconds(5))
+            .unwrap();
+        let item2 = restarted
+            .finish_gateway_inbox(&claim2, "second brief".into(), now + Duration::seconds(6))
+            .unwrap();
         let (page, unread_total) = restarted.inbox_items(1).unwrap();
         assert_eq!(page.len(), 1);
         assert_eq!(page[0].id, item2.id, "newest item first");
         assert_eq!(unread_total, 2, "unread_count covers the full inbox");
-        assert!(restarted.set_inbox_read("routine-chat-1", true, now).unwrap().is_none());
-        assert_eq!(restarted.inbox_items(10).unwrap().1, 2, "the shared routine ID cannot acknowledge either run");
-        let read = restarted.set_inbox_read("run-chat-2", true, now).unwrap().unwrap();
+        assert!(
+            restarted
+                .set_inbox_read("routine-chat-1", true, now)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            restarted.inbox_items(10).unwrap().1,
+            2,
+            "the shared routine ID cannot acknowledge either run"
+        );
+        let read = restarted
+            .set_inbox_read("run-chat-2", true, now)
+            .unwrap()
+            .unwrap();
         assert_eq!(read.id, item2.id);
         assert!(!read.unread);
         assert!(validate_gateway_delivery(DeliveryStatus::Delivered, None).is_err());
@@ -1882,51 +2969,96 @@ mod gateway_recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let now = Utc::now();
         let store = Store::open_gateway(dir.path()).unwrap();
-        let job = store.create(Draft { name: "Bulk Digest".into(), prompt: "digest".into(), deliver: "inbox".into(), paused: true, ..Default::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    name: "Bulk Digest".into(),
+                    prompt: "digest".into(),
+                    deliver: "inbox".into(),
+                    paused: true,
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
 
         // Insert 205 retained items (> INBOX_LIST_MAX=200) and verify every item is reachable via offset.
-        store.transaction(|doc| {
-            for i in 0..205usize {
-                upsert_inbox_item(
-                    &mut doc.inbox,
-                    &format!("run-{i:03}"),
-                    &job,
-                    None,
-                    None,
-                    &format!("item {i}"),
-                    now + Duration::seconds(i as i64),
-                );
-            }
-            Ok(())
-        }).unwrap();
+        store
+            .transaction(|doc| {
+                for i in 0..205usize {
+                    upsert_inbox_item(
+                        &mut doc.inbox,
+                        &format!("run-{i:03}"),
+                        &job,
+                        None,
+                        None,
+                        &format!("item {i}"),
+                        now + Duration::seconds(i as i64),
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
         let first = store.inbox_page(INBOX_LIST_MAX, 0).unwrap();
-        assert_eq!((first.items.len(), first.total_count, first.unread_count, first.offset, first.next_offset), (200, 205, 205, 0, Some(200)));
+        assert_eq!(
+            (
+                first.items.len(),
+                first.total_count,
+                first.unread_count,
+                first.offset,
+                first.next_offset
+            ),
+            (200, 205, 205, 0, Some(200))
+        );
         assert_eq!(first.items[0].id, "run-204");
         let second = store.inbox_page(INBOX_LIST_MAX, 200).unwrap();
-        assert_eq!((second.items.len(), second.total_count, second.offset, second.next_offset), (5, 205, 200, None));
-        assert_eq!(second.items.last().unwrap().id, "run-000", "oldest retained item is reachable");
+        assert_eq!(
+            (
+                second.items.len(),
+                second.total_count,
+                second.offset,
+                second.next_offset
+            ),
+            (5, 205, 200, None)
+        );
+        assert_eq!(
+            second.items.last().unwrap().id,
+            "run-000",
+            "oldest retained item is reachable"
+        );
 
         // Large 256 KiB results evict older Inbox items within MAX_INBOX_BYTES so deliveries never block.
         let large = "x".repeat(256 * 1024);
-        store.transaction(|doc| {
-            doc.inbox.clear();
-            for i in 0..40usize {
-                upsert_inbox_item(
-                    &mut doc.inbox,
-                    &format!("big-{i:03}"),
-                    &job,
-                    None,
-                    None,
-                    &large,
-                    now + Duration::seconds(1000 + i as i64),
-                );
-            }
-            Ok(())
-        }).unwrap();
+        store
+            .transaction(|doc| {
+                doc.inbox.clear();
+                for i in 0..40usize {
+                    upsert_inbox_item(
+                        &mut doc.inbox,
+                        &format!("big-{i:03}"),
+                        &job,
+                        None,
+                        None,
+                        &large,
+                        now + Duration::seconds(1000 + i as i64),
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
         let big_page = store.inbox_page(INBOX_LIST_MAX, 0).unwrap();
-        assert_eq!(big_page.total_count, 31, "the 8 MiB Inbox keeps 31 full 256 KiB results");
-        assert_eq!(big_page.items[0].id, "big-039", "newest large delivery is retained");
+        assert_eq!(
+            big_page.total_count, 31,
+            "the 8 MiB Inbox keeps 31 full 256 KiB results"
+        );
+        assert_eq!(
+            big_page.items[0].id, "big-039",
+            "newest large delivery is retained"
+        );
         let total_bytes: usize = big_page.items.iter().map(inbox_item_bytes).sum();
-        assert!(total_bytes <= MAX_INBOX_BYTES, "inbox stays within byte budget: {total_bytes}");
+        assert!(
+            total_bytes <= MAX_INBOX_BYTES,
+            "inbox stays within byte budget: {total_bytes}"
+        );
     }
 }

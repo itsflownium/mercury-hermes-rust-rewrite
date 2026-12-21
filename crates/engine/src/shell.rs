@@ -339,13 +339,12 @@ impl Command {
         };
         let captured = {
             let run = async {
-                let (stdout, stderr, status, ()) =
-                    tokio::try_join!(
-                        read(stdout),
-                        read(stderr),
-                        processes::process_leader(child.as_mut()).wait(),
-                        write_input,
-                    )?;
+                let (stdout, stderr, status, ()) = tokio::try_join!(
+                    read(stdout),
+                    read(stderr),
+                    processes::process_leader(child.as_mut()).wait(),
+                    write_input,
+                )?;
                 Ok::<_, io::Error>((stdout, stderr, status))
             };
             tokio::select! {
@@ -393,7 +392,9 @@ async fn read(mut reader: impl AsyncRead + Unpin) -> io::Result<Vec<u8>> {
     let mut dropped = false;
     loop {
         let read = reader.read(&mut chunk).await?;
-        if read == 0 { break; }
+        if read == 0 {
+            break;
+        }
         output.extend_from_slice(&chunk[..read]);
         if output.len() > 2 * RETAINED {
             output.drain(..output.len() - RETAINED);
@@ -401,8 +402,13 @@ async fn read(mut reader: impl AsyncRead + Unpin) -> io::Result<Vec<u8>> {
         }
     }
     if dropped {
-        if output.len() > RETAINED { output.drain(..output.len() - RETAINED); }
-        let line = output.iter().position(|byte| *byte == b'\n').map_or(output.len(), |end| end + 1);
+        if output.len() > RETAINED {
+            output.drain(..output.len() - RETAINED);
+        }
+        let line = output
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(output.len(), |end| end + 1);
         output.drain(..line);
     }
     Ok(output)
@@ -429,11 +435,16 @@ mod tests {
     async fn a_large_stream_keeps_a_bounded_tail_of_whole_lines() {
         let mut stream = Vec::new();
         stream.extend_from_slice(b"token=start-of-a-secret-that-spans");
-        while stream.len() < 5 * RETAINED { stream.extend_from_slice(b"log line\n"); }
+        while stream.len() < 5 * RETAINED {
+            stream.extend_from_slice(b"log line\n");
+        }
         stream.extend_from_slice(b"last line\n");
         let kept = read(stream.as_slice()).await.unwrap();
         assert!(kept.len() <= RETAINED, "{}", kept.len());
-        assert!(kept.starts_with(b"log line\n"), "the cut first line is dropped");
+        assert!(
+            kept.starts_with(b"log line\n"),
+            "the cut first line is dropped"
+        );
         assert!(kept.ends_with(b"last line\n"));
         let small = read(&b"short output"[..]).await.unwrap();
         assert_eq!(small, b"short output", "a stream that fits is kept whole");

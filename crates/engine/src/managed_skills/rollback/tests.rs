@@ -133,7 +133,10 @@ fn a_rollback_needs_an_earlier_kept_revision_and_a_current_skill() {
 
 /// Change a kept copy the way damaged storage would: its row stays, what it holds does not.
 fn damage(directory: &Path, sql: &str) {
-    crate::db::open(directory).unwrap().execute_batch(sql).unwrap();
+    crate::db::open(directory)
+        .unwrap()
+        .execute_batch(sql)
+        .unwrap();
 }
 
 /// The files of the skill `name`, whose frontmatter names it.
@@ -185,24 +188,49 @@ fn rolling_back_a_managed_guide_leaves_its_plugin_namesake_and_other_profiles_al
     std::fs::create_dir_all(&checkout).unwrap();
     std::fs::write(checkout.join("plugin.json"), r#"{"name":"kit"}"#).unwrap();
     let publish = |text: &str, enabled| {
-        let owner = plugins::stamp_fixture(root, plugins::Installed {
-            name: "kit".into(), enabled, skills: vec!["deploy".into()], ..Default::default()
-        });
+        let owner = plugins::stamp_fixture(
+            root,
+            plugins::Installed {
+                name: "kit".into(),
+                enabled,
+                skills: vec!["deploy".into()],
+                ..Default::default()
+            },
+        );
         skill_catalog::publish_plugin_documents(
-            root, "plugin/kit/", vec![(id.into(), skill_md(text))], false, || {
-                std::fs::write(root.join("plugins/installed.json"), serde_json::to_vec(&[owner])?)?;
+            root,
+            "plugin/kit/",
+            vec![(id.into(), skill_md(text))],
+            false,
+            || {
+                std::fs::write(
+                    root.join("plugins/installed.json"),
+                    serde_json::to_vec(&[owner])?,
+                )?;
                 Ok(())
             },
-        ).unwrap();
+        )
+        .unwrap();
     };
     publish("Plugin v1", true);
     assert!(!skill_catalog::status(root).unwrap().disabled.contains(id));
     publish("Plugin v2", false);
-    Store::new(root).resolve(&review.id, &review.revision, true).unwrap();
-    assert_eq!(store.read_snapshot("deploy").unwrap().files["SKILL.md"], skill_md("Original"));
-    assert_eq!(skill_catalog::document(root, id).unwrap(), Some(skill_md("Plugin v2")));
+    Store::new(root)
+        .resolve(&review.id, &review.revision, true)
+        .unwrap();
+    assert_eq!(
+        store.read_snapshot("deploy").unwrap().files["SKILL.md"],
+        skill_md("Original")
+    );
+    assert_eq!(
+        skill_catalog::document(root, id).unwrap(),
+        Some(skill_md("Plugin v2"))
+    );
     assert!(skill_catalog::status(root).unwrap().disabled.contains(id));
-    assert_eq!(store.read_snapshot("build").unwrap().skill.revision, unrelated);
+    assert_eq!(
+        store.read_snapshot("build").unwrap().skill.revision,
+        unrelated
+    );
     let sibling = other.read_snapshot("deploy").unwrap();
     assert_eq!(sibling.skill.revision, revision);
     assert_eq!(sibling.files["SKILL.md"], skill_md("Other profile"));
@@ -263,10 +291,19 @@ fn a_rollback_refuses_a_kept_copy_whose_bytes_changed_or_were_cut() {
             .is_err(),
         "a damaged copy is refused after a restart too"
     );
-    assert!(store.reviews().unwrap().is_empty(), "a refused rollback publishes no review");
+    assert!(
+        store.reviews().unwrap().is_empty(),
+        "a refused rollback publishes no review"
+    );
     let active = store.read_snapshot("deploy").unwrap();
-    assert_eq!(active.skill.revision, current, "a refused rollback changes nothing");
-    assert_eq!(active.files["SKILL.md"], skill_md("Build, test, then ship."));
+    assert_eq!(
+        active.skill.revision, current,
+        "a refused rollback changes nothing"
+    );
+    assert_eq!(
+        active.files["SKILL.md"],
+        skill_md("Build, test, then ship.")
+    );
 }
 
 #[test]
@@ -277,7 +314,10 @@ fn a_rollback_refuses_a_kept_copy_taken_from_another_revision_or_skill() {
     let second = approve_named(&store, change("deploy", first, "Build, test, then ship."));
     approve_named(&store, change("deploy", second, "Ship carefully."));
     let release = approve_named(&store, create("ship", "Release, then watch."));
-    approve_named(&store, change("ship", release, "Release, watch, then report."));
+    approve_named(
+        &store,
+        change("ship", release, "Release, watch, then report."),
+    );
 
     // Another revision's whole copy, its digest included, is not this revision's copy.
     damage(
@@ -314,7 +354,10 @@ fn a_rollback_refuses_a_kept_copy_taken_from_another_revision_or_skill() {
             .to_string()
             .contains("no longer holds the files recorded there")
     );
-    assert!(store.reviews().unwrap().is_empty(), "a refused rollback publishes no review");
+    assert!(
+        store.reviews().unwrap().is_empty(),
+        "a refused rollback publishes no review"
+    );
 }
 
 #[test]
@@ -328,7 +371,10 @@ fn a_copy_recorded_without_an_integrity_check_is_refused_rather_than_certified()
         directory.path(),
         "DELETE FROM skill_revision_integrity WHERE name = 'deploy' AND revision = '2'",
     );
-    let third = approve_named(&store, change("deploy", second, "Build, test, then ship carefully."));
+    let third = approve_named(
+        &store,
+        change("deploy", second, "Build, test, then ship carefully."),
+    );
     // Approving a change meets that copy again, and must neither certify it nor write over it.
     let fourth = approve_named(&store, change("deploy", third, "Build, test, ship."));
     let store = Store::new(directory.path());
@@ -340,7 +386,10 @@ fn a_copy_recorded_without_an_integrity_check_is_refused_rather_than_certified()
             .to_string()
             .contains("without an integrity check")
     );
-    assert!(store.reviews().unwrap().is_empty(), "a refused rollback publishes no review");
+    assert!(
+        store.reviews().unwrap().is_empty(),
+        "a refused rollback publishes no review"
+    );
     assert_eq!(
         store.read_snapshot("deploy").unwrap().skill.revision,
         fourth,
@@ -371,11 +420,20 @@ fn a_rollback_refuses_a_recorded_revision_whose_files_row_is_gone() {
     );
     let store = Store::new(directory.path());
 
-    let error = store.propose_rollback("deploy", second).unwrap_err().to_string();
+    let error = store
+        .propose_rollback("deploy", second)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("without its files"), "{error}");
-    assert!(store.reviews().unwrap().is_empty(), "a refused rollback publishes no review");
+    assert!(
+        store.reviews().unwrap().is_empty(),
+        "a refused rollback publishes no review"
+    );
     let active = store.read_snapshot("deploy").unwrap();
-    assert_eq!(active.skill.revision, third, "a refused rollback changes nothing");
+    assert_eq!(
+        active.skill.revision, third,
+        "a refused rollback changes nothing"
+    );
     assert_eq!(active.files["SKILL.md"], skill_md("Ship carefully."));
 }
 
@@ -386,8 +444,14 @@ fn a_state_only_revision_still_returns_the_verified_copy_before_it() {
     let first = approve_named(&store, create("deploy", "Build, then ship."));
     let second = approve_named(&store, change("deploy", first, "Build, test, then ship."));
     // Protecting and unprotecting change the revision and keep no copy: neither table records 3 or 4.
-    let protected = store.set_protected("deploy", second, true).unwrap().revision;
-    let unprotected = store.set_protected("deploy", protected, false).unwrap().revision;
+    let protected = store
+        .set_protected("deploy", second, true)
+        .unwrap()
+        .revision;
+    let unprotected = store
+        .set_protected("deploy", protected, false)
+        .unwrap()
+        .revision;
     assert_eq!((protected, unprotected), (3, 4));
     approve_named(&store, change("deploy", unprotected, "Ship carefully."));
 
