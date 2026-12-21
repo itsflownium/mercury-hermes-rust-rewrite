@@ -284,6 +284,8 @@ Unset JSON options such as `"temperature": null` are ignored. An unknown option 
 
 When approval or clarification is needed, the `mercury.pending` field identifies the control. Inspect the command or question and answer it through the [native run API](#public-api-sessions-and-live-runs) using `mercury.run_id` or the `X-Mercury-Run-Id` header. Streams stay open and wait for session changes. A two-second fallback checks access expiry and state changes without an event. Non-streaming Responses returns `in_progress` and Chat returns HTTP 409 with `action_required`. The adapter never approves a tool.
 
+In a Responses stream each pre-tool narration has its own message item. Group `response.output_text.delta` events by `item_id` and `content_index`. For each completed text part the joined deltas equal `response.output_text.done.text`. The final assistant answer starts a new item. A later retrieval returns the saved answer and tool records, so it may omit live narration.
+
 Streaming sends only the unseen suffix of the saved answer after any pre-tool narration. If the saved reply rewrites text already sent in that segment, the stream ends with an error. Read `GET /v1/runs/{run_id}` for the saved result and replace the partial text.
 
 A disconnect leaves the owner running. Send a fresh `Idempotency-Key` per logical turn. Reuse the same key and input to reconnect or obtain a completed JSON result. You may change between JSON and streaming. A changed input, protocol, session, predecessor or model conflicts with a bound key. A new stream replays from the start of the response, so replace any partially displayed response.
