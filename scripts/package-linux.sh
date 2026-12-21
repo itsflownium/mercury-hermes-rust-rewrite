@@ -31,6 +31,10 @@ install -m755 "$target/$out/mercury-python-host" "$stage/bin/"
 scripts/bundle-python.sh "$PYO3_PYTHON" "$stage/lib/mercury/python"
 "$PYO3_PYTHON" scripts/stage-whatsapp-bridge.py "$stage/share/mercury/whatsapp-bridge"
 "$stage/bin/mercury-python-host" --version | grep -q " $stage/lib/mercury/python\$" || { echo "mercury-python-host does not run the bundled Python" >&2; exit 1; }
+for group in artwork catalog; do
+    mkdir -p "$stage/share/mercury/mercury-art/$group"
+    install -m 644 crates/desktop/assets/"$group"/*.jpg "$stage/share/mercury/mercury-art/$group/"
+done
 install -m644 assets/icon.png "$stage/share/icons/hicolor/512x512/apps/io.github.itsflownium.mercury.png"
 install -m644 packaging/linux/io.github.itsflownium.mercury.desktop "$stage/share/applications/"
 "$PYO3_PYTHON" scripts/reliquary-notices.py stage "$stage/share/licenses/mercury" "$stage/bin/mercury" \

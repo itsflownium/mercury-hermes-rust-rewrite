@@ -9,7 +9,7 @@ use mercury_engine::{connector, skill_catalog::{self, Entry}, tools, settings::P
 use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Task,
     widget::{Space, button, column, container, image, pick_list, row, rule, stack, text_input, toggler}};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::LazyLock};
+use std::collections::BTreeSet;
 
 mod review;
 
@@ -93,29 +93,30 @@ pub(super) struct State {
 type Plugin = mercury_engine::plugins::updates::Row;
 
 // ---------------------------------------------------------------- artwork
-const ART_ONE: &[u8] = include_bytes!("../assets/catalog/official-art-card-one.jpg");
-const ART_FEATURE: &[u8] = include_bytes!("../assets/catalog/official-art-feature.jpg");
-const ART_MAIN: &[u8] = include_bytes!("../assets/catalog/official-art.jpg");
-const ART_TWO: &[u8] = include_bytes!("../assets/catalog/official-art-card-two.jpg");
+const ART_FILES: [&str; 4] = ["official-art-card-one", "official-art-feature", "official-art", "official-art-card-two"];
 /// `catalog-curation.json` artwork, keyed by `category/name` of the built-in skill.
 fn artwork(entry: &Entry) -> Option<image::Handle> {
     // Pre-cropped to the banner's aspect: the renderer does not clip an
     // overflowing `ContentFit::Cover` image to its container.
-    static HANDLES: LazyLock<[image::Handle; 4]> = LazyLock::new(|| [ART_ONE, ART_FEATURE, ART_MAIN, ART_TWO].map(|bytes| crop(bytes, HERO_ASPECT)));
+    static HANDLES: [std::sync::OnceLock<Option<image::Handle>>; 4] = [const { std::sync::OnceLock::new() }; 4];
     let key = entry.id.strip_prefix("NousResearch/hermes-agent/skills/")?;
-    Some(HANDLES[match key {
+    let index = match key {
         "autonomous-ai-agents/hermes-agent" => 0, "autonomous-ai-agents/computer-use" => 1,
         "autonomous-ai-agents/codex" => 2, "autonomous-ai-agents/claude-code" => 3, _ => return None,
-    }].clone())
+    };
+    HANDLES[index].get_or_init(|| {
+        let bytes = crate::packaged_art::jpeg("catalog", ART_FILES[index])?;
+        crop(&bytes, HERO_ASPECT)
+    }).clone()
 }
 
 const HERO_ASPECT: f32 = 3.6;
-fn crop(bytes: &'static [u8], aspect: f32) -> image::Handle {
-    let Ok(decoded) = ::image::load_from_memory(bytes) else { return image::Handle::from_bytes(bytes) };
+fn crop(bytes: &[u8], aspect: f32) -> Option<image::Handle> {
+    let decoded = ::image::load_from_memory_with_format(bytes, ::image::ImageFormat::Jpeg).ok()?;
     let (w, h) = (decoded.width(), decoded.height());
     let (cw, ch) = if w as f32 / h as f32 > aspect { ((h as f32 * aspect) as u32, h) } else { (w, (w as f32 / aspect) as u32) };
     let rgba = decoded.crop_imm((w - cw) / 2, (h - ch) / 2, cw, ch).to_rgba8();
-    image::Handle::from_rgba(cw, ch, rgba.into_raw())
+    Some(image::Handle::from_rgba(cw, ch, rgba.into_raw()))
 }
 
 // ---------------------------------------------------------------- update

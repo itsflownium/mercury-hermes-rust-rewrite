@@ -45,15 +45,11 @@ impl Artwork {
     /// One handle per artwork for the life of the app: a handle made in `view` gets a new id every
     /// redraw, and iced then decodes the full-size JPEG again each frame (constant idle CPU).
     fn image(self) -> Option<image::Handle> {
-        static HANDLES: [OnceLock<image::Handle>; ARTWORKS.len()] = [const { OnceLock::new() }; ARTWORKS.len()];
-        let bytes: &'static [u8] = match self {
-            Self::Ascend => include_bytes!("../assets/artwork/ascend.jpg"), Self::Cathedral => include_bytes!("../assets/artwork/cathedral.jpg"),
-            Self::Forest => include_bytes!("../assets/artwork/forest.jpg"), Self::Angel => include_bytes!("../assets/artwork/angel.jpg"),
-            Self::Sword => include_bytes!("../assets/artwork/sword.jpg"), Self::Throne => include_bytes!("../assets/artwork/throne.jpg"),
-            Self::Lattice => include_bytes!("../assets/artwork/lattice.jpg"), Self::Karborn => include_bytes!("../assets/artwork/karborn.jpg"),
-            Self::Wing | Self::Vanilla => return None,
-        };
-        Some(HANDLES[self as usize].get_or_init(|| image::Handle::from_bytes(bytes)).clone())
+        static HANDLES: [OnceLock<Option<image::Handle>>; ARTWORKS.len()] = [const { OnceLock::new() }; ARTWORKS.len()];
+        if matches!(self, Self::Wing | Self::Vanilla) { return None; }
+        HANDLES[self as usize].get_or_init(|| {
+            crate::packaged_art::jpeg("artwork", self.id()).map(image::Handle::from_bytes)
+        }).clone()
     }
     fn vector(self) -> Option<svg::Handle> {
         static WING: OnceLock<svg::Handle> = OnceLock::new();

@@ -87,6 +87,12 @@ The [layer checks](../tools/pitlord/README.md#layer-regressions) protect selecte
 
 The optional Warlock feature links the repository operations through engine support. The engine provides the selected checkout and profile approval. Opt-in MCP runs through a gateway-owned stdio process that receives that same checkout and uses the same approval dialog. The gateway exposes the command and capability inventory. [Use Warlock](warlock.md)
 
+## Local resource lifetimes
+
+The desktop loads optional JPEGs on first use from the installed package. The package scripts stage them under `Contents/Resources/mercury-art` on macOS, `share/mercury/mercury-art` on Linux and `mercury-art` beside the Windows executable. Debug builds and tests can use the source assets. A standalone release executable uses the theme background if the images are missing. Headless commands do not load these files.
+
+On Unix, clones of one library share at most one idle SQLite reader for catalog revision checks. Each check validates the regular file, device, inode, resolved path and current schema. The reader holds no transaction between checks. A changed database goes through the ordinary open path. Windows releases the file after each lookup to permit profile moves. Writes retain the existing locks, secure deletion and full synchronization.
+
 ## Related docs
 
 - [Find the code and test for a change](maintainer-map.md)

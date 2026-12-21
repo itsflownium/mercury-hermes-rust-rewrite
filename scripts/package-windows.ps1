@@ -30,6 +30,10 @@ try {
     $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw "Cargo metadata failed" }
     Copy-Item "$($meta.target_directory)/release/mercury-cliproxyapi-desktop.exe" "$root/Mercury.exe"
+    foreach ($group in "artwork", "catalog") {
+        $null = New-Item -ItemType Directory -Path "$root/mercury-art/$group" -Force
+        Copy-Item "crates/desktop/assets/$group/*.jpg" "$root/mercury-art/$group/"
+    }
     $fixture = & (Join-Path $PSScriptRoot "prepare-herdr.ps1")
     $fixtureDir = Split-Path -Parent $fixture
     Copy-Item (Join-Path $fixtureDir "conpty") $root -Recurse

@@ -1,5 +1,6 @@
 //! All local lists for one refresh come from the same validated catalog.
 use super::*;
+use iced::keyboard::{Key, Modifiers, key::Named};
 use mercury_library::CatalogSnapshot;
 
 impl Mercury {
@@ -12,7 +13,11 @@ impl Mercury {
                 Some(catalog)
             }
             Err(error) => {
-                self.error(crate::tr_format!("Could not list chats: {error:#}", "无法列出聊天：{error:#}", "無法列出聊天：{error:#}"));
+                self.error(crate::tr_format!(
+                    "Could not list chats: {error:#}",
+                    "无法列出聊天：{error:#}",
+                    "無法列出聊天：{error:#}"
+                ));
                 None
             }
         }
@@ -114,7 +119,11 @@ impl Mercury {
             include_hidden: false,
         }) {
             Ok(sessions) => self.sessions = sessions,
-            Err(error) => self.error(crate::tr_format!("Could not list chats: {error:#}", "无法列出聊天：{error:#}", "無法列出聊天：{error:#}")),
+            Err(error) => self.error(crate::tr_format!(
+                "Could not list chats: {error:#}",
+                "无法列出聊天：{error:#}",
+                "無法列出聊天：{error:#}"
+            )),
         }
         self.has_archived_sessions = self.needs_archive_hint() && self.has_archived(catalog);
         for summary in &self.sessions {
@@ -141,7 +150,11 @@ impl Mercury {
         match library.catalog_snapshot() {
             Ok(catalog) => self.command_sessions_from(&catalog),
             Err(error) => {
-                self.command_error = Some(crate::tr_format!("Could not list local sessions: {error:#}", "无法列出本地会话：{error:#}", "無法列出本機工作階段：{error:#}"))
+                self.command_error = Some(crate::tr_format!(
+                    "Could not list local sessions: {error:#}",
+                    "无法列出本地会话：{error:#}",
+                    "無法列出本機工作階段：{error:#}"
+                ))
             }
         }
     }
@@ -156,11 +169,154 @@ impl Mercury {
                 self.command_error = None;
             }
             Err(error) => {
-                self.command_error = Some(crate::tr_format!("Could not list local sessions: {error:#}", "无法列出本地会话：{error:#}", "無法列出本機工作階段：{error:#}"))
+                self.command_error = Some(crate::tr_format!(
+                    "Could not list local sessions: {error:#}",
+                    "无法列出本地会话：{error:#}",
+                    "無法列出本機工作階段：{error:#}"
+                ))
             }
         }
     }
 }
 
+// Both keyboard and drag moves use the catalog insert-before operation.
+impl Mercury {
+    pub(super) fn pin_drag_action(&mut self, action: PinDrag) -> Task<Message> {
+        match action {
+            PinDrag::Start(id) => {
+                if !self.chat.is_remote() {
+                    self.pin_drag = Some(PinReorder {
+                        id,
+                        target: None,
+                        epoch: self.run_id,
+                    });
+                }
+            }
+            PinDrag::Over(target) => {
+                if let Some(drag) = &mut self.pin_drag {
+                    drag.target = Some(target);
+                }
+            }
+            PinDrag::Leave(target) => {
+                if let Some(drag) = &mut self.pin_drag
+                    && drag.target.as_ref() == Some(&target)
+                {
+                    drag.target = None;
+                }
+            }
+            PinDrag::Drop => {
+                let Some(PinReorder {
+                    id,
+                    target: Some(slot),
+                    epoch,
+                }) = self.pin_drag.take()
+                else {
+                    return Task::none();
+                };
+                if epoch != self.run_id || self.chat.is_remote() {
+                    return Task::none();
+                }
+
+                return self.move_pin(id, slot);
+            }
+        }
+        Task::none()
+    }
+
+    fn pin_list_active(&self) -> bool {
+        self.screen == Screen::Chat
+            && self.sidebar_open
+            && !self.pinned_collapsed
+            && !self.chat.is_remote()
+            && self.pin_drag.is_none()
+            && !self.chat_search
+            && self.search.trim().is_empty()
+            && !onboarding::blocks_chat_shortcuts(self)
+            && self.session_menu.is_none()
+            && !self.layout_menu
+            && !self.attach_menu
+            && !self.agents_menu
+            && !self.composer_menu
+            && self.message_menu.is_none()
+    }
+
+    pub(super) fn pin_shortcut(&mut self, event: &keyboard::Event) -> Option<Task<Message>> {
+        let keyboard::Event::KeyPressed {
+            key: Key::Named(direction @ (Named::ArrowUp | Named::ArrowDown)),
+            modifiers,
+            repeat: false,
+            ..
+        } = event
+        else {
+            return None;
+        };
+        if *modifiers != Modifiers::ALT || !self.pin_list_active() {
+            return None;
+        }
+        let current = &self.current.as_ref()?.id;
+        let mut pins = self
+            .sessions
+            .iter()
+            .filter(|s| s.pinned && self.visible_session(s));
+        let mut previous = None;
+        while let Some(row) = pins.next() {
+            if row.id == *current {
+                let slot = if *direction == Named::ArrowUp {
+                    PinSlot::Before(previous?)
+                } else {
+                    pins.next()?;
+                    pins.next()
+                        .map_or(PinSlot::End, |s| PinSlot::Before(s.id.clone()))
+                };
+                return Some(self.move_pin(row.id.clone(), slot));
+            }
+            previous = Some(row.id.clone());
+        }
+        None
+    }
+
+    fn move_pin(&mut self, id: String, slot: PinSlot) -> Task<Message> {
+        let epoch = self.run_id;
+        let before = match slot {
+            PinSlot::Before(before) if before == id => return Task::none(),
+            PinSlot::Before(before) => Some(before),
+            PinSlot::End => None,
+        };
+        let native = self
+            .find_chat(&id)
+            .is_some_and(|summary| summary.source == SessionSource::Native);
+        if native {
+            match self.chat_connection() {
+                Ok(conn) => {
+                    return Task::perform(
+                        async move {
+                            conn.request(
+                                "catalog.session.move_pin",
+                                serde_json::json!({"session_id": id, "before_session_id": before}),
+                            )
+                            .await
+                        },
+                        move |result| Message::PinMoved(epoch, result),
+                    );
+                }
+                Err(error) => self.error(error),
+            }
+        } else if let Some(library) = &self.library {
+            match library.move_pinned(&id, before.as_deref()) {
+                Ok(()) => self.refresh_sessions(),
+                Err(error) => self.error(crate::tr_format!(
+                    "Could not move the pin: {error:#}",
+                    "无法移动置顶项：{error:#}",
+                    "無法移動釘選項目：{error:#}"
+                )),
+            }
+        }
+
+        Task::none()
+    }
+}
+
+#[cfg(test)]
+mod pin_tests;
 #[cfg(test)]
 mod tests;

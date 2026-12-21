@@ -35,9 +35,16 @@ pub(crate) fn in_profile_with(vars: &[(&str, &str)]) -> bool {
         "{name} failed in its isolated profile:\n{stdout}\n{}",
         String::from_utf8_lossy(&result.stderr),
     );
+    if name.starts_with("ui_performance::") {
+        for line in String::from_utf8_lossy(&result.stderr)
+            .lines()
+            .filter(|line| line.starts_with("UI benchmark "))
+        {
+            eprintln!("{line}");
+        }
+    }
     false
 }
-
 
 pub(crate) fn isolated_ui_test(run: impl FnOnce()) {
     if in_isolated_profile() {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::interaction_tests::isolated_ui_test;
 
-fn saved(lib: &Library, project: Option<&str>, title: &str) -> SessionSummary {
+pub(super) fn saved(lib: &Library, project: Option<&str>, title: &str) -> SessionSummary {
     let row = lib.create_session(project, Some(title)).unwrap();
     Session::open(&row.directory)
         .unwrap()

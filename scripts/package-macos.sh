@@ -53,6 +53,10 @@ for locale in en zh-Hans zh-Hant; do
     mkdir -p "$localized"
     plutil -convert binary1 -o "$localized/InfoPlist.strings" "packaging/macos/$locale.lproj/InfoPlist.strings"
 done
+for group in artwork catalog; do
+    mkdir -p "$destination/Contents/Resources/mercury-art/$group"
+    install -m 644 crates/desktop/assets/"$group"/*.jpg "$destination/Contents/Resources/mercury-art/$group/"
+done
 cp assets/icon.icns "$destination/Contents/Resources/Mercury.icns"
 mkdir -p "$destination/Contents/Resources/Notices"
 for notice in crates/desktop/assets/fonts/*NOTICE.txt crates/desktop/assets/fonts/*LICENSE*.txt; do
