@@ -31,7 +31,7 @@
       "id": "gateway-sessions",
       "paths": [
         "crates/gateway/src/owner", "crates/gateway/src/owner.rs", "crates/gateway/src/session_loop.rs",
-        "crates/gateway/src/session_loop", "crates/gateway/src/session_stats.rs",
+        "crates/gateway/src/session_loop", "crates/gateway/src/session_stats.rs", "crates/gateway/src/transcript_projection.rs",
         "crates/gateway/src/session_stats", "crates/gateway/src/turn_control.rs",
         "crates/gateway/src/replay.rs", "crates/gateway/src/run_projection.rs"
       ],
@@ -51,7 +51,7 @@
     {
       "id": "engine-inference",
       "paths": [
-        "crates/engine/src/inference.rs", "crates/engine/src/inference",
+        "crates/engine/src/inference.rs", "crates/engine/src/model_routing.rs", "crates/engine/src/inference",
         "crates/engine/src/fallback.rs", "crates/engine/src/fallback",
         "crates/engine/src/subagents.rs", "crates/engine/src/subagents",
         "crates/engine/src/turn_plan.rs"
@@ -94,7 +94,7 @@
     {
       "id": "engine-persistence",
       "paths": [
-        "crates/engine/src/db.rs", "crates/engine/src/checkpoint.rs",
+        "crates/engine/src/db.rs", "crates/engine/src/db", "crates/engine/src/checkpoint.rs",
         "crates/engine/src/checkpoint", "crates/engine/src/memory.rs",
         "crates/engine/src/memory", "crates/engine/src/history.rs", "crates/engine/src/history",
         "crates/engine/src/history_search.rs", "crates/engine/src/history_search",
@@ -108,7 +108,7 @@
         "crates/desktop/src/ui.rs", "crates/desktop/src/screens.rs",
         "crates/desktop/src/hud.rs", "crates/desktop/src/hud",
         "crates/desktop/src/chat_view.rs",
-        "crates/desktop/src/chat_view", "crates/desktop/src/appearance.rs",
+        "crates/desktop/src/chat_view", "crates/desktop/src/appearance.rs", "crates/desktop/src/packaged_art.rs",
         "crates/desktop/src/appearance", "crates/desktop/src/overlays.rs",
         "crates/desktop/src/window_frame.rs", "crates/desktop/src/bot_screen.rs",
         "crates/desktop/src/bot_screen", "crates/desktop/src/command_center.rs"
@@ -118,7 +118,7 @@
       "id": "desktop-state",
       "paths": [
         "crates/desktop/src/session_catalog.rs", "crates/desktop/src/session_catalog",
-        "crates/desktop/src/session_order.rs", "crates/desktop/src/chat_scroll.rs",
+        "crates/desktop/src/session_order.rs", "crates/desktop/src/chat_scroll.rs", "crates/desktop/src/transcript_state.rs",
         "crates/desktop/src/reply_pause.rs", "crates/desktop/src/usage_frames.rs"
       ]
     },

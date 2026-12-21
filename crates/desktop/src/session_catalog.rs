@@ -274,46 +274,6 @@ impl Mercury {
         }
         None
     }
-
-    fn move_pin(&mut self, id: String, slot: PinSlot) -> Task<Message> {
-        let epoch = self.run_id;
-        let before = match slot {
-            PinSlot::Before(before) if before == id => return Task::none(),
-            PinSlot::Before(before) => Some(before),
-            PinSlot::End => None,
-        };
-        let native = self
-            .find_chat(&id)
-            .is_some_and(|summary| summary.source == SessionSource::Native);
-        if native {
-            match self.chat_connection() {
-                Ok(conn) => {
-                    return Task::perform(
-                        async move {
-                            conn.request(
-                                "catalog.session.move_pin",
-                                serde_json::json!({"session_id": id, "before_session_id": before}),
-                            )
-                            .await
-                        },
-                        move |result| Message::PinMoved(epoch, result),
-                    );
-                }
-                Err(error) => self.error(error),
-            }
-        } else if let Some(library) = &self.library {
-            match library.move_pinned(&id, before.as_deref()) {
-                Ok(()) => self.refresh_sessions(),
-                Err(error) => self.error(crate::tr_format!(
-                    "Could not move the pin: {error:#}",
-                    "无法移动置顶项：{error:#}",
-                    "無法移動釘選項目：{error:#}"
-                )),
-            }
-        }
-
-        Task::none()
-    }
 }
 
 #[cfg(test)]
