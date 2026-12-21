@@ -35,7 +35,7 @@ struct Observer {
     queue: VecDeque<Event>,
     sequence: u64,
     sent: String,
-    reply_start: usize,
+    completed: Vec<Value>,
     started: bool,
     done: bool,
     gap: bool,
@@ -50,7 +50,7 @@ impl Observer {
             queue: VecDeque::new(),
             sequence: 0,
             sent: String::new(),
-            reply_start: 0,
+            completed: Vec::new(),
             started: false,
             done: false,
             gap: false,
@@ -120,14 +120,15 @@ impl Observer {
     }
 
     fn begin_message(&mut self) {
+        let index = self.completed.len();
         self.event(
             "response.output_item.added",
-            json!({"output_index":0,"item":wire::message(&self.run,None)}),
+            json!({"output_index":index,"item":wire::message(&self.run,index,None)}),
         );
         self.event(
             "response.content_part.added",
-            json!({"output_index":0,"content_index":0,
-            "item_id":wire::message_id(&self.run),"part":wire::part("")}),
+            json!({"output_index":index,"content_index":0,
+            "item_id":wire::message_id(&self.run,index),"part":wire::part("")}),
         );
     }
 
@@ -147,10 +148,11 @@ impl Observer {
                 if self.sent.is_empty() {
                     self.begin_message();
                 }
+                let index = self.completed.len();
                 self.event(
                     "response.output_text.delta",
-                    json!({"output_index":0,
-                    "content_index":0,"item_id":wire::message_id(&self.run),
+                    json!({"output_index":index,
+                    "content_index":0,"item_id":wire::message_id(&self.run,index),
                     "delta":delta,"logprobs":[]}),
                 );
             }
@@ -158,33 +160,69 @@ impl Observer {
         self.sent.push_str(delta);
     }
 
-    fn finish_response(&mut self, response: Value) {
+    fn close_message(&mut self, message: &Value) {
+        let index = self.completed.len();
+        let part = &message["content"][0];
+        self.event(
+            "response.output_text.done",
+            json!({"output_index":index,"content_index":0,
+            "item_id":message["id"],"text":part["text"],"logprobs":[]}),
+        );
+        self.event(
+            "response.content_part.done",
+            json!({"output_index":index,"content_index":0,
+            "item_id":message["id"],"part":part}),
+        );
+        self.event(
+            "response.output_item.done",
+            json!({"output_index":index,"item":message}),
+        );
+    }
+
+    fn close_narration(&mut self) {
+        if !self.sent.is_empty() {
+            let item = wire::message(&self.run, self.completed.len(), Some(&self.sent));
+            self.close_message(&item);
+            self.completed.push(item);
+            self.sent.clear();
+        }
+    }
+
+    fn batch(&mut self, receipt: &Value, state: &Value, delta: &str, ends: &[usize]) {
+        if self.protocol == Protocol::Chat {
+            self.text(receipt, state, delta);
+            if let Some(&last) = ends.last() {
+                self.sent.clear();
+                self.sent.push_str(&delta[last..]);
+            }
+            return;
+        }
+        let mut start = 0;
+        for &end in ends {
+            self.text(receipt, state, &delta[start..end]);
+            self.close_narration();
+            start = end;
+        }
+        self.text(receipt, state, &delta[start..]);
+    }
+
+    fn finish_response(&mut self, mut response: Value) {
         if response["status"] == "completed" {
             if self.sent.is_empty() {
                 self.begin_message();
             }
-            let message = &response["output"][0];
-            let part = &message["content"][0];
-            self.event(
-                "response.output_text.done",
-                json!({"output_index":0,"content_index":0,
-                "item_id":message["id"],"text":part["text"],"logprobs":[]}),
-            );
-            self.event(
-                "response.content_part.done",
-                json!({"output_index":0,"content_index":0,
-                "item_id":message["id"],"part":part}),
-            );
-            self.event(
-                "response.output_item.done",
-                json!({"output_index":0,"item":message}),
-            );
+            let index = self.completed.len();
+            response["output"][0]["id"] = json!(wire::message_id(&self.run, index));
+            self.close_message(&response["output"][0]);
+            if let Some(items) = response["output"].as_array_mut() {
+                items.splice(..0, self.completed.drain(..));
+            }
             for (index, item) in response["output"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .enumerate()
-                .skip(1)
+                .skip(index + 1)
             {
                 let payload = json!({"output_index":index,"item":item});
                 self.event("response.output_item.added", payload.clone());
@@ -206,11 +244,7 @@ impl Observer {
             let text = state["text"].as_str().unwrap_or_default();
             // SSE is append-only. If the owner rewrote this segment, replaying
             // the whole answer would silently corrupt the client's transcript.
-            let Some(delta) = self
-                .sent
-                .get(self.reply_start..)
-                .and_then(|sent| text.strip_prefix(sent))
-            else {
+            let Some(delta) = text.strip_prefix(&self.sent) else {
                 self.error(
                     "The final reply changed during streaming. Retrieve the native run receipt",
                 );
@@ -233,21 +267,25 @@ impl Observer {
             self.open(&receipt, &state);
         }
         self.gap |= state["gap"] == true;
-        if !self.gap
-            && let Some(offset) = state["reply_start"].as_u64()
-        {
-            self.reply_start = self.sent.len().saturating_add(offset as usize);
+        let terminal = wire::terminal(&state);
+        if !self.gap {
+            // At settlement the receipt is the only source of new text, but a
+            // boundary can still close a narration emitted on the previous poll.
+            let delta = if terminal {
+                ""
+            } else {
+                state["delta"].as_str().unwrap_or_default()
+            };
+            let Some(ends) = boundaries(&state, delta) else {
+                self.done = true;
+                self.error("Invalid assistant segment boundary");
+                return;
+            };
+            self.batch(&receipt, &state, delta, &ends);
         }
-        if wire::terminal(&state) {
+        if terminal {
             self.finish(&receipt, &state);
             return;
-        }
-        if !self.gap {
-            self.text(
-                &receipt,
-                &state,
-                state["delta"].as_str().unwrap_or_default(),
-            );
         }
         if self.pending != state["pending"] {
             self.pending = state["pending"].clone();
@@ -260,6 +298,28 @@ impl Observer {
             }
         }
     }
+}
+
+// Older gateways supplied only the final boundary. Validate every byte offset
+// before emitting any text from the batch, including multi-byte characters.
+fn boundaries(state: &Value, delta: &str) -> Option<Vec<usize>> {
+    let offsets = match &state["segment_ends"] {
+        Value::Array(ends) => ends.as_slice(),
+        Value::Null if state["reply_start"].is_null() => &[],
+        Value::Null => std::slice::from_ref(&state["reply_start"]),
+        _ => return None,
+    };
+    let mut result = Vec::with_capacity(offsets.len());
+    let mut last = 0;
+    for offset in offsets {
+        let end = usize::try_from(offset.as_u64()?).ok()?;
+        if end < last || !delta.is_char_boundary(end) {
+            return None;
+        }
+        result.push(end);
+        last = end;
+    }
+    Some(result)
 }
 
 #[cfg(test)]

@@ -350,10 +350,10 @@ impl Run {
         let active = view.running && view.current_admission.as_deref() == Some(&self.admission);
         let pending = active.then(|| open_requests(&view).next()).flatten();
         let gap = view.replay_requires_snapshot(after, epoch);
-        let (delta, reply_start) = if !gap && (active || (after != 0 && receipt.status == "terminal")) {
+        let (delta, segment_ends) = if !gap && (active || (after != 0 && receipt.status == "terminal")) {
             adapter_output(view.replay_after(after), &self.admission, active)
         } else {
-            (String::new(), None)
+            (String::new(), Vec::new())
         };
         let tools = if receipt.status == "terminal" {
             completed_tools(&view, receipt)
@@ -364,7 +364,8 @@ impl Run {
             "receipt":{"status":receipt.status, "outcome":receipt.outcome,
                 "result":{"text":receipt.result.as_ref().and_then(|result|result["text"].as_str())}},
             "model":receipt.model, "created":receipt.admitted_ns / 1_000_000_000,
-            "tools":tools, "open_requests":[pending], "delta":delta, "reply_start":reply_start,
+            "tools":tools, "open_requests":[pending], "delta":delta,
+            "reply_start":segment_ends.last(), "segment_ends":segment_ends,
             "epoch":view.replay_epoch,"sequence":view.sequence,"gap":gap
         });
         Ok((snapshot, changes))
@@ -372,18 +373,19 @@ impl Run {
 }
 
 // The receipt holds the final assistant segment, excluding pre-tool narration.
-// Report its byte offset in this batch. Never forward the user's correction.
+// Preserve every boundary as a UTF-8 byte offset within this batch. A slow
+// observer can see several segments at once. Never forward the user's correction.
 // At settlement only the receipt may supply new text.
 fn adapter_output<'a>(
     events: impl Iterator<Item = &'a Value>,
     admission: &str,
     active: bool,
-) -> (String, Option<usize>) {
+) -> (String, Vec<usize>) {
     let mut delta = String::new();
-    let mut reply_start = None;
+    let mut segment_ends = Vec::new();
     for event in events.filter(|event| event["admission_id"] == admission) {
         match event["type"].as_str() {
-            Some("message.interim" | "message.correction") => reply_start = Some(delta.len()),
+            Some("message.interim" | "message.correction") => segment_ends.push(delta.len()),
             Some("message.delta") if active => {
                 if let Some(text) = event["payload"]["text"].as_str() {
                     delta.push_str(text);
@@ -392,7 +394,7 @@ fn adapter_output<'a>(
             _ => {}
         }
     }
-    (delta, reply_start)
+    (delta, segment_ends)
 }
 
 fn completed_tools(view: &View, receipt: &Receipt) -> Vec<Value> {
@@ -668,9 +670,9 @@ mod tests {
             json!({"type":"message.delta","admission_id":"one","payload":{"text":"reply"}}),
             json!({"type":"message.interim","admission_id":"two"}),
         ];
-        assert_eq!(adapter_output(events.iter(), "one", true), ("你好!reply".into(), Some("你好!".len())));
-        assert_eq!(adapter_output(events.iter(), "one", false), (String::new(), Some(0)));
-        assert_eq!(adapter_output(events[5..].iter(), "one", true), ("reply".into(), None));
+        assert_eq!(adapter_output(events.iter(), "one", true), ("你好!reply".into(), vec!["你好".len(), "你好!".len()]));
+        assert_eq!(adapter_output(events.iter(), "one", false), (String::new(), vec![0, 0]));
+        assert_eq!(adapter_output(events[5..].iter(), "one", true), ("reply".into(), vec![]));
     }
 
     #[tokio::test]

@@ -111,7 +111,12 @@ async fn tool_narration_is_separate_from_the_final_assistant_segment() {
             ],
         )
         .await;
-        assert_eq!(chunks(&output), ["One ", "🔎Answer", "."]);
+        if protocol == Protocol::Responses {
+            assert_eq!(chunks(&output), ["One ", "🔎", "Answer", "."]);
+            assert_message_items(&output, &["One 🔎", "Answer."]);
+        } else {
+            assert_eq!(chunks(&output), ["One ", "🔎Answer", "."]);
+        }
         assert!(completed(&output));
         let settled = frames(
             protocol,
@@ -122,6 +127,9 @@ async fn tool_narration_is_separate_from_the_final_assistant_segment() {
         )
         .await;
         assert_eq!(chunks(&settled), ["checking...", "ready"]);
+        if protocol == Protocol::Responses {
+            assert_message_items(&settled, &["checking...", "ready"]);
+        }
         assert!(completed(&settled));
     }
 }
@@ -152,4 +160,100 @@ async fn an_approval_is_reported_once_even_across_idle_heartbeats() {
         assert_eq!(notices, 1);
         assert!(completed(&output));
     }
+}
+
+fn assert_message_items(events: &[Value], expected: &[&str]) {
+    let output = events.last().unwrap()["response"]["output"]
+        .as_array()
+        .unwrap();
+    let mut ids = std::collections::HashSet::new();
+    for (sequence, event) in events.iter().enumerate() {
+        assert_eq!(event["sequence_number"], sequence);
+    }
+    for (index, &text) in expected.iter().enumerate() {
+        let item = &output[index];
+        let id = item["id"].as_str().unwrap();
+        assert!(ids.insert(id));
+        assert_eq!(item["type"], "message");
+        assert_eq!(item["content"][0]["text"], text);
+        let frames: Vec<_> = events
+            .iter()
+            .filter(|e| e["output_index"] == index)
+            .collect();
+        assert_eq!(frames[0]["type"], "response.output_item.added");
+        assert_eq!(frames[0]["item"]["id"], id);
+        assert_eq!(frames[1]["type"], "response.content_part.added");
+        let n = frames.len();
+        assert_eq!(frames[n - 3]["type"], "response.output_text.done");
+        assert_eq!(frames[n - 3]["text"], text);
+        assert_eq!(frames[n - 2]["type"], "response.content_part.done");
+        assert_eq!(frames[n - 2]["part"], item["content"][0]);
+        assert_eq!(frames[n - 1]["type"], "response.output_item.done");
+        assert_eq!(&frames[n - 1]["item"], item);
+        assert!(frames[1..n - 1].iter().all(|event| event["item_id"] == id));
+        let deltas: String = frames
+            .iter()
+            .filter_map(|event| event["delta"].as_str())
+            .collect();
+        assert_eq!(deltas, text);
+    }
+}
+
+#[tokio::test]
+async fn several_merged_narrations_use_distinct_items_and_shift_tool_indices() {
+    let events = frames(Protocol::Responses, [
+        json!({"delta":"first "}),
+        json!({"delta":"🌍中ok","segment_ends":[4,7,7],"reply_start":7}),
+        json!({"status":"completed","text":"okay","tools":[{"name":"terminal","approved":true}]}),
+    ]).await;
+    assert_message_items(&events, &["first 🌍", "中", "okay"]);
+    let output = events.last().unwrap()["response"]["output"]
+        .as_array()
+        .unwrap();
+    assert_eq!(output.len(), 5);
+    for (index, kind) in [(3, "function_call"), (4, "function_call_output")] {
+        assert_eq!(output[index]["type"], kind);
+        let frames: Vec<_> = events
+            .iter()
+            .filter(|event| event["output_index"] == index)
+            .collect();
+        assert_eq!(frames.len(), 2);
+        assert!(frames.iter().all(|frame| frame["item"] == output[index]));
+    }
+    assert!(
+        events
+            .iter()
+            .filter_map(|e| e["output_index"].as_u64())
+            .is_sorted()
+    );
+}
+
+#[tokio::test]
+async fn invalid_boundaries_do_not_emit_partial_utf8_or_complete_a_stream() {
+    for protocol in BOTH {
+        for invalid in [
+            json!([1]),
+            json!([4, 0]),
+            json!([50]),
+            json!([-1]),
+            json!("bad"),
+        ] {
+            let events = frames(protocol, [json!({"delta":"🌍", "segment_ends":invalid})]).await;
+            assert!(chunks(&events).is_empty());
+            assert!(!completed(&events));
+        }
+    }
+}
+
+#[tokio::test]
+async fn empty_boundaries_create_no_phantom_narrations() {
+    let events = frames(
+        Protocol::Responses,
+        [
+            json!({"delta":"starting","segment_ends":[0,0]}),
+            json!({"status":"completed","text":"","segment_ends":[0,0]}),
+        ],
+    )
+    .await;
+    assert_message_items(&events, &["starting", ""]);
 }

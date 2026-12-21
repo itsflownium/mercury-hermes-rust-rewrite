@@ -106,6 +106,13 @@ impl Provider {
                             "choices":[{"index":0,"delta":{"content":"Approved command completed."},"finish_reason":"stop"}]
                         })
                     )
+                } else if last["content"] == "narrate before approval" {
+                    let first = json!({"choices":[{"index":0,"delta":{"content":"Checking 🔎"},"finish_reason":null}]});
+                    let call = json!({"index":0,"id":"narration","function":{
+                        "name":"terminal","arguments":json!({"command":"echo http-run-fixture"}).to_string()
+                    }});
+                    let second = json!({"choices":[{"index":0,"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]});
+                    format!("data: {first}\n\ndata: {second}\n\ndata: [DONE]\n\n")
                 } else if last["content"]
                     .as_str()
                     .is_some_and(|text| text.contains("stream sentinel"))

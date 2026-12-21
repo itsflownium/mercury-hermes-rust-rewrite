@@ -98,17 +98,21 @@ pub(super) fn chat(
         "mercury":receipt})
 }
 
-pub(super) fn message_id(run: &str) -> String {
-    format!("msg_{}", run.strip_prefix("run_").unwrap_or(run))
+pub(super) fn message_id(run: &str, index: usize) -> String {
+    let id = run.strip_prefix("run_").unwrap_or(run);
+    match index {
+        0 => format!("msg_{id}"),
+        _ => format!("msg_{id}_{index}"),
+    }
 }
 
 pub(super) fn part(text: &str) -> Value {
     json!({"type":"output_text","text":text,"annotations":[],"logprobs":[]})
 }
 
-pub(super) fn message(run: &str, text: Option<&str>) -> Value {
+pub(super) fn message(run: &str, index: usize, text: Option<&str>) -> Value {
     let content: Vec<_> = text.into_iter().map(part).collect();
-    json!({"id":message_id(run),"type":"message","role":"assistant","content":content,
+    json!({"id":message_id(run, index),"type":"message","role":"assistant","content":content,
         "status":if text.is_some(){"completed"}else{"in_progress"}})
 }
 
@@ -138,6 +142,7 @@ pub(super) fn response(receipt: &Value, state: &Value, opening: bool) -> Value {
             Some("completed") => {
                 output.push(message(
                     run,
+                    0,
                     Some(state["text"].as_str().unwrap_or_default()),
                 ));
                 append_tools(&mut output, run, &state["tools"]);

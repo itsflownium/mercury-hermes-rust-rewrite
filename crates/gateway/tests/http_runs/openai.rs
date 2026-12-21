@@ -400,6 +400,23 @@ assert done.id == pending.id and done.output_text == "Approved command completed
 assert [item.type for item in done.output] == ["message","function_call","function_call_output"]
 assert done.output[1].call_id == done.output[2].call_id
 assert done.output[1].arguments == "{}" and "http-run-fixture" not in done.output[2].output
+with client.responses.stream(model=model, input="narrate before approval") as stream:
+    deltas, closed, approvals = {}, {}, 0
+    for event in stream:
+        if event.type == "response.output_text.delta":
+            deltas[event.item_id] = deltas.get(event.item_id, "") + event.delta
+        elif event.type == "response.output_text.done":
+            assert deltas[event.item_id] == event.text
+            closed[event.item_id] = event.text
+        elif event.type in ("response.created", "response.in_progress") and event.response.mercury["pending"]:
+            if not approvals:
+                approve_fixture(event.response.mercury)
+                approvals += 1
+    final = stream.get_final_response()
+    assert approvals == 1 and final.status == "completed"
+    assert [item.type for item in final.output] == ["message","message","function_call","function_call_output"]
+    assert [closed[item.id] for item in final.output[:2]] == ["Checking 🔎", "Approved command completed."]
+    assert [item.content[0].text for item in final.output[:2]] == list(closed.values())
 approval_messages = [{"role":"user","content":"wait for approval"}]
 with client.chat.completions.create(model=model, messages=approval_messages, stream=True) as stream:
     approvals, parts = 0, []

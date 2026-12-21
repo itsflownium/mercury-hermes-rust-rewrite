@@ -282,7 +282,7 @@ impl RunTicket {
             "status":public::status(&state),"model":state["model"],"created":state["created"],
             "settled":state["receipt"]["status"] == "terminal","tools":state["tools"],"pending":pending,"text":state["receipt"]["result"]["text"],
             "delta":state["delta"],"epoch":state["epoch"],"sequence":state["sequence"],
-            "gap":state["gap"],"reply_start":state["reply_start"]
+            "gap":state["gap"],"reply_start":state["reply_start"],"segment_ends":state["segment_ends"]
         });
         Ok((snapshot, changes))
     }
