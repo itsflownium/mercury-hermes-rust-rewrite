@@ -17,6 +17,34 @@ from check_crate_boundaries import check, read_metadata
 from check_semantic_architecture import RATCHET, ROOT, build_snapshot, check_ceilings, check_naming, check_scan_regressions
 
 
+class PatchReport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = runpy.run_path(str(ROOT / "scripts" / "report-patches.py"))
+
+    def test_only_stable_non_yanked_releases_count(self):
+        releases = self.report["releases"]
+        records = [{"vers": v, "yanked": False} for v in
+                   ("0.14.9", "0.14.10", "0.14.11-beta.2", "0.15.0", "1.0.1", "1.2.0")]
+        records.append({"vers": "2.0.0", "yanked": True})
+        self.assertEqual(releases(records, "0.14.1"), ("0.14.10", "1.2.0"))
+        self.assertEqual(releases(records, "1.0.2"), ("1.2.0", "1.2.0"))
+        self.assertEqual(releases(records, "0.8.0"), ("none", "1.2.0"))
+
+    def test_sparse_index_keys(self):
+        path = self.report["index_path"]
+        self.assertEqual(path("a"), "1/a")
+        self.assertEqual(path("ab"), "2/ab")
+        self.assertEqual(path("Abc"), "3/a/abc")
+        self.assertEqual(path("glib"), "gl/ib/glib")
+
+    def test_all_overrides_match_the_lockfile_offline(self):
+        with patch("urllib.request.urlopen", side_effect=AssertionError("unexpected network access")):
+            actual = list(self.report["inventory"](ROOT))
+        self.assertTrue(actual)
+        self.assertEqual(len(actual), len({name for name, _, _ in actual}))
+
+
 class GlibBackport(unittest.TestCase):
     def test_only_the_pinned_source_gets_the_exception(self):
         audit = runpy.run_path(str(ROOT / "scripts/audit-glib-backport.py"))

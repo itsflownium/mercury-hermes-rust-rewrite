@@ -112,6 +112,12 @@ Configure branch protection on `main` to require `Build passed`, both Standards 
 
 The Build workflow passes the repository variable `MERCURY_GOOGLE_DESKTOP_CLIENT_ID` when compiling packages. Set it to the registered Mercury Desktop OAuth client ID for a build that offers Google gateway sign-in. For a local package, set the same environment variable before compiling. See [Teams gateway setup](../crates/gateway/README.md#teams-member-profiles).
 
+## Review dependency overrides
+
+Run `python3 -B scripts/report-patches.py` to compare each Cargo override with the lockfile. Add `--upstream` to query the public crates.io index. The existing weekly and manual Security runs include the [report](../scripts/report-patches.py). For 0.x releases it groups by minor version, and for stable major versions it groups by major version. Yanked releases and prereleases are excluded. An unavailable registry leaves an explicit gap in the report.
+
+A newer version is a cue for review. Verify that it contains the required changes before dropping an override. See the [Discord voice backports](../vendor/DISCORD-VOICE-PATCHES.md), [software renderer fixes](../vendor/ICED-SOFTWARE-RENDERER-PATCHES.md) and [GLib backport audit](../scripts/audit-glib-backport.py). The [Reliquary environment](../vendor/reliquary-project-environment/Cargo.toml) follows the workspace Git revision. The [bundled translation archive](../vendor/herdr-translate-c/README.md) follows the pinned Zig package hash separately.
+
 ## Refresh the gateway inventory
 
 The [Rust inventory test](../crates/gateway/src/gateway_inventory.rs) compares the [method table](../FEATURE_PARITY.md#gateway-contract-inventory) and [counts](../API_PARITY_REPORT.md#advertised-methods) with the compiled registrations used by `rpc.discover`. The default gateway enables Reliquary. The inventory excludes runtime adapter registrations and caller-specific filters. A matching name still needs a client test for its request, response and effects.
