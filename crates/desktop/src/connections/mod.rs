@@ -1182,6 +1182,90 @@ fn provider_card(state: &State, dark: bool) -> Element<'_, Message> {
     card.into()
 }
 
+/// Show each saved gateway under its own identity, including which one is active.
+fn saved_connections(app: &Mercury) -> Element<'_, Message> {
+    let state = &app.connections;
+    let dark = app.dark;
+    let active_row = state.config.registry.active.clone();
+    let mut saved_rows: Vec<Element<'_, Message>> = Vec::new();
+    for entry in ordered_rows(&state.config.registry, &state.filter) {
+        let entry = &entry;
+        let id = entry.id.clone();
+        let remote_open = app.gateway_pool.iter()
+            .filter(|(route, _)| saved_route_matches(route, &entry.url))
+            .any(|(_, connection)| connection.is_open());
+        let connected = row_connected(entry, state.tunnel.is_some(), (state.config.mode, &state.config.ssh), remote_open);
+        if state.renaming.as_ref().is_some_and(|(renaming, _)| *renaming == id) {
+            let draft = state.renaming.as_ref().map(|(_, draft)| draft.clone()).unwrap_or_default();
+            saved_rows.push(container(row![
+                text_input(tr("Name this connection"), &draft).size(13).padding([7, 10]).width(Length::Fill)
+                    .style(settings::field_style(dark)).on_input(|v| Message::Connection(Action::RenameInput(v))),
+                button(text(tr("Rename")).size(13)).padding([7, 12]).on_press(Message::Connection(Action::RenameCommit)),
+                button(text(tr("Cancel")).size(13)).padding([7, 12]).style(ui::quiet_button).on_press(Message::Connection(Action::RenameCancel)),
+            ].spacing(8).align_y(Alignment::Center)).padding([10, 16]).into());
+            continue;
+        }
+        let mut detail = format!("{} · {}", match entry.mode { Mode::Local => tr("Local"), Mode::Remote => tr("Remote"), Mode::Cloud => tr("Cloud"), Mode::Ssh => "SSH" }, entry.target());
+        if row_in_use(active_row.as_deref(), &id) { detail.push_str(tr(" · In use")); }
+        detail.push_str(if connected { tr(" · Connected") } else { tr(" · Disconnected") });
+        let dial = |label: &'static str, action: Action| button(text(label).size(12)).padding([5, 10]).on_press(Message::Connection(action));
+        let mut controls = row![].spacing(6);
+        match entry.mode {
+            Mode::Remote | Mode::Ssh => {
+                controls = controls
+                    .push(button(text(tr("Test")).size(12)).padding([5, 10]).style(ui::quiet_button).on_press(Message::Connection(Action::TestSaved(id.clone()))))
+                    .push(dial(if connected { tr("Disconnect") } else { tr("Connect") }, if connected { Action::DisconnectSaved(id.clone()) } else { Action::ConnectSaved(id.clone()) }));
+            }
+            Mode::Cloud | Mode::Local => {}
+        }
+        if !row_in_use(active_row.as_deref(), &id) {
+            controls = controls.push(dial(tr("Use"), Action::UseSaved(id.clone())));
+        }
+        controls = controls
+            .push(button(text(tr("Rename")).size(12)).padding([5, 10]).style(ui::quiet_button).on_press(Message::Connection(Action::RenameStart(id.clone()))))
+            .push(button(text(tr("Remove")).size(12)).padding([5, 10]).style(ui::quiet_button).on_press(Message::Connection(Action::RemoveSaved(id.clone()))));
+        saved_rows.push(settings::card_row_owned(entry.label.clone(), detail, controls.into(), dark));
+    }
+    saved_rows.push(container(row![
+        text_input(tr("Name this connection (blank names it after its host)"), &state.name).size(13).padding([7, 10]).width(Length::Fill).style(settings::field_style(dark)).on_input(|v| Message::Connection(Action::SaveAs(v))),
+        button(text(tr("Save connection")).size(13)).padding([7, 12]).on_press(Message::Connection(Action::SaveNamed)),
+    ].spacing(8).align_y(Alignment::Center)).padding([12, 16]).into());
+    if shows_gateway_search(state.config.registry.gateways.len(), &state.filter) {
+        // Keep the field while it narrows the list, even if a removal drops the
+        // count below the threshold, or the filter would apply with no way to
+        // clear it.
+        saved_rows.insert(0, container(text_input(tr("Search gateways"), &state.filter).size(13).padding([7, 10]).width(Length::Fill)
+            .style(settings::field_style(dark)).on_input(|v| Message::Connection(Action::Filter(v)))).padding([12, 16]).into());
+    }
+    settings::card(saved_rows, dark)
+}
+
+fn diagnostics_card(connection: Mode, ready: bool, dark: bool) -> Element<'static, Message> {
+    let copy = button(text(tr("Copy")).size(13))
+        .padding([7, 12])
+        .on_press_with(move || Message::Copy(diagnostic_snapshot(connection, ready)));
+    let open = button(text(tr("Open logs")).size(13))
+        .padding([7, 12])
+        .on_press(Message::Connection(Action::OpenLogs));
+    settings::card(
+        vec![
+            settings::card_row(
+                tr("Copy diagnostics"),
+                tr("Copy the app version, system type, connection mode, chat readiness and startup timings."),
+                copy.into(),
+                dark,
+            ),
+            settings::card_row(
+                tr("Open logs"),
+                tr("Reveal the desktop data folder in your file manager — useful when the gateway fails to start."),
+                open.into(),
+                dark,
+            ),
+        ],
+        dark,
+    )
+}
+
 /// Build the export solely from in-memory, typed fields. Never copy a file
 /// from a writable profile or pass a free-form error through to the clipboard.
 fn diagnostic_snapshot(connection: Mode, chat_ready: bool) -> String {
@@ -1333,68 +1417,12 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
             _ => tr("Connect starts the agent on that machine over SSH and tunnels to it; while connected, new messages run there and their replies are kept in your local chat."),
         }).size(12).color(p.muted));
     }
-    // Saved connections (connections-registry.tsx). Every saved gateway is a row
-    // with its own identity, so the list can hold several of each kind and the
-    // one in use is marked rather than inferred.
-    let active_row = state.config.registry.active.clone();
-    let mut saved_rows: Vec<Element<'_, Message>> = Vec::new();
-    for entry in ordered_rows(&state.config.registry, &state.filter) {
-        let entry = &entry;
-        let id = entry.id.clone();
-        let remote_open = app.gateway_pool.iter()
-            .filter(|(route, _)| saved_route_matches(route, &entry.url))
-            .any(|(_, connection)| connection.is_open());
-        let connected = row_connected(entry, state.tunnel.is_some(), (state.config.mode, &state.config.ssh), remote_open);
-        if state.renaming.as_ref().is_some_and(|(renaming, _)| *renaming == id) {
-            let draft = state.renaming.as_ref().map(|(_, draft)| draft.clone()).unwrap_or_default();
-            saved_rows.push(container(row![
-                text_input(tr("Name this connection"), &draft).size(13).padding([7, 10]).width(Length::Fill)
-                    .style(settings::field_style(dark)).on_input(|v| Message::Connection(Action::RenameInput(v))),
-                button(text(tr("Rename")).size(13)).padding([7, 12]).on_press(Message::Connection(Action::RenameCommit)),
-                button(text(tr("Cancel")).size(13)).padding([7, 12]).style(ui::quiet_button).on_press(Message::Connection(Action::RenameCancel)),
-            ].spacing(8).align_y(Alignment::Center)).padding([10, 16]).into());
-            continue;
-        }
-        let mut detail = format!("{} · {}", match entry.mode { Mode::Local => tr("Local"), Mode::Remote => tr("Remote"), Mode::Cloud => tr("Cloud"), Mode::Ssh => "SSH" }, entry.target());
-        if row_in_use(active_row.as_deref(), &id) { detail.push_str(tr(" · In use")); }
-        detail.push_str(if connected { tr(" · Connected") } else { tr(" · Disconnected") });
-        let dial = |label: &'static str, action: Action| button(text(label).size(12)).padding([5, 10]).on_press(Message::Connection(action));
-        let mut controls = row![].spacing(6);
-        match entry.mode {
-            Mode::Remote | Mode::Ssh => {
-                controls = controls
-                    .push(button(text(tr("Test")).size(12)).padding([5, 10]).style(ui::quiet_button).on_press(Message::Connection(Action::TestSaved(id.clone()))))
-                    .push(dial(if connected { tr("Disconnect") } else { tr("Connect") }, if connected { Action::DisconnectSaved(id.clone()) } else { Action::ConnectSaved(id.clone()) }));
-            }
-            Mode::Cloud | Mode::Local => {}
-        }
-        if !row_in_use(active_row.as_deref(), &id) {
-            controls = controls.push(dial(tr("Use"), Action::UseSaved(id.clone())));
-        }
-        controls = controls
-            .push(button(text(tr("Rename")).size(12)).padding([5, 10]).style(ui::quiet_button).on_press(Message::Connection(Action::RenameStart(id.clone()))))
-            .push(button(text(tr("Remove")).size(12)).padding([5, 10]).style(ui::quiet_button).on_press(Message::Connection(Action::RemoveSaved(id.clone()))));
-        saved_rows.push(settings::card_row_owned(entry.label.clone(), detail, controls.into(), dark));
-    }
-    saved_rows.push(container(row![
-        text_input(tr("Name this connection (blank names it after its host)"), &state.name).size(13).padding([7, 10]).width(Length::Fill).style(settings::field_style(dark)).on_input(|v| Message::Connection(Action::SaveAs(v))),
-        button(text(tr("Save connection")).size(13)).padding([7, 12]).on_press(Message::Connection(Action::SaveNamed)),
-    ].spacing(8).align_y(Alignment::Center)).padding([12, 16]).into());
-    if shows_gateway_search(state.config.registry.gateways.len(), &state.filter) {
-        // Keep the field while it narrows the list, even if a removal drops the
-        // count below the threshold, or the filter would apply with no way to
-        // clear it.
-        saved_rows.insert(0, container(text_input(tr("Search gateways"), &state.filter).size(13).padding([7, 10]).width(Length::Fill)
-            .style(settings::field_style(dark)).on_input(|v| Message::Connection(Action::Filter(v)))).padding([12, 16]).into());
-    }
-    body = body.push(Space::new().height(16)).push(settings::section_title(tr("Saved connections"), dark)).push(settings::card(saved_rows, dark));
-    let (connection, ready) = (state.config.mode, app.chat.ready);
-    body = body.push(Space::new().height(16)).push(settings::section_title(tr("Diagnostics"), dark)).push(settings::card(vec![settings::card_row(
-        tr("Copy diagnostics"), tr("Copy the app version, system type, connection mode, chat readiness and startup timings."),
-        button(text(tr("Copy")).size(13)).padding([7, 12])
-            .on_press_with(move || Message::Copy(diagnostic_snapshot(connection, ready))).into(), dark),
-        settings::card_row(tr("Open logs"), tr("Reveal the desktop data folder in your file manager — useful when the gateway fails to start."),
-        button(text(tr("Open logs")).size(13)).padding([7, 12]).on_press(Message::Connection(Action::OpenLogs)).into(), dark)], dark));
+    body = body.push(Space::new().height(16))
+        .push(settings::section_title(tr("Saved connections"), dark))
+        .push(saved_connections(app))
+        .push(Space::new().height(16))
+        .push(settings::section_title(tr("Diagnostics"), dark))
+        .push(diagnostics_card(state.config.mode, app.chat.ready, dark));
     settings::settings_content(body.into())
 }
 
