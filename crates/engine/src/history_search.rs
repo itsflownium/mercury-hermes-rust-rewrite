@@ -1,6 +1,6 @@
 //! Derived full-text index of the visible native transcript.
 use anyhow::{Result, ensure};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use unicode_normalization::char::is_combining_mark;
@@ -86,19 +86,45 @@ CREATE TRIGGER search_turn_insert AFTER INSERT ON turns BEGIN
  SELECT conversation, turn_index, message_index, role, body FROM search_projection
  WHERE conversation = new.conversation AND turn_index = new.position;
 END;
-CREATE TRIGGER search_turn_update AFTER UPDATE OF body ON turns BEGIN
- DELETE FROM search_messages WHERE conversation = old.conversation AND turn_index = old.position;
- INSERT INTO search_messages(conversation, turn_index, message_index, role, body)
- SELECT conversation, turn_index, message_index, role, body FROM search_projection
- WHERE conversation = new.conversation AND turn_index = new.position;
-END;
 INSERT INTO search_messages(conversation, turn_index, message_index, role, body)
  SELECT conversation, turn_index, message_index, role, body FROM search_projection;
 "#;
 
-pub(crate) fn install(db: &mut Connection) -> Result<()> {
-    crate::db::ensure_extension(db, "search_messages", SCHEMA)
+// Keep stable rowids for unchanged messages. A tool turn can grow many times before
+// it finishes. Replacing every row on each write also rewrites every FTS posting.
+const UPDATE_INDEX: &str = r#"
+DROP TRIGGER IF EXISTS search_turn_update;
+DROP TRIGGER IF EXISTS search_messages_update;
+CREATE TRIGGER search_messages_update AFTER UPDATE OF body ON search_messages
+WHEN old.body IS NOT new.body BEGIN
+  INSERT INTO search_fts(search_fts, rowid, body) VALUES ('delete', old.id, old.body);
+  INSERT INTO search_fts(rowid, body) VALUES (new.id, new.body);
+END;
+CREATE TRIGGER search_turn_update AFTER UPDATE OF body ON turns
+WHEN old.body IS NOT new.body BEGIN
+  DELETE FROM search_messages
+  WHERE conversation = old.conversation AND turn_index = old.position
+    AND message_index NOT IN (
+      SELECT message_index FROM search_projection
+      WHERE conversation = new.conversation AND turn_index = new.position
+    );
+  INSERT INTO search_messages(conversation, turn_index, message_index, role, body)
+  SELECT conversation, turn_index, message_index, role, body FROM search_projection
+  WHERE conversation = new.conversation AND turn_index = new.position
+  ON CONFLICT(conversation, turn_index, message_index) DO UPDATE
+  SET role = excluded.role, body = excluded.body
+  WHERE role IS NOT excluded.role OR body IS NOT excluded.body;
+END;
+"#;
+
+pub(crate) fn install(change: &Transaction<'_>) -> Result<()> {
+    if !crate::db::has_table(change, "search_messages")? {
+        change.execute_batch(SCHEMA)?;
+    }
+    change.execute_batch(UPDATE_INDEX)?;
+    Ok(())
 }
+
 fn terms(text: &str) -> Vec<&str> {
     // Keep combining sequences intact for the index's tokenizer.
     text.split(|c: char| !c.is_alphanumeric() && !is_combining_mark(c) && c != '_')
@@ -293,6 +319,9 @@ pub fn rebuild(root: &Path, session_ids: &[String]) -> Result<usize> {
     tx.commit()?;
     Ok(usize::try_from(count)?)
 }
+
+#[cfg(test)]
+mod incremental_tests;
 
 #[cfg(test)]
 mod tests {

@@ -646,6 +646,9 @@ impl Store {
 }
 
 #[cfg(test)]
+mod storage_timing;
+
+#[cfg(test)]
 mod storage_tests {
     use super::*;
     use serde_json::json;

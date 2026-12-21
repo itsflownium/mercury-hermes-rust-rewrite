@@ -22,6 +22,25 @@ The smoke scripts also sample the launched process for five seconds after the in
 
 Use `python3 benchmarks/summarize.py --smoke dist/smoke-linux.startup` for the same single-run summary as CI, substituting the relevant trace. Use `--startup` for comparisons. The summary warns if Windows observed only a handle. The comparison requires a redraw marker for every launch.
 
+## Measure storage during a tool turn
+
+Run the [storage fixture](../crates/engine/src/history/storage_timing.rs) from the repository root.
+
+```sh
+cargo test --locked -p mercury-engine --lib measure_tool_turn_storage -- --ignored --nocapture --test-threads=1
+```
+
+The fixture saves a growing turn with 50 tool results to a temporary profile, then reopens it to check the history and gateway receipt. Each stage reports median and 95th percentile microseconds. Compare opening a separate profile connection, acquiring the write lock, changing rows and committing separately. The writer stays open through the turn. The test uses normal durability settings and no competing writer. Repeat on the same filesystem with other builds stopped. These measurements exclude model calls, network time and tool execution.
+
+For a local arm64 macOS comparison, six alternating pairs of the same 50-result fixture gave the following medians of per-run measurements. The baseline rewrote every indexed message on each save. The new triggers preserve unchanged messages. The timings are specific to this filesystem and workload.
+
+| Stage | Baseline median | Updated median | Baseline p95 | Updated p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Open connection | 1.77 ms | 1.74 ms | 3.23 ms | 2.39 ms |
+| Acquire writer | 10.5 µs | 10.5 µs | 19.5 µs | 19 µs |
+| Update rows | 10.92 ms | 7.02 ms | 21.15 ms | 13.00 ms |
+| Commit | 6.57 ms | 5.46 ms | 15.68 ms | 8.02 ms |
+
 ## Publish a group of tested ports
 
 The [port publisher](../.github/workflows/mercury-port-publish.yml) runs on demand on protected `main`. It is disabled until a maintainer sets the repository variable `MERCURY_PORT_BROKER_ID` to the numeric **bot user ID** of the approved GitHub App. Removing that variable blocks new jobs. Keep the App restricted to this repository with Actions write access. Keep its key outside the porting and build environments.

@@ -174,14 +174,7 @@ pub fn open_existing(root: &Path) -> Result<Option<Connection>> {
     if !exists(&path)? {
         return Ok(None);
     }
-    let mut db = connect(&path)?;
-    ensure_extension(&mut db, "skill_proposal_sources", SKILL_SCHEMA)
-        .context("Could not set up managed skill history")?;
-    ensure_extension(&mut db, "skill_revision_files", SKILL_FILES_SCHEMA)
-        .context("Could not set up managed skill history")?;
-    ensure_extension(&mut db, "skill_revision_integrity", SKILL_INTEGRITY_SCHEMA)
-        .context("Could not set up managed skill history")?;
-    Ok(Some(db))
+    connect(&path).map(Some)
 }
 
 /// The profile's database, created if needed.
@@ -197,14 +190,7 @@ pub fn open(root: &Path) -> Result<Connection> {
         }
         options.open(&path).context("Could not create the chat database")?;
     }
-    let mut db = connect(&path)?;
-    ensure_extension(&mut db, "skill_proposal_sources", SKILL_SCHEMA)
-        .context("Could not set up managed skill history")?;
-    ensure_extension(&mut db, "skill_revision_files", SKILL_FILES_SCHEMA)
-        .context("Could not set up managed skill history")?;
-    ensure_extension(&mut db, "skill_revision_integrity", SKILL_INTEGRITY_SCHEMA)
-        .context("Could not set up managed skill history")?;
-    Ok(db)
+    connect(&path)
 }
 
 fn connect(path: &Path) -> Result<Connection> {
@@ -247,7 +233,7 @@ fn connect(path: &Path) -> Result<Connection> {
         }
         change.commit()?;
     }
-    crate::history_search::install(&mut db).context("Could not set up transcript search")?;
+    install_extensions(&mut db)?;
     Ok(db)
 }
 
@@ -255,21 +241,55 @@ fn version(db: &Connection) -> Result<i64> {
     db.query_row("PRAGMA user_version", [], |row| row.get(0)).context("Could not read the chat database")
 }
 
-/// Install an additive schema once, independently of the profile format number.
-pub(crate) fn ensure_extension(db: &mut Connection, marker: &str, schema: &str) -> Result<()> {
-    let installed = |db: &Connection| {
-        db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
-            [marker],
-            |row| row.get::<_, bool>(0),
-        )
-    };
-    if installed(db)? {
+// Check all extension markers in one read on the common path. A new or older profile
+// installs the missing pieces atomically after rechecking under the writer lock.
+fn extensions_current(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT count(*) = 6 FROM sqlite_schema
+         WHERE (type = 'table' AND name IN ('search_messages', 'skill_proposal_sources',
+                     'skill_revision_files', 'skill_revision_integrity'))
+            OR (type = 'trigger' AND name IN ('search_turn_update', 'search_messages_update'))",
+        [],
+        |row| row.get(0),
+    )
+}
+
+fn install_extensions(db: &mut Connection) -> Result<()> {
+    if extensions_current(db)? {
         return Ok(());
     }
-
     let change = writing(db)?;
-    if !installed(&change)? {
+    if !extensions_current(&change)? {
+        crate::history_search::install(&change).context("Could not set up transcript search")?;
+        for (marker, schema) in [
+            ("skill_proposal_sources", SKILL_SCHEMA),
+            ("skill_revision_files", SKILL_FILES_SCHEMA),
+            ("skill_revision_integrity", SKILL_INTEGRITY_SCHEMA),
+        ] {
+            if !has_table(&change, marker)? {
+                change.execute_batch(schema).context("Could not set up managed skill history")?;
+            }
+        }
+    }
+    change.commit()?;
+    Ok(())
+}
+
+pub(crate) fn has_table(db: &Connection, marker: &str) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
+        [marker],
+        |row| row.get(0),
+    )
+}
+
+/// Install an additive schema once, independently of the profile format number.
+pub(crate) fn ensure_extension(db: &mut Connection, marker: &str, schema: &str) -> Result<()> {
+    if has_table(db, marker)? {
+        return Ok(());
+    }
+    let change = writing(db)?;
+    if !has_table(&change, marker)? {
         change.execute_batch(schema)?;
     }
     change.commit()?;
