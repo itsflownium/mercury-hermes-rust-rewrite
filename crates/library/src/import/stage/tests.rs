@@ -128,68 +128,114 @@ fn imported_ownership_survives_cross_client_edit_and_reviewed_rollback() {
     let detail = reviewer.review(&proposed.id).unwrap();
     assert_eq!(detail.origin, Some(ProposalOrigin::ProfileImport));
     assert_eq!(detail.revision, proposed.revision);
-    reviewer.resolve(&detail.id, &detail.revision, true).unwrap();
-    let read = || Store::new(library.root()).read_snapshot("deploy-check").unwrap();
+    reviewer
+        .resolve(&detail.id, &detail.revision, true)
+        .unwrap();
+    let read = || {
+        Store::new(library.root())
+            .read_snapshot("deploy-check")
+            .unwrap()
+    };
     let first = read();
     assert_eq!(first.skill.origin, "profile_import");
 
     let edited = SKILL.replace("Run the checks", "Run all checks");
-    let edit = reviewer.propose_from(
-        vec![Operation {
-            name: first.skill.name.clone(),
-            action: SkillAction::Edit,
-            expected_revision: Some(first.skill.revision),
-            files: vec![FileEdit::Put { path: "SKILL.md".into(), content: edited.clone() }],
-        }],
-        ProposalSource { origin: ProposalOrigin::Refined, session_id: None },
-    ).unwrap();
+    let edit = reviewer
+        .propose_from(
+            vec![Operation {
+                name: first.skill.name.clone(),
+                action: SkillAction::Edit,
+                expected_revision: Some(first.skill.revision),
+                files: vec![FileEdit::Put {
+                    path: "SKILL.md".into(),
+                    content: edited.clone(),
+                }],
+            }],
+            ProposalSource {
+                origin: ProposalOrigin::Refined,
+                session_id: None,
+            },
+        )
+        .unwrap();
     let other = Store::new(library.root());
     let diff = other.review(&edit.id).unwrap();
     assert_eq!(diff.origin, Some(ProposalOrigin::Refined));
-    assert!(serde_json::to_string(&diff.changes).unwrap().contains("Run all checks"));
+    assert!(
+        serde_json::to_string(&diff.changes)
+            .unwrap()
+            .contains("Run all checks")
+    );
     assert!(other.resolve(&edit.id, "stale", true).is_err());
     assert_eq!(read().files, first.files);
     other.resolve(&diff.id, &diff.revision, true).unwrap();
     assert_eq!(read().files["SKILL.md"], edited);
     let conflict = import(&library, &fixture.root);
     assert!(conflict.reviews.is_empty());
-    assert!(conflict.pending.iter().any(|item| item.label == "ops/deploy-check" && item.reason.contains("already has")));
+    assert!(
+        conflict
+            .pending
+            .iter()
+            .any(|item| item.label == "ops/deploy-check" && item.reason.contains("already has"))
+    );
     assert_eq!(read().files["SKILL.md"], edited);
 
-    let rollback = other.propose_rollback("deploy-check", first.skill.revision).unwrap();
-    reviewer.resolve(&rollback.id, &rollback.revision, true).unwrap();
+    let rollback = other
+        .propose_rollback("deploy-check", first.skill.revision)
+        .unwrap();
+    reviewer
+        .resolve(&rollback.id, &rollback.revision, true)
+        .unwrap();
     let restored = read();
     assert_eq!(restored.files, first.files);
     assert_eq!(restored.skill.origin, "profile_import");
     assert!(restored.skill.revision > first.skill.revision);
     assert_eq!(fs::read_to_string(path).unwrap(), SKILL);
 
-    let archive = other.propose(vec![Operation {
-        name: "deploy-check".into(),
-        action: SkillAction::Archive,
-        expected_revision: Some(restored.skill.revision),
-        files: vec![],
-    }]).unwrap();
-    reviewer.resolve(&archive.id, &archive.revision, true).unwrap();
+    let archive = other
+        .propose(vec![Operation {
+            name: "deploy-check".into(),
+            action: SkillAction::Archive,
+            expected_revision: Some(restored.skill.revision),
+            files: vec![],
+        }])
+        .unwrap();
+    reviewer
+        .resolve(&archive.id, &archive.revision, true)
+        .unwrap();
     let retry = import(&library, &fixture.root);
     assert!(retry.reviews.is_empty());
-    assert!(retry.pending.iter().any(|item| item.label == "ops/deploy-check" && item.reason.contains("approved")));
+    assert!(
+        retry
+            .pending
+            .iter()
+            .any(|item| item.label == "ops/deploy-check" && item.reason.contains("approved"))
+    );
     assert!(other.list(false).unwrap().is_empty());
 }
 
 #[test]
 fn a_rejected_import_is_not_listed_as_awaiting_review_on_retry() {
     let fixture = profile();
-    write(&fixture.root.join("skills/ops/deploy-check/SKILL.md"), SKILL);
+    write(
+        &fixture.root.join("skills/ops/deploy-check/SKILL.md"),
+        SKILL,
+    );
     let directory = tempfile::tempdir().unwrap();
     let library = Library::open(directory.path().join("destination")).unwrap();
     let first = import(&library, &fixture.root);
     let (_, proposal) = &first.reviews[0];
     let store = Store::new(library.root());
-    store.resolve(&proposal.id, &proposal.revision, false).unwrap();
+    store
+        .resolve(&proposal.id, &proposal.revision, false)
+        .unwrap();
     let retry = import(&library, &fixture.root);
     assert!(retry.reviews.is_empty());
-    assert!(retry.pending.iter().any(|item| item.label == "ops/deploy-check" && item.reason.contains("rejected")));
+    assert!(
+        retry
+            .pending
+            .iter()
+            .any(|item| item.label == "ops/deploy-check" && item.reason.contains("rejected"))
+    );
     assert!(store.list(true).unwrap().is_empty());
     assert!(store.reviews().unwrap().is_empty());
 }

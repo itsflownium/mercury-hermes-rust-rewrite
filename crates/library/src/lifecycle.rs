@@ -92,35 +92,55 @@ pub enum GuardedDeletion {
 /// Whether the chat was ever bound to profile memory. One that cannot be read counts as bound.
 fn has_memory_binding(directory: &Path) -> bool {
     match std::fs::read(directory.join("gateway.json")) {
-        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes).map_or(true, |saved| !saved["memory_binding"].is_null()),
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+            .map_or(true, |saved| !saved["memory_binding"].is_null()),
         Err(error) => error.kind() != std::io::ErrorKind::NotFound,
     }
 }
 
 impl Library {
     /// Archive by last activity, excluding the foreground conversation and pins.
-    pub fn archive_inactive(&self,days:u32,current:Option<&str>)->Result<()>{
+    pub fn archive_inactive(&self, days: u32, current: Option<&str>) -> Result<()> {
         self.archive_inactive_ids(days, current).map(|_| ())
     }
 
-    pub fn archive_inactive_ids(&self,days:u32,current:Option<&str>)->Result<Vec<String>>{
-        ensure!(days>0 && days<=36500,"Invalid inactive session age");
-        let cutoff=Utc::now()-chrono::Duration::days(i64::from(days));
-        self.with_catalog(true,|catalog|{
+    pub fn archive_inactive_ids(&self, days: u32, current: Option<&str>) -> Result<Vec<String>> {
+        ensure!(days > 0 && days <= 36500, "Invalid inactive session age");
+        let cutoff = Utc::now() - chrono::Duration::days(i64::from(days));
+        self.with_catalog(true, |catalog| {
             let mut archived = Vec::new();
             for record in &mut catalog.sessions {
-                if record.archived || record.pinned || current==Some(&record.id) || catalog.active_session.as_ref()==Some(&record.id){continue}
-                if chrono::DateTime::parse_from_rfc3339(&record.updated_at).is_ok_and(|stamp|stamp<cutoff){
-                    let lock=OpenOptions::new().read(true).write(true).create(true).truncate(false).open(self.checked_directory(&record.id)?.join("session.lock"))?;
-                    if lock.try_lock_exclusive().is_ok(){record.archived=true; archived.push(record.id.clone());}
+                if record.archived
+                    || record.pinned
+                    || current == Some(&record.id)
+                    || catalog.active_session.as_ref() == Some(&record.id)
+                {
+                    continue;
                 }
-            }Ok(archived)
+                if chrono::DateTime::parse_from_rfc3339(&record.updated_at)
+                    .is_ok_and(|stamp| stamp < cutoff)
+                {
+                    let lock = OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .create(true)
+                        .truncate(false)
+                        .open(self.checked_directory(&record.id)?.join("session.lock"))?;
+                    if lock.try_lock_exclusive().is_ok() {
+                        record.archived = true;
+                        archived.push(record.id.clone());
+                    }
+                }
+            }
+            Ok(archived)
         })
     }
 
     pub fn delete_archived_if_present(&self, id: &str) -> Result<()> {
         ensure!(safe_id(id), "Invalid session identity");
-        if !self.with_catalog(false, |catalog| Ok(catalog.sessions.iter().any(|s| s.id == id)))? {
+        if !self.with_catalog(false, |catalog| {
+            Ok(catalog.sessions.iter().any(|s| s.id == id))
+        })? {
             return self.finish_deletions();
         }
         self.delete_archived(id)
@@ -132,7 +152,11 @@ impl Library {
         self.delete_archived_with_memory(id, None)
     }
 
-    pub fn delete_archived_with_memory(&self, id: &str, protected: Option<serde_json::Value>) -> Result<()> {
+    pub fn delete_archived_with_memory(
+        &self,
+        id: &str,
+        protected: Option<serde_json::Value>,
+    ) -> Result<()> {
         match self.delete_archived_guarded(id, protected, &|_| true)? {
             GuardedDeletion::Committed { cleanup } => cleanup,
             GuardedDeletion::Refused => Ok(()),
@@ -143,11 +167,19 @@ impl Library {
     /// holds for the stored record and the chat is not the active one. The
     /// check and the flag share one catalog write, so a chat selected or
     /// pinned a moment earlier is refused instead of losing its marker here.
-    pub fn archive_for_deletion(&self, id: &str, eligible: &DeletionGuard) -> Result<DeletionArchive> {
+    pub fn archive_for_deletion(
+        &self,
+        id: &str,
+        eligible: &DeletionGuard,
+    ) -> Result<DeletionArchive> {
         self.with_catalog(true, |catalog| {
             let active = catalog.active_session.as_deref() == Some(id);
             // A row whose folder cannot be read is not a missing chat.
-            if catalog.unavailable.iter().any(|(_, record)| record.id == id) {
+            if catalog
+                .unavailable
+                .iter()
+                .any(|(_, record)| record.id == id)
+            {
                 return Err(missing_session(catalog, id));
             }
             let Some(record) = catalog.sessions.iter_mut().find(|record| record.id == id) else {
@@ -167,35 +199,59 @@ impl Library {
     /// `delete_archived_with_memory` behind a caller's check that runs inside
     /// the catalog write removing the chat. `Committed` means that write
     /// removed the row. An error means nothing was removed.
-    pub fn delete_archived_guarded(&self, id: &str, protected: Option<serde_json::Value>, eligible: &DeletionGuard) -> Result<GuardedDeletion> {
-        let directory=self.session_dir(id)?;
-        let lock=OpenOptions::new().read(true).write(true).create(true).truncate(false).open(directory.join("session.lock"))?;
-        lock.try_lock_exclusive().context("Close the conversation before deleting it")?;
-        let saved = fs::read(directory.join("gateway.json")).ok()
+    pub fn delete_archived_guarded(
+        &self,
+        id: &str,
+        protected: Option<serde_json::Value>,
+        eligible: &DeletionGuard,
+    ) -> Result<GuardedDeletion> {
+        let directory = self.session_dir(id)?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(directory.join("session.lock"))?;
+        lock.try_lock_exclusive()
+            .context("Close the conversation before deleting it")?;
+        let saved = fs::read(directory.join("gateway.json"))
+            .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-        ensure!(protected.is_some() || saved.as_ref().is_none_or(|saved| saved["governed_memory"].is_null()),
-            "Use the authenticated gateway to delete a conversation with a protected memory source");
+        ensure!(
+            protected.is_some()
+                || saved
+                    .as_ref()
+                    .is_none_or(|saved| saved["governed_memory"].is_null()),
+            "Use the authenticated gateway to delete a conversation with a protected memory source"
+        );
         let bound = has_memory_binding(&directory);
         let roster = self.roster_audience(id)?;
-        let removed = self.with_catalog(true,|catalog|{
-            let record=find_session(catalog,id)?;
+        let removed = self.with_catalog(true, |catalog| {
+            let record = find_session(catalog, id)?;
             if !eligible(&self.summary(record)) {
                 return Ok(false);
             }
-            ensure!(record.archived && catalog.active_session.as_deref()!=Some(id),"Only archived, inactive conversations can be deleted here");
-            catalog.sessions.retain(|s|s.id!=id);
-            catalog.pinned_order.retain(|p|p!=id);
+            ensure!(
+                record.archived && catalog.active_session.as_deref() != Some(id),
+                "Only archived, inactive conversations can be deleted here"
+            );
+            catalog.sessions.retain(|s| s.id != id);
+            catalog.pinned_order.retain(|p| p != id);
             catalog.pending_deletion.push(id.to_owned());
             if bound || protected.is_some() {
                 catalog.pending_memory_deletions.push(id.to_owned());
                 if roster.is_some() || protected.is_some() {
-                    catalog.memory_deletion_sources.insert(id.to_owned(), MemoryDeletionSource { roster, protected });
+                    catalog
+                        .memory_deletion_sources
+                        .insert(id.to_owned(), MemoryDeletionSource { roster, protected });
                 }
             }
             Ok(true)
         })?;
         Ok(if removed {
-            GuardedDeletion::Committed { cleanup: self.finish_deletions() }
+            GuardedDeletion::Committed {
+                cleanup: self.finish_deletions(),
+            }
         } else {
             GuardedDeletion::Refused
         })
@@ -203,11 +259,19 @@ impl Library {
     /// Deletion commits leave this receipt even after session file cleanup. Reliquary recorded the
     /// copy's owner before staging it, so an interrupted copy can be removed without the chat.
     pub fn pending_memory_deletions(&self) -> Result<Vec<String>> {
-        self.with_catalog(false, |catalog| Ok(catalog.pending_memory_deletions.clone()))
+        self.with_catalog(false, |catalog| {
+            Ok(catalog.pending_memory_deletions.clone())
+        })
     }
 
     pub fn memory_deletion_source(&self, id: &str) -> Result<MemoryDeletionSource> {
-        self.with_catalog(false, |catalog| Ok(catalog.memory_deletion_sources.get(id).cloned().unwrap_or_default()))
+        self.with_catalog(false, |catalog| {
+            Ok(catalog
+                .memory_deletion_sources
+                .get(id)
+                .cloned()
+                .unwrap_or_default())
+        })
     }
 
     pub fn acknowledge_memory_deletion(&self, id: &str) -> Result<()> {
@@ -219,37 +283,60 @@ impl Library {
         })
     }
 
-    pub(crate) fn finish_deletions(&self)->Result<()> {
-        if self.with_catalog(false,|c|Ok(c.pending_deletion.is_empty()))? {return Ok(());}
-        self.with_catalog(true,|catalog|{
+    pub(crate) fn finish_deletions(&self) -> Result<()> {
+        if self.with_catalog(false, |c| Ok(c.pending_deletion.is_empty()))? {
+            return Ok(());
+        }
+        self.with_catalog(true, |catalog| {
             for id in &catalog.pending_deletion {
-                ensure!(safe_id(id) && !catalog.sessions.iter().any(|r|&r.id==id),"Invalid pending session removal");
-                let dir=self.root.join("sessions").join(id);
+                ensure!(
+                    safe_id(id) && !catalog.sessions.iter().any(|r| &r.id == id),
+                    "Invalid pending session removal"
+                );
+                let dir = self.root.join("sessions").join(id);
                 mercury_engine::delete_conversation(&dir)?;
-                match fs::symlink_metadata(&dir){
-                    Ok(meta)=>ensure!(meta.file_type().is_dir(),"Invalid archived session directory"),
-                    Err(e) if e.kind()==std::io::ErrorKind::NotFound=>continue,
-                    Err(e)=>return Err(e.into()),
+                match fs::symlink_metadata(&dir) {
+                    Ok(meta) => ensure!(
+                        meta.file_type().is_dir(),
+                        "Invalid archived session directory"
+                    ),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(e.into()),
                 }
-                let work=dir.join("workspace");
-                let preserve=match fs::symlink_metadata(&work){
-                    Ok(meta)=>meta.file_type().is_symlink() || !meta.file_type().is_dir() || work.read_dir()?.next().transpose()?.is_some(),
-                    Err(e) if e.kind()==std::io::ErrorKind::NotFound=>false,
-                    Err(e)=>return Err(e.into()),
+                let work = dir.join("workspace");
+                let preserve = match fs::symlink_metadata(&work) {
+                    Ok(meta) => {
+                        meta.file_type().is_symlink()
+                            || !meta.file_type().is_dir()
+                            || work.read_dir()?.next().transpose()?.is_some()
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                    Err(e) => return Err(e.into()),
                 };
                 if preserve {
-                    let keep=self.root.join("retained-workspaces");
-                    fs::create_dir_all(&keep)?;ensure!(fs::symlink_metadata(&keep)?.file_type().is_dir(),"Invalid retained workspaces directory");
-                    fs::rename(&work,keep.join(id)).context("Could not preserve project files")?;
+                    let keep = self.root.join("retained-workspaces");
+                    fs::create_dir_all(&keep)?;
+                    ensure!(
+                        fs::symlink_metadata(&keep)?.file_type().is_dir(),
+                        "Invalid retained workspaces directory"
+                    );
+                    fs::rename(&work, keep.join(id)).context("Could not preserve project files")?;
                 }
                 fs::remove_dir_all(dir)?;
             }
-            catalog.pending_deletion.clear();Ok(())
+            catalog.pending_deletion.clear();
+            Ok(())
         })
     }
 
-    pub(super) fn matching_sessions<'a>(&self, catalog: &'a Catalog, query: &'a SessionQuery) -> Result<impl Iterator<Item = &'a SessionRecord>> {
-        if let Some(id) = &query.project_id { ensure_project(catalog, id)?; }
+    pub(super) fn matching_sessions<'a>(
+        &self,
+        catalog: &'a Catalog,
+        query: &'a SessionQuery,
+    ) -> Result<impl Iterator<Item = &'a SessionRecord>> {
+        if let Some(id) = &query.project_id {
+            ensure_project(catalog, id)?;
+        }
         let search = query.search.trim().to_lowercase();
         Ok(catalog.sessions.iter().filter(move |session| {
             if query.project_id.as_deref().is_some_and(|id| session.project_id.as_deref() != Some(id)) { return false; }
@@ -280,8 +367,12 @@ impl Library {
         // Ancestors: walk the parent chain up, tolerating a missing record.
         let mut cursor = find_session(catalog, id)?.parent_id.clone();
         while let Some(parent) = cursor {
-            if !seen.insert(parent.clone()) { break; }
-            let Some(record) = catalog.sessions.iter().find(|record| record.id == parent) else { break; };
+            if !seen.insert(parent.clone()) {
+                break;
+            }
+            let Some(record) = catalog.sessions.iter().find(|record| record.id == parent) else {
+                break;
+            };
             lineage.push(parent);
             cursor = record.parent_id.clone();
         }
@@ -289,7 +380,9 @@ impl Library {
         let mut frontier = vec![id.to_owned()];
         while let Some(current) = frontier.pop() {
             for record in &catalog.sessions {
-                if record.parent_id.as_deref() == Some(current.as_str()) && seen.insert(record.id.clone()) {
+                if record.parent_id.as_deref() == Some(current.as_str())
+                    && seen.insert(record.id.clone())
+                {
                     lineage.push(record.id.clone());
                     frontier.push(record.id.clone());
                 }
@@ -301,7 +394,8 @@ impl Library {
     /// The branch lineage of `id` as summaries, without changing anything.
     pub fn lineage_sessions(&self, id: &str) -> Result<Vec<SessionSummary>> {
         self.with_catalog(false, |catalog| {
-            Ok(Self::lineage_ids(catalog, id)?.into_iter()
+            Ok(Self::lineage_ids(catalog, id)?
+                .into_iter()
                 .filter_map(|member| catalog.sessions.iter().find(|record| record.id == member))
                 .map(|record| self.summary(record))
                 .collect())
@@ -317,26 +411,39 @@ impl Library {
 
     /// Apply a scoped change only while the authorized lineage still matches the catalog.
     pub fn set_hidden_lineage_checked(
-        &self, id: &str, hidden: bool, expected: &[SessionSummary],
+        &self,
+        id: &str,
+        hidden: bool,
+        expected: &[SessionSummary],
     ) -> Result<Vec<SessionSummary>> {
         self.set_hidden_lineage_inner(id, hidden, Some(expected))
     }
 
     fn set_hidden_lineage_inner(
-        &self, id: &str, hidden: bool, expected: Option<&[SessionSummary]>,
+        &self,
+        id: &str,
+        hidden: bool,
+        expected: Option<&[SessionSummary]>,
     ) -> Result<Vec<SessionSummary>> {
         self.with_catalog(true, |catalog| {
             let lineage = Self::lineage_ids(catalog, id)?;
             if let Some(expected) = expected {
-                let summaries = lineage.iter()
-                    .filter_map(|member| catalog.sessions.iter().find(|record| &record.id == member))
+                let summaries = lineage
+                    .iter()
+                    .filter_map(|member| {
+                        catalog.sessions.iter().find(|record| &record.id == member)
+                    })
                     .map(|record| self.summary(record));
-                ensure!(summaries.eq(expected.iter().cloned()), "The session lineage changed; retry the operation");
+                ensure!(
+                    summaries.eq(expected.iter().cloned()),
+                    "The session lineage changed; retry the operation"
+                );
             }
             for member in &lineage {
                 find_session_mut(catalog, member)?.hidden = hidden;
             }
-            Ok(lineage.iter()
+            Ok(lineage
+                .iter()
                 .filter_map(|member| catalog.sessions.iter().find(|record| &record.id == member))
                 .map(|record| self.summary(record))
                 .collect())
@@ -345,28 +452,62 @@ impl Library {
 
     /// Set/clear ``hidden`` across the branch lineage, answering the target's summary.
     pub fn set_hidden(&self, id: &str, hidden: bool) -> Result<SessionSummary> {
-        Ok(self.set_hidden_lineage(id, hidden)?.into_iter().next().expect("the target is in its own lineage"))
+        Ok(self
+            .set_hidden_lineage(id, hidden)?
+            .into_iter()
+            .next()
+            .expect("the target is in its own lineage"))
     }
 
     /// Search only catalog-visible sessions while the catalog lock prevents scope changes.
-    pub fn search_history(&self, filter: &SessionQuery, query: &mercury_engine::history_search::Query) -> Result<HistorySearchPage> {
+    pub fn search_history(
+        &self,
+        filter: &SessionQuery,
+        query: &mercury_engine::history_search::Query,
+    ) -> Result<HistorySearchPage> {
         self.with_catalog(false, |catalog| {
-            if filter.project_id.as_ref().is_some_and(|id| ensure_project(catalog, id).is_err()) {
+            if filter
+                .project_id
+                .as_ref()
+                .is_some_and(|id| ensure_project(catalog, id).is_err())
+            {
                 return Err(UnknownSearchProject.into());
             }
             let mut sessions: Vec<_> = self.matching_sessions(catalog, filter)?.collect();
             fn recency(session: &SessionRecord) -> &str {
-                session.last_active.as_deref().unwrap_or(&session.created_at).max(&session.created_at)
+                session
+                    .last_active
+                    .as_deref()
+                    .unwrap_or(&session.created_at)
+                    .max(&session.created_at)
             }
             sessions.sort_by(|a, b| recency(b).cmp(recency(a)).then_with(|| a.id.cmp(&b.id)));
-            let ids = sessions.iter().map(|session| session.id.clone()).collect::<Vec<_>>();
-            let metadata: HashMap<_, _> = sessions.into_iter().map(|session| (session.id.as_str(), session)).collect();
+            let ids = sessions
+                .iter()
+                .map(|session| session.id.clone())
+                .collect::<Vec<_>>();
+            let metadata: HashMap<_, _> = sessions
+                .into_iter()
+                .map(|session| (session.id.as_str(), session))
+                .collect();
             let page = mercury_engine::history_search::search(self.root(), &ids, query)?;
-            let hits = page.hits.into_iter().filter_map(|matched| {
-                let session = metadata.get(matched.session_id.as_str())?;
-                Some(HistorySearchHit { title: session.title.clone(), project_id: session.project_id.clone(), archived: session.archived, matched })
-            }).collect();
-            Ok(HistorySearchPage { hits, next_offset: page.next_offset })
+            let hits = page
+                .hits
+                .into_iter()
+                .filter_map(|matched| {
+                    let session = metadata.get(matched.session_id.as_str())?;
+                    Some(HistorySearchHit {
+                        title: session.title.clone(),
+                        project_id: session.project_id.clone(),
+                        archived: session.archived,
+                        matched,
+                    })
+                })
+                .collect();
+            Ok(HistorySearchPage {
+                hits,
+                next_offset: page.next_offset,
+            })
         })
     }
 
@@ -377,8 +518,14 @@ impl Library {
             if catalog.sessions.iter().any(|record| record.id == target) {
                 return Ok(Some(target.to_owned()));
             }
-            let mut titled = catalog.sessions.iter().filter(|record| record.title == target);
-            let pick = titled.clone().find(|record| !record.archived).or_else(|| titled.next());
+            let mut titled = catalog
+                .sessions
+                .iter()
+                .filter(|record| record.title == target);
+            let pick = titled
+                .clone()
+                .find(|record| !record.archived)
+                .or_else(|| titled.next());
             Ok(pick.map(|record| record.id.clone()))
         })
     }
@@ -407,7 +554,9 @@ impl Library {
         expected_project_id: Option<&str>,
     ) -> Result<SessionSummary> {
         let cwd = fs::canonicalize(cwd).context("The workspace must be an existing folder")?;
-        self.with_catalog(true, |catalog| self.assign_workspace(catalog, id, cwd, expected_project_id))
+        self.with_catalog(true, |catalog| {
+            self.assign_workspace(catalog, id, cwd, expected_project_id)
+        })
     }
 
     /// Commit an already resolved workspace and the caller's settings under one
@@ -423,18 +572,27 @@ impl Library {
         save: impl FnOnce() -> Result<Undo>,
     ) -> Result<SessionSummary> {
         self.holding_catalog(|| {
-            ensure!(db::document_revision(&self.root, CATALOG)? == revision,
-                "The project catalog changed. Refresh before moving this chat.");
-            let current = fs::canonicalize(cwd).context("The workspace must be an existing folder")?;
-            ensure!(current == cwd, "The workspace changed while moving this chat");
+            ensure!(
+                db::document_revision(&self.root, CATALOG)? == revision,
+                "The project catalog changed. Refresh before moving this chat."
+            );
+            let current =
+                fs::canonicalize(cwd).context("The workspace must be an existing folder")?;
+            ensure!(
+                current == cwd,
+                "The workspace changed while moving this chat"
+            );
             let mut undo = None;
             let result = self.locked_catalog(true, |catalog| {
-                let moved = self.assign_workspace(catalog, id, cwd.to_owned(), expected_project_id)?;
+                let moved =
+                    self.assign_workspace(catalog, id, cwd.to_owned(), expected_project_id)?;
                 undo = Some(save()?);
                 Ok(moved)
             });
             if let (Err(error), Some(restore)) = (&result, undo) {
-                restore().with_context(|| format!("Could not restore settings after a catalog failure: {error:#}"))?;
+                restore().with_context(|| {
+                    format!("Could not restore settings after a catalog failure: {error:#}")
+                })?;
             }
             result
         })
@@ -453,22 +611,37 @@ impl Library {
             .projects
             .iter()
             .filter(|project| expected_project_id.is_none_or(|id| project.id == id))
-            .find(|project| project.folder_list().iter().any(|folder| folder.path == cwd))
+            .find(|project| {
+                project
+                    .folder_list()
+                    .iter()
+                    .any(|folder| folder.path == cwd)
+            })
             .map(|project| project.id.clone());
         if let Some(expected) = expected_project_id {
-            ensure!(existing.as_deref() == Some(expected), "The destination project changed. Retry the move.");
+            ensure!(
+                existing.as_deref() == Some(expected),
+                "The destination project changed. Retry the move."
+            );
         }
         let project_id = match existing {
             Some(project_id) => project_id,
             None => {
-                let name = cwd.file_name().unwrap_or(cwd.as_os_str()).to_string_lossy().into_owned();
+                let name = cwd
+                    .file_name()
+                    .unwrap_or(cwd.as_os_str())
+                    .to_string_lossy()
+                    .into_owned();
                 let project = Project {
                     id: new_id("project"),
                     name,
                     path: cwd.clone(),
                     archived: false,
                     folders: vec![ProjectFolder {
-                        path: cwd, label: None, is_primary: true, added_at: Some(now()),
+                        path: cwd,
+                        label: None,
+                        is_primary: true,
+                        added_at: Some(now()),
                     }],
                 };
                 let id = project.id.clone();
@@ -484,8 +657,15 @@ impl Library {
     /// Rebuild the derived index for every currently visible catalog session.
     pub fn rebuild_history_search(&self) -> Result<usize> {
         self.with_catalog(false, |catalog| {
-            let filter = SessionQuery { archive: ArchiveFilter::All, include_hidden: true, ..Default::default() };
-            let ids = self.matching_sessions(catalog, &filter)?.map(|session| session.id.clone()).collect::<Vec<_>>();
+            let filter = SessionQuery {
+                archive: ArchiveFilter::All,
+                include_hidden: true,
+                ..Default::default()
+            };
+            let ids = self
+                .matching_sessions(catalog, &filter)?
+                .map(|session| session.id.clone())
+                .collect::<Vec<_>>();
             mercury_engine::history_search::rebuild(self.root(), &ids)
         })
     }
@@ -503,17 +683,28 @@ impl Library {
         self.set_session_flags(id, None, Some(pinned))
     }
 
-    pub fn set_session_flags(&self, id: &str, archived: Option<bool>, pinned: Option<bool>) -> Result<SessionSummary> {
+    pub fn set_session_flags(
+        &self,
+        id: &str,
+        archived: Option<bool>,
+        pinned: Option<bool>,
+    ) -> Result<SessionSummary> {
         self.with_catalog(true, |catalog| {
             let record = find_session_mut(catalog, id)?;
-            if let Some(archived) = archived { record.archived = archived; }
-            if let Some(pinned) = pinned { record.pinned = pinned; }
+            if let Some(archived) = archived {
+                record.archived = archived;
+            }
+            if let Some(pinned) = pinned {
+                record.pinned = pinned;
+            }
             let summary = self.summary(record);
             if archived == Some(true) && catalog.active_session.as_deref() == Some(id) {
                 catalog.active_session = None;
             }
             match pinned {
-                Some(true) if !catalog.pinned_order.iter().any(|p| p == id) => catalog.pinned_order.push(id.to_owned()),
+                Some(true) if !catalog.pinned_order.iter().any(|p| p == id) => {
+                    catalog.pinned_order.push(id.to_owned())
+                }
                 Some(false) => catalog.pinned_order.retain(|p| p != id),
                 _ => {}
             }
@@ -526,13 +717,23 @@ impl Library {
     /// no-op; a session that is not pinned, or a target that is not, is refused.
     pub fn move_pinned(&self, id: &str, before: Option<&str>) -> Result<()> {
         self.with_catalog(true, |catalog| {
-            anyhow::ensure!(catalog.pinned_order.iter().any(|p| p == id), "Only a pinned chat can be reordered");
-            if before == Some(id) { return Ok(()); }
+            anyhow::ensure!(
+                catalog.pinned_order.iter().any(|p| p == id),
+                "Only a pinned chat can be reordered"
+            );
+            if before == Some(id) {
+                return Ok(());
+            }
             if let Some(target) = before {
-                anyhow::ensure!(catalog.pinned_order.iter().any(|p| p == target), "Drop it onto another pinned chat");
+                anyhow::ensure!(
+                    catalog.pinned_order.iter().any(|p| p == target),
+                    "Drop it onto another pinned chat"
+                );
             }
             catalog.pinned_order.retain(|p| p != id);
-            let at = before.and_then(|target| catalog.pinned_order.iter().position(|p| p == target)).unwrap_or(catalog.pinned_order.len());
+            let at = before
+                .and_then(|target| catalog.pinned_order.iter().position(|p| p == target))
+                .unwrap_or(catalog.pinned_order.len());
             catalog.pinned_order.insert(at, id.to_owned());
             Ok(())
         })
@@ -552,7 +753,9 @@ mod tests {
             .create_session(None, Some("A durable conversation"))
             .unwrap();
         let mut history = History::default();
-        history.turns.push(Turn { message_times: vec![], context: String::new(),
+        history.turns.push(Turn {
+            message_times: vec![],
+            context: String::new(),
             attachments: vec![],
             prompt: "Synthetic original prompt".into(),
             model: "fixture".into(),
@@ -609,15 +812,30 @@ mod tests {
     fn a_dragged_pin_lands_before_its_target_and_survives_reopening() {
         let temp = tempfile::tempdir().unwrap();
         let library = Library::open(temp.path()).unwrap();
-        let ids: Vec<String> = ["One", "Two", "Three"].iter().map(|title| {
-            let session = library.create_session(None, Some(title)).unwrap();
-            library.set_pinned(&session.id, true).unwrap();
-            session.id
-        }).collect();
-        let order = |library: &Library| library.list_sessions(&SessionQuery { pinned: Some(true), ..Default::default() }).unwrap()
-            .into_iter().map(|s| s.id).collect::<Vec<_>>();
+        let ids: Vec<String> = ["One", "Two", "Three"]
+            .iter()
+            .map(|title| {
+                let session = library.create_session(None, Some(title)).unwrap();
+                library.set_pinned(&session.id, true).unwrap();
+                session.id
+            })
+            .collect();
+        let order = |library: &Library| {
+            library
+                .list_sessions(&SessionQuery {
+                    pinned: Some(true),
+                    ..Default::default()
+                })
+                .unwrap()
+                .into_iter()
+                .map(|s| s.id)
+                .collect::<Vec<_>>()
+        };
         library.move_pinned(&ids[2], Some(&ids[0])).unwrap();
-        assert_eq!(order(&library), [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+        assert_eq!(
+            order(&library),
+            [ids[2].clone(), ids[0].clone(), ids[1].clone()]
+        );
         library.move_pinned(&ids[2], None).unwrap();
         library.move_pinned(&ids[1], Some(&ids[1])).unwrap();
         assert_eq!(order(&Library::open(temp.path()).unwrap()), ids);
@@ -732,7 +950,11 @@ mod tests {
         let plain = library.create_session(None, Some("Not copied")).unwrap();
         let saved = serde_json::json!({"version":1,"turns":[],"authority":{"receipts":[{"capture":{"staging":true}}]}});
         mercury_engine::restore_conversation(&bound.directory, saved).unwrap();
-        fs::write(bound.directory.join("gateway.json"), br#"{"memory_binding":{"rel_id":"r"}}"#).unwrap();
+        fs::write(
+            bound.directory.join("gateway.json"),
+            br#"{"memory_binding":{"rel_id":"r"}}"#,
+        )
+        .unwrap();
         library.create_session(None, Some("Open")).unwrap();
         for chat in [&bound, &plain] {
             library.set_archived(&chat.id, true).unwrap();
@@ -740,7 +962,13 @@ mod tests {
             assert!(!chat.directory.exists());
         }
         // Only the copied chat leaves a removal request, and it survives reopening.
-        assert_eq!(Library::open(temp.path()).unwrap().pending_memory_deletions().unwrap(), [bound.id.clone()]);
+        assert_eq!(
+            Library::open(temp.path())
+                .unwrap()
+                .pending_memory_deletions()
+                .unwrap(),
+            [bound.id.clone()]
+        );
         library.acknowledge_memory_deletion(&bound.id).unwrap();
         assert!(library.pending_memory_deletions().unwrap().is_empty());
     }
@@ -777,7 +1005,9 @@ mod tests {
         let visible = library.create_session(None, Some("Open chat")).unwrap();
         // A branch child shares the lineage: hiding the parent hides it too.
         let mut history = History::default();
-        history.turns.push(Turn { message_times: vec![], context: String::new(),
+        history.turns.push(Turn {
+            message_times: vec![],
+            context: String::new(),
             attachments: vec![],
             prompt: "Synthetic parent prompt".into(),
             model: "fixture".into(),
@@ -787,24 +1017,51 @@ mod tests {
         crate::tests::save_history(&hidden.directory, &history);
         let child = library.branch_session(&hidden.id, 1, None).unwrap();
         let expected = library.lineage_sessions(&hidden.id).unwrap();
-        let changed = library.set_hidden_lineage_checked(&hidden.id, true, &expected).unwrap();
+        let changed = library
+            .set_hidden_lineage_checked(&hidden.id, true, &expected)
+            .unwrap();
         assert_eq!(changed.len(), 2);
         assert!(changed.iter().all(|session| session.hidden));
         assert_eq!(library.rebuild_history_search().unwrap(), 2);
-        assert!(library.session(&child.id).unwrap().hidden, "the lineage follows the parent");
-        let ids = |query: &SessionQuery| library.list_sessions(query).unwrap().into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert!(
+            library.session(&child.id).unwrap().hidden,
+            "the lineage follows the parent"
+        );
+        let ids = |query: &SessionQuery| {
+            library
+                .list_sessions(query)
+                .unwrap()
+                .into_iter()
+                .map(|s| s.id)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(ids(&SessionQuery::default()), [visible.id.clone()]);
-        let all = SessionQuery { include_hidden: true, ..Default::default() };
+        let all = SessionQuery {
+            include_hidden: true,
+            ..Default::default()
+        };
         assert!(ids(&all).contains(&hidden.id) && ids(&all).contains(&child.id));
         // The hidden chat is still resumable by id and by exact title.
-        assert_eq!(library.resolve_session_id(&hidden.id).unwrap(), Some(hidden.id.clone()));
-        assert_eq!(library.resolve_session_id("Secret chat").unwrap(), Some(hidden.id.clone()));
+        assert_eq!(
+            library.resolve_session_id(&hidden.id).unwrap(),
+            Some(hidden.id.clone())
+        );
+        assert_eq!(
+            library.resolve_session_id("Secret chat").unwrap(),
+            Some(hidden.id.clone())
+        );
         assert_eq!(library.resolve_session_id("no such chat").unwrap(), None);
         let reopened = Library::open(temp.path()).unwrap();
-        assert!(reopened.session(&hidden.id).unwrap().hidden, "hidden survives reopening");
+        assert!(
+            reopened.session(&hidden.id).unwrap().hidden,
+            "hidden survives reopening"
+        );
         assert_eq!(reopened.sessions(None).unwrap().len(), 1);
         reopened.set_hidden(&child.id, false).unwrap();
-        assert!(!reopened.session(&hidden.id).unwrap().hidden, "unhiding one lineage member unhides its ancestors");
+        assert!(
+            !reopened.session(&hidden.id).unwrap().hidden,
+            "unhiding one lineage member unhides its ancestors"
+        );
         assert_eq!(reopened.sessions(None).unwrap().len(), 3);
         assert!(library.set_hidden("unknown", true).is_err());
     }
@@ -816,15 +1073,50 @@ mod tests {
         let chat = library.create_session(None, Some("Recover me")).unwrap();
         library.set_archived(&chat.id, true).unwrap();
         library.set_hidden(&chat.id, true).unwrap();
-        let ids = |query: &SessionQuery| library.list_sessions(query).unwrap().into_iter().map(|s| s.id).collect::<Vec<_>>();
+        let ids = |query: &SessionQuery| {
+            library
+                .list_sessions(query)
+                .unwrap()
+                .into_iter()
+                .map(|s| s.id)
+                .collect::<Vec<_>>()
+        };
         // Active and all-chat listings still keep hidden rows out.
         assert!(ids(&SessionQuery::default()).is_empty());
-        assert!(ids(&SessionQuery { archive: ArchiveFilter::All, ..Default::default() }).is_empty());
+        assert!(
+            ids(&SessionQuery {
+                archive: ArchiveFilter::All,
+                ..Default::default()
+            })
+            .is_empty()
+        );
         // The archived view is the recovery surface for a chat that is hidden and archived.
-        assert_eq!(ids(&SessionQuery { archive: ArchiveFilter::Archived, ..Default::default() }), [chat.id.clone()]);
-        assert_eq!(ids(&SessionQuery { archive: ArchiveFilter::Archived, include_hidden: true, ..Default::default() }), [chat.id.clone()]);
+        assert_eq!(
+            ids(&SessionQuery {
+                archive: ArchiveFilter::Archived,
+                ..Default::default()
+            }),
+            [chat.id.clone()]
+        );
+        assert_eq!(
+            ids(&SessionQuery {
+                archive: ArchiveFilter::Archived,
+                include_hidden: true,
+                ..Default::default()
+            }),
+            [chat.id.clone()]
+        );
         let reopened = Library::open(temp.path()).unwrap();
-        assert_eq!(reopened.list_sessions(&SessionQuery { archive: ArchiveFilter::Archived, ..Default::default() }).unwrap().len(), 1);
+        assert_eq!(
+            reopened
+                .list_sessions(&SessionQuery {
+                    archive: ArchiveFilter::Archived,
+                    ..Default::default()
+                })
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -835,8 +1127,14 @@ mod tests {
         library.set_archived(&old.id, true).unwrap();
         let active = library.create_session(None, Some("Same title")).unwrap();
         library.create_session(None, Some(&old.id)).unwrap();
-        assert_eq!(library.resolve_session_id(&old.id).unwrap().as_ref(), Some(&old.id));
-        assert_eq!(library.resolve_session_id("Same title").unwrap(), Some(active.id));
+        assert_eq!(
+            library.resolve_session_id(&old.id).unwrap().as_ref(),
+            Some(&old.id)
+        );
+        assert_eq!(
+            library.resolve_session_id("Same title").unwrap(),
+            Some(active.id)
+        );
     }
 
     #[test]
@@ -847,22 +1145,56 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         let chat = library.create_session(None, Some("Movable")).unwrap();
         let moved = library.move_session_workspace(&chat.id, &folder).unwrap();
-        let project_id = moved.project_id.clone().expect("the move assigns a project");
-        assert_eq!(library.workspace_for_session(&chat.id).unwrap(), Some(fs::canonicalize(&folder).unwrap()));
-        assert_eq!(library.resolve_session_id(&chat.id).unwrap(), Some(chat.id.clone()));
-        assert_eq!(library.resolve_session_id("Movable").unwrap(), Some(chat.id.clone()));
+        let project_id = moved
+            .project_id
+            .clone()
+            .expect("the move assigns a project");
+        assert_eq!(
+            library.workspace_for_session(&chat.id).unwrap(),
+            Some(fs::canonicalize(&folder).unwrap())
+        );
+        assert_eq!(
+            library.resolve_session_id(&chat.id).unwrap(),
+            Some(chat.id.clone())
+        );
+        assert_eq!(
+            library.resolve_session_id("Movable").unwrap(),
+            Some(chat.id.clone())
+        );
         assert_eq!(library.resolve_session_id("no such chat").unwrap(), None);
         // A second move to the same folder reuses the project instead of duplicating it.
         let other = library.create_session(None, Some("Also movable")).unwrap();
-        assert_eq!(library.move_session_workspace(&other.id, &folder).unwrap().project_id.as_deref(), Some(project_id.as_str()));
+        assert_eq!(
+            library
+                .move_session_workspace(&other.id, &folder)
+                .unwrap()
+                .project_id
+                .as_deref(),
+            Some(project_id.as_str())
+        );
         assert_eq!(library.projects().unwrap().len(), 1);
         // The checked move refuses when the destination project changed hands.
-        assert!(library.move_session_workspace_checked(&chat.id, &folder, "project-stale").is_err());
-        assert!(library.move_session_workspace_checked(&chat.id, &folder, &project_id).is_ok());
+        assert!(
+            library
+                .move_session_workspace_checked(&chat.id, &folder, "project-stale")
+                .is_err()
+        );
+        assert!(
+            library
+                .move_session_workspace_checked(&chat.id, &folder, &project_id)
+                .is_ok()
+        );
         let reopened = Library::open(temp.path()).unwrap();
-        assert_eq!(reopened.workspace_for_session(&chat.id).unwrap(), Some(fs::canonicalize(&folder).unwrap()));
+        assert_eq!(
+            reopened.workspace_for_session(&chat.id).unwrap(),
+            Some(fs::canonicalize(&folder).unwrap())
+        );
         assert!(library.move_session_workspace("unknown", &folder).is_err());
-        assert!(library.move_session_workspace(&chat.id, &temp.path().join("missing")).is_err());
+        assert!(
+            library
+                .move_session_workspace(&chat.id, &temp.path().join("missing"))
+                .is_err()
+        );
     }
 
     #[test]
@@ -875,34 +1207,53 @@ mod tests {
         let revision = library.catalog_revision();
         let project = library.create_project(&dir, Some("Active"), false).unwrap();
         let never = || -> Result<fn() -> Result<()>> { panic!("settings must not be touched") };
-        assert!(library.move_session_workspace_at(&chat.id, &dir, None, revision, never).is_err());
+        assert!(
+            library
+                .move_session_workspace_at(&chat.id, &dir, None, revision, never)
+                .is_err()
+        );
         let revision = library.catalog_revision();
-        assert!(library.move_session_workspace_at(&chat.id, &dir, Some("other"), revision, never).is_err());
+        assert!(
+            library
+                .move_session_workspace_at(&chat.id, &dir, Some("other"), revision, never)
+                .is_err()
+        );
         // A canonical Windows path has a verbatim prefix that normalizes ".." during join.
         let noncanonical = root.path().join("dest").join("..").join("dest");
         assert_ne!(noncanonical, dir);
         assert_eq!(noncanonical.canonicalize().unwrap(), dir);
-        let error = library.move_session_workspace_at(&chat.id, &noncanonical, None, revision, never).unwrap_err();
+        let error = library
+            .move_session_workspace_at(&chat.id, &noncanonical, None, revision, never)
+            .unwrap_err();
         assert!(error.to_string().contains("changed while moving"));
         let missing = dir.join("missing");
-        let error = library.move_session_workspace_at(&chat.id, &missing, None, revision, never).unwrap_err();
+        let error = library
+            .move_session_workspace_at(&chat.id, &missing, None, revision, never)
+            .unwrap_err();
         assert!(error.to_string().contains("existing folder"));
         let fail = || -> Result<fn() -> Result<()>> { bail!("settings failure") };
-        let error = library.move_session_workspace_at(&chat.id, &dir, None, revision, fail).unwrap_err();
+        let error = library
+            .move_session_workspace_at(&chat.id, &dir, None, revision, fail)
+            .unwrap_err();
         assert!(error.to_string().contains("settings failure"));
         assert_eq!(library.catalog_revision(), revision);
         let state = std::cell::Cell::new("old");
-        db::open(library.root()).unwrap().execute_batch(
-            "CREATE TRIGGER refuse_move BEFORE UPDATE ON documents WHEN new.name='catalog'
-             BEGIN SELECT RAISE(ABORT, 'test failure'); END;"
-        ).unwrap();
-        let error = library.move_session_workspace_at(&chat.id, &dir, Some(&project.id), revision, || {
-            state.set("new");
-            Ok(|| {
-                assert_eq!(state.replace("restored"), "new");
-                Ok(())
+        db::open(library.root())
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER refuse_move BEFORE UPDATE ON documents WHEN new.name='catalog'
+             BEGIN SELECT RAISE(ABORT, 'test failure'); END;",
+            )
+            .unwrap();
+        let error = library
+            .move_session_workspace_at(&chat.id, &dir, Some(&project.id), revision, || {
+                state.set("new");
+                Ok(|| {
+                    assert_eq!(state.replace("restored"), "new");
+                    Ok(())
+                })
             })
-        }).unwrap_err();
+            .unwrap_err();
         assert!(format!("{error:#}").contains("test failure"));
         assert_eq!(state.get(), "restored");
         assert_eq!(library.session(&chat.id).unwrap().project_id, None);
@@ -916,13 +1267,21 @@ mod tests {
         let path = root.path().canonicalize().unwrap().join("new");
         fs::create_dir(&path).unwrap();
         let saved = std::cell::Cell::new(false);
-        let moved = library.move_session_workspace_at(&chat.id, &path, None, library.catalog_revision(), || {
-            saved.set(true);
-            Ok(|| panic!("a committed move must keep its settings"))
-        }).unwrap();
+        let moved = library
+            .move_session_workspace_at(&chat.id, &path, None, library.catalog_revision(), || {
+                saved.set(true);
+                Ok(|| panic!("a committed move must keep its settings"))
+            })
+            .unwrap();
         assert!(saved.get());
-        assert_eq!(moved.project_id, library.session(&chat.id).unwrap().project_id);
-        assert_eq!(library.workspace_for_session(&chat.id).unwrap().unwrap(), path);
+        assert_eq!(
+            moved.project_id,
+            library.session(&chat.id).unwrap().project_id
+        );
+        assert_eq!(
+            library.workspace_for_session(&chat.id).unwrap().unwrap(),
+            path
+        );
     }
 
     #[test]
@@ -930,7 +1289,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let library = Library::open(temp.path()).unwrap();
         let mut history = History::default();
-        history.turns.push(Turn { message_times: vec![], context: String::new(),
+        history.turns.push(Turn {
+            message_times: vec![],
+            context: String::new(),
             attachments: vec![],
             prompt: "Synthetic prompt".into(),
             model: "fixture".into(),
@@ -944,17 +1305,26 @@ mod tests {
         let expected = library.lineage_sessions(&child.id).unwrap();
         // Deleting the middle record must not break hiding the child: the
         // upward walk stops at the gap instead of failing the whole flip.
-        library.with_catalog(true, |catalog| {
-            catalog.sessions.retain(|record| record.id != parent.id);
-            Ok(())
-        }).unwrap();
-        assert!(library.set_hidden_lineage_checked(&child.id, true, &expected).is_err());
+        library
+            .with_catalog(true, |catalog| {
+                catalog.sessions.retain(|record| record.id != parent.id);
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            library
+                .set_hidden_lineage_checked(&child.id, true, &expected)
+                .is_err()
+        );
         assert!(!library.session(&child.id).unwrap().hidden);
         let flipped = library.set_hidden_lineage(&child.id, true).unwrap();
         assert_eq!(flipped[0].id, child.id);
         assert!(flipped.iter().all(|summary| summary.hidden), "{flipped:?}");
         assert!(library.session(&child.id).unwrap().hidden);
-        assert!(!library.session(&grandparent.id).unwrap().hidden, "the walk stops at the missing record");
+        assert!(
+            !library.session(&grandparent.id).unwrap().hidden,
+            "the walk stops at the missing record"
+        );
         assert_eq!(library.lineage_sessions(&child.id).unwrap().len(), 1);
     }
 
@@ -963,7 +1333,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let library = Library::open(temp.path()).unwrap();
         let mut history = History::default();
-        history.turns.push(Turn { message_times: vec![], context: String::new(),
+        history.turns.push(Turn {
+            message_times: vec![],
+            context: String::new(),
             attachments: vec![],
             prompt: "Synthetic prompt".into(),
             model: "fixture".into(),
@@ -975,12 +1347,22 @@ mod tests {
         library.set_hidden(&parent.id, true).unwrap();
         library.set_archived(&parent.id, true).unwrap();
         let project = library.add_project(temp.path()).unwrap();
-        let active = library.create_session(Some(&project.id), Some("Still here")).unwrap();
-        let child = library.branch_session_keyed(&parent.id, None, None, None).unwrap();
+        let active = library
+            .create_session(Some(&project.id), Some("Still here"))
+            .unwrap();
+        let child = library
+            .branch_session_keyed(&parent.id, None, None, None)
+            .unwrap();
         assert_eq!(library.active_session().unwrap().unwrap().id, active.id);
-        assert_eq!(library.selected_project().unwrap().map(|p| p.id), Some(project.id));
+        assert_eq!(
+            library.selected_project().unwrap().map(|p| p.id),
+            Some(project.id)
+        );
         assert!(child.hidden, "branching must not resurface a hidden chat");
-        assert!(child.archived, "branching must not resurface an archived chat");
+        assert!(
+            child.archived,
+            "branching must not resurface an archived chat"
+        );
         assert!(library.session(&child.id).unwrap().hidden);
         let desktop_child = library.branch_session(&parent.id, 1, None).unwrap();
         assert!(desktop_child.hidden && desktop_child.archived);
@@ -991,31 +1373,52 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let library = Library::open(temp.path()).unwrap();
         let mut history = History::default();
-        history.turns.push(Turn { message_times: vec![], context: String::new(),
+        history.turns.push(Turn {
+            message_times: vec![],
+            context: String::new(),
             attachments: vec![],
             prompt: "Synthetic prompt".into(),
             model: "fixture".into(),
             entries: vec![],
             status: Status::Complete,
         });
-        let parent = library.create_session(None, Some("Popular parent")).unwrap();
+        let parent = library
+            .create_session(None, Some("Popular parent"))
+            .unwrap();
         crate::tests::save_history(&parent.directory, &history);
-        let keyed = library.branch_session_keyed(&parent.id, None, None, Some("retry-me")).unwrap();
+        let keyed = library
+            .branch_session_keyed(&parent.id, None, None, Some("retry-me"))
+            .unwrap();
         assert_eq!(library.active_session().unwrap().unwrap().id, keyed.id);
         // Older branches may keep their origin without a parent_id.
-        library.with_catalog(true, |catalog| {
-            find_session_mut(catalog, &keyed.id)?.parent_id = None;
-            Ok(())
-        }).unwrap();
+        library
+            .with_catalog(true, |catalog| {
+                find_session_mut(catalog, &keyed.id)?.parent_id = None;
+                Ok(())
+            })
+            .unwrap();
         for _ in 0..31 {
-            library.branch_session_keyed(&parent.id, None, None, None).unwrap();
+            library
+                .branch_session_keyed(&parent.id, None, None, None)
+                .unwrap();
         }
         assert_eq!(library.branches(&parent.id).unwrap().len(), 32);
-        let refused = library.branch_session_keyed(&parent.id, None, None, None).unwrap_err();
-        assert!(format!("{refused:#}").contains("maximum number of branches"), "{refused:#}");
-        assert_eq!(library.branches(&parent.id).unwrap().len(), 32, "a refused branch copies nothing");
+        let refused = library
+            .branch_session_keyed(&parent.id, None, None, None)
+            .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("maximum number of branches"),
+            "{refused:#}"
+        );
+        assert_eq!(
+            library.branches(&parent.id).unwrap().len(),
+            32,
+            "a refused branch copies nothing"
+        );
         // An idempotent retry of an existing branch still answers its child.
-        let retry = library.branch_session_keyed(&parent.id, None, None, Some("retry-me")).unwrap();
+        let retry = library
+            .branch_session_keyed(&parent.id, None, None, Some("retry-me"))
+            .unwrap();
         assert_eq!(retry.id, keyed.id);
     }
 }

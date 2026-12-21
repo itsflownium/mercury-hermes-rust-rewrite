@@ -15,7 +15,11 @@ pub fn path_within(folder: &Path, target: &Path) -> bool {
     folder.root == target.root
         && (folder.root != Root::Relative || !folder.segments.is_empty())
         && folder.segments.len() <= target.segments.len()
-        && folder.segments.iter().zip(&target.segments).all(|(left, right)| left == right)
+        && folder
+            .segments
+            .iter()
+            .zip(&target.segments)
+            .all(|(left, right)| left == right)
 }
 
 /// Segment count of the comparison form, used to rank the deepest folder.
@@ -24,7 +28,13 @@ pub fn path_depth(path: &Path) -> usize {
 }
 
 #[derive(PartialEq, Eq)]
-enum Root { Relative, Posix, Drive, Unc, Windows }
+enum Root {
+    Relative,
+    Posix,
+    Drive,
+    Unc,
+    Windows,
+}
 
 struct Comparison {
     root: Root,
@@ -45,11 +55,16 @@ fn comparison(path: &Path) -> Comparison {
     } else {
         Root::Relative
     };
-    let segments = raw.split(|ch| ch == '/' || (windows && ch == '\\'))
+    let segments = raw
+        .split(|ch| ch == '/' || (windows && ch == '\\'))
         .filter(|segment| !segment.is_empty())
         .map(|segment| {
             let normalized = mercury_engine::text::nfc(segment);
-            if windows { normalized.to_lowercase() } else { normalized }
+            if windows {
+                normalized.to_lowercase()
+            } else {
+                normalized
+            }
         })
         .collect();
     Comparison { root, segments }
@@ -78,10 +93,22 @@ mod tests {
         assert!(path_within(Path::new("/"), Path::new("/repo/child")));
         assert!(path_within(Path::new("/"), Path::new("/")));
         assert!(!path_within(Path::new(""), Path::new("/")));
-        assert!(!path_within(Path::new("/work/team"), Path::new(r"/work/team\other")));
-        assert!(!path_within(Path::new("//server/share"), Path::new("/server/share/x")));
-        assert!(path_within(Path::new(r"\\server\share"), Path::new("//SERVER/share/x")));
-        assert!(!path_within(Path::new("work/team"), Path::new("/work/team/x")));
+        assert!(!path_within(
+            Path::new("/work/team"),
+            Path::new(r"/work/team\other")
+        ));
+        assert!(!path_within(
+            Path::new("//server/share"),
+            Path::new("/server/share/x")
+        ));
+        assert!(path_within(
+            Path::new(r"\\server\share"),
+            Path::new("//SERVER/share/x")
+        ));
+        assert!(!path_within(
+            Path::new("work/team"),
+            Path::new("/work/team/x")
+        ));
         assert!(!path_within(Path::new(r"\work"), Path::new("/work/x")));
     }
 
@@ -93,9 +120,18 @@ mod tests {
         assert!(!path_within(nfd, nfc));
         assert_eq!(path_depth(nfd), 4);
 
-        assert!(path_within(Path::new(r"C:\Work\Site"), Path::new("c:/work/site/src")));
-        assert!(!path_within(Path::new(r"C:\Work\Site"), Path::new(r"C:\Work\SiteTwo")));
-        assert!(!path_within(Path::new("/Users/Ana/Site"), Path::new("/users/ana/site/src")));
+        assert!(path_within(
+            Path::new(r"C:\Work\Site"),
+            Path::new("c:/work/site/src")
+        ));
+        assert!(!path_within(
+            Path::new(r"C:\Work\Site"),
+            Path::new(r"C:\Work\SiteTwo")
+        ));
+        assert!(!path_within(
+            Path::new("/Users/Ana/Site"),
+            Path::new("/users/ana/site/src")
+        ));
         assert!(!path_within(Path::new(""), Path::new("/anything")));
     }
 }

@@ -101,7 +101,9 @@ fn title_comes_from_first_prompt_and_user_rename_is_retained() {
     let library = Library::open(temporary.path()).unwrap();
     let session = library.create_session(None, None).unwrap();
     let mut history = History::default();
-    history.turns.push(Turn { message_times: vec![], context: String::new(),
+    history.turns.push(Turn {
+        message_times: vec![],
+        context: String::new(),
         attachments: vec![],
         prompt: "  Help\n with   release notes  ".to_owned(),
         model: "test".to_owned(),
@@ -136,7 +138,9 @@ fn title_comes_from_first_prompt_and_user_rename_is_retained() {
 fn legacy_rust_history_is_copied_once_and_original_is_untouched() {
     let temporary = tempfile::tempdir().unwrap();
     let mut history = History::default();
-    history.turns.push(Turn { message_times: vec![], context: String::new(),
+    history.turns.push(Turn {
+        message_times: vec![],
+        context: String::new(),
         attachments: vec![],
         prompt: "Legacy synthetic prompt".to_owned(),
         model: "test".to_owned(),
@@ -237,14 +241,20 @@ fn import_preserves_source_and_raw_content_and_resumes_native_copy() {
             .contains_key("system_prompt")
     );
     let library = Library::open(temporary.path().join("native")).unwrap();
-    let report = library.import_upstream(&source, "original-id", None).unwrap();
+    let report = library
+        .import_upstream(&source, "original-id", None)
+        .unwrap();
     assert!(!report.already_imported);
     assert_eq!(report.imported_messages, 5);
     // Simulate a catalog saved before the provenance tag changed.
     let mut conn = db::open(library.root()).unwrap();
     let saved = db::read_document(&mut conn, CATALOG).unwrap().unwrap();
     let mut legacy = saved.clone();
-    let (_, _, body) = legacy.records.iter_mut().find(|(_, id, _)| id == &report.session.id).unwrap();
+    let (_, _, body) = legacy
+        .records
+        .iter_mut()
+        .find(|(_, id, _)| id == &report.session.id)
+        .unwrap();
     let mut record: serde_json::Value = serde_json::from_str(body).unwrap();
     assert_eq!(record["source"]["kind"], "upstream");
     record["source"]["kind"] = json!("hermes");
@@ -289,13 +299,22 @@ fn import_preserves_source_and_raw_content_and_resumes_native_copy() {
     assert!(report.archive_path.ends_with(import::ARCHIVE));
     let old_archive = report.session.directory.join(import::LEGACY_ARCHIVE);
     fs::rename(&report.archive_path, &old_archive).unwrap();
-    let duplicate = library.import_upstream(&source, "original-id", None).unwrap();
+    let duplicate = library
+        .import_upstream(&source, "original-id", None)
+        .unwrap();
     assert_eq!(duplicate.archive_path, old_archive);
     assert!(duplicate.already_imported);
     assert_eq!(duplicate.session.id, report.session.id);
     let rewritten = db::read_document(&mut conn, CATALOG).unwrap().unwrap();
-    let (_, _, body) = rewritten.records.iter().find(|(_, id, _)| id == &report.session.id).unwrap();
-    assert_eq!(serde_json::from_str::<serde_json::Value>(body).unwrap()["source"]["kind"], "upstream");
+    let (_, _, body) = rewritten
+        .records
+        .iter()
+        .find(|(_, id, _)| id == &report.session.id)
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(body).unwrap()["source"]["kind"],
+        "upstream"
+    );
     assert_eq!(library.sessions(None).unwrap().len(), 1);
 }
 
@@ -472,10 +491,25 @@ fn stock_import_hides_model_only_rows_with_legacy_metadata() {
     for (role, content, metadata, timestamp) in [
         ("user", "First question", None, 1.0),
         ("user", "Merged current context", Some(hidden), 2.0),
-        ("user", "Merged legacy context", Some(legacy_hidden.clone()), 3.0),
+        (
+            "user",
+            "Merged legacy context",
+            Some(legacy_hidden.clone()),
+            3.0,
+        ),
         ("assistant", "First answer", None, 4.0),
-        ("user", "Second question", Some(r#"{"model_only":false}"#.to_owned()), 5.0),
-        ("assistant", "Second answer", Some("invalid metadata".to_owned()), 6.0),
+        (
+            "user",
+            "Second question",
+            Some(r#"{"model_only":false}"#.to_owned()),
+            5.0,
+        ),
+        (
+            "assistant",
+            "Second answer",
+            Some("invalid metadata".to_owned()),
+            6.0,
+        ),
     ] {
         connection.execute(
             "INSERT INTO messages(session_id,role,content,display_metadata,timestamp,display_identity) VALUES ('original',?1,?2,?3,?4,CAST(?2 AS BLOB))",
@@ -485,7 +519,10 @@ fn stock_import_hides_model_only_rows_with_legacy_metadata() {
     drop(connection);
     let source = UpstreamHistory::open(&source_path).unwrap();
     let archive = source.read_session("original").unwrap();
-    assert_eq!(archive.messages[2].display_metadata, json!({"model_only": true}));
+    assert_eq!(
+        archive.messages[2].display_metadata,
+        json!({"model_only": true})
+    );
     assert_eq!(archive.messages[2].raw["display_metadata"], legacy_hidden);
     let library = Library::open(temporary.path().join("native")).unwrap();
     let imported = library.import_upstream(&source, "original", None).unwrap();
@@ -494,9 +531,14 @@ fn stock_import_hides_model_only_rows_with_legacy_metadata() {
     assert_eq!(native.turns.len(), 2);
     assert_eq!(native.turns[0].prompt, "First question");
     assert_eq!(native.turns[1].prompt, "Second question");
-    assert!(matches!(&native.turns[0].entries[..], [Entry::Assistant { text, .. }] if text == "First answer"));
-    assert!(matches!(&native.turns[1].entries[..], [Entry::Assistant { text, .. }] if text == "Second answer"));
-    let stored: UpstreamArchive = serde_json::from_reader(File::open(imported.archive_path).unwrap()).unwrap();
+    assert!(
+        matches!(&native.turns[0].entries[..], [Entry::Assistant { text, .. }] if text == "First answer")
+    );
+    assert!(
+        matches!(&native.turns[1].entries[..], [Entry::Assistant { text, .. }] if text == "Second answer")
+    );
+    let stored: UpstreamArchive =
+        serde_json::from_reader(File::open(imported.archive_path).unwrap()).unwrap();
     assert_eq!(stored.messages.len(), 6);
     assert_eq!(stored.messages[2].raw["display_metadata"], legacy_hidden);
 }
@@ -507,7 +549,13 @@ fn stock_import_keeps_each_original_message_time_in_native_storage() {
     let source_path = temporary.path().join("source.db");
     let connection = synthetic_database(&source_path);
     add_session(&connection, "original", "Conversation", None, None, None);
-    add_message(&connection, "original", "user", "Check the time", 1_700_000_000.25);
+    add_message(
+        &connection,
+        "original",
+        "user",
+        "Check the time",
+        1_700_000_000.25,
+    );
     connection.execute(
         "INSERT INTO messages(session_id,role,content,tool_calls,timestamp) VALUES ('original','assistant','Checking',?1,1700000001.5)",
         [json!([{"id":"time-call","type":"function","function":{"name":"clock","arguments":"{}"}}]).to_string()],
@@ -515,34 +563,71 @@ fn stock_import_keeps_each_original_message_time_in_native_storage() {
     connection.execute(
         "INSERT INTO messages(session_id,role,content,tool_call_id,timestamp) VALUES ('original','tool','Recorded time','time-call',1700000002.75)", [],
     ).unwrap();
-    add_message(&connection, "original", "assistant", "Time checked", 1_700_000_003.0);
-    add_message(&connection, "original", "user", "Check again", 1_700_100_000.125);
-    add_message(&connection, "original", "assistant", "Checked again", 1_700_100_001.875);
+    add_message(
+        &connection,
+        "original",
+        "assistant",
+        "Time checked",
+        1_700_000_003.0,
+    );
+    add_message(
+        &connection,
+        "original",
+        "user",
+        "Check again",
+        1_700_100_000.125,
+    );
+    add_message(
+        &connection,
+        "original",
+        "assistant",
+        "Checked again",
+        1_700_100_001.875,
+    );
     drop(connection);
     let source = UpstreamHistory::open(&source_path).unwrap();
     let library = Library::open(temporary.path().join("native")).unwrap();
     let imported = library.import_upstream(&source, "original", None).unwrap();
     let native = mercury_engine::read_history(&imported.session.directory).unwrap();
-    assert_eq!(native.turns[0].message_times, vec![
-        Some(1_700_000_000_250_000_000), Some(1_700_000_001_500_000_000),
-        Some(1_700_000_002_750_000_000), Some(1_700_000_003_000_000_000),
-    ]);
-    assert_eq!(native.turns[1].message_times, vec![Some(1_700_100_000_125_000_000), Some(1_700_100_001_875_000_000)]);
-    let saved = mercury_engine::conversation_json(&imported.session.directory).unwrap().unwrap();
+    assert_eq!(
+        native.turns[0].message_times,
+        vec![
+            Some(1_700_000_000_250_000_000),
+            Some(1_700_000_001_500_000_000),
+            Some(1_700_000_002_750_000_000),
+            Some(1_700_000_003_000_000_000),
+        ]
+    );
+    assert_eq!(
+        native.turns[1].message_times,
+        vec![
+            Some(1_700_100_000_125_000_000),
+            Some(1_700_100_001_875_000_000)
+        ]
+    );
+    let saved = mercury_engine::conversation_json(&imported.session.directory)
+        .unwrap()
+        .unwrap();
     mercury_engine::restore_conversation(&imported.session.directory, saved).unwrap();
-    assert_eq!(mercury_engine::read_history(&imported.session.directory).unwrap(), native);
+    assert_eq!(
+        mercury_engine::read_history(&imported.session.directory).unwrap(),
+        native
+    );
 }
 
 #[test]
 fn stock_import_keeps_messages_when_original_times_are_missing_or_invalid() {
     let temporary = tempfile::tempdir().unwrap();
-    for (name, timestamp_column) in [("absent", ""), ("invalid", ", timestamp") ] {
+    for (name, timestamp_column) in [("absent", ""), ("invalid", ", timestamp")] {
         let source_path = temporary.path().join(format!("{name}.db"));
         let connection = Connection::open(&source_path).unwrap();
         connection.execute_batch(&format!(
             "CREATE TABLE sessions(id TEXT PRIMARY KEY, source TEXT, started_at REAL); INSERT INTO sessions VALUES ('original','cli',1); CREATE TABLE messages(id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT{timestamp_column});"
         )).unwrap();
-        for (index, role) in ["user", "assistant", "user", "assistant"].into_iter().enumerate() {
+        for (index, role) in ["user", "assistant", "user", "assistant"]
+            .into_iter()
+            .enumerate()
+        {
             connection.execute(
                 "INSERT INTO messages(id,session_id,role,content) VALUES (?1,'original',?2,'Repeated text')",
                 params![index as i64 + 1, role],
@@ -550,18 +635,41 @@ fn stock_import_keeps_messages_when_original_times_are_missing_or_invalid() {
         }
         if name == "invalid" {
             connection.execute_batch("UPDATE messages SET timestamp = CASE id WHEN 1 THEN NULL WHEN 2 THEN -1 WHEN 3 THEN 1e100 ELSE 'unknown' END;").unwrap();
-            connection.execute("INSERT INTO messages VALUES (5,'original','user','Infinite time',?1)", [f64::INFINITY]).unwrap();
-            connection.execute("INSERT INTO messages VALUES (6,'original','assistant','Zero time',0)", []).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO messages VALUES (5,'original','user','Infinite time',?1)",
+                    [f64::INFINITY],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO messages VALUES (6,'original','assistant','Zero time',0)",
+                    [],
+                )
+                .unwrap();
         }
         drop(connection);
         let source = UpstreamHistory::open(&source_path).unwrap();
         let library = Library::open(temporary.path().join(format!("native-{name}"))).unwrap();
         let imported = library.import_upstream(&source, "original", None).unwrap();
-        assert_eq!(imported.imported_messages, if name == "invalid" { 6 } else { 4 });
+        assert_eq!(
+            imported.imported_messages,
+            if name == "invalid" { 6 } else { 4 }
+        );
         let native = mercury_engine::read_history(&imported.session.directory).unwrap();
         assert_eq!(native.turns.len(), if name == "invalid" { 3 } else { 2 });
-        assert!(native.turns.iter().all(|turn| turn.message_times.iter().all(Option::is_none)));
-        assert!(imported.warnings.iter().any(|warning| warning.contains("message dates")));
+        assert!(
+            native
+                .turns
+                .iter()
+                .all(|turn| turn.message_times.iter().all(Option::is_none))
+        );
+        assert!(
+            imported
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("message dates"))
+        );
     }
 }
 
@@ -631,7 +739,9 @@ fn branch_copies_transcript_and_keeps_source_under_same_project() {
     save_history(&source.directory, &history);
     library.touch_session(&source.id).unwrap();
 
-    let branch = library.branch_session_keyed(&source.id, None, None, None).unwrap();
+    let branch = library
+        .branch_session_keyed(&source.id, None, None, None)
+        .unwrap();
     assert_ne!(branch.id, source.id);
     assert_eq!(branch.title, "Release notes #2");
     assert_eq!(branch.parent_id.as_deref(), Some(source.id.as_str()));
@@ -647,7 +757,9 @@ fn branch_copies_transcript_and_keeps_source_under_same_project() {
     assert_eq!(copied.turns[2].entries.len(), 1);
     assert!(copied.turns[3].entries.is_empty());
     assert_eq!(
-        copied.turns[3].attachments[0].data(&branch.directory).unwrap(),
+        copied.turns[3].attachments[0]
+            .data(&branch.directory)
+            .unwrap(),
         b"notes"
     );
     // The original is untouched.
@@ -660,10 +772,8 @@ fn branch_copies_transcript_and_keeps_source_under_same_project() {
     // The branch is listed under the same project and the linkage persists.
     let reopened = Library::open(root).unwrap();
     let listed = reopened.sessions(Some(&project.id)).unwrap();
-    assert!(listed
-        .iter()
-        .any(|session| session.id == branch.id
-            && session.parent_id.as_deref() == Some(source.id.as_str())));
+    assert!(listed.iter().any(|session| session.id == branch.id
+        && session.parent_id.as_deref() == Some(source.id.as_str())));
 
     // The next branch increments the lineage; count keeps only the first turn.
     let second = reopened
@@ -700,7 +810,11 @@ fn branch_copies_transcript_and_keeps_source_under_same_project() {
     let error = reopened
         .branch_session_keyed(&source.id, Some("Fork"), None, Some("retry-1"))
         .unwrap_err();
-    assert!(error.to_string().contains("Retry with a new branch request ID"));
+    assert!(
+        error
+            .to_string()
+            .contains("Retry with a new branch request ID")
+    );
     assert_eq!(fs::read(marker).unwrap(), b"existing data");
     assert_eq!(
         mercury_engine::conversation_json(&named.directory).unwrap(),
@@ -713,8 +827,16 @@ fn branch_copies_transcript_and_keeps_source_under_same_project() {
 
     // A chat with no turns has nothing to branch.
     let empty = reopened.create_session(None, None).unwrap();
-    assert!(reopened.branch_session_keyed(&empty.id, None, None, None).is_err());
-    assert!(reopened.branch_session_keyed("missing", None, None, None).is_err());
+    assert!(
+        reopened
+            .branch_session_keyed(&empty.id, None, None, None)
+            .is_err()
+    );
+    assert!(
+        reopened
+            .branch_session_keyed("missing", None, None, None)
+            .is_err()
+    );
 }
 
 #[test]
@@ -747,20 +869,26 @@ fn branch_with_an_exhausted_title_suffix_requires_an_explicit_title() {
     assert_eq!(branch.title, "Follow-up");
 
     library.rename_session(&source.id, "Topic #notes").unwrap();
-    let full = library.branch_session_keyed(&source.id, None, Some(0), None).unwrap();
+    let full = library
+        .branch_session_keyed(&source.id, None, Some(0), None)
+        .unwrap();
     assert_eq!(full.title, "Topic #notes #2");
-    let (copied, _) = mercury_engine::saved_conversation(&full.directory).unwrap().unwrap();
+    let (copied, _) = mercury_engine::saved_conversation(&full.directory)
+        .unwrap()
+        .unwrap();
     assert_eq!(copied.turns.len(), 1);
 }
 
 pub(crate) fn save_history(directory: &Path, history: &History) {
-    mercury_engine::restore_conversation(directory, serde_json::to_value(history).unwrap()).unwrap();
+    mercury_engine::restore_conversation(directory, serde_json::to_value(history).unwrap())
+        .unwrap();
 }
 
 /// Turn a profile back into what an earlier version left: its catalog in a file.
 pub(crate) fn catalog_as_file(root: &Path) -> serde_json::Value {
     let mut db = db::open(root).unwrap();
-    let catalog = Catalog::from_document(&db::read_document(&mut db, CATALOG).unwrap().unwrap()).unwrap();
+    let catalog =
+        Catalog::from_document(&db::read_document(&mut db, CATALOG).unwrap().unwrap()).unwrap();
     db.execute("DELETE FROM documents", []).unwrap();
     serde_json::to_value(catalog).unwrap()
 }
@@ -789,16 +917,36 @@ fn a_catalog_file_moves_into_the_database_once() {
     assert_eq!(session_count(temporary.path()), 2);
     let moved = Library::open(temporary.path()).unwrap();
     assert!(!file.exists());
-    assert_eq!(fs::read(temporary.path().join("library.json.before-sqlite")).unwrap(), saved);
-    assert!(moved.session(&first.id).unwrap().pinned && moved.session(&second.id).unwrap().archived);
-    assert_eq!(serde_json::to_value(moved.with_catalog(false, |catalog| Ok(serde_json::to_value(&*catalog)?)).unwrap()).unwrap(), catalog);
+    assert_eq!(
+        fs::read(temporary.path().join("library.json.before-sqlite")).unwrap(),
+        saved
+    );
+    assert!(
+        moved.session(&first.id).unwrap().pinned && moved.session(&second.id).unwrap().archived
+    );
+    assert_eq!(
+        serde_json::to_value(
+            moved
+                .with_catalog(false, |catalog| Ok(serde_json::to_value(&*catalog)?))
+                .unwrap()
+        )
+        .unwrap(),
+        catalog
+    );
     assert_eq!(session_count(temporary.path()), 2);
     // A file an older version left behind does not bring back what has changed since.
     fs::write(&file, &saved).unwrap();
     let revision = moved.catalog_revision();
     moved.rename_session(&first.id, "Renamed").unwrap();
     assert_ne!(moved.catalog_revision(), revision);
-    assert_eq!(Library::open(temporary.path()).unwrap().session(&first.id).unwrap().title, "Renamed");
+    assert_eq!(
+        Library::open(temporary.path())
+            .unwrap()
+            .session(&first.id)
+            .unwrap()
+            .title,
+        "Renamed"
+    );
 }
 
 #[test]
@@ -811,11 +959,29 @@ fn deleting_a_chat_removes_it_from_the_database() {
     send_turn(&library, &gone, "text that must not stay");
     library.set_archived(&gone.id, true).unwrap();
     library.delete_archived(&gone.id).unwrap();
-    assert!(!mercury_engine::has_conversation(&gone.directory).unwrap() && !gone.directory.exists());
-    assert_eq!(mercury_engine::read_history(&kept.directory).unwrap().turns.len(), 1);
-    for entry in fs::read_dir(temporary.path()).unwrap().flatten().filter(|entry| entry.path().is_file()) {
+    assert!(
+        !mercury_engine::has_conversation(&gone.directory).unwrap() && !gone.directory.exists()
+    );
+    assert_eq!(
+        mercury_engine::read_history(&kept.directory)
+            .unwrap()
+            .turns
+            .len(),
+        1
+    );
+    for entry in fs::read_dir(temporary.path())
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+    {
         let bytes = fs::read(entry.path()).unwrap();
-        assert!(!bytes.windows(23).any(|window| window == b"text that must not stay"), "{:?}", entry.path());
+        assert!(
+            !bytes
+                .windows(23)
+                .any(|window| window == b"text that must not stay"),
+            "{:?}",
+            entry.path()
+        );
     }
 }
 
@@ -823,10 +989,14 @@ fn deleting_a_chat_removes_it_from_the_database() {
 fn only_visible_client_chats_change_the_active_session() {
     let temporary = tempfile::tempdir().unwrap();
     let library = Library::open(temporary.path()).unwrap();
-    let visible = library.create_client_session(None, "Visible", None, false, |_, _| Ok(())).unwrap();
+    let visible = library
+        .create_client_session(None, "Visible", None, false, |_, _| Ok(()))
+        .unwrap();
     assert_eq!(library.active_session().unwrap().unwrap().id, visible.id);
 
-    let hidden = library.create_client_session(None, "Mobile", Some("mobile"), true, |_, _| Ok(())).unwrap();
+    let hidden = library
+        .create_client_session(None, "Mobile", Some("mobile"), true, |_, _| Ok(()))
+        .unwrap();
     assert!(hidden.hidden);
     let reopened = Library::open(temporary.path()).unwrap();
     assert_eq!(reopened.active_session().unwrap().unwrap().id, visible.id);
@@ -843,35 +1013,74 @@ fn a_guarded_deletion_asks_inside_each_catalog_write() {
     library.select_session(&active.id).unwrap();
 
     // The active chat keeps its marker, and a missing one is not an error.
-    assert!(matches!(library.archive_for_deletion(&active.id, unpinned).unwrap(), DeletionArchive::Refused));
-    assert_eq!(library.active_session().unwrap().map(|summary| summary.id), Some(active.id.clone()));
+    assert!(matches!(
+        library.archive_for_deletion(&active.id, unpinned).unwrap(),
+        DeletionArchive::Refused
+    ));
+    assert_eq!(
+        library.active_session().unwrap().map(|summary| summary.id),
+        Some(active.id.clone())
+    );
     assert!(!library.session(&active.id).unwrap().archived);
-    assert!(matches!(library.archive_for_deletion("missing", unpinned).unwrap(), DeletionArchive::Refused));
+    assert!(matches!(
+        library.archive_for_deletion("missing", unpinned).unwrap(),
+        DeletionArchive::Refused
+    ));
 
     // A pin that lands after the archive still stops the deletion.
-    assert!(matches!(library.archive_for_deletion(&pinned.id, unpinned).unwrap(), DeletionArchive::Set(summary) if summary.archived));
+    assert!(
+        matches!(library.archive_for_deletion(&pinned.id, unpinned).unwrap(), DeletionArchive::Set(summary) if summary.archived)
+    );
     library.set_pinned(&pinned.id, true).unwrap();
-    assert!(matches!(library.archive_for_deletion(&pinned.id, unpinned).unwrap(), DeletionArchive::Refused));
-    assert!(matches!(library.delete_archived_guarded(&pinned.id, None, unpinned).unwrap(), GuardedDeletion::Refused));
+    assert!(matches!(
+        library.archive_for_deletion(&pinned.id, unpinned).unwrap(),
+        DeletionArchive::Refused
+    ));
+    assert!(matches!(
+        library
+            .delete_archived_guarded(&pinned.id, None, unpinned)
+            .unwrap(),
+        GuardedDeletion::Refused
+    ));
     assert!(library.session(&pinned.id).unwrap().pinned && pinned.directory.exists());
 
     // A chat whose folder cannot be read is an error, not a missing or a deleted chat.
     let aside = temporary.path().join("aside");
     fs::rename(&gone.directory, &aside).unwrap();
     assert!(library.archive_for_deletion(&gone.id, unpinned).is_err());
-    assert!(library.delete_archived_guarded(&gone.id, None, unpinned).is_err());
+    assert!(
+        library
+            .delete_archived_guarded(&gone.id, None, unpinned)
+            .is_err()
+    );
     fs::rename(&aside, &gone.directory).unwrap();
     assert!(!library.session(&gone.id).unwrap().archived);
 
     library.set_archived(&gone.id, true).unwrap();
-    assert!(matches!(library.archive_for_deletion(&gone.id, unpinned).unwrap(), DeletionArchive::Kept));
-    assert!(matches!(library.delete_archived_guarded(&gone.id, None, unpinned).unwrap(), GuardedDeletion::Committed { cleanup: Ok(()) }));
+    assert!(matches!(
+        library.archive_for_deletion(&gone.id, unpinned).unwrap(),
+        DeletionArchive::Kept
+    ));
+    assert!(matches!(
+        library
+            .delete_archived_guarded(&gone.id, None, unpinned)
+            .unwrap(),
+        GuardedDeletion::Committed { cleanup: Ok(()) }
+    ));
     assert!(library.session(&gone.id).is_err() && !gone.directory.exists());
 }
 
 fn send_turn(library: &Library, session: &SessionSummary, prompt: &str) {
     let mut history = History::default();
-    history.turns.push(Turn { message_times: vec![], context: String::new(), attachments: vec![], prompt: prompt.to_owned(), model: "test".to_owned(), entries: vec![], status: Status::Complete });
+    history.turns.push(Turn {
+        message_times: vec![],
+        context: String::new(),
+        attachments: vec![],
+        prompt: prompt.to_owned(),
+        model: "test".to_owned(),
+        entries: vec![],
+        status: Status::Complete,
+    });
     save_history(&session.directory, &history);
     library.touch_session(&session.id).unwrap();
 }
@@ -880,8 +1089,18 @@ fn send_turn(library: &Library, session: &SessionSummary, prompt: &str) {
 fn sidebar_order_follows_last_message_and_hides_empty_chats() {
     let temporary = tempfile::tempdir().unwrap();
     let library = Library::open(temporary.path()).unwrap();
-    let sidebar = SessionQuery { hide_empty: true, ..Default::default() };
-    let titles = |library: &Library| library.list_sessions(&sidebar).unwrap().into_iter().map(|s| s.title).collect::<Vec<_>>();
+    let sidebar = SessionQuery {
+        hide_empty: true,
+        ..Default::default()
+    };
+    let titles = |library: &Library| {
+        library
+            .list_sessions(&sidebar)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.title)
+            .collect::<Vec<_>>()
+    };
 
     let first = library.create_session(None, None).unwrap();
     send_turn(&library, &first, "first");
@@ -917,20 +1136,35 @@ fn existing_catalog_backfills_activity_once() {
     send_turn(&library, &used, "used");
     let mut catalog: serde_json::Value = catalog_as_file(temporary.path());
     catalog.as_object_mut().unwrap().remove("activity_migrated");
-    for session in catalog["sessions"].as_array_mut().unwrap() { session.as_object_mut().unwrap().remove("last_active"); }
+    for session in catalog["sessions"].as_array_mut().unwrap() {
+        session.as_object_mut().unwrap().remove("last_active");
+    }
     // An old build also left an empty "New chat" behind.
     let empty_id = "chat-legacy-empty";
     let dir = temporary.path().join("sessions").join(empty_id);
     fs::create_dir(&dir).unwrap();
     atomic_json(&dir.join("conversation.json"), &History::default()).unwrap();
     let mut empty = catalog["sessions"][0].clone();
-    empty["id"] = json!(empty_id); empty["title"] = json!("New chat");
+    empty["id"] = json!(empty_id);
+    empty["title"] = json!("New chat");
     catalog["sessions"].as_array_mut().unwrap().push(empty);
-    fs::write(temporary.path().join("library.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();
+    fs::write(
+        temporary.path().join("library.json"),
+        serde_json::to_vec(&catalog).unwrap(),
+    )
+    .unwrap();
 
     let reopened = Library::open(temporary.path()).unwrap();
-    let visible = reopened.list_sessions(&SessionQuery { hide_empty: true, ..Default::default() }).unwrap();
-    assert_eq!(visible.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [used.id.as_str()]);
+    let visible = reopened
+        .list_sessions(&SessionQuery {
+            hide_empty: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        visible.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        [used.id.as_str()]
+    );
 }
 
 #[test]
@@ -943,27 +1177,59 @@ fn choosing_no_project_never_opens_a_bot_chat() {
     let bot_chat = library.bot_chat(&bot.name).unwrap();
     library.touch_session(&bot_chat.id).unwrap();
     library.select_project(None).unwrap();
-    assert_eq!(library.active_session().unwrap().map(|s| s.id), Some(chat.id));
+    assert_eq!(
+        library.active_session().unwrap().map(|s| s.id),
+        Some(chat.id)
+    );
 }
 
 #[test]
 fn the_original_conversation_moves_with_its_attachments_and_running_turn() {
     let temporary = tempfile::tempdir().unwrap();
-    let file = mercury_engine::Attachment::capture_bytes(temporary.path(), "notes.txt".into(), b"saved notes").unwrap();
-    let turn = |entries: Vec<Entry>| Turn { message_times: vec![], context: String::new(), attachments: vec![file.clone()], prompt: "Read it".into(),
-        model: "test".into(), entries, status: Status::Interrupted };
+    let file = mercury_engine::Attachment::capture_bytes(
+        temporary.path(),
+        "notes.txt".into(),
+        b"saved notes",
+    )
+    .unwrap();
+    let turn = |entries: Vec<Entry>| Turn {
+        message_times: vec![],
+        context: String::new(),
+        attachments: vec![file.clone()],
+        prompt: "Read it".into(),
+        model: "test".into(),
+        entries,
+        status: Status::Interrupted,
+    };
     let mut history = History::default();
-    history.turns.push(turn(vec![Entry::Assistant { continuation: None, text: "First".into(), calls: vec![] }]));
+    history.turns.push(turn(vec![Entry::Assistant {
+        continuation: None,
+        text: "First".into(),
+        calls: vec![],
+    }]));
     let mut saved = serde_json::to_value(&history).unwrap();
     saved["revision"] = json!(3);
     atomic_json(&temporary.path().join("conversation.json"), &saved).unwrap();
-    let running = turn(vec![Entry::Assistant { continuation: None, text: "First, then the rest".into(), calls: vec![] }]);
-    atomic_json(&temporary.path().join("conversation.running.json"), &json!({"revision":3,"index":0,"turn":running})).unwrap();
+    let running = turn(vec![Entry::Assistant {
+        continuation: None,
+        text: "First, then the rest".into(),
+        calls: vec![],
+    }]);
+    atomic_json(
+        &temporary.path().join("conversation.running.json"),
+        &json!({"revision":3,"index":0,"turn":running}),
+    )
+    .unwrap();
     let library = Library::open(temporary.path()).unwrap();
     let chat = library.sessions(None).unwrap().pop().unwrap();
     let migrated = mercury_engine::read_history(&chat.directory).unwrap();
     assert_eq!(migrated.turns[0], running, "the newest streamed response");
-    assert_eq!(migrated.turns[0].attachments[0].data(&chat.directory).unwrap(), b"saved notes");
+    assert_eq!(
+        migrated.turns[0].attachments[0]
+            .data(&chat.directory)
+            .unwrap(),
+        b"saved notes"
+    );
     assert!(file.data(temporary.path()).is_ok(), "the original stays");
 }
 
@@ -982,7 +1248,12 @@ fn a_missing_chat_folder_leaves_the_other_chats_usable() {
     // Saving other changes keeps its entry, so putting the folder back restores it.
     fs::rename(temporary.path().join("elsewhere"), &moved.directory).unwrap();
     assert_eq!(reopened.session(&moved.id).unwrap().title, "Moved");
-    let titles: Vec<_> = reopened.sessions(None).unwrap().into_iter().map(|chat| chat.title).collect();
+    let titles: Vec<_> = reopened
+        .sessions(None)
+        .unwrap()
+        .into_iter()
+        .map(|chat| chat.title)
+        .collect();
     assert_eq!(titles.len(), 2, "{titles:?}");
 }
 
@@ -995,11 +1266,22 @@ fn a_chat_saved_without_its_activity_is_listed_and_never_reused() {
         let library = Library::open(home).unwrap();
         let chat = library.create_session(None, None).unwrap();
         let mut history = History::default();
-        history.turns.push(Turn { message_times: vec![], context: String::new(), attachments: vec![], prompt: "Saved before a crash".into(),
-            model: "test".into(), entries: vec![], status: Status::Complete });
+        history.turns.push(Turn {
+            message_times: vec![],
+            context: String::new(),
+            attachments: vec![],
+            prompt: "Saved before a crash".into(),
+            model: "test".into(),
+            entries: vec![],
+            status: Status::Complete,
+        });
         // The turn is saved, and the process stops before the catalog records it.
         save_history(&chat.directory, &history);
-        assert_ne!(library.create_session(None, None).unwrap().id, chat.id, "a chat with a turn is not a new one");
+        assert_ne!(
+            library.create_session(None, None).unwrap().id,
+            chat.id,
+            "a chat with a turn is not a new one"
+        );
         let reopened = Library::open(home).unwrap();
         assert!(reopened.session(&chat.id).unwrap().last_active.is_some());
         assert_ne!(reopened.create_session(None, None).unwrap().id, chat.id);
@@ -1033,17 +1315,40 @@ fn a_workspace_moves_up_and_down_and_the_order_persists() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().join("library");
     let library = Library::open(&root).unwrap();
-    let ids: Vec<_> = ["one", "two", "three"].iter().map(|name| {
-        let path = temporary.path().join(name);
-        fs::create_dir(&path).unwrap();
-        library.add_project(&path).unwrap().id
-    }).collect();
-    let names = |projects: Vec<crate::Project>| projects.into_iter().map(|project| project.name).collect::<Vec<_>>();
-    assert_eq!(names(library.move_project(&ids[2], true).unwrap()), ["one", "three", "two"]);
-    assert_eq!(names(library.move_project(&ids[0], true).unwrap()), ["one", "three", "two"]);
-    assert_eq!(names(library.move_project(&ids[0], false).unwrap()), ["three", "one", "two"]);
-    assert_eq!(names(library.move_project(&ids[1], false).unwrap()), ["three", "one", "two"]);
-    assert_eq!(names(Library::open(&root).unwrap().projects().unwrap()), ["three", "one", "two"]);
+    let ids: Vec<_> = ["one", "two", "three"]
+        .iter()
+        .map(|name| {
+            let path = temporary.path().join(name);
+            fs::create_dir(&path).unwrap();
+            library.add_project(&path).unwrap().id
+        })
+        .collect();
+    let names = |projects: Vec<crate::Project>| {
+        projects
+            .into_iter()
+            .map(|project| project.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(library.move_project(&ids[2], true).unwrap()),
+        ["one", "three", "two"]
+    );
+    assert_eq!(
+        names(library.move_project(&ids[0], true).unwrap()),
+        ["one", "three", "two"]
+    );
+    assert_eq!(
+        names(library.move_project(&ids[0], false).unwrap()),
+        ["three", "one", "two"]
+    );
+    assert_eq!(
+        names(library.move_project(&ids[1], false).unwrap()),
+        ["three", "one", "two"]
+    );
+    assert_eq!(
+        names(Library::open(&root).unwrap().projects().unwrap()),
+        ["three", "one", "two"]
+    );
     assert!(library.move_project("project-missing", true).is_err());
 }
 
@@ -1060,20 +1365,34 @@ fn deleting_a_workspace_detaches_its_chats_and_clears_the_selection() {
     let kept = library.add_project(&other).unwrap();
     library.select_project(Some(&project.id)).unwrap();
     let attached = library.create_session(Some(&project.id), None).unwrap();
-    let loose = library.create_session(Some(&kept.id), Some("Other chat")).unwrap();
-    let missing = library.create_session(Some(&project.id), Some("Offline")).unwrap();
+    let loose = library
+        .create_session(Some(&kept.id), Some("Other chat"))
+        .unwrap();
+    let missing = library
+        .create_session(Some(&project.id), Some("Offline"))
+        .unwrap();
     let away = temporary.path().join("away");
     let elsewhere = temporary.path().join("elsewhere");
     fs::rename(&missing.directory, &away).unwrap();
     fs::rename(&loose.directory, &elsewhere).unwrap();
     library.select_project(Some(&project.id)).unwrap();
-    assert!(library.delete_project(&project.id, |dir| {
-        ensure!(dir.is_some(), "offline chat");
-        Ok(())
-    }).is_err());
-    assert_eq!(library.session(&attached.id).unwrap().project_id.as_deref(), Some(project.id.as_str()));
+    assert!(
+        library
+            .delete_project(&project.id, |dir| {
+                ensure!(dir.is_some(), "offline chat");
+                Ok(())
+            })
+            .is_err()
+    );
+    assert_eq!(
+        library.session(&attached.id).unwrap().project_id.as_deref(),
+        Some(project.id.as_str())
+    );
     assert_eq!(library.selected_project().unwrap(), Some(project.clone()));
-    assert_eq!(library.delete_project(&project.id, |_| Ok(())).unwrap(), vec![kept.clone()]);
+    assert_eq!(
+        library.delete_project(&project.id, |_| Ok(())).unwrap(),
+        vec![kept.clone()]
+    );
     assert_eq!(library.selected_project().unwrap(), None);
     // The chat survives, detached: no project filter claims it, the full list keeps it.
     assert_eq!(library.session(&attached.id).unwrap().project_id, None);
@@ -1081,7 +1400,10 @@ fn deleting_a_workspace_detaches_its_chats_and_clears_the_selection() {
     fs::rename(away, &missing.directory).unwrap();
     fs::rename(elsewhere, &loose.directory).unwrap();
     assert_eq!(library.session(&missing.id).unwrap().project_id, None);
-    assert_eq!(library.session(&loose.id).unwrap().project_id.as_ref(), Some(&kept.id));
+    assert_eq!(
+        library.session(&loose.id).unwrap().project_id.as_ref(),
+        Some(&kept.id)
+    );
     assert_eq!(library.sessions(None).unwrap().len(), 3);
     assert_eq!(library.sessions(Some(&kept.id)).unwrap().len(), 1);
     assert!(library.delete_project(&project.id, |_| Ok(())).is_err());
@@ -1103,7 +1425,8 @@ fn archiving_a_workspace_keeps_it_and_its_chats_and_restores() {
     let legacy: crate::Project = serde_json::from_str(&format!(
         "{{\"id\":\"project-legacy\",\"name\":\"Legacy\",\"path\":{}}}",
         serde_json::to_string(&workspace).unwrap()
-    )).unwrap();
+    ))
+    .unwrap();
     assert!(!legacy.archived);
     library.select_project(Some(&project.id)).unwrap();
     let attached = library.create_session(Some(&project.id), None).unwrap();
@@ -1112,14 +1435,34 @@ fn archiving_a_workspace_keeps_it_and_its_chats_and_restores() {
     assert_eq!(listed.len(), 1);
     assert!(listed[0].archived);
     // Unlike deletion, the chat stays linked and the selection stands.
-    assert_eq!(library.session(&attached.id).unwrap().project_id, Some(project.id.clone()));
-    assert_eq!(library.selected_project().unwrap().map(|selected| selected.id), Some(project.id.clone()));
+    assert_eq!(
+        library.session(&attached.id).unwrap().project_id,
+        Some(project.id.clone())
+    );
+    assert_eq!(
+        library
+            .selected_project()
+            .unwrap()
+            .map(|selected| selected.id),
+        Some(project.id.clone())
+    );
     assert_eq!(library.projects().unwrap()[0].archived, true);
     assert!(Library::open(&root).unwrap().projects().unwrap()[0].archived);
 
     let listed = library.set_project_archived(&project.id, false).unwrap();
     assert!(!listed[0].archived);
-    assert_eq!(library.session(&attached.id).unwrap().project_id, Some(project.id.clone()));
-    assert!(library.set_project_archived("project-missing", true).is_err());
-    assert!(library.set_project_archived("project-missing", false).is_err());
+    assert_eq!(
+        library.session(&attached.id).unwrap().project_id,
+        Some(project.id.clone())
+    );
+    assert!(
+        library
+            .set_project_archived("project-missing", true)
+            .is_err()
+    );
+    assert!(
+        library
+            .set_project_archived("project-missing", false)
+            .is_err()
+    );
 }

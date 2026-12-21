@@ -68,7 +68,9 @@ impl Library {
         let off = json!("off");
         let opt_out = memory::opted_out(&config).then_some(("memory_provider", &off));
         let settings = SETTINGS.into_iter().filter_map(|(path, key)| {
-            let value = path.iter().try_fold(&config, |value, part| value.get(part))?;
+            let value = path
+                .iter()
+                .try_fold(&config, |value, part| value.get(part))?;
             Some((key, value))
         });
         for (key, value) in settings.chain(opt_out) {

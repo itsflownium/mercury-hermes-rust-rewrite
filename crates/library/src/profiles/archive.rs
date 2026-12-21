@@ -26,7 +26,9 @@ pub(super) fn renew_nested_identities(home: &Path) -> Result<()> {
         let path = entry.path();
         if entry.file_type()?.is_dir() && is_named_home(&path) {
             // Legacy bots get their first ID only after the roster and ownership checks.
-            if path.join(IDENTITY_FILE).try_exists()? { write_identity(&path)?; }
+            if path.join(IDENTITY_FILE).try_exists()? {
+                write_identity(&path)?;
+            }
             renew_nested_identities(&path)?;
         }
     }
@@ -195,11 +197,19 @@ mod tests {
         db::snapshot(&profile, &profile.join(crate::profiles::EXPORTED_DATABASE)).unwrap();
         let archive = dir.path().join("work.tar.gz");
         let status = std::process::Command::new("tar")
-            .arg("-czf").arg(&archive).arg("-C").arg(dir.path()).arg("work")
-            .status().unwrap();
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(dir.path())
+            .arg("work")
+            .status()
+            .unwrap();
         assert!(status.success());
         let error = library.import_profile(&archive).unwrap_err();
-        assert!(error.to_string().contains("mixes a database snapshot"), "{error:#}");
+        assert!(
+            error.to_string().contains("mixes a database snapshot"),
+            "{error:#}"
+        );
         assert!(!library.profile_path("work").unwrap().exists());
     }
 
@@ -347,7 +357,9 @@ mod tests {
         db::snapshot(profile.root(), copy).unwrap();
         record_workspaces(profile.root(), copy).unwrap();
         let mut exported = rusqlite::Connection::open(copy).unwrap();
-        db::read_document(&mut exported, WORKSPACES).unwrap().unwrap()
+        db::read_document(&mut exported, WORKSPACES)
+            .unwrap()
+            .unwrap()
     }
 
     fn store_evidence(profile: &Library, evidence: &Document) {
@@ -363,7 +375,9 @@ mod tests {
         let copy = temporary.path().join("snapshot.db");
         let _cleanup = snapshot(profile.root(), &copy).unwrap();
         let mut exported = rusqlite::Connection::open(&copy).unwrap();
-        let evidence = db::read_document(&mut exported, WORKSPACES).unwrap().unwrap();
+        let evidence = db::read_document(&mut exported, WORKSPACES)
+            .unwrap()
+            .unwrap();
         assert!(evidence.records.is_empty());
     }
 
@@ -371,7 +385,9 @@ mod tests {
     fn restore_ignores_records_that_are_not_sessions() {
         let temporary = tempfile::tempdir().unwrap();
         let profile = Library::open(temporary.path().join("source")).unwrap();
-        let chat = profile.create_session(None, Some("Private workspace")).unwrap();
+        let chat = profile
+            .create_session(None, Some("Private workspace"))
+            .unwrap();
         let workspace = chat.directory.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
         let original = save_settings(&chat.directory, &workspace, &workspace);
@@ -380,14 +396,19 @@ mod tests {
         evidence.records[0].0 = "folder".into();
         store_evidence(&profile, &evidence);
         restore_workspaces(profile.root(), &temporary.path().join("restored")).unwrap();
-        assert_eq!(fs::read(chat.directory.join("gateway.json")).unwrap(), original);
+        assert_eq!(
+            fs::read(chat.directory.join("gateway.json")).unwrap(),
+            original
+        );
     }
 
     #[test]
     fn restore_reports_settings_it_cannot_read() {
         let temporary = tempfile::tempdir().unwrap();
         let profile = Library::open(temporary.path().join("source")).unwrap();
-        let chat = profile.create_session(None, Some("Private workspace")).unwrap();
+        let chat = profile
+            .create_session(None, Some("Private workspace"))
+            .unwrap();
         let workspace = chat.directory.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
         save_settings(&chat.directory, &workspace, &workspace);

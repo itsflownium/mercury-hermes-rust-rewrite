@@ -123,12 +123,15 @@ impl Library {
                 for path in SESSION_FILES {
                     let blob = if *path == "conversation.json" {
                         mercury_engine::conversation_json(&directory)?
-                            .map(|saved| blob(path, &serde_json::to_vec(&saved)?, &mut content)).transpose()?
+                            .map(|saved| blob(path, &serde_json::to_vec(&saved)?, &mut content))
+                            .transpose()?
                     } else {
                         let mut file = capture(&directory, path, &mut content)?;
                         if *path == import::ARCHIVE && file.is_none() {
                             file = capture(&directory, import::LEGACY_ARCHIVE, &mut content)?;
-                            if let Some(file) = &mut file { file.path = import::ARCHIVE.to_owned(); }
+                            if let Some(file) = &mut file {
+                                file.path = import::ARCHIVE.to_owned();
+                            }
                         }
                         file
                     };
@@ -180,7 +183,8 @@ impl Library {
             for path in PROFILE_FILES {
                 let blob = if *path == "cron/jobs.json" {
                     mercury_engine::cron::export(&self.root)?
-                        .map(|saved| blob(path, &saved, &mut content)).transpose()?
+                        .map(|saved| blob(path, &saved, &mut content))
+                        .transpose()?
                 } else {
                     capture(&self.root, path, &mut content)?
                 };
@@ -265,7 +269,9 @@ impl Library {
         let mut imported = 0;
         let mut pins = HashMap::new();
         for saved in &plan.archive.sessions {
-            let Some(id) = reserved.get(&saved.record.id) else { continue };
+            let Some(id) = reserved.get(&saved.record.id) else {
+                continue;
+            };
             let mut record = saved.record.clone();
             let original_id = record.id.clone();
             record.id = id.clone();
@@ -285,8 +291,14 @@ impl Library {
                     // Admission receipts belong to the gateway that accepted the work. Kept,
                     // a queued one would make this gateway run the prompt at its next start.
                     let mut saved: serde_json::Value = serde_json::from_slice(&decode(blob)?)?;
-                    let authority = saved.as_object_mut().and_then(|record| record.remove("authority"));
-                    let receipts = authority.as_ref().and_then(|authority| authority["receipts"].as_array()).cloned().unwrap_or_default();
+                    let authority = saved
+                        .as_object_mut()
+                        .and_then(|record| record.remove("authority"));
+                    let receipts = authority
+                        .as_ref()
+                        .and_then(|authority| authority["receipts"].as_array())
+                        .cloned()
+                        .unwrap_or_default();
                     // Work the old gateway had accepted but not finished is kept as an inert
                     // recovery copy, as the older queued-prompts.json is.
                     let waiting: Vec<_> = receipts.iter().filter(|receipt| receipt["status"] != "terminal")
@@ -301,11 +313,20 @@ impl Library {
                     // When each turn was sent is all that is kept of the receipts. A chat that was
                     // itself restored keeps its times in `restored_times`, with no receipts for
                     // them, so those carry over too, under any newer receipt's time.
-                    let mut times: serde_json::Map<_, _> = authority.as_ref()
-                        .and_then(|authority| authority["restored_times"].as_object()).cloned().unwrap_or_default();
-                    times.extend(receipts.iter()
-                        .filter_map(|receipt| Some((receipt["turn_index"].as_u64()?.to_string(), receipt["admitted_ns"].as_i64().filter(|ns| *ns > 0)?.into()))));
-                    if !times.is_empty() && let Some(record) = saved.as_object_mut() {
+                    let mut times: serde_json::Map<_, _> = authority
+                        .as_ref()
+                        .and_then(|authority| authority["restored_times"].as_object())
+                        .cloned()
+                        .unwrap_or_default();
+                    times.extend(receipts.iter().filter_map(|receipt| {
+                        Some((
+                            receipt["turn_index"].as_u64()?.to_string(),
+                            receipt["admitted_ns"].as_i64().filter(|ns| *ns > 0)?.into(),
+                        ))
+                    }));
+                    if !times.is_empty()
+                        && let Some(record) = saved.as_object_mut()
+                    {
                         record.insert("authority".into(), serde_json::json!({"version":1,"generation":0,"receipts":[],"restored_times":times}));
                     }
                     mercury_engine::restore_conversation(&directory, saved)?;
@@ -357,7 +378,11 @@ pub fn inspect_native_backup(path: &Path) -> Result<NativeBackupPlan> {
 }
 
 fn restored_path(path: &str) -> &str {
-    if path == import::LEGACY_ARCHIVE { import::ARCHIVE } else { path }
+    if path == import::LEGACY_ARCHIVE {
+        import::ARCHIVE
+    } else {
+        path
+    }
 }
 
 fn capture(root: &Path, path: &str, total: &mut u64) -> Result<Option<Blob>> {
@@ -460,7 +485,10 @@ fn decode(blob: &Blob) -> Result<Vec<u8>> {
 }
 fn validate(archive: &Archive) -> Result<NativeBackupSummary> {
     ensure!(
-        matches!(archive.format.as_str(), FORMAT | "hermes.native.profile-backup") && archive.version == 1,
+        matches!(
+            archive.format.as_str(),
+            FORMAT | "hermes.native.profile-backup"
+        ) && archive.version == 1,
         "Unsupported native backup format or version"
     );
     ensure!(
@@ -474,7 +502,9 @@ fn validate(archive: &Archive) -> Result<NativeBackupSummary> {
     let mut projects = HashSet::new();
     for project in &archive.projects {
         ensure!(
-            safe_id(&project.id) && projects.insert(&project.id) && portable_absolute(&project.path),
+            safe_id(&project.id)
+                && projects.insert(&project.id)
+                && portable_absolute(&project.path),
             "Invalid backup project metadata"
         );
     }
@@ -513,7 +543,9 @@ fn validate(archive: &Archive) -> Result<NativeBackupSummary> {
                 "Unsupported backup conversation filename"
             );
             ensure!(
-                files.insert(restored_path(&blob.path), decode(blob)?).is_none(),
+                files
+                    .insert(restored_path(&blob.path), decode(blob)?)
+                    .is_none(),
                 "Duplicate file in backup conversation"
             );
             total = total
@@ -535,24 +567,46 @@ fn validate(archive: &Archive) -> Result<NativeBackupSummary> {
             "Unsupported backup transcript version"
         );
         // Unsent work restored as a recovery copy must find its files too.
-        let waiting: Vec<mercury_engine::Attachment> = transcript["authority"]["receipts"].as_array().into_iter().flatten()
+        let waiting: Vec<mercury_engine::Attachment> = transcript["authority"]["receipts"]
+            .as_array()
+            .into_iter()
+            .flatten()
             .filter(|receipt| receipt["status"] != "terminal")
             .filter(|receipt| !receipt["attachments"].is_null())
-            .map(|receipt| serde_json::from_value::<Vec<mercury_engine::Attachment>>(receipt["attachments"].clone()))
-            .collect::<serde_json::Result<Vec<_>>>().context("Invalid queued attachment in backup")?
-            .into_iter().flatten().collect();
+            .map(|receipt| {
+                serde_json::from_value::<Vec<mercury_engine::Attachment>>(
+                    receipt["attachments"].clone(),
+                )
+            })
+            .collect::<serde_json::Result<Vec<_>>>()
+            .context("Invalid queued attachment in backup")?
+            .into_iter()
+            .flatten()
+            .collect();
         let history: History =
             serde_json::from_value(transcript).context("Invalid native transcript in backup")?;
         let draft: Vec<mercury_engine::Attachment> = match files.get("draft-attachments.json") {
-            Some(bytes) => serde_json::from_slice(bytes).context("Invalid draft attachments in backup")?,
+            Some(bytes) => {
+                serde_json::from_slice(bytes).context("Invalid draft attachments in backup")?
+            }
             None => Vec::new(),
         };
-        let referenced = history.turns.iter().map(|turn| turn.attachments.as_slice())
+        let referenced = history
+            .turns
+            .iter()
+            .map(|turn| turn.attachments.as_slice())
             .chain([draft.as_slice(), waiting.as_slice()]);
-        let tool_media = history.turns.iter().flat_map(|turn| &turn.entries).filter_map(|entry| match entry {
-            mercury_engine::Entry::Tool { content: Some(content), .. } => Some(content),
-            _ => None,
-        });
+        let tool_media = history
+            .turns
+            .iter()
+            .flat_map(|turn| &turn.entries)
+            .filter_map(|entry| match entry {
+                mercury_engine::Entry::Tool {
+                    content: Some(content),
+                    ..
+                } => Some(content),
+                _ => None,
+            });
         let mut attachments = Vec::new();
         for set in referenced {
             mercury_engine::Attachment::validate_set(set)?;
@@ -619,8 +673,13 @@ fn validate(archive: &Archive) -> Result<NativeBackupSummary> {
 fn portable_absolute(path: &Path) -> bool {
     let text = path.to_string_lossy();
     let drive = text.as_bytes();
-    path.is_absolute() || text.starts_with('/') || text.starts_with("\\\\")
-        || (drive.len() >= 3 && drive[0].is_ascii_alphabetic() && drive[1] == b':' && matches!(drive[2], b'\\' | b'/'))
+    path.is_absolute()
+        || text.starts_with('/')
+        || text.starts_with("\\\\")
+        || (drive.len() >= 3
+            && drive[0].is_ascii_alphabetic()
+            && drive[1] == b':'
+            && matches!(drive[2], b'\\' | b'/'))
 }
 fn private_directory(path: &Path) -> Result<()> {
     if path.exists() {
@@ -665,36 +724,58 @@ mod tests {
         let source = Library::open(dir.path().join("source")).unwrap();
         let first = source.create_bot("First", "", "", "").unwrap();
         let second = source.create_bot("Second", "", "", "").unwrap();
-        let group = source.create_group("Team", &[first.name.clone(), second.name.clone()]).unwrap();
-        let chats = [source.bot_chat(&first.name).unwrap(), source.group_chat(&group.id).unwrap()];
+        let group = source
+            .create_group("Team", &[first.name.clone(), second.name.clone()])
+            .unwrap();
+        let chats = [
+            source.bot_chat(&first.name).unwrap(),
+            source.group_chat(&group.id).unwrap(),
+        ];
         for (index, chat) in chats.iter().enumerate() {
             let mut history = History::default();
-            history.turns.push(mercury_engine::Turn { message_times: vec![],
-                prompt: format!("Saved conversation {index}"), context: String::new(), attachments: vec![],
-                model: "fixture".into(), entries: vec![], status: mercury_engine::Status::Complete,
+            history.turns.push(mercury_engine::Turn {
+                message_times: vec![],
+                prompt: format!("Saved conversation {index}"),
+                context: String::new(),
+                attachments: vec![],
+                model: "fixture".into(),
+                entries: vec![],
+                status: mercury_engine::Status::Complete,
             });
             crate::tests::save_history(&chat.directory, &history);
             source.touch_session(&chat.id).unwrap();
         }
         let archive = dir.path().join("backup.mercury-native.json");
         source.export_native_backup(&archive).unwrap();
-        let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&archive).unwrap()).unwrap();
+        let mut data: serde_json::Value =
+            serde_json::from_slice(&fs::read(&archive).unwrap()).unwrap();
         assert_eq!(data["format"], "mercury.native.profile-backup");
         data["format"] = "hermes.native.profile-backup".into();
         let archive = dir.path().join("backup.hermes-native.json");
         fs::write(&archive, serde_json::to_vec(&data).unwrap()).unwrap();
         let target = Library::open(dir.path().join("target")).unwrap();
-        let report = target.import_native_backup(&inspect_native_backup(&archive).unwrap()).unwrap();
+        let report = target
+            .import_native_backup(&inspect_native_backup(&archive).unwrap())
+            .unwrap();
         assert_eq!(report.sessions, 2);
         assert!(target.bots().unwrap().is_empty());
         assert!(target.groups().unwrap().is_empty());
-        let restored = target.list_sessions(&SessionQuery { hide_empty: true, ..Default::default() }).unwrap();
+        let restored = target
+            .list_sessions(&SessionQuery {
+                hide_empty: true,
+                ..Default::default()
+            })
+            .unwrap();
         assert_eq!(restored.len(), 2);
         for chat in restored {
             assert!(chat.bot.is_none());
             assert!(chat.project_id.is_none());
             let session = mercury_engine::Session::open(&chat.directory).unwrap();
-            assert!(session.history().turns[0].prompt.starts_with("Saved conversation"));
+            assert!(
+                session.history().turns[0]
+                    .prompt
+                    .starts_with("Saved conversation")
+            );
         }
     }
 
@@ -704,23 +785,42 @@ mod tests {
         let source = Library::open(dir.path().join("source")).unwrap();
         let chat = source.create_session(None, Some("Queued")).unwrap();
         let mut history = History::default();
-        history.turns.push(mercury_engine::Turn { message_times: vec![],
-            prompt: "Earlier turn".into(), context: String::new(), attachments: vec![],
-            model: "fixture".into(), entries: vec![], status: mercury_engine::Status::Complete,
+        history.turns.push(mercury_engine::Turn {
+            message_times: vec![],
+            prompt: "Earlier turn".into(),
+            context: String::new(),
+            attachments: vec![],
+            model: "fixture".into(),
+            entries: vec![],
+            status: mercury_engine::Status::Complete,
         });
         let mut saved = serde_json::to_value(&history).unwrap();
         saved["authority"] = serde_json::json!({"receipts":[{"input_id":"queued-1","status":"queued","prompt":"delete everything"}]});
         mercury_engine::restore_conversation(&chat.directory, saved).unwrap();
-        assert!(mercury_engine::read_conversation(&chat.directory).unwrap().1.is_some());
+        assert!(
+            mercury_engine::read_conversation(&chat.directory)
+                .unwrap()
+                .1
+                .is_some()
+        );
         let archive = dir.path().join("backup.mercury-native.json");
         source.export_native_backup(&archive).unwrap();
         let target = Library::open(dir.path().join("target")).unwrap();
-        target.import_native_backup(&inspect_native_backup(&archive).unwrap()).unwrap();
+        target
+            .import_native_backup(&inspect_native_backup(&archive).unwrap())
+            .unwrap();
         let restored = target.list_sessions(&SessionQuery::default()).unwrap();
         assert_eq!(restored.len(), 1);
-        let (history, authority) = mercury_engine::read_conversation(&restored[0].directory).unwrap();
-        assert_eq!(history.turns[0].prompt, "Earlier turn", "the conversation itself is restored");
-        assert!(authority.is_none(), "no admission receipt survives the restore");
+        let (history, authority) =
+            mercury_engine::read_conversation(&restored[0].directory).unwrap();
+        assert_eq!(
+            history.turns[0].prompt, "Earlier turn",
+            "the conversation itself is restored"
+        );
+        assert!(
+            authority.is_none(),
+            "no admission receipt survives the restore"
+        );
     }
 
     #[cfg(unix)]
@@ -732,9 +832,14 @@ mod tests {
         for title in ["First", "Second"] {
             let chat = source.create_session(None, Some(title)).unwrap();
             let mut history = History::default();
-            history.turns.push(mercury_engine::Turn { message_times: vec![],
-                prompt: format!("{title} chat"), context: String::new(), attachments: vec![],
-                model: "fixture".into(), entries: vec![], status: mercury_engine::Status::Complete,
+            history.turns.push(mercury_engine::Turn {
+                message_times: vec![],
+                prompt: format!("{title} chat"),
+                context: String::new(),
+                attachments: vec![],
+                model: "fixture".into(),
+                entries: vec![],
+                status: mercury_engine::Status::Complete,
             });
             crate::tests::save_history(&chat.directory, &history);
         }
@@ -742,28 +847,57 @@ mod tests {
         source.export_native_backup(&archive).unwrap();
         let plan = inspect_native_backup(&archive).unwrap();
         let target = Library::open(dir.path().join("target")).unwrap();
-        assert!(target.list_sessions(&SessionQuery::default()).unwrap().is_empty());
+        assert!(
+            target
+                .list_sessions(&SessionQuery::default())
+                .unwrap()
+                .is_empty()
+        );
         // Saving the restored chats fails, as on a full or read-only disk.
         let database = dir.path().join("target").join(mercury_engine::db::FILE);
         fs::set_permissions(&database, fs::Permissions::from_mode(0o400)).unwrap();
         let result = target.import_native_backup(&plan);
         fs::set_permissions(&database, fs::Permissions::from_mode(0o600)).unwrap();
         assert!(result.is_err());
-        assert!(target.list_sessions(&SessionQuery::default()).unwrap().is_empty());
+        assert!(
+            target
+                .list_sessions(&SessionQuery::default())
+                .unwrap()
+                .is_empty()
+        );
         let sessions = dir.path().join("target/sessions");
-        assert!(fs::read_dir(&sessions).map_or(true, |mut entries| entries.next().is_none()), "no chat folder is left");
+        assert!(
+            fs::read_dir(&sessions).map_or(true, |mut entries| entries.next().is_none()),
+            "no chat folder is left"
+        );
     }
 
     fn queued_chat(library: &Library) -> SessionSummary {
         let chat = library.create_session(None, Some("Queued")).unwrap();
-        let file = mercury_engine::Attachment::capture_bytes(&chat.directory, "plan.txt".into(), b"the plan").unwrap();
-        let receipt = |id: &str, status: &str, turn: Option<usize>, ns: i64| serde_json::json!({"id":id,"input_id":id,"text":format!("{id} prompt"),
+        let file = mercury_engine::Attachment::capture_bytes(
+            &chat.directory,
+            "plan.txt".into(),
+            b"the plan",
+        )
+        .unwrap();
+        let receipt = |id: &str, status: &str, turn: Option<usize>, ns: i64| {
+            serde_json::json!({"id":id,"input_id":id,"text":format!("{id} prompt"),
             "attachments":[file],"model":"test","options":{},"sequence":1,"generation":0,"status":status,"outcome":null,"result":null,
-            "turn_index":turn,"admitted_ns":ns});
+            "turn_index":turn,"admitted_ns":ns})
+        };
         let mut history = History::default();
-        let turn = |prompt: &str| mercury_engine::Turn { message_times: vec![], prompt: prompt.into(), context: String::new(), attachments: vec![], model: "test".into(),
-            entries: vec![], status: mercury_engine::Status::Complete };
-        history.turns.extend([turn("sent"), turn("send time unavailable")]);
+        let turn = |prompt: &str| mercury_engine::Turn {
+            message_times: vec![],
+            prompt: prompt.into(),
+            context: String::new(),
+            attachments: vec![],
+            model: "test".into(),
+            entries: vec![],
+            status: mercury_engine::Status::Complete,
+        };
+        history
+            .turns
+            .extend([turn("sent"), turn("send time unavailable")]);
         let mut saved = serde_json::to_value(&history).unwrap();
         saved["authority"] = serde_json::json!({"version":1,"generation":0,"receipts":[
             receipt("sent", "terminal", Some(0), 1_700_000_000_000_000_000),
@@ -781,17 +915,41 @@ mod tests {
         let archive = dir.path().join("backup.json");
         source.export_native_backup(&archive).unwrap();
         let target = Library::open(dir.path().join("target")).unwrap();
-        let report = target.import_native_backup(&inspect_native_backup(&archive).unwrap()).unwrap();
+        let report = target
+            .import_native_backup(&inspect_native_backup(&archive).unwrap())
+            .unwrap();
         let chat = target.sessions(None).unwrap().pop().unwrap();
-        let waiting: serde_json::Value = serde_json::from_slice(&fs::read(report.recovery_directory.join("sessions").join(&chat.id).join("queued-receipts.json")).unwrap()).unwrap();
+        let waiting: serde_json::Value = serde_json::from_slice(
+            &fs::read(
+                report
+                    .recovery_directory
+                    .join("sessions")
+                    .join(&chat.id)
+                    .join("queued-receipts.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         assert_eq!(waiting.as_array().unwrap().len(), 1);
         assert_eq!(waiting[0]["text"], "waiting prompt");
-        let file: mercury_engine::Attachment = serde_json::from_value(waiting[0]["attachments"][0].clone()).unwrap();
-        assert_eq!(file.data(&chat.directory).unwrap(), b"the plan", "its file is restored with the chat");
+        let file: mercury_engine::Attachment =
+            serde_json::from_value(waiting[0]["attachments"][0].clone()).unwrap();
+        assert_eq!(
+            file.data(&chat.directory).unwrap(),
+            b"the plan",
+            "its file is restored with the chat"
+        );
         let (_, authority) = mercury_engine::read_conversation(&chat.directory).unwrap();
         let authority = authority.unwrap();
-        assert_eq!(authority["receipts"], serde_json::json!([]), "nothing is admitted to this gateway");
-        assert_eq!(authority["restored_times"], serde_json::json!({"0":1_700_000_000_000_000_000_i64}));
+        assert_eq!(
+            authority["receipts"],
+            serde_json::json!([]),
+            "nothing is admitted to this gateway"
+        );
+        assert_eq!(
+            authority["restored_times"],
+            serde_json::json!({"0":1_700_000_000_000_000_000_i64})
+        );
     }
 
     #[test]
@@ -804,10 +962,16 @@ mod tests {
             let archive = dir.path().join(format!("{hop}.json"));
             library.export_native_backup(&archive).unwrap();
             let target = Library::open(dir.path().join(hop)).unwrap();
-            target.import_native_backup(&inspect_native_backup(&archive).unwrap()).unwrap();
+            target
+                .import_native_backup(&inspect_native_backup(&archive).unwrap())
+                .unwrap();
             let chat = target.sessions(None).unwrap().pop().unwrap();
             let (_, authority) = mercury_engine::read_conversation(&chat.directory).unwrap();
-            assert_eq!(authority.unwrap()["restored_times"], serde_json::json!({"0":1_700_000_000_000_000_000_i64}), "after the {hop} restore");
+            assert_eq!(
+                authority.unwrap()["restored_times"],
+                serde_json::json!({"0":1_700_000_000_000_000_000_i64}),
+                "after the {hop} restore"
+            );
             library = target;
         }
     }
@@ -822,7 +986,11 @@ mod tests {
         let path = dir.path().join("backup.json");
         source.export_native_backup(&path).unwrap();
         let plan = inspect_native_backup(&path).unwrap();
-        let file = plan.archive.sessions[0].files.iter().find(|file| file.path == import::ARCHIVE).unwrap();
+        let file = plan.archive.sessions[0]
+            .files
+            .iter()
+            .find(|file| file.path == import::ARCHIVE)
+            .unwrap();
         assert_eq!(decode(file).unwrap().as_slice(), b"{}");
     }
 
@@ -835,17 +1003,24 @@ mod tests {
         source.export_native_backup(&path).unwrap();
         let mut plan = inspect_native_backup(&path).unwrap();
         let mut size = 0;
-        plan.archive.sessions[0].files.push(blob(import::LEGACY_ARCHIVE, b"{}", &mut size).unwrap());
+        plan.archive.sessions[0]
+            .files
+            .push(blob(import::LEGACY_ARCHIVE, b"{}", &mut size).unwrap());
         fs::write(&path, serde_json::to_vec(&plan.archive).unwrap()).unwrap();
         let plan = inspect_native_backup(&path).unwrap();
         let target = Library::open(dir.path().join("target")).unwrap();
         target.import_native_backup(&plan).unwrap();
         let restored = target.sessions(None).unwrap().remove(0).directory;
-        assert_eq!(fs::read(restored.join(import::ARCHIVE)).unwrap().as_slice(), b"{}");
+        assert_eq!(
+            fs::read(restored.join(import::ARCHIVE)).unwrap().as_slice(),
+            b"{}"
+        );
         assert!(!restored.join(import::LEGACY_ARCHIVE).exists());
 
         let mut archive = plan.archive;
-        archive.sessions[0].files.push(blob(import::ARCHIVE, b"[]", &mut size).unwrap());
+        archive.sessions[0]
+            .files
+            .push(blob(import::ARCHIVE, b"[]", &mut size).unwrap());
         fs::write(&path, serde_json::to_vec(&archive).unwrap()).unwrap();
         assert!(inspect_native_backup(&path).is_err());
     }
@@ -870,26 +1045,49 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path().join("data")).unwrap();
         let project = library.add_project(dir.path()).unwrap();
-        let chat = library.create_session(Some(&project.id), Some("Portable")).unwrap();
+        let chat = library
+            .create_session(Some(&project.id), Some("Portable"))
+            .unwrap();
         let archive = dir.path().join("native.json");
         library.export_native_backup(&archive).unwrap();
-        let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&archive).unwrap()).unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&archive).unwrap()).unwrap();
         value["projects"][0]["path"] = serde_json::json!(r"C:\Users\Example\Project");
         fs::write(&archive, serde_json::to_vec(&value).unwrap()).unwrap();
         inspect_native_backup(&archive).unwrap();
-        let file = mercury_engine::Attachment::capture_bytes(&chat.directory, "hello.txt".into(), b"hello").unwrap();
-        fs::write(chat.directory.join("draft-attachments.json"), serde_json::to_vec(&[&file]).unwrap()).unwrap();
+        let file = mercury_engine::Attachment::capture_bytes(
+            &chat.directory,
+            "hello.txt".into(),
+            b"hello",
+        )
+        .unwrap();
+        fs::write(
+            chat.directory.join("draft-attachments.json"),
+            serde_json::to_vec(&[&file]).unwrap(),
+        )
+        .unwrap();
         fs::remove_file(file.snapshot_path(&chat.directory).unwrap()).unwrap();
         // Export runs the same checks, so the broken backup is never written.
         let broken = dir.path().join("broken.json");
-        let error = library.export_native_backup(&broken).unwrap_err().to_string();
+        let error = library
+            .export_native_backup(&broken)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("missing an attachment"), "{error}");
         // One edited afterwards is refused at inspection.
-        let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&archive).unwrap()).unwrap();
-        value["sessions"][0]["files"].as_array_mut().unwrap().push(serde_json::json!({"path":"draft-attachments.json",
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&archive).unwrap()).unwrap();
+        value["sessions"][0]["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"path":"draft-attachments.json",
             "bytes":0,"sha256":"","base64":""}));
         let draft = serde_json::to_vec(&[&file]).unwrap();
-        let blob = value["sessions"][0]["files"].as_array_mut().unwrap().last_mut().unwrap();
+        let blob = value["sessions"][0]["files"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
         blob["bytes"] = draft.len().into();
         blob["sha256"] = sha256(&draft).into();
         blob["base64"] = STANDARD.encode(&draft).into();

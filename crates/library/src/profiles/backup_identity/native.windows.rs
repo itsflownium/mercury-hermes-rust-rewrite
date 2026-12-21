@@ -19,7 +19,10 @@ pub(in super::super) struct FileIdentity {
 
 impl From<FILE_ID_INFO> for FileIdentity {
     fn from(info: FILE_ID_INFO) -> Self {
-        Self { volume: info.VolumeSerialNumber, id: info.FileId.Identifier }
+        Self {
+            volume: info.VolumeSerialNumber,
+            id: info.FileId.Identifier,
+        }
     }
 }
 
@@ -39,7 +42,10 @@ impl Candidate {
         &mut self.file
     }
 
-    pub(in super::super) fn hardlink_key(&self, metadata: &fs::Metadata) -> io::Result<Option<FileIdentity>> {
+    pub(in super::super) fn hardlink_key(
+        &self,
+        metadata: &fs::Metadata,
+    ) -> io::Result<Option<FileIdentity>> {
         let _ = metadata; // Stable std metadata does not expose the Windows link count.
         let mut info = FILE_STANDARD_INFO::default();
         // SAFETY: the live file handle and the writable buffer match FileStandardInfo.
@@ -76,7 +82,10 @@ pub(super) fn protected_file(path: &Path) -> io::Result<Option<ProtectedFile>> {
     if !metadata.is_file() {
         return Err(io::Error::new(ErrorKind::InvalidData, "not a regular file"));
     }
-    Ok(Some(ProtectedFile { identity: windows_identity(&file)?, _file: file }))
+    Ok(Some(ProtectedFile {
+        identity: windows_identity(&file)?,
+        _file: file,
+    }))
 }
 
 /// Keep the directory handle open while an outstanding request depends on
@@ -90,10 +99,17 @@ pub(crate) fn open_backup_directory(root: &Path) -> io::Result<(File, String)> {
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(root)?;
     if !file.metadata()?.is_dir() {
-        return Err(io::Error::new(ErrorKind::InvalidData, "not a backup directory"));
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "not a backup directory",
+        ));
     }
     let identity = windows_identity(&file)?;
-    let stamp = format!("{}-{:032x}", identity.volume, u128::from_le_bytes(identity.id));
+    let stamp = format!(
+        "{}-{:032x}",
+        identity.volume,
+        u128::from_le_bytes(identity.id)
+    );
     Ok((file, stamp))
 }
 
@@ -123,7 +139,10 @@ mod tests {
 
     #[test]
     fn windows_file_identity_uses_all_file_id_and_volume_bits() {
-        let mut base = FILE_ID_INFO { VolumeSerialNumber: 7, ..Default::default() };
+        let mut base = FILE_ID_INFO {
+            VolumeSerialNumber: 7,
+            ..Default::default()
+        };
         base.FileId.Identifier[0] = 42;
         let mut other_file = base;
         other_file.FileId.Identifier[15] = 1;
@@ -151,9 +170,16 @@ mod tests {
 
         let protected = ProtectedFiles::load([protected_path.clone()]).unwrap();
         assert!(protected.open_candidate(&protected_path).unwrap().is_none());
-        assert!(protected.open_candidate(&protected_alias).unwrap().is_none());
+        assert!(
+            protected
+                .open_candidate(&protected_alias)
+                .unwrap()
+                .is_none()
+        );
 
-        let mut linked = protected.open_candidate(&ordinary_alias).unwrap()
+        let mut linked = protected
+            .open_candidate(&ordinary_alias)
+            .unwrap()
             .expect("an unrelated hard link must remain eligible for the archive");
         let linked_metadata = linked.as_file_mut().metadata().unwrap();
         assert_eq!(
@@ -162,7 +188,9 @@ mod tests {
             "an ordinary file with multiple links must expose its file identity",
         );
 
-        let mut single = protected.open_candidate(&single_path).unwrap()
+        let mut single = protected
+            .open_candidate(&single_path)
+            .unwrap()
             .expect("an independent file must remain eligible for the archive");
         let single_metadata = single.as_file_mut().metadata().unwrap();
         assert_eq!(single.hardlink_key(&single_metadata).unwrap(), None);
@@ -170,7 +198,13 @@ mod tests {
         let identity = windows_identity(&File::open(&protected_path).unwrap()).unwrap();
         let alias_identity = windows_identity(&File::open(&protected_alias).unwrap()).unwrap();
         let ordinary_identity = windows_identity(&File::open(&ordinary_path).unwrap()).unwrap();
-        assert_eq!(identity, alias_identity, "hard links share the same Windows file ID");
-        assert_ne!(identity, ordinary_identity, "independent files have different Windows file IDs");
+        assert_eq!(
+            identity, alias_identity,
+            "hard links share the same Windows file ID"
+        );
+        assert_ne!(
+            identity, ordinary_identity,
+            "independent files have different Windows file IDs"
+        );
     }
 }

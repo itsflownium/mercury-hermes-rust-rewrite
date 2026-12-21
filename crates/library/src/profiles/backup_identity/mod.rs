@@ -26,7 +26,10 @@ impl ProtectedFiles {
                 // SQLite companions need not exist, and may just have been removed.
                 Ok(None) => (),
                 Err(error) => {
-                    return Err(io::Error::new(error.kind(), format!("{}: {error}", path.display())));
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("{}: {error}", path.display()),
+                    ));
                 }
             }
         }
@@ -67,7 +70,10 @@ mod tests {
     #[test]
     fn optional_paths_only_omit_missing_files() {
         assert_eq!(optional_path(Ok(42)).unwrap(), Some(42));
-        assert_eq!(optional_path::<()>(Err(ErrorKind::NotFound.into())).unwrap(), None);
+        assert_eq!(
+            optional_path::<()>(Err(ErrorKind::NotFound.into())).unwrap(),
+            None
+        );
         let error = optional_path::<()>(Err(ErrorKind::PermissionDenied.into())).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::PermissionDenied);
     }
@@ -83,7 +89,11 @@ mod tests {
         fs::create_dir(&alias_dir).unwrap();
         fs::write(&sentinel, "inert sentinel text").unwrap();
         fs::write(user_dir.join("sentinel.txt"), "ordinary same-named text").unwrap();
-        fs::write(user_dir.join("sentinel.txt.notes"), "ordinary near-named text").unwrap();
+        fs::write(
+            user_dir.join("sentinel.txt.notes"),
+            "ordinary near-named text",
+        )
+        .unwrap();
         fs::hard_link(&sentinel, alias_dir.join("sentinel.txt.notes")).unwrap();
         let ordinary_link = user_dir.join("linked-note.txt");
         fs::hard_link(user_dir.join("sentinel.txt"), &ordinary_link).unwrap();
@@ -91,14 +101,23 @@ mod tests {
         let protected = ProtectedFiles::load([sentinel.clone(), root.join("absent.txt")]).unwrap();
         assert!(protected.open_candidate(&sentinel).unwrap().is_none());
         let ordinary_key = |path: &Path| {
-            let mut candidate = protected.open_candidate(path).unwrap().expect("independent file");
+            let mut candidate = protected
+                .open_candidate(path)
+                .unwrap()
+                .expect("independent file");
             let metadata = candidate.as_file_mut().metadata().unwrap();
             candidate.hardlink_key(&metadata).unwrap()
         };
-        let key = ordinary_key(&user_dir.join("sentinel.txt")).expect("multiply linked ordinary file");
+        let key =
+            ordinary_key(&user_dir.join("sentinel.txt")).expect("multiply linked ordinary file");
         assert_eq!(ordinary_key(&ordinary_link), Some(key));
         assert_eq!(ordinary_key(&user_dir.join("sentinel.txt.notes")), None);
-        assert!(protected.open_candidate(&alias_dir.join("sentinel.txt.notes")).unwrap().is_none());
+        assert!(
+            protected
+                .open_candidate(&alias_dir.join("sentinel.txt.notes"))
+                .unwrap()
+                .is_none()
+        );
 
         let case_variant = root.join("SENTINEL.TXT");
         match File::create_new(&case_variant) {

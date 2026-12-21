@@ -163,7 +163,9 @@ fn a_config_that_is_not_yaml_is_reported() {
     let directory = tempfile::tempdir().unwrap();
     let library = Library::open(directory.path().join("mercury")).unwrap();
     let preview = preview_upstream_profile(&fixture.root).unwrap();
-    let warning = &find(&preview.items, "upstream:file:config.yaml").unwrap().reason;
+    let warning = &find(&preview.items, "upstream:file:config.yaml")
+        .unwrap()
+        .reason;
     assert_eq!(
         warning,
         "config.yaml is not valid YAML. Fix it and import again."
@@ -187,7 +189,10 @@ fn a_config_that_is_not_yaml_is_reported() {
 fn review_route_labels_are_short_identifiers() {
     let longest = "a".repeat(128);
     assert_eq!(route_label(&format!(" {longest} ")), Some(longest.as_str()));
-    assert_eq!(route_label("vendor/a-b_1.2:latest"), Some("vendor/a-b_1.2:latest"));
+    assert_eq!(
+        route_label("vendor/a-b_1.2:latest"),
+        Some("vendor/a-b_1.2:latest")
+    );
     for unsafe_label in [
         " ",
         "host//path",

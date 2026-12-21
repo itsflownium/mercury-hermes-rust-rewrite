@@ -97,7 +97,6 @@ impl Destination {
     }
 }
 
-
 fn check_directory(path: &Path) -> Result<()> {
     ensure!(
         fs::symlink_metadata(path)?.is_dir() && fs::canonicalize(path)? == path,

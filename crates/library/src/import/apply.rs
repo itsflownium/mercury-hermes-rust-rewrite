@@ -52,16 +52,25 @@ impl Library {
             &current == reviewed,
             "The upstream profile changed after it was previewed. Review the new preview before importing"
         );
-        let replacements = replacements.iter().map(|(source, target)| {
-            ensure!(
-                !source.is_dir() && kept(&current, PreviewKind::Conversation)
-                    .any(|item| item.workspace.as_ref() == Some(source)),
-                "Only an unavailable workspace from the reviewed plan can be remapped"
-            );
-            let target = target.canonicalize().context("Choose an existing replacement workspace")?;
-            ensure!(target.is_dir(), "The replacement workspace must be a folder");
-            Ok((source.clone(), target))
-        }).collect::<Result<Vec<_>>>()?;
+        let replacements = replacements
+            .iter()
+            .map(|(source, target)| {
+                ensure!(
+                    !source.is_dir()
+                        && kept(&current, PreviewKind::Conversation)
+                            .any(|item| item.workspace.as_ref() == Some(source)),
+                    "Only an unavailable workspace from the reviewed plan can be remapped"
+                );
+                let target = target
+                    .canonicalize()
+                    .context("Choose an existing replacement workspace")?;
+                ensure!(
+                    target.is_dir(),
+                    "The replacement workspace must be a folder"
+                );
+                Ok((source.clone(), target))
+            })
+            .collect::<Result<Vec<_>>>()?;
 
         let mut projects = vec![];
         let mut by_folder = HashMap::new();
@@ -74,7 +83,11 @@ impl Library {
         }
         let remapped: HashSet<_> = replacements.iter().map(|(path, _)| path.clone()).collect();
         for (original, replacement) in replacements {
-            let project = match self.projects()?.into_iter().find(|project| project.path == replacement) {
+            let project = match self
+                .projects()?
+                .into_iter()
+                .find(|project| project.path == replacement)
+            {
                 Some(project) => project,
                 None => self.create_project(&replacement, None, false)?,
             };
@@ -99,10 +112,20 @@ impl Library {
                     .and_then(|folder| by_folder.get(folder))
                     .map(String::as_str);
                 let (mut report, copied) = self.import_upstream_with_attachments(
-                    &history, id, project, Some(&current.attachment_digests),
-                    item.workspace.as_ref().is_some_and(|folder| remapped.contains(folder)),
+                    &history,
+                    id,
+                    project,
+                    Some(&current.attachment_digests),
+                    item.workspace
+                        .as_ref()
+                        .is_some_and(|folder| remapped.contains(folder)),
                 )?;
-                if project.is_none() && item.workspace.as_ref().is_some_and(|folder| !folder.is_dir()) {
+                if project.is_none()
+                    && item
+                        .workspace
+                        .as_ref()
+                        .is_some_and(|folder| !folder.is_dir())
+                {
                     report.warnings.push("Choose a replacement for the unavailable workspace, or continue without a project".to_owned());
                 }
                 copied_attachments.extend(copied);
@@ -124,7 +147,10 @@ impl Library {
                 return item.disposition == Disposition::Skip;
             }
             if item.kind == PreviewKind::Attachment {
-                return !item.destination.as_ref().is_some_and(|target| copied_attachments.contains(target));
+                return !item
+                    .destination
+                    .as_ref()
+                    .is_some_and(|target| copied_attachments.contains(target));
             }
             item.disposition != Disposition::Skip
                 && !matches!(

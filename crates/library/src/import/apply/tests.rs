@@ -126,8 +126,16 @@ fn messaging_review_finds_package_directories_without_config_or_credentials() {
     let source = tempfile::tempdir().unwrap();
     let root = source.path();
     fs::write(root.join("config.yaml"), "{}").unwrap();
-    for name in ["platforms/lark", "feishu-platform", "weixin-platform", "platforms/qqbot",
-        "platforms/wecom_callback", "dingtalk-platform", "platforms/yuanbao", "unrelated-platform"] {
+    for name in [
+        "platforms/lark",
+        "feishu-platform",
+        "weixin-platform",
+        "platforms/qqbot",
+        "platforms/wecom_callback",
+        "dingtalk-platform",
+        "platforms/yuanbao",
+        "unrelated-platform",
+    ] {
         fs::create_dir_all(root.join("plugins").join(name)).unwrap();
     }
     fs::write(root.join("plugins/lark"), "not a package").unwrap();
@@ -135,7 +143,10 @@ fn messaging_review_finds_package_directories_without_config_or_credentials() {
     let (_dir, target) = library();
     let report = target.import_upstream_profile(root, &preview).unwrap();
     for rows in [&preview.items, &report.pending] {
-        let bindings: Vec<_> = rows.iter().filter(|i| i.origin.starts_with("upstream:platform:")).collect();
+        let bindings: Vec<_> = rows
+            .iter()
+            .filter(|i| i.origin.starts_with("upstream:platform:"))
+            .collect();
         assert_eq!(bindings.len(), 6);
         for (key, path, labs) in [
             ("feishu", "plugins/platforms/lark", false),
@@ -145,13 +156,20 @@ fn messaging_review_finds_package_directories_without_config_or_credentials() {
             ("dingtalk", "plugins/dingtalk-platform", true),
             ("yuanbao", "plugins/platforms/yuanbao", true),
         ] {
-            let row = bindings.iter().find(|r| r.origin == format!("upstream:platform:{key}")).unwrap();
+            let row = bindings
+                .iter()
+                .find(|r| r.origin == format!("upstream:platform:{key}"))
+                .unwrap();
             assert!(row.reason.contains(path));
             assert_eq!(row.reason.contains("Labs"), labs);
             assert_eq!(row.disposition, Disposition::Skip);
             assert!(row.destination.is_none());
         }
-        assert!(bindings.iter().any(|r| r.reason.contains("plugins/feishu-platform")));
+        assert!(
+            bindings
+                .iter()
+                .any(|r| r.reason.contains("plugins/feishu-platform"))
+        );
         assert!(!bindings.iter().any(|r| r.reason.contains("plugins/lark")));
     }
     assert!(!target.root().join("plugins").exists());
@@ -164,7 +182,11 @@ fn messaging_review_reports_invalid_gateway_shapes_and_ignores_unrelated_plugins
     let source = tempfile::tempdir().unwrap();
     let root = source.path();
     fs::write(root.join("config.yaml"), "plugins: {enabled: [unrelated]}").unwrap();
-    fs::write(root.join(".env"), "export\tQQ_APP_ID=private\nexported=other").unwrap();
+    fs::write(
+        root.join(".env"),
+        "export\tQQ_APP_ID=private\nexported=other",
+    )
+    .unwrap();
     let (_dir, target) = library();
     for (gateway, invalid) in [("[]", true), (r#"{"platforms":[]}"#, true), ("{}", false)] {
         fs::write(root.join("gateway.json"), gateway).unwrap();
@@ -175,7 +197,10 @@ fn messaging_review_reports_invalid_gateway_shapes_and_ignores_unrelated_plugins
         assert!(rows.iter().any(|i| i.label == "QQ_APP_ID"));
         assert!(rows.iter().any(|i| i.label == "exported"));
         assert!(!rows.iter().any(|i| i.reason.contains("plugins.enabled")));
-        let bindings: Vec<_> = rows.iter().filter_map(|i| i.origin.strip_prefix("upstream:platform:")).collect();
+        let bindings: Vec<_> = rows
+            .iter()
+            .filter_map(|i| i.origin.strip_prefix("upstream:platform:"))
+            .collect();
         assert_eq!(bindings, ["qqbot"]);
     }
 }
@@ -275,8 +300,10 @@ fn messaging_review_uses_only_this_profiles_catalog_and_verified_installation() 
     let mut previous = plugin.clone();
     previous.sha = "1".repeat(40);
     previous.provenance.as_mut().unwrap().source.commit = previous.sha.clone();
-    assert_eq!(mercury_engine::plugins::provenance_status(root, &previous).state,
-        mercury_engine::plugins::ProvenanceState::Trusted);
+    assert_eq!(
+        mercury_engine::plugins::provenance_status(root, &previous).state,
+        mercury_engine::plugins::ProvenanceState::Trusted
+    );
     fs::write(&index, serde_json::to_vec(&[previous]).unwrap()).unwrap();
     assert!(reason(&target).contains("Check the catalog pin"));
     fs::write(&index, serde_json::to_vec(&[plugin]).unwrap()).unwrap();
@@ -299,7 +326,11 @@ fn messaging_review_uses_only_this_profiles_catalog_and_verified_installation() 
 #[test]
 fn a_reviewed_plan_brings_projects_and_conversations_and_reports_the_rest() {
     let fixture = profile();
-    fs::write(fixture.root.join("attachments/unlinked.txt"), "A file without a conversation reference").unwrap();
+    fs::write(
+        fixture.root.join("attachments/unlinked.txt"),
+        "A file without a conversation reference",
+    )
+    .unwrap();
     let (_directory, library) = library();
     let preview = preview_upstream_profile(&fixture.root).unwrap();
     let report = library
@@ -354,12 +385,32 @@ fn a_reviewed_plan_brings_projects_and_conversations_and_reports_the_rest() {
 
     let directory = root.archive_path.parent().unwrap();
     let (history, _) = mercury_engine::read_conversation(directory).unwrap();
-    let attachment = history.turns.iter().flat_map(|turn| &turn.attachments).next().unwrap();
+    let attachment = history
+        .turns
+        .iter()
+        .flat_map(|turn| &turn.attachments)
+        .next()
+        .unwrap();
     assert_eq!(attachment.name, "diagram.png");
     assert_eq!(attachment.data(directory).unwrap(), b"png bytes");
-    assert!(!report.pending.iter().any(|item| item.origin == "upstream:file:attachments/diagram.png"));
-    assert!(report.pending.iter().any(|item| item.origin == "upstream:file:attachments/unlinked.txt"));
-    assert!(report.copied.iter().any(|item| item.kind == PreviewKind::Persona));
+    assert!(
+        !report
+            .pending
+            .iter()
+            .any(|item| item.origin == "upstream:file:attachments/diagram.png")
+    );
+    assert!(
+        report
+            .pending
+            .iter()
+            .any(|item| item.origin == "upstream:file:attachments/unlinked.txt")
+    );
+    assert!(
+        report
+            .copied
+            .iter()
+            .any(|item| item.kind == PreviewKind::Persona)
+    );
 
     let pending: Vec<_> = report.pending.iter().map(|item| item.kind).collect();
     for kind in [
@@ -414,7 +465,12 @@ fn importing_again_reuses_what_the_first_import_made() {
         first.conversations.len()
     );
     assert_eq!(library.projects().unwrap(), first.projects);
-    assert!(!second.pending.iter().any(|item| item.origin == "upstream:file:attachments/diagram.png"));
+    assert!(
+        !second
+            .pending
+            .iter()
+            .any(|item| item.origin == "upstream:file:attachments/diagram.png")
+    );
 }
 
 #[test]
@@ -431,17 +487,38 @@ fn interrupted_attachment_copy_never_publishes_an_incomplete_chat() {
             Some(bytes) => fs::write(&diagram, bytes).unwrap(),
         }
         let result = library.import_upstream_with_attachments(
-            &source, "root", None, Some(&preview.attachment_digests), false,
+            &source,
+            "root",
+            None,
+            Some(&preview.attachment_digests),
+            false,
         );
         let error = result.expect_err("a reviewed file must survive the copy");
         assert!(format!("{error:#}").contains("diagram.png"));
         assert!(library.sessions(None).unwrap().is_empty());
-        assert_eq!(fs::read_dir(library.root().join("sessions")).unwrap().count(), 0);
+        assert_eq!(
+            fs::read_dir(library.root().join("sessions"))
+                .unwrap()
+                .count(),
+            0
+        );
     }
     fs::write(diagram, b"png bytes").unwrap();
-    let report = library.import_upstream_profile(&fixture.root, &preview).unwrap();
-    assert!(report.conversations.iter().all(|chat| !chat.already_imported));
-    assert!(!report.pending.iter().any(|item| item.origin.ends_with("/diagram.png")));
+    let report = library
+        .import_upstream_profile(&fixture.root, &preview)
+        .unwrap();
+    assert!(
+        report
+            .conversations
+            .iter()
+            .all(|chat| !chat.already_imported)
+    );
+    assert!(
+        !report
+            .pending
+            .iter()
+            .any(|item| item.origin.ends_with("/diagram.png"))
+    );
 }
 
 #[test]
@@ -458,28 +535,42 @@ fn interrupted_catalog_publication_recovers_one_copy_on_restart() {
          CREATE TRIGGER interrupt_cleanup BEFORE DELETE ON conversations
          BEGIN SELECT RAISE(ABORT, 'interrupted cleanup'); END;"
     ).unwrap();
-    let error = library.import_upstream_profile(&fixture.root, &preview).unwrap_err();
+    let error = library
+        .import_upstream_profile(&fixture.root, &preview)
+        .unwrap_err();
     assert!(format!("{error:#}").contains("interrupted catalog publication"));
     assert!(format!("{error:#}").contains("interrupted cleanup"));
     drop(library);
 
     // A blocked cleanup must not keep the operator out of the rest of the profile.
     let recovered = Library::open(&root).unwrap();
-    db.execute_batch("DROP TRIGGER interrupt_import; DROP TRIGGER interrupt_cleanup").unwrap();
+    db.execute_batch("DROP TRIGGER interrupt_import; DROP TRIGGER interrupt_cleanup")
+        .unwrap();
     drop(db);
-    let report = recovered.import_upstream_profile(&fixture.root, &preview).unwrap();
-    let chat = report.conversations.iter().find(|r| origin(r) == "root").unwrap();
+    let report = recovered
+        .import_upstream_profile(&fixture.root, &preview)
+        .unwrap();
+    let chat = report
+        .conversations
+        .iter()
+        .find(|r| origin(r) == "root")
+        .unwrap();
     let dir = chat.archive_path.parent().unwrap();
     let (history, _) = mercury_engine::read_conversation(dir).unwrap();
     let files: Vec<_> = history.turns.iter().flat_map(|t| &t.attachments).collect();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].data(dir).unwrap(), b"png bytes");
-    assert_eq!(fs::read(fixture.root.join("attachments/diagram.png")).unwrap(), b"png bytes");
+    assert_eq!(
+        fs::read(fixture.root.join("attachments/diagram.png")).unwrap(),
+        b"png bytes"
+    );
     let count = recovered.sessions(None).unwrap().len();
     assert_eq!(count, 2);
     assert_eq!(fs::read_dir(root.join("sessions")).unwrap().count(), count);
-    let rows: i64 = db::open(&root).unwrap()
-        .query_row("SELECT count(*) FROM conversations", [], |row| row.get(0)).unwrap();
+    let rows: i64 = db::open(&root)
+        .unwrap()
+        .query_row("SELECT count(*) FROM conversations", [], |row| row.get(0))
+        .unwrap();
     assert_eq!(rows, count as i64);
 }
 
@@ -495,23 +586,33 @@ fn interrupted_copy_with_an_open_file_keeps_saved_chats_available() {
 
     // Model a stopped importer and a reader that still has its attachment open.
     let id = new_id("chat");
-    library.with_catalog(true, |catalog| {
-        catalog.pending_import = Some(id.clone());
-        Ok(())
-    }).unwrap();
+    library
+        .with_catalog(true, |catalog| {
+            catalog.pending_import = Some(id.clone());
+            Ok(())
+        })
+        .unwrap();
     let staging = library.create_directory(&id).unwrap();
     fs::create_dir(staging.join("attachments")).unwrap();
     let file = staging.join("attachments/partial");
     fs::write(&file, b"partial").unwrap();
-    let reader = OpenOptions::new().read(true).share_mode(3).open(&file).unwrap();
+    let reader = OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(&file)
+        .unwrap();
     drop(library);
 
     let reopened = Library::open(&root).unwrap();
-    let error = reopened.import_upstream_profile(&fixture.root, &preview).unwrap_err();
+    let error = reopened
+        .import_upstream_profile(&fixture.root, &preview)
+        .unwrap_err();
     assert!(format!("{error:#}").contains("Close files in the unfinished chat"));
     assert_eq!(reopened.session(&saved.id).unwrap().title, "Saved chat");
     drop(reader);
-    let report = reopened.import_upstream_profile(&fixture.root, &preview).unwrap();
+    let report = reopened
+        .import_upstream_profile(&fixture.root, &preview)
+        .unwrap();
     assert_eq!(report.conversations.len(), 2);
     assert!(!staging.exists());
     assert_eq!(reopened.sessions(None).unwrap().len(), 3);
@@ -520,23 +621,32 @@ fn interrupted_copy_with_an_open_file_keeps_saved_chats_available() {
 #[test]
 fn interrupted_profile_staging_keeps_later_turns_and_one_paused_routine() {
     let fixture = profile();
-    fs::write(fixture.root.join("cron/jobs.json"),
+    fs::write(
+        fixture.root.join("cron/jobs.json"),
         r#"{"jobs":[{"id":"daily","prompt":"Daily brief","schedule":"0 8 * * *"}]}"#,
-    ).unwrap();
+    )
+    .unwrap();
     let (_dir, library) = library();
     let root = library.root().to_owned();
     let preview = preview_upstream_profile(&fixture.root).unwrap();
     // Stop after chat publication but before the profile files and routines are staged.
     let blocker = root.join("SOUL.md");
     fs::create_dir(&blocker).unwrap();
-    let error = library.import_upstream_profile(&fixture.root, &preview).unwrap_err();
+    let error = library
+        .import_upstream_profile(&fixture.root, &preview)
+        .unwrap_err();
     assert!(format!("{error:#}").contains("SOUL.md"));
     let chats = library.sessions(None).unwrap();
     let chat = chats.iter().find(|c| c.title == "Plan the launch").unwrap();
     let (writer, mut history) = mercury_engine::ConversationWriter::open(&chat.directory).unwrap();
     history.turns.push(Turn {
-        prompt: "After import".into(), model: "test".into(), status: Status::Complete,
-        context: String::new(), entries: vec![], message_times: vec![], attachments: vec![],
+        prompt: "After import".into(),
+        model: "test".into(),
+        status: Status::Complete,
+        context: String::new(),
+        entries: vec![],
+        message_times: vec![],
+        attachments: vec![],
     });
     writer.save(&history).unwrap();
     drop(writer);
@@ -545,7 +655,9 @@ fn interrupted_profile_staging_keeps_later_turns_and_one_paused_routine() {
     fs::remove_dir(blocker).unwrap();
     for _ in 0..2 {
         let recovered = Library::open(&root).unwrap();
-        let report = recovered.import_upstream_profile(&fixture.root, &preview).unwrap();
+        let report = recovered
+            .import_upstream_profile(&fixture.root, &preview)
+            .unwrap();
         assert_eq!(report.conversations.len(), 2);
         assert!(report.conversations.iter().all(|r| r.already_imported));
         assert_eq!(report.routines.len(), 1);
@@ -553,7 +665,10 @@ fn interrupted_profile_staging_keeps_later_turns_and_one_paused_routine() {
     let saved = mercury_engine::read_history(&chat.directory).unwrap();
     assert_eq!(saved.turns.len(), history.turns.len());
     assert_eq!(saved.turns.last().unwrap().prompt, "After import");
-    let jobs = mercury_engine::cron::Store::open_view(&root).unwrap().jobs().unwrap();
+    let jobs = mercury_engine::cron::Store::open_view(&root)
+        .unwrap()
+        .jobs()
+        .unwrap();
     assert_eq!(jobs.len(), 1);
     assert!(jobs[0].import_review_pending() && !jobs[0].enabled && jobs[0].next_run_at.is_none());
 }
@@ -566,8 +681,14 @@ fn cutover_archive_restores_the_chat_and_leaves_the_original_source_intact() {
     let (dir, registry) = library();
     let profile = registry.create_profile("cutover").unwrap();
     let library = Library::open(&profile.path).unwrap();
-    let report = library.import_upstream_profile(&fixture.root, &preview).unwrap();
-    let chat = report.conversations.iter().find(|r| origin(r) == "root").unwrap();
+    let report = library
+        .import_upstream_profile(&fixture.root, &preview)
+        .unwrap();
+    let chat = report
+        .conversations
+        .iter()
+        .find(|r| origin(r) == "root")
+        .unwrap();
     let workspace = library.workspace_for_session(&chat.session.id).unwrap();
     assert!(workspace.is_some());
     fs::write(profile.path.join("mercury.db.notes"), b"cutover notes").unwrap();
@@ -577,11 +698,22 @@ fn cutover_archive_restores_the_chat_and_leaves_the_original_source_intact() {
     let target = Library::open(dir.path().join("restored")).unwrap();
     let name = target.import_profile(&backup).unwrap();
     let restored = Library::open(target.profile_path(&name).unwrap()).unwrap();
-    assert_eq!(fs::read(restored.root().join("mercury.db.notes")).unwrap(), b"cutover notes");
-    assert_eq!(restored.workspace_for_session(&chat.session.id).unwrap(), workspace);
+    assert_eq!(
+        fs::read(restored.root().join("mercury.db.notes")).unwrap(),
+        b"cutover notes"
+    );
+    assert_eq!(
+        restored.workspace_for_session(&chat.session.id).unwrap(),
+        workspace
+    );
     let directory = restored.session_dir(&chat.session.id).unwrap();
     let history = mercury_engine::read_history(&directory).unwrap();
-    let attachment = history.turns.iter().flat_map(|turn| &turn.attachments).next().unwrap();
+    let attachment = history
+        .turns
+        .iter()
+        .flat_map(|turn| &turn.attachments)
+        .next()
+        .unwrap();
     assert_eq!(attachment.data(&directory).unwrap(), b"png bytes");
     assert_eq!(preview_upstream_profile(&fixture.root).unwrap(), preview);
     assert_eq!(fs::read(fixture.root.join("state.db")).unwrap(), snapshot);
@@ -594,7 +726,9 @@ fn changing_attachment_bytes_requires_review_again() {
     let reviewed = preview_upstream_profile(&fixture.root).unwrap();
     fs::write(fixture.root.join("attachments/diagram.png"), "PNG BYTES").unwrap();
 
-    let error = library.import_upstream_profile(&fixture.root, &reviewed).unwrap_err();
+    let error = library
+        .import_upstream_profile(&fixture.root, &reviewed)
+        .unwrap_err();
     assert!(error.to_string().contains("Review the new preview"));
     assert!(library.sessions(None).unwrap().is_empty());
 }
@@ -607,38 +741,96 @@ fn an_unavailable_workspace_can_be_remapped_to_a_local_project() {
     let replacement = fixture.root.join("replacement-workspace");
     fs::create_dir(&replacement).unwrap();
     let database = Connection::open(fixture.root.join("state.db")).unwrap();
-    database.execute("UPDATE sessions SET cwd = ?1 WHERE id = 'branch'", [missing.to_str().unwrap()]).unwrap();
+    database
+        .execute(
+            "UPDATE sessions SET cwd = ?1 WHERE id = 'branch'",
+            [missing.to_str().unwrap()],
+        )
+        .unwrap();
     drop(database);
     let reviewed = preview_upstream_profile(&fixture.root).unwrap();
-    let branch = reviewed.items.iter().find(|item| item.origin == "upstream:session:branch").unwrap();
+    let branch = reviewed
+        .items
+        .iter()
+        .find(|item| item.origin == "upstream:session:branch")
+        .unwrap();
     assert_eq!(branch.workspace.as_deref(), Some(missing.as_path()));
     assert!(branch.reason.contains("Remap the unavailable workspace"));
-    let first = library.import_upstream_profile(&fixture.root, &reviewed).unwrap();
-    let first = first.conversations.iter().find(|report| origin(report) == "branch").unwrap();
+    let first = library
+        .import_upstream_profile(&fixture.root, &reviewed)
+        .unwrap();
+    let first = first
+        .conversations
+        .iter()
+        .find(|report| origin(report) == "branch")
+        .unwrap();
     assert!(first.session.project_id.is_none());
-    assert!(first.warnings.iter().any(|warning| warning.starts_with("Choose a replacement")));
+    assert!(
+        first
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("Choose a replacement"))
+    );
     let directory = library.session_dir(&first.session.id).unwrap();
     let (before, _) = mercury_engine::read_conversation(&directory).unwrap();
     let replacements = BTreeMap::from([(missing, replacement.canonicalize().unwrap())]);
     let active = mercury_engine::Session::open(&directory).unwrap();
-    let error = library.import_upstream_profile_with_workspaces(&fixture.root, &reviewed, &replacements).unwrap_err();
+    let error = library
+        .import_upstream_profile_with_workspaces(&fixture.root, &reviewed, &replacements)
+        .unwrap_err();
     assert!(format!("{error:#}").contains("Close the imported chat"));
-    assert!(library.workspace_for_session(&first.session.id).unwrap().is_none());
+    assert!(
+        library
+            .workspace_for_session(&first.session.id)
+            .unwrap()
+            .is_none()
+    );
     drop(active);
 
-    let report = library.import_upstream_profile_with_workspaces(&fixture.root, &reviewed, &replacements).unwrap();
-    let branch = report.conversations.iter().find(|report| origin(report) == "branch").unwrap();
-    assert!(branch.warnings.iter().all(|warning| !warning.starts_with("Choose a replacement")));
-    assert_eq!(library.workspace_for_session(&branch.session.id).unwrap(), Some(replacement.canonicalize().unwrap()));
+    let report = library
+        .import_upstream_profile_with_workspaces(&fixture.root, &reviewed, &replacements)
+        .unwrap();
+    let branch = report
+        .conversations
+        .iter()
+        .find(|report| origin(report) == "branch")
+        .unwrap();
+    assert!(
+        branch
+            .warnings
+            .iter()
+            .all(|warning| !warning.starts_with("Choose a replacement"))
+    );
+    assert_eq!(
+        library.workspace_for_session(&branch.session.id).unwrap(),
+        Some(replacement.canonicalize().unwrap())
+    );
     assert_eq!(branch.session.id, first.session.id);
     let project_id = branch.session.project_id.as_ref().unwrap();
-    assert_eq!(report.projects.iter().filter(|project| &project.id == project_id).count(), 1);
-    assert_eq!(mercury_engine::read_conversation(&directory).unwrap().0, before);
+    assert_eq!(
+        report
+            .projects
+            .iter()
+            .filter(|project| &project.id == project_id)
+            .count(),
+        1
+    );
+    assert_eq!(
+        mercury_engine::read_conversation(&directory).unwrap().0,
+        before
+    );
 
     let _active = mercury_engine::Session::open(&directory).unwrap();
-    library.import_upstream_profile_with_workspaces(&fixture.root, &reviewed, &replacements).unwrap();
-    library.import_upstream_profile(&fixture.root, &reviewed).unwrap();
-    assert_eq!(library.workspace_for_session(&branch.session.id).unwrap(), Some(replacement.canonicalize().unwrap()));
+    library
+        .import_upstream_profile_with_workspaces(&fixture.root, &reviewed, &replacements)
+        .unwrap();
+    library
+        .import_upstream_profile(&fixture.root, &reviewed)
+        .unwrap();
+    assert_eq!(
+        library.workspace_for_session(&branch.session.id).unwrap(),
+        Some(replacement.canonicalize().unwrap())
+    );
 }
 
 #[test]

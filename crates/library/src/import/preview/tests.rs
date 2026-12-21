@@ -541,8 +541,12 @@ fn the_preview_counts_all_reviewed_attachment_bytes() {
 
     let preview = preview_upstream_profile(fixture.path()).unwrap();
     assert_eq!(preview.attachment_digests.len(), count);
-    let skipped = preview.items.iter()
-        .filter(|item| item.kind == PreviewKind::Attachment && item.disposition == Disposition::Skip)
+    let skipped = preview
+        .items
+        .iter()
+        .filter(|item| {
+            item.kind == PreviewKind::Attachment && item.disposition == Disposition::Skip
+        })
         .count();
     assert_eq!(skipped, 1);
 }
@@ -667,8 +671,16 @@ fn conversations_join_only_projects_the_import_keeps() {
     }
     for id in ["in-unlisted-folder", "hidden-with-missing-folder"] {
         let conversation = item(&preview, &format!("upstream:session:{id}"));
-        assert!(conversation.workspace.is_none(), "{id}: no workspace remap is needed");
-        assert!(!conversation.reason.contains("Remap the unavailable workspace"), "{id}");
+        assert!(
+            conversation.workspace.is_none(),
+            "{id}: no workspace remap is needed"
+        );
+        assert!(
+            !conversation
+                .reason
+                .contains("Remap the unavailable workspace"),
+            "{id}"
+        );
     }
 }
 
@@ -780,7 +792,11 @@ fn the_folder_limit_includes_unmatched_rows_before_deduplication() {
         .unwrap();
     drop(source);
     let error = read_projects(&fixture.root).err().unwrap();
-    assert!(error.to_string().contains("more than 20000 project folders"));
+    assert!(
+        error
+            .to_string()
+            .contains("more than 20000 project folders")
+    );
 }
 
 #[test]

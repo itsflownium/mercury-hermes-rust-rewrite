@@ -5,7 +5,9 @@ use anyhow::Result;
 use mercury_engine::{
     Config, Turn,
     inference::ProviderRoute,
-    memory_capture::{CaptureBinding, CaptureReceipt, MemoryRetentionBinding, PendingMemoryCapture},
+    memory_capture::{
+        CaptureBinding, CaptureReceipt, MemoryRetentionBinding, PendingMemoryCapture,
+    },
     native_ego::EgoAccess,
     native_memory::MemoryQuery,
 };
@@ -42,7 +44,11 @@ pub trait MemoryPlugin: Send + Sync {
     ) -> Result<Option<Arc<dyn MemoryStore>>>;
 
     /// Inspect the existing profile registration without mounting or enrolling memory.
-    fn registered_capture_owner(&self, _home: &std::path::Path, _project: Option<&str>) -> Result<Option<[u8; 16]>> {
+    fn registered_capture_owner(
+        &self,
+        _home: &std::path::Path,
+        _project: Option<&str>,
+    ) -> Result<Option<[u8; 16]>> {
         Ok(None)
     }
 
@@ -102,12 +108,17 @@ pub trait MemoryStore: Send + Sync {
     }
     fn projects_changed(&self, projects: &[Project]) -> bool;
     fn prepare_memory_retention(
-        &self, _binding: &CaptureBinding, _key: [u8; 32],
+        &self,
+        _binding: &CaptureBinding,
+        _key: [u8; 32],
     ) -> Result<Option<MemoryRetentionBinding>> {
         Ok(None)
     }
     fn memory_retention_status(
-        &self, _binding: &CaptureBinding, _session: &str, _request: [u8; 32],
+        &self,
+        _binding: &CaptureBinding,
+        _session: &str,
+        _request: [u8; 32],
     ) -> Result<Option<serde_json::Value>> {
         Ok(None)
     }
@@ -124,8 +135,13 @@ pub trait MemoryStore: Send + Sync {
         receipt: &CaptureReceipt,
         config: &Config,
     ) -> Result<bool>;
-    fn ensure_processing_on_route(&self, binding: &CaptureBinding, session_id: &str,
-        receipt: &CaptureReceipt, route: &ProviderRoute) -> Result<bool> {
+    fn ensure_processing_on_route(
+        &self,
+        binding: &CaptureBinding,
+        session_id: &str,
+        receipt: &CaptureReceipt,
+        route: &ProviderRoute,
+    ) -> Result<bool> {
         self.ensure_processing(binding, session_id, receipt, &route.config)
     }
     fn stop_processing(&self);
@@ -141,7 +157,12 @@ pub trait MemoryStore: Send + Sync {
     /// Chats whose copy is fenced and whose removal Core has not acknowledged.
     fn unfinished_removals(&self) -> Result<Vec<String>>;
     /// Reject unsupported providers and unavailable bindings before fencing a chat.
-    fn check_move_source(&self, _from:&CaptureBinding, _to:&CaptureBinding, _session_id:&str) -> Result<()> {
+    fn check_move_source(
+        &self,
+        _from: &CaptureBinding,
+        _to: &CaptureBinding,
+        _session_id: &str,
+    ) -> Result<()> {
         anyhow::bail!("This memory provider cannot move a captured conversation")
     }
     /// Rebind a staged copied source under the closed conversation writer.
@@ -183,10 +204,23 @@ pub trait MemoryStore: Send + Sync {
         query: &str,
         config: &Config,
     ) -> Result<Vec<UserArchiveHit>>;
-    fn search_user_archive_on_route(&self, sources: &dyn MemorySources, projects: &[Project],
-        project_id: Option<&str>, include_related: bool, query: &str, route: &ProviderRoute)
-        -> Result<Vec<UserArchiveHit>> {
-        self.search_user_archive(sources, projects, project_id, include_related, query, &route.config)
+    fn search_user_archive_on_route(
+        &self,
+        sources: &dyn MemorySources,
+        projects: &[Project],
+        project_id: Option<&str>,
+        include_related: bool,
+        query: &str,
+        route: &ProviderRoute,
+    ) -> Result<Vec<UserArchiveHit>> {
+        self.search_user_archive(
+            sources,
+            projects,
+            project_id,
+            include_related,
+            query,
+            &route.config,
+        )
     }
     fn query(
         self: Arc<Self>,
@@ -237,16 +271,32 @@ mod tests {
         fn projects_changed(&self, _: &[Project]) -> bool {
             unreachable!()
         }
-        fn stage(&self, _: &PendingMemoryCapture, _: &Turn, _: Option<[u8; 32]>) -> Result<CaptureReceipt> {
+        fn stage(
+            &self,
+            _: &PendingMemoryCapture,
+            _: &Turn,
+            _: Option<[u8; 32]>,
+        ) -> Result<CaptureReceipt> {
             unreachable!()
         }
-        fn ensure_processing(&self, _: &CaptureBinding, _: &str, _: &CaptureReceipt, _: &Config) -> Result<bool> {
+        fn ensure_processing(
+            &self,
+            _: &CaptureBinding,
+            _: &str,
+            _: &CaptureReceipt,
+            _: &Config,
+        ) -> Result<bool> {
             unreachable!()
         }
         fn stop_processing(&self) {
             unreachable!()
         }
-        fn release_legacy_archive_fence(&self, _: &CaptureBinding, _: &str, _: Option<(&CaptureReceipt, &str)>) -> Result<bool> {
+        fn release_legacy_archive_fence(
+            &self,
+            _: &CaptureBinding,
+            _: &str,
+            _: Option<(&CaptureReceipt, &str)>,
+        ) -> Result<bool> {
             unreachable!()
         }
         fn terminal_source(&self, _: &str, _: &Config) -> Result<bool> {
@@ -255,13 +305,34 @@ mod tests {
         fn unfinished_removals(&self) -> Result<Vec<String>> {
             unreachable!()
         }
-        fn rewind_source(&self, _: &CaptureBinding, _: &str, _: &str, _: [u8; 32], _: Option<&str>, _: &Config) -> Result<[u8; 32]> {
+        fn rewind_source(
+            &self,
+            _: &CaptureBinding,
+            _: &str,
+            _: &str,
+            _: [u8; 32],
+            _: Option<&str>,
+            _: &Config,
+        ) -> Result<[u8; 32]> {
             unreachable!()
         }
-        fn search_user_archive(&self, _: &dyn MemorySources, _: &[Project], _: Option<&str>, _: bool, _: &str, _: &Config) -> Result<Vec<UserArchiveHit>> {
+        fn search_user_archive(
+            &self,
+            _: &dyn MemorySources,
+            _: &[Project],
+            _: Option<&str>,
+            _: bool,
+            _: &str,
+            _: &Config,
+        ) -> Result<Vec<UserArchiveHit>> {
             unreachable!()
         }
-        fn query(self: Arc<Self>, _: Arc<dyn MemorySources>, _: CaptureBinding, _: MemoryTurn) -> Arc<dyn MemoryQuery> {
+        fn query(
+            self: Arc<Self>,
+            _: Arc<dyn MemorySources>,
+            _: CaptureBinding,
+            _: MemoryTurn,
+        ) -> Arc<dyn MemoryQuery> {
             unreachable!()
         }
     }
@@ -269,18 +340,32 @@ mod tests {
     #[test]
     fn capture_only_providers_refuse_every_move_phase() {
         let from = CaptureBinding {
-            profile_id: "profile".into(), principal_id: "owner".into(),
-            project_id: None, rel_id: "first".into(), phy_id: "private".into(),
+            profile_id: "profile".into(),
+            principal_id: "owner".into(),
+            project_id: None,
+            rel_id: "first".into(),
+            phy_id: "private".into(),
         };
         let to = CaptureBinding {
-            project_id: Some("project".into()), rel_id: "second".into(), ..from.clone()
+            project_id: Some("project".into()),
+            rel_id: "second".into(),
+            ..from.clone()
         };
-        let route = ProviderRoute::new(Config {
-            base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(),
-            api_key: String::new(), ..Config::default()
-        }, None);
+        let route = ProviderRoute::new(
+            Config {
+                base_url: "http://127.0.0.1:1/v1".into(),
+                model: "fixture".into(),
+                api_key: String::new(),
+                ..Config::default()
+            },
+            None,
+        );
         assert!(CaptureOnly.check_move_source(&from, &to, "chat").is_err());
-        assert!(CaptureOnly.move_source(&from, &to, "chat", [7; 32], "move").is_err());
+        assert!(
+            CaptureOnly
+                .move_source(&from, &to, "chat", [7; 32], "move")
+                .is_err()
+        );
         assert!(CaptureOnly.resume_move(&to, None, "move", &route).is_err());
     }
 }

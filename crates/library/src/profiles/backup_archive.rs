@@ -14,12 +14,20 @@ pub(super) fn write(
     protected_names: &[&str],
     omit: impl Fn(&Path) -> bool,
 ) -> Result<tempfile::TempPath> {
-    let parent = dest.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let archive = tempfile::NamedTempFile::new_in(parent).context("Could not write the profile archive")?;
+    let parent = dest
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let archive =
+        tempfile::NamedTempFile::new_in(parent).context("Could not write the profile archive")?;
     // The output can itself be inside the profile. Never read the file we are writing.
     let protected = ProtectedFiles::load(
-        protected_names.iter().map(|name| profile.join(name)).chain([archive.path().to_owned()]),
-    ).context("Could not identify files to leave out of the profile archive")?;
+        protected_names
+            .iter()
+            .map(|name| profile.join(name))
+            .chain([archive.path().to_owned()]),
+    )
+    .context("Could not identify files to leave out of the profile archive")?;
     let gzip = flate2::write::GzEncoder::new(archive.as_file(), flate2::Compression::default());
     let mut tar = tar::Builder::new(gzip);
     append_members(
@@ -28,7 +36,13 @@ pub(super) fn write(
         &mut PathBuf::from(name),
         &protected,
         &mut HashMap::new(),
-        &|member| omit(member.strip_prefix(name).expect("archive members start with the profile name")),
+        &|member| {
+            omit(
+                member
+                    .strip_prefix(name)
+                    .expect("archive members start with the profile name"),
+            )
+        },
     )?;
     tar.into_inner()?.finish()?;
     Ok(archive.into_temp_path())
@@ -53,11 +67,13 @@ fn append_members(
                 tar.append_data(&mut header, member.as_path(), std::io::empty())?;
                 append_members(tar, &path, member, protected, hardlinks, omit)?;
             } else if kind.is_file() {
-                if let Some(mut candidate) = protected.open_candidate(&path)
+                if let Some(mut candidate) = protected
+                    .open_candidate(&path)
                     .with_context(|| format!("Could not classify {}", path.display()))?
                 {
                     let metadata = candidate.as_file_mut().metadata()?;
-                    let first_member = candidate.hardlink_key(&metadata)?
+                    let first_member = candidate
+                        .hardlink_key(&metadata)?
                         .map(|key| hardlinks.entry(key));
                     let mut header = member_header(&metadata)?;
                     match first_member {
@@ -68,12 +84,22 @@ fn append_members(
                         }
                         Some(Entry::Vacant(first)) => {
                             append_file_payload(
-                                tar, &mut header, member, candidate.as_file_mut(), metadata.len(), &path,
+                                tar,
+                                &mut header,
+                                member,
+                                candidate.as_file_mut(),
+                                metadata.len(),
+                                &path,
                             )?;
                             first.insert(member.clone());
                         }
                         None => append_file_payload(
-                            tar, &mut header, member, candidate.as_file_mut(), metadata.len(), &path,
+                            tar,
+                            &mut header,
+                            member,
+                            candidate.as_file_mut(),
+                            metadata.len(),
+                            &path,
                         )?,
                     }
                 }
@@ -100,7 +126,11 @@ fn append_file_payload(
     // Match the header even if a user file grows while it is being read.
     let mut contents = file.take(size);
     tar.append_data(header, member, &mut contents)?;
-    ensure!(contents.limit() == 0, "{} shrank while writing the profile archive", source.display());
+    ensure!(
+        contents.limit() == 0,
+        "{} shrank while writing the profile archive",
+        source.display()
+    );
     Ok(())
 }
 
@@ -125,7 +155,10 @@ fn member_header(metadata: &fs::Metadata) -> std::io::Result<tar::Header> {
             let elapsed = before_epoch.duration();
             // Floor fractional seconds, then sign-extend GNU tar's 12-byte binary field.
             let seconds = -i128::from(elapsed.as_secs()) - i128::from(elapsed.subsec_nanos() != 0);
-            header.as_old_mut().mtime.copy_from_slice(&seconds.to_be_bytes()[4..]);
+            header
+                .as_old_mut()
+                .mtime
+                .copy_from_slice(&seconds.to_be_bytes()[4..]);
         }
     }
     Ok(header)
@@ -144,7 +177,14 @@ mod tests {
         fs::create_dir(&destination).unwrap();
         fs::write(profile.join("notes.txt"), "ordinary notes").unwrap();
 
-        let archive = write(&profile, "work", &destination.join("work.tar.gz"), &[], |_| false).unwrap();
+        let archive = write(
+            &profile,
+            "work",
+            &destination.join("work.tar.gz"),
+            &[],
+            |_| false,
+        )
+        .unwrap();
         assert_eq!(archive.parent(), Some(destination.as_path()));
     }
 
@@ -158,7 +198,14 @@ mod tests {
         std::os::unix::fs::symlink("notes", profile.join("folder-link")).unwrap();
 
         // A destination inside the profile must not add the temporary output to itself.
-        let archive = write(&profile, "work", &profile.join("backup.tar.gz"), &[], |_| false).unwrap();
+        let archive = write(
+            &profile,
+            "work",
+            &profile.join("backup.tar.gz"),
+            &[],
+            |_| false,
+        )
+        .unwrap();
         let gzip = flate2::read::GzDecoder::new(fs::File::open(&archive).unwrap());
         let mut archive = tar::Archive::new(gzip);
         let mut paths = Vec::new();
@@ -169,7 +216,10 @@ mod tests {
                 #[cfg(unix)]
                 "work/folder-link" => {
                     assert!(entry.header().entry_type().is_symlink());
-                    assert_eq!(entry.link_name().unwrap().as_deref(), Some(Path::new("notes")));
+                    assert_eq!(
+                        entry.link_name().unwrap().as_deref(),
+                        Some(Path::new("notes"))
+                    );
                 }
                 "work/notes" | "work/notes/empty" => assert!(entry.header().entry_type().is_dir()),
                 "work/notes/日本語.txt" => {
@@ -182,13 +232,16 @@ mod tests {
             paths.push(path);
         }
         paths.sort();
-        assert_eq!(paths, [
-            #[cfg(unix)]
-            PathBuf::from("work/folder-link"),
-            PathBuf::from("work/notes"),
-            PathBuf::from("work/notes/empty"),
-            PathBuf::from("work/notes/日本語.txt"),
-        ]);
+        assert_eq!(
+            paths,
+            [
+                #[cfg(unix)]
+                PathBuf::from("work/folder-link"),
+                PathBuf::from("work/notes"),
+                PathBuf::from("work/notes/empty"),
+                PathBuf::from("work/notes/日本語.txt"),
+            ]
+        );
     }
 
     #[test]
@@ -198,12 +251,25 @@ mod tests {
         let profile = root.path().join("work");
         fs::create_dir_all(profile.join("notes")).unwrap();
         fs::write(profile.join("notes/original.txt"), TEXT).unwrap();
-        fs::hard_link(profile.join("notes/original.txt"), profile.join("alias.txt")).unwrap();
+        fs::hard_link(
+            profile.join("notes/original.txt"),
+            profile.join("alias.txt"),
+        )
+        .unwrap();
         fs::write(profile.join("independent.txt"), TEXT).unwrap();
 
-        let backup = write(&profile, "work", &root.path().join("backup.tar.gz"), &[], |_| false).unwrap();
+        let backup = write(
+            &profile,
+            "work",
+            &root.path().join("backup.tar.gz"),
+            &[],
+            |_| false,
+        )
+        .unwrap();
         let open_backup = || {
-            tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(&backup).unwrap()))
+            tar::Archive::new(flate2::read::GzDecoder::new(
+                fs::File::open(&backup).unwrap(),
+            ))
         };
         let names = [
             Path::new("work/notes/original.txt"),
@@ -219,7 +285,9 @@ mod tests {
                 continue;
             }
             let path = entry.path().unwrap();
-            let index = names.iter().position(|name| *name == path.as_ref())
+            let index = names
+                .iter()
+                .position(|name| *name == path.as_ref())
                 .unwrap_or_else(|| panic!("unexpected archive member: {}", path.display()));
             assert!(!seen[index], "duplicate archive member: {}", path.display());
             seen[index] = true;
@@ -245,7 +313,10 @@ mod tests {
         let restored = tempfile::tempdir().unwrap();
         open_backup().unpack(restored.path()).unwrap();
         for name in names {
-            assert_eq!(fs::read_to_string(restored.path().join(name)).unwrap(), TEXT);
+            assert_eq!(
+                fs::read_to_string(restored.path().join(name)).unwrap(),
+                TEXT
+            );
         }
     }
 
@@ -271,12 +342,21 @@ mod tests {
             fs::OpenOptions::new()
                 .access_mode(0x0000_0100) // FILE_WRITE_ATTRIBUTES
                 .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS (open a directory)
-                .open(&path).unwrap()
-                .set_times(fs::FileTimes::new().set_modified(mtime)).unwrap();
+                .open(&path)
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(mtime))
+                .unwrap();
             assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), mtime);
         }
 
-        let backup = write(&profile, "work", &root.path().join("backup.tar.gz"), &[], |_| false).unwrap();
+        let backup = write(
+            &profile,
+            "work",
+            &root.path().join("backup.tar.gz"),
+            &[],
+            |_| false,
+        )
+        .unwrap();
         let gzip = flate2::read::GzDecoder::new(fs::File::open(&backup).unwrap());
         let mut parsed = tar::Archive::new(gzip);
         let mut checked = [false; 2];
@@ -284,46 +364,90 @@ mod tests {
             let entry = entry.unwrap();
             let path = entry.path().unwrap();
             let relative = path.strip_prefix("work").unwrap();
-            let index = times.iter().position(|(path, _)| *path == relative)
+            let index = times
+                .iter()
+                .position(|(path, _)| *path == relative)
                 .unwrap_or_else(|| panic!("unexpected archive member: {}", path.display()));
-            assert!(!checked[index], "duplicate archive member: {}", path.display());
+            assert!(
+                !checked[index],
+                "duplicate archive member: {}",
+                path.display()
+            );
             checked[index] = true;
             let header = entry.header();
             // The tar reader decodes the low 64 bits. Inspect the high bytes as
             // well: unsigned base-256 wrapping would not encode the negative value.
             assert_eq!(header.as_gnu().unwrap().mtime[..4], [0xff; 4]);
-            assert_eq!(header.mtime().unwrap() as i64, times[index].1, "{}", path.display());
+            assert_eq!(
+                header.mtime().unwrap() as i64,
+                times[index].1,
+                "{}",
+                path.display()
+            );
         }
         assert_eq!(checked, [true; 2]);
 
         // Some Windows system tar versions record pre-1970 times correctly but
         // do not restore them, regardless of which tar encoding was used.
-        let system_tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/tar.exe");
+        let system_tar =
+            PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/tar.exe");
         let native = root.path().join("native.tar.gz");
         let output = Command::new(&system_tar)
-            .arg("-czf").arg(&native).arg("-C").arg(root.path()).arg("work").output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            .arg("-czf")
+            .arg(&native)
+            .arg("-C")
+            .arg(root.path())
+            .arg("work")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let unpack = |archive: &Path| {
             let restored = tempfile::tempdir().unwrap();
             // The filesystem clock can be coarser than SystemTime::now().
             let tolerance = Duration::from_secs(2);
             let started = SystemTime::now() - tolerance;
             let output = Command::new(&system_tar)
-                .arg("-xzf").arg(archive).arg("-C").arg(restored.path()).output().unwrap();
+                .arg("-xzf")
+                .arg(archive)
+                .arg("-C")
+                .arg(restored.path())
+                .output()
+                .unwrap();
             let finished = SystemTime::now() + tolerance;
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
             (restored, started..=finished)
         };
         let (native, native_window) = unpack(&native);
         let (restored, restored_window) = unpack(backup.as_ref());
         for unpacked in [&native, &restored] {
-            assert_eq!(fs::read_to_string(unpacked.path().join("work").join(file)).unwrap(), "ordinary text");
+            assert_eq!(
+                fs::read_to_string(unpacked.path().join("work").join(file)).unwrap(),
+                "ordinary text"
+            );
         }
         for (path, _) in times {
-            let native = fs::metadata(native.path().join("work").join(path)).unwrap().modified().unwrap();
-            let restored = fs::metadata(restored.path().join("work").join(path)).unwrap().modified().unwrap();
+            let native = fs::metadata(native.path().join("work").join(path))
+                .unwrap()
+                .modified()
+                .unwrap();
+            let restored = fs::metadata(restored.path().join("work").join(path))
+                .unwrap()
+                .modified()
+                .unwrap();
             if native_window.contains(&native) {
-                assert!(restored_window.contains(&restored), "expected extraction time for {}: {restored:?}", path.display());
+                assert!(
+                    restored_window.contains(&restored),
+                    "expected extraction time for {}: {restored:?}",
+                    path.display()
+                );
             } else {
                 assert_eq!(restored, native, "{}", path.display());
             }
@@ -344,7 +468,8 @@ mod tests {
             (UNIX_EPOCH + Duration::from_millis(1250), 1),
         ];
         for (modified, seconds) in cases {
-            file.set_times(fs::FileTimes::new().set_modified(modified)).unwrap();
+            file.set_times(fs::FileTimes::new().set_modified(modified))
+                .unwrap();
             let header = member_header(&file.metadata().unwrap()).unwrap();
             assert_eq!(header.mtime().unwrap() as i64, seconds);
             let bytes = header.as_gnu().unwrap().mtime;
@@ -388,11 +513,19 @@ mod tests {
             let mtime = UNIX_EPOCH - Duration::from_secs(seconds.unsigned_abs());
             let full = profile.join(path);
             let f = fs::File::open(&full).unwrap();
-            f.set_times(fs::FileTimes::new().set_modified(mtime)).unwrap();
+            f.set_times(fs::FileTimes::new().set_modified(mtime))
+                .unwrap();
             assert_eq!(fs::metadata(&full).unwrap().modified().unwrap(), mtime);
         }
 
-        let backup = write(&profile, "work", &root.path().join("backup.tar.gz"), &[], |_| false).unwrap();
+        let backup = write(
+            &profile,
+            "work",
+            &root.path().join("backup.tar.gz"),
+            &[],
+            |_| false,
+        )
+        .unwrap();
         let gzip = flate2::read::GzDecoder::new(fs::File::open(&backup).unwrap());
         let mut parsed = tar::Archive::new(gzip);
         let mut checked = [false; 2];
@@ -400,13 +533,24 @@ mod tests {
             let entry = entry.unwrap();
             let path = entry.path().unwrap();
             let relative = path.strip_prefix("work").unwrap();
-            let index = times.iter().position(|(path, _)| *path == relative)
+            let index = times
+                .iter()
+                .position(|(path, _)| *path == relative)
                 .unwrap_or_else(|| panic!("unexpected archive member: {}", path.display()));
-            assert!(!checked[index], "duplicate archive member: {}", path.display());
+            assert!(
+                !checked[index],
+                "duplicate archive member: {}",
+                path.display()
+            );
             checked[index] = true;
             let header = entry.header();
             assert_eq!(header.as_gnu().unwrap().mtime[..4], [0xff; 4]);
-            assert_eq!(header.mtime().unwrap() as i64, times[index].1, "{}", path.display());
+            assert_eq!(
+                header.mtime().unwrap() as i64,
+                times[index].1,
+                "{}",
+                path.display()
+            );
         }
         assert_eq!(checked, [true; 2]);
     }

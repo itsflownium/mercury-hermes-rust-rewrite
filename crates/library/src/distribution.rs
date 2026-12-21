@@ -10,10 +10,12 @@
 //! profile's identity is the installer's own file, never the distribution's.
 
 use crate::Library;
+use crate::native_backup::sha256;
 use anyhow::{Context, Result, bail, ensure};
 use mercury_engine::cron::Job;
-use mercury_engine::managed_skills::{FileEdit, Operation, ProposalOrigin, ProposalSource, SkillAction, Store};
-use crate::native_backup::sha256;
+use mercury_engine::managed_skills::{
+    FileEdit, Operation, ProposalOrigin, ProposalSource, SkillAction, Store,
+};
 use mercury_engine::profile_home::IDENTITY_FILE;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,7 +27,15 @@ use std::{
 /// The manifest that marks a directory as a distribution and describes what it ships.
 pub const MANIFEST_FILE: &str = "distribution.yaml";
 /// The authored roots a distribution owns when its manifest names none.
-pub const DEFAULT_OWNED: [&str; 7] = ["SOUL.md", "config.yaml", "mcp.json", "skills", "cron", "distribution.yaml", ".env.template"];
+pub const DEFAULT_OWNED: [&str; 7] = [
+    "SOUL.md",
+    "config.yaml",
+    "mcp.json",
+    "skills",
+    "cron",
+    "distribution.yaml",
+    ".env.template",
+];
 /// A shipped environment template lands under this name so it never shadows a real `.env`.
 pub const ENV_TEMPLATE_FILE: &str = ".env.template";
 pub const ENV_EXAMPLE_FILE: &str = ".env.EXAMPLE";
@@ -53,7 +63,13 @@ const USER_ROOTS: [&str; 12] = [
     "state-snapshots",
 ];
 /// Files that hold or guard a credential. A distribution never writes one, at any depth.
-const CREDENTIAL_FILES: [&str; 5] = [".env", "auth.json", "accounts-oauth.json", ".mercury-storage-key", ".mercury-storage-key.lock"];
+const CREDENTIAL_FILES: [&str; 5] = [
+    ".env",
+    "auth.json",
+    "accounts-oauth.json",
+    ".mercury-storage-key",
+    ".mercury-storage-key.lock",
+];
 /// The SQLite databases a profile keeps, and the sidecars SQLite opens beside them: the write-ahead
 /// log, the shared-memory index and the rollback journal. A lookalike such as `mercury.db.notes` is
 /// an ordinary file a distribution may own.
@@ -68,8 +84,12 @@ fn is_protected_file(part: &str) -> bool {
     DATABASES.iter().any(|database| {
         DATABASE_SIDECARS.iter().any(|sidecar| {
             part.len() == database.len() + sidecar.len()
-                && part.get(..database.len()).is_some_and(|head| head.eq_ignore_ascii_case(database))
-                && part.get(database.len()..).is_some_and(|tail| tail.eq_ignore_ascii_case(sidecar))
+                && part
+                    .get(..database.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(database))
+                && part
+                    .get(database.len()..)
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(sidecar))
         })
     })
 }
@@ -134,12 +154,19 @@ pub struct Manifest {
 impl Manifest {
     /// Read a manifest body, refusing the shapes the installer cannot act on.
     pub fn parse(text: &str) -> Result<Self> {
-        let mut manifest: Self = serde_yaml::from_str(text).context("distribution.yaml is not a valid manifest")?;
+        let mut manifest: Self =
+            serde_yaml::from_str(text).context("distribution.yaml is not a valid manifest")?;
         manifest.name = manifest.name.trim().to_owned();
-        ensure!(!manifest.name.is_empty(), "distribution.yaml names no distribution");
+        ensure!(
+            !manifest.name.is_empty(),
+            "distribution.yaml names no distribution"
+        );
         for requirement in &mut manifest.env_requires {
             requirement.name = requirement.name.trim().to_owned();
-            ensure!(!requirement.name.is_empty(), "distribution.yaml has an env_requires entry with no name");
+            ensure!(
+                !requirement.name.is_empty(),
+                "distribution.yaml has an env_requires entry with no name"
+            );
         }
         Ok(manifest)
     }
@@ -150,7 +177,9 @@ impl Manifest {
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error).with_context(|| format!("Could not read {}", path.display())),
+            Err(error) => {
+                return Err(error).with_context(|| format!("Could not read {}", path.display()));
+            }
         };
         Self::parse(&text).map(Some)
     }
@@ -162,16 +191,24 @@ impl Manifest {
         let body = serde_yaml::to_string(self).context("Could not render distribution.yaml")?;
         let mut file = tempfile::NamedTempFile::new_in(home)?;
         file.write_all(body.as_bytes())?;
-        file.persist(home.join(MANIFEST_FILE)).context("Could not write distribution.yaml")?;
+        file.persist(home.join(MANIFEST_FILE))
+            .context("Could not write distribution.yaml")?;
         Ok(())
     }
 
     /// The roots this distribution owns: what the manifest declares, or the defaults it inherits.
     pub fn owned_roots(&self) -> Vec<String> {
-        let declared: Vec<String> =
-            self.distribution_owned.iter().map(|path| path.trim().trim_matches('/').to_owned()).filter(|path| !path.is_empty()).collect();
+        let declared: Vec<String> = self
+            .distribution_owned
+            .iter()
+            .map(|path| path.trim().trim_matches('/').to_owned())
+            .filter(|path| !path.is_empty())
+            .collect();
         if declared.is_empty() {
-            return DEFAULT_OWNED.iter().map(|root| (*root).to_owned()).collect();
+            return DEFAULT_OWNED
+                .iter()
+                .map(|root| (*root).to_owned())
+                .collect();
         }
         declared
     }
@@ -199,7 +236,11 @@ fn names(part: &str, name: &str) -> bool {
 /// Decide a profile-relative path against the documented ownership rules. `parts` are the path's
 /// segments below the profile root.
 pub fn ownership(parts: &[String]) -> Ownership {
-    let root = |list: &[&str]| parts.first().is_some_and(|first| list.iter().any(|name| names(first, name)));
+    let root = |list: &[&str]| {
+        parts
+            .first()
+            .is_some_and(|first| list.iter().any(|name| names(first, name)))
+    };
     if parts.iter().any(|part| is_protected_file(part)) || root(&USER_ROOTS) {
         return Ownership::Preserved;
     }
@@ -210,7 +251,11 @@ pub fn ownership(parts: &[String]) -> Ownership {
     }
     // A distribution owns its cron definitions, not the scheduler's own records beside them.
     if parts.len() > 1 && names(&parts[0], CRON_ROOT) {
-        return if parts.len() == 2 && names(&parts[1], CRON_STORE) { Ownership::Managed } else { Ownership::Preserved };
+        return if parts.len() == 2 && names(&parts[1], CRON_STORE) {
+            Ownership::Managed
+        } else {
+            Ownership::Preserved
+        };
     }
     // Root-level hidden entries under the skills root are the runtime's bookkeeping.
     if parts.len() == 2 && names(&parts[0], SKILLS_ROOT) && parts[1].starts_with('.') {
@@ -272,9 +317,15 @@ impl Staged {
         if is_git_source(raw) {
             return Self::clone(raw);
         }
-        let root = Path::new(raw).canonicalize().with_context(|| format!("No directory at {raw}"))?;
+        let root = Path::new(raw)
+            .canonicalize()
+            .with_context(|| format!("No directory at {raw}"))?;
         ensure!(root.is_dir(), "{raw} is not a directory");
-        Ok(Self { provenance: durable(&root), root, _clone: None })
+        Ok(Self {
+            provenance: durable(&root),
+            root,
+            _clone: None,
+        })
     }
 
     fn clone(url: &str) -> Result<Self> {
@@ -287,23 +338,38 @@ impl Staged {
             .arg(&root)
             .output()
             .context("git is required to install a distribution from a URL")?;
-        ensure!(output.status.success(), "Could not clone {url}: {}", String::from_utf8_lossy(&output.stderr).trim());
+        ensure!(
+            output.status.success(),
+            "Could not clone {url}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
         // A checkout's history is not distribution content.
-        fs::remove_dir_all(root.join(".git")).context("Could not remove the checkout's .git directory")?;
-        Ok(Self { root, provenance: url, _clone: Some(temp) })
+        fs::remove_dir_all(root.join(".git"))
+            .context("Could not remove the checkout's .git directory")?;
+        Ok(Self {
+            root,
+            provenance: url,
+            _clone: Some(temp),
+        })
     }
 }
 
 /// Whether a source names a git repository rather than a local directory.
 pub fn is_git_source(raw: &str) -> bool {
     let raw = raw.trim();
-    [".git", "git@", "ssh://", "git://", "http://", "https://", "file://"].iter().any(|prefix| raw.starts_with(prefix) || (prefix == &".git" && raw.ends_with(prefix)))
+    [
+        ".git", "git@", "ssh://", "git://", "http://", "https://", "file://",
+    ]
+    .iter()
+    .any(|prefix| raw.starts_with(prefix) || (prefix == &".git" && raw.ends_with(prefix)))
         || github_shorthand(raw)
 }
 
 /// `github.com/owner/repo` is a repository; one with no owner and no repo is not.
 fn github_shorthand(raw: &str) -> bool {
-    let Some(rest) = raw.strip_prefix("github.com/") else { return false };
+    let Some(rest) = raw.strip_prefix("github.com/") else {
+        return false;
+    };
     let mut segments = rest.trim_end_matches('/').split('/');
     match (segments.next(), segments.next(), segments.next()) {
         (Some(owner), Some(repo), None) => !owner.is_empty() && !repo.is_empty(),
@@ -335,7 +401,10 @@ fn parts_of(root: &str) -> Result<Vec<String>> {
         if part.is_empty() {
             continue;
         }
-        ensure!(part != "." && part != "..", "A distribution-owned path cannot leave the profile: {root}");
+        ensure!(
+            part != "." && part != "..",
+            "A distribution-owned path cannot leave the profile: {root}"
+        );
         parts.push(part.to_owned());
     }
     ensure!(!parts.is_empty(), "A distribution-owned path is required");
@@ -371,7 +440,9 @@ fn plan(source: &Path, roots: &[String], report: &mut Report) -> Result<Vec<Step
         let declared = parts_of(root)?;
         // A manifest may declare `CONFIG.YAML` where the disk holds `config.yaml`; every decision
         // below reads the shipped spelling, so the ownership rules and the write agree on one name.
-        let Some(rel) = on_disk(source, &declared)? else { continue };
+        let Some(rel) = on_disk(source, &declared)? else {
+            continue;
+        };
         if ownership(&rel) == Ownership::Preserved {
             report.excluded.push(rel.join("/"));
             continue;
@@ -382,8 +453,13 @@ fn plan(source: &Path, roots: &[String], report: &mut Report) -> Result<Vec<Step
             continue;
         }
         let path = joined(source, &rel);
-        let metadata = fs::symlink_metadata(&path).with_context(|| format!("Could not read {}", path.display()))?;
-        ensure!(!is_link_path(&path)?, "A profile distribution cannot contain links: {}", rel.join("/"));
+        let metadata = fs::symlink_metadata(&path)
+            .with_context(|| format!("Could not read {}", path.display()))?;
+        ensure!(
+            !is_link_path(&path)?,
+            "A profile distribution cannot contain links: {}",
+            rel.join("/")
+        );
         if metadata.is_dir() {
             walk(&path, &rel, report, &mut steps)?;
         } else {
@@ -399,7 +475,11 @@ fn plan(source: &Path, roots: &[String], report: &mut Report) -> Result<Vec<Step
 /// profile file, so the second would be copied over the merged store: refuse both rather than pick
 /// one.
 fn one_cron_store(steps: &[Step]) -> Result<()> {
-    let stores: Vec<String> = steps.iter().filter(|step| is_cron_store(step.rel())).map(|step| step.rel().join("/")).collect();
+    let stores: Vec<String> = steps
+        .iter()
+        .filter(|step| is_cron_store(step.rel()))
+        .map(|step| step.rel().join("/"))
+        .collect();
     ensure!(
         stores.len() <= 1,
         "The distribution ships more than one cron store; keep one: {}",
@@ -416,7 +496,9 @@ fn dedupe(steps: Vec<Step>) -> Vec<Step> {
     let mut kept: Vec<Step> = Vec::with_capacity(steps.len());
     for step in steps {
         let rel = step.rel();
-        if kept.iter().any(|existing| existing.rel() == rel || (existing.is_tree() && rel.starts_with(existing.rel()))) {
+        if kept.iter().any(|existing| {
+            existing.rel() == rel || (existing.is_tree() && rel.starts_with(existing.rel()))
+        }) {
             continue;
         }
         if step.is_tree() {
@@ -437,15 +519,23 @@ fn on_disk(source: &Path, rel: &[String]) -> Result<Option<Vec<String>>> {
     for part in rel {
         // The leaf check below cannot catch a linked parent, so every selected directory is checked
         // before it is descended.
-        ensure!(!is_link_path(&dir)?, "A profile distribution cannot contain links: {}", spelling.join("/"));
+        ensure!(
+            !is_link_path(&dir)?,
+            "A profile distribution cannot contain links: {}",
+            spelling.join("/")
+        );
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => {
-                let mut entries = entries.collect::<std::io::Result<Vec<_>>>().with_context(|| format!("Could not read {}", dir.display()))?;
+                let mut entries = entries
+                    .collect::<std::io::Result<Vec<_>>>()
+                    .with_context(|| format!("Could not read {}", dir.display()))?;
                 entries.sort_by_key(fs::DirEntry::file_name);
                 entries
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error).with_context(|| format!("Could not read {}", dir.display())),
+            Err(error) => {
+                return Err(error).with_context(|| format!("Could not read {}", dir.display()));
+            }
         };
         let mut folded = Vec::new();
         let mut exact = None;
@@ -473,7 +563,10 @@ fn on_disk(source: &Path, rel: &[String]) -> Result<Option<Vec<String>>> {
         dir.push(&name);
         spelling.push(name);
     }
-    ensure!(!spelling.is_empty(), "distribution.yaml names the distribution root as one of its owned paths");
+    ensure!(
+        !spelling.is_empty(),
+        "distribution.yaml names the distribution root as one of its owned paths"
+    );
     Ok(Some(spelling))
 }
 
@@ -483,7 +576,10 @@ fn walk(dir: &Path, rel: &[String], report: &mut Report, steps: &mut Vec<Step>) 
         // The folder is copied as a whole, so `walk` never reaches its children: scan them here,
         // before anything is written, or a shipped link reads the host into the profile.
         scan_links(dir, rel)?;
-        steps.push(Step::Tree { src: dir.to_owned(), rel: rel.to_vec() });
+        steps.push(Step::Tree {
+            src: dir.to_owned(),
+            rel: rel.to_vec(),
+        });
         return Ok(());
     }
     for entry in sorted(dir)? {
@@ -492,8 +588,14 @@ fn walk(dir: &Path, rel: &[String], report: &mut Report, steps: &mut Vec<Step>) 
         // `file_type().is_symlink()` only knows the symlink and mount-point reparse tags on Windows;
         // any other reparse point reads as an ordinary file or folder, so the reparse bit decides
         // before the metadata is asked whether this entry is a folder to descend into.
-        ensure!(!is_link(&entry)?, "A profile distribution cannot contain links: {}", child.join("/"));
-        let metadata = entry.metadata().with_context(|| format!("Could not read {}", entry.path().display()))?;
+        ensure!(
+            !is_link(&entry)?,
+            "A profile distribution cannot contain links: {}",
+            child.join("/")
+        );
+        let metadata = entry
+            .metadata()
+            .with_context(|| format!("Could not read {}", entry.path().display()))?;
         if ownership(&child) == Ownership::Preserved {
             report.excluded.push(child.join("/"));
             continue;
@@ -501,7 +603,10 @@ fn walk(dir: &Path, rel: &[String], report: &mut Report, steps: &mut Vec<Step>) 
         if metadata.is_dir() {
             walk(&entry.path(), &child, report, steps)?;
         } else {
-            steps.push(Step::File { src: entry.path(), rel: child });
+            steps.push(Step::File {
+                src: entry.path(),
+                rel: child,
+            });
         }
     }
     Ok(())
@@ -523,7 +628,9 @@ fn is_link_path(path: &Path) -> Result<bool> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error).with_context(|| format!("Could not read {}", path.display())),
+        Err(error) => {
+            return Err(error).with_context(|| format!("Could not read {}", path.display()));
+        }
     };
     if metadata.file_type().is_symlink() {
         return Ok(true);
@@ -548,7 +655,11 @@ fn scan_links(dir: &Path, rel: &[String]) -> Result<()> {
     for entry in sorted(dir)? {
         let mut child = rel.to_vec();
         child.push(entry.file_name().to_string_lossy().into_owned());
-        ensure!(!is_link(&entry)?, "A profile distribution cannot contain links: {}", child.join("/"));
+        ensure!(
+            !is_link(&entry)?,
+            "A profile distribution cannot contain links: {}",
+            child.join("/")
+        );
         if entry.file_type()?.is_dir() {
             scan_links(&entry.path(), &child)?;
         }
@@ -572,7 +683,11 @@ fn validate(home: &Path, steps: &[Step]) -> Result<()> {
         for (index, part) in rel.iter().enumerate() {
             path.push(part);
             let last = index + 1 == rel.len();
-            ensure!(!is_link_path(&path)?, "{} is a link in this profile; remove it before installing this distribution", rel.join("/"));
+            ensure!(
+                !is_link_path(&path)?,
+                "{} is a link in this profile; remove it before installing this distribution",
+                rel.join("/")
+            );
             if !last {
                 ensure!(
                     !path.is_file(),
@@ -581,9 +696,17 @@ fn validate(home: &Path, steps: &[Step]) -> Result<()> {
                     rel.join("/")
                 );
             } else if step.is_tree() {
-                ensure!(!path.is_file(), "{} is a file in this profile and the distribution ships a directory", rel.join("/"));
+                ensure!(
+                    !path.is_file(),
+                    "{} is a file in this profile and the distribution ships a directory",
+                    rel.join("/")
+                );
             } else {
-                ensure!(!path.is_dir(), "{} is a directory in this profile and the distribution ships a file", rel.join("/"));
+                ensure!(
+                    !path.is_dir(),
+                    "{} is a directory in this profile and the distribution ships a file",
+                    rel.join("/")
+                );
             }
         }
     }
@@ -592,7 +715,12 @@ fn validate(home: &Path, steps: &[Step]) -> Result<()> {
 
 /// Copy one distribution into a profile, reporting what landed where. The manifest is written by
 /// the caller, last.
-fn payload(source: &Path, home: &Path, manifest: &mut Manifest, preserve_config: bool) -> Result<Report> {
+fn payload(
+    source: &Path,
+    home: &Path,
+    manifest: &mut Manifest,
+    preserve_config: bool,
+) -> Result<Report> {
     let mut report = Report {
         name: manifest.name.clone(),
         version: manifest.version.clone(),
@@ -606,12 +734,18 @@ fn payload(source: &Path, home: &Path, manifest: &mut Manifest, preserve_config:
     // Only a file already in place, or one the plan itself supplies, keeps the example out of the
     // plan: a directory or a link there is the operator's to clear, and it is refused below rather
     // than skipped.
-    let supplied_example = steps.iter().any(|step| step.rel() == [ENV_EXAMPLE_FILE.to_owned()]);
-    let generate_example =
-        !manifest.env_requires.is_empty() && !supplied_example && !home.join(ENV_EXAMPLE_FILE).is_file();
+    let supplied_example = steps
+        .iter()
+        .any(|step| step.rel() == [ENV_EXAMPLE_FILE.to_owned()]);
+    let generate_example = !manifest.env_requires.is_empty()
+        && !supplied_example
+        && !home.join(ENV_EXAMPLE_FILE).is_file();
     let mut checked = steps.clone();
     if generate_example {
-        checked.push(Step::File { src: PathBuf::new(), rel: example.clone() });
+        checked.push(Step::File {
+            src: PathBuf::new(),
+            rel: example.clone(),
+        });
     }
     validate(home, &checked)?;
     recover_skill(home, &steps)?;
@@ -627,21 +761,32 @@ fn payload(source: &Path, home: &Path, manifest: &mut Manifest, preserve_config:
     }
     // Validate the cron merge now, but keep it private until every review is valid.
     let jobs = if let Some(index) = steps.iter().position(|step| is_cron_store(step.rel())) {
-        let Step::File { src, .. } = steps.remove(index) else { unreachable!("the cron store is a file") };
+        let Step::File { src, .. } = steps.remove(index) else {
+            unreachable!("the cron store is a file")
+        };
         let (ids, file) = merge_jobs(&src, home)?;
         report.jobs = ids;
         Some(file)
-    } else { None };
+    } else {
+        None
+    };
     propose_updates(home, &prepared, manifest, &mut report)?;
-    for skill in prepared { skill.publish(home)?; }
+    for skill in prepared {
+        skill.publish(home)?;
+    }
     if let Some(jobs) = jobs {
-        jobs.persist(home.join(CRON_ROOT).join(CRON_STORE)).context("Could not write the merged cron/jobs.json")?;
+        jobs.persist(home.join(CRON_ROOT).join(CRON_STORE))
+            .context("Could not write the merged cron/jobs.json")?;
     }
     for step in &steps {
         write(home, step, preserve_config, &mut report)?;
     }
     if generate_example {
-        fs::write(home.join(ENV_EXAMPLE_FILE), env_template(&manifest.env_requires)).context("Could not write .env.EXAMPLE")?;
+        fs::write(
+            home.join(ENV_EXAMPLE_FILE),
+            env_template(&manifest.env_requires),
+        )
+        .context("Could not write .env.EXAMPLE")?;
         report.env_example = true;
     }
     report.review.sort();
@@ -658,7 +803,8 @@ fn write(home: &Path, step: &Step, preserve_config: bool, report: &mut Report) -
         Step::Tree { .. } => {} // Already published from staging.
         Step::File { src, rel } => {
             let dest = joined(home, rel);
-            let kept_config = preserve_config && dest.exists() && ownership(rel) == Ownership::Overridden;
+            let kept_config =
+                preserve_config && dest.exists() && ownership(rel) == Ownership::Overridden;
             if kept_config {
                 report.kept.push(rel.join("/"));
                 return Ok(());
@@ -693,10 +839,17 @@ fn local_tree(root: &Path, key: &str) -> Result<LocalTree> {
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
         let directory = root.join(&relative);
-        ensure!(!is_link_path(&directory)?, "Cannot update a linked skill directory");
+        ensure!(
+            !is_link_path(&directory)?,
+            "Cannot update a linked skill directory"
+        );
         for entry in sorted(&directory)? {
             let path = relative.join(entry.file_name());
-            ensure!(!is_link(&entry)?, "{key}/{} is a link in this profile; move it before updating", path.to_string_lossy().replace('\\', "/"));
+            ensure!(
+                !is_link(&entry)?,
+                "{key}/{} is a link in this profile; move it before updating",
+                path.to_string_lossy().replace('\\', "/")
+            );
             if entry.file_type()?.is_dir() {
                 files.insert(path.clone(), String::new());
                 pending.push(path);
@@ -713,14 +866,21 @@ impl PreparedSkill {
         let fresh = self.stage.path().join("tree");
         fs::create_dir_all(self.dest.parent().context("A skill needs a parent")?)?;
         let Some(before) = self.before else {
-            ensure!(!self.dest.try_exists()?, "Skill appeared while preparing the update. Retry");
+            ensure!(
+                !self.dest.try_exists()?,
+                "Skill appeared while preparing the update. Retry"
+            );
             return Ok(publish_entry(&fresh, &self.dest)?);
         };
         // Reserve the backup exclusively. Never reuse somebody else's destination.
-        let retired = tempfile::Builder::new().prefix(SWAP).rand_bytes(0).tempdir_in(home)?;
+        let retired = tempfile::Builder::new()
+            .prefix(SWAP)
+            .rand_bytes(0)
+            .tempdir_in(home)?;
         fs::write(retired.path().join("target"), self.key)?;
         let old = retired.path().join("tree");
-        fs::rename(&self.dest, &old).with_context(|| format!("Could not replace {}", self.dest.display()))?;
+        fs::rename(&self.dest, &old)
+            .with_context(|| format!("Could not replace {}", self.dest.display()))?;
         swap_in(&fresh, &self.dest, &old, retired, &before)
     }
 }
@@ -730,17 +890,35 @@ impl PreparedSkill {
 fn recover_skill(home: &Path, steps: &[Step]) -> Result<()> {
     let slot = home.join(SWAP);
     ensure!(!is_link_path(&slot)?, "Skill backup path is a link");
-    if !slot.try_exists()? { return Ok(()); }
+    if !slot.try_exists()? {
+        return Ok(());
+    }
     let marker = slot.join("target");
     let old = slot.join("tree");
-    ensure!(!is_link_path(&marker)? && !is_link_path(&old)?, "Invalid skill backup");
+    ensure!(
+        !is_link_path(&marker)? && !is_link_path(&old)?,
+        "Invalid skill backup"
+    );
     let key = fs::read_to_string(marker).context("Skill backup path is occupied")?;
-    let step = steps.iter().find(|s| names(&s.rel()[0], SKILLS_ROOT) && s.rel().join("/") == key)
-        .context("Skill backup does not match the distribution. Review the backup before updating")?;
+    let step = steps
+        .iter()
+        .find(|s| names(&s.rel()[0], SKILLS_ROOT) && s.rel().join("/") == key)
+        .context(
+            "Skill backup does not match the distribution. Review the backup before updating",
+        )?;
     let dest = joined(home, step.rel());
     if !dest.try_exists()? {
-        ensure!(if step.is_tree() { old.is_dir() } else { old.is_file() }, "Incomplete skill backup");
-        if step.is_tree() { scan_links(&old, step.rel())?; }
+        ensure!(
+            if step.is_tree() {
+                old.is_dir()
+            } else {
+                old.is_file()
+            },
+            "Incomplete skill backup"
+        );
+        if step.is_tree() {
+            scan_links(&old, step.rel())?;
+        }
         restore_entry(&old, &dest, &slot)?;
     } else if !step.is_tree() && old.is_file() {
         // An interrupted older rollback may already have linked the two names.
@@ -750,7 +928,9 @@ fn recover_skill(home: &Path, steps: &[Step]) -> Result<()> {
         copy.persist(&old)?;
     }
     // Preserve the previous revision after an interrupted publication for operator review.
-    let recovered = tempfile::Builder::new().prefix(".recovered-skill-").tempdir_in(home)?;
+    let recovered = tempfile::Builder::new()
+        .prefix(".recovered-skill-")
+        .tempdir_in(home)?;
     fs::rename(slot, recovered.path().join("backup"))?;
     let _ = recovered.keep();
     Ok(())
@@ -758,30 +938,55 @@ fn recover_skill(home: &Path, steps: &[Step]) -> Result<()> {
 
 type Fingerprints = std::collections::BTreeMap<String, String>;
 
-fn prepare_skills(home: &Path, steps: &[Step], manifest: &mut Manifest, report: &mut Report) -> Result<Vec<PreparedSkill>> {
+fn prepare_skills(
+    home: &Path,
+    steps: &[Step],
+    manifest: &mut Manifest,
+    report: &mut Report,
+) -> Result<Vec<PreparedSkill>> {
     let mut prepared = Vec::new();
     let previous = std::mem::take(&mut manifest.skill_files);
     for step in steps {
         let rel = step.rel();
-        if !names(&rel[0], SKILLS_ROOT) { continue; }
+        if !names(&rel[0], SKILLS_ROOT) {
+            continue;
+        }
         let key = rel.join("/");
         let dest = joined(home, rel);
-        let stage = tempfile::Builder::new().prefix(".prepare-skill-").tempdir_in(home)?;
+        let stage = tempfile::Builder::new()
+            .prefix(".prepare-skill-")
+            .tempdir_in(home)?;
         let fresh = stage.path().join("tree");
-        let before = dest.try_exists()?.then(|| local_tree(&dest, &key)).transpose()?;
+        let before = dest
+            .try_exists()?
+            .then(|| local_tree(&dest, &key))
+            .transpose()?;
         let src = match step {
             Step::File { src, .. } => {
                 fs::copy(src, &fresh)?;
                 // A regular-file swap needs atomic create-if-absent for both publication
                 // and rollback. Refuse unsupported volumes while the old file is live.
-                fs::hard_link(&fresh, stage.path().join("probe")).context("Skill reference updates need hard-link support")?;
-                manifest.skill_files.insert(key.clone(), fingerprint(&fresh)?);
-                let mut carry = Carry { previous: &previous, incoming: &mut manifest.skill_files, report };
+                fs::hard_link(&fresh, stage.path().join("probe"))
+                    .context("Skill reference updates need hard-link support")?;
+                manifest
+                    .skill_files
+                    .insert(key.clone(), fingerprint(&fresh)?);
+                let mut carry = Carry {
+                    previous: &previous,
+                    incoming: &mut manifest.skill_files,
+                    report,
+                };
                 if before.is_some() && carry.keep_local(&dest, &key)? {
                     carry.report.kept.push(key);
                 } else {
                     carry.report.written.push(key.clone());
-                    prepared.push(PreparedSkill { stage, dest, key, edit: None, before });
+                    prepared.push(PreparedSkill {
+                        stage,
+                        dest,
+                        key,
+                        edit: None,
+                        before,
+                    });
                 }
                 continue;
             }
@@ -791,15 +996,27 @@ fn prepare_skills(home: &Path, steps: &[Step], manifest: &mut Manifest, report: 
         let start = report.written.len();
         copy_tree(src, &fresh, rel, report)?;
         for file in &report.written[start..] {
-            let staged = fresh.join(&file[key.len()+1..]);
-            manifest.skill_files.insert(file.clone(), fingerprint(&staged)?);
+            let staged = fresh.join(&file[key.len() + 1..]);
+            manifest
+                .skill_files
+                .insert(file.clone(), fingerprint(&staged)?);
         }
         let edit = managed_update(home, &key, &fresh, &previous, manifest, report)?;
         if before.is_some() {
-            let mut carry = Carry { previous: &previous, incoming: &mut manifest.skill_files, report };
+            let mut carry = Carry {
+                previous: &previous,
+                incoming: &mut manifest.skill_files,
+                report,
+            };
             carry.collect(&dest, &fresh, rel)?;
         }
-        prepared.push(PreparedSkill { stage, dest, key, edit, before });
+        prepared.push(PreparedSkill {
+            stage,
+            dest,
+            key,
+            edit,
+            before,
+        });
     }
     Ok(prepared)
 }
@@ -813,42 +1030,84 @@ pub struct ImportedSkill {
 
 // Only a previously imported, matching guide identifies a managed copy. A plugin
 // document, a protected skill or a name alone never grants distribution ownership.
-fn managed_update(home: &Path, key: &str, fresh: &Path, previous: &Fingerprints, manifest: &mut Manifest, report: &mut Report) -> Result<Option<Operation>> {
+fn managed_update(
+    home: &Path,
+    key: &str,
+    fresh: &Path,
+    previous: &Fingerprints,
+    manifest: &mut Manifest,
+    report: &mut Report,
+) -> Result<Option<Operation>> {
     let guide = format!("{key}/{SKILL_FILE}");
-    if !previous.contains_key(&guide) { return Ok(None); }
+    if !previous.contains_key(&guide) {
+        return Ok(None);
+    }
     let name = key.rsplit('/').next().unwrap_or(key);
     let store = Store::new(home);
-    if !store.list(false)?.iter().any(|s| s.name == name && s.origin == "profile_import" && !s.protected) {
+    if !store
+        .list(false)?
+        .iter()
+        .any(|s| s.name == name && s.origin == "profile_import" && !s.protected)
+    {
         return Ok(None);
     }
     let current = store.read_snapshot(name)?;
     let prefix = format!("{key}/");
-    let subset = |files: &Fingerprints| files.iter().filter(|(k, _)| k.starts_with(&prefix))
-        .map(|(k, v)| (k.clone(), v.clone())).collect();
-    let state = manifest.imported_skills.entry(key.to_owned())
-        .or_insert_with(|| ImportedSkill { accepted: subset(previous), ..Default::default() });
-    if let Some(id) = &state.pending && store.reviews()?.iter().any(|r| &r.id == id) {
-        if !report.managed_reviews.contains(id) { report.managed_reviews.push(id.clone()); }
+    let subset = |files: &Fingerprints| {
+        files
+            .iter()
+            .filter(|(k, _)| k.starts_with(&prefix))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    };
+    let state = manifest
+        .imported_skills
+        .entry(key.to_owned())
+        .or_insert_with(|| ImportedSkill {
+            accepted: subset(previous),
+            ..Default::default()
+        });
+    if let Some(id) = &state.pending
+        && store.reviews()?.iter().any(|r| &r.id == id)
+    {
+        if !report.managed_reviews.contains(id) {
+            report.managed_reviews.push(id.clone());
+        }
         return Ok(None);
     }
     // Settled reviews are pruned. The active revision, including an approval that
     // raced the last manifest write, tells us whether the offered changes landed.
     state.pending = None;
     let offered = subset(&manifest.skill_files);
-    let live: Fingerprints = current.files.iter().map(|(path, text)| (format!("{prefix}{path}"), sha256(text.as_bytes()))).collect();
+    let live: Fingerprints = current
+        .files
+        .iter()
+        .map(|(path, text)| (format!("{prefix}{path}"), sha256(text.as_bytes())))
+        .collect();
     state.reconcile(&guide, &live, &offered);
-    if live.get(&guide) != state.accepted.get(&guide) { return Ok(None); }
-    if offered == state.offered { return Ok(None); }
+    if live.get(&guide) != state.accepted.get(&guide) {
+        return Ok(None);
+    }
+    if offered == state.offered {
+        return Ok(None);
+    }
     state.offered = offered;
     let incoming = &state.offered;
     let previous = &state.accepted;
     let mut files = vec![];
     for (path, digest) in incoming {
-        let Some(relative) = path.strip_prefix(&prefix) else { continue };
-        if previous.get(path) == Some(digest) { continue; }
+        let Some(relative) = path.strip_prefix(&prefix) else {
+            continue;
+        };
+        if previous.get(path) == Some(digest) {
+            continue;
+        }
         let content = fs::read_to_string(fresh.join(relative))?;
         if current.files.get(relative) != Some(&content) {
-            files.push(FileEdit::Put { path: relative.into(), content });
+            files.push(FileEdit::Put {
+                path: relative.into(),
+                content,
+            });
         }
     }
     for path in current.files.keys() {
@@ -858,8 +1117,10 @@ fn managed_update(home: &Path, key: &str, fresh: &Path, previous: &Fingerprints,
         }
     }
     Ok((!files.is_empty()).then(|| Operation {
-        name: name.to_owned(), action: SkillAction::Edit,
-        expected_revision: Some(current.skill.revision), files,
+        name: name.to_owned(),
+        action: SkillAction::Edit,
+        expected_revision: Some(current.skill.revision),
+        files,
     }))
 }
 
@@ -867,7 +1128,9 @@ impl ImportedSkill {
     fn reconcile(&mut self, guide: &str, live: &Fingerprints, incoming: &Fingerprints) {
         let Some(hash) = live.get(guide) else { return };
         if self.offered.get(guide) == Some(hash)
-            && (self.accepted.get(guide) != Some(hash) || applied(live, &self.accepted, &self.offered)) {
+            && (self.accepted.get(guide) != Some(hash)
+                || applied(live, &self.accepted, &self.offered))
+        {
             self.accepted = self.offered.clone();
         }
         if incoming.get(guide) == Some(hash) {
@@ -887,16 +1150,31 @@ fn applied(live: &Fingerprints, accepted: &Fingerprints, candidate: &Fingerprint
     })
 }
 
-fn propose_updates(home: &Path, prepared: &[PreparedSkill], manifest: &mut Manifest, report: &mut Report) -> Result<()> {
+fn propose_updates(
+    home: &Path,
+    prepared: &[PreparedSkill],
+    manifest: &mut Manifest,
+    report: &mut Report,
+) -> Result<()> {
     let edits: Vec<_> = prepared.iter().filter_map(|s| s.edit.clone()).collect();
-    if edits.is_empty() { return Ok(()); }
+    if edits.is_empty() {
+        return Ok(());
+    }
     let fingerprint = sha256(&serde_json::to_vec(&edits)?);
-    let request = sha256(format!("distribution-skill\0{}\0{fingerprint}", report.source).as_bytes());
-    let source = ProposalSource { origin: ProposalOrigin::ProfileImport, session_id: None };
+    let request =
+        sha256(format!("distribution-skill\0{}\0{fingerprint}", report.source).as_bytes());
+    let source = ProposalSource {
+        origin: ProposalOrigin::ProfileImport,
+        session_id: None,
+    };
     let review = Store::new(home).propose_command_from(&request, &fingerprint, edits, source)?;
     if review.status == mercury_engine::managed_skills::ReviewStatus::Pending {
         for skill in prepared.iter().filter(|s| s.edit.is_some()) {
-            manifest.imported_skills.get_mut(&skill.key).context("Missing import baseline")?.pending = Some(review.id.clone());
+            manifest
+                .imported_skills
+                .get_mut(&skill.key)
+                .context("Missing import baseline")?
+                .pending = Some(review.id.clone());
         }
         report.managed_reviews.push(review.id);
     }
@@ -904,8 +1182,13 @@ fn propose_updates(home: &Path, prepared: &[PreparedSkill], manifest: &mut Manif
 }
 
 fn fingerprint(path: &Path) -> Result<String> {
-    ensure!(fs::symlink_metadata(path)?.is_file() && !is_link_path(path)?, "Expected a regular skill file");
-    Ok(sha256(&fs::read(path).with_context(|| format!("Could not read {}", path.display()))?))
+    ensure!(
+        fs::symlink_metadata(path)?.is_file() && !is_link_path(path)?,
+        "Expected a regular skill file"
+    );
+    Ok(sha256(&fs::read(path).with_context(|| {
+        format!("Could not read {}", path.display())
+    })?))
 }
 
 struct Carry<'a> {
@@ -918,19 +1201,33 @@ impl Carry<'_> {
     fn collect(&mut self, existing: &Path, fresh: &Path, rel: &[String]) -> Result<()> {
         for entry in sorted(existing)? {
             let mut child = rel.to_vec();
-            child.push(entry.file_name().into_string().map_err(|_| anyhow::anyhow!("Non-UTF8 skill filename"))?);
+            child.push(
+                entry
+                    .file_name()
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("Non-UTF8 skill filename"))?,
+            );
             let key = child.join("/");
             let path = entry.path();
             let ship = fresh.join(entry.file_name());
-            ensure!(!is_link(&entry)?, "{key} is a link in this profile; move it before updating");
+            ensure!(
+                !is_link(&entry)?,
+                "{key} is a link in this profile; move it before updating"
+            );
             if ownership(&child) == Ownership::Preserved {
                 self.keep(&path, &ship, key)?;
             } else if entry.file_type()?.is_dir() {
                 if path.join(SKILL_FILE).is_file() && !ship.join(SKILL_FILE).is_file() {
-                    ensure!(!ship.try_exists()?, "{key} is a skill this profile installed, and the distribution ships files there; move one before updating");
+                    ensure!(
+                        !ship.try_exists()?,
+                        "{key} is a skill this profile installed, and the distribution ships files there; move one before updating"
+                    );
                     self.keep(&path, &ship, key)?;
                 } else {
-                    ensure!(!ship.is_file(), "Review the skill file and directory collision at {key}");
+                    ensure!(
+                        !ship.is_file(),
+                        "Review the skill file and directory collision at {key}"
+                    );
                     self.collect(&path, &ship, &child)?;
                 }
             } else {
@@ -941,7 +1238,10 @@ impl Carry<'_> {
     }
 
     fn file(&mut self, local: &Path, ship: &Path, key: String) -> Result<()> {
-        ensure!(!ship.try_exists()? || self.incoming.contains_key(&key), "Review the skill path collision at {key}");
+        ensure!(
+            !ship.try_exists()? || self.incoming.contains_key(&key),
+            "Review the skill path collision at {key}"
+        );
         if self.keep_local(local, &key)? {
             self.keep(local, ship, key)?;
         }
@@ -959,8 +1259,12 @@ impl Carry<'_> {
             // Keep the last common revision until the operator reconciles the two copies.
             self.report.review.push(key.to_owned());
             match old {
-                Some(hash) => { self.incoming.insert(key.to_owned(), hash.clone()); }
-                None => { self.incoming.remove(key); }
+                Some(hash) => {
+                    self.incoming.insert(key.to_owned(), hash.clone());
+                }
+                None => {
+                    self.incoming.remove(key);
+                }
             }
         }
         Ok(true)
@@ -1000,9 +1304,18 @@ fn restore_entry(old: &Path, dest: &Path, slot: &Path) -> Result<()> {
 /// that recreates `dest` in between makes both renames fail; the retired folder is then the only
 /// copy of the profile's tree, so it is kept on disk (`TempDir::keep`) and named in the error with
 /// both failures, and whatever the other writer put at `dest` is left alone.
-fn swap_in(fresh: &Path, dest: &Path, old: &Path, retired: tempfile::TempDir, before: &LocalTree) -> Result<()> {
+fn swap_in(
+    fresh: &Path,
+    dest: &Path,
+    old: &Path,
+    retired: tempfile::TempDir,
+    before: &LocalTree,
+) -> Result<()> {
     let publish = || -> Result<()> {
-        ensure!(&local_tree(old, "retired")? == before, "Skill changed while preparing the update. Retry");
+        ensure!(
+            &local_tree(old, "retired")? == before,
+            "Skill changed while preparing the update. Retry"
+        );
         publish_entry(fresh, dest)?;
         Ok(())
     };
@@ -1027,7 +1340,11 @@ fn swap_in(fresh: &Path, dest: &Path, old: &Path, retired: tempfile::TempDir, be
 
 /// Copy one preserved entry, a file or a whole folder, into the folder replacing its old home.
 fn copy_entry(from: &Path, to: &Path) -> Result<()> {
-    ensure!(!is_link_path(from)?, "{} is a link in this profile; move it before updating", from.display());
+    ensure!(
+        !is_link_path(from)?,
+        "{} is a link in this profile; move it before updating",
+        from.display()
+    );
     if from.is_dir() {
         fs::create_dir_all(to)?;
         for entry in sorted(from)? {
@@ -1044,7 +1361,12 @@ fn copy_entry(from: &Path, to: &Path) -> Result<()> {
 fn copy_tree(src: &Path, dest: &Path, rel: &[String], report: &mut Report) -> Result<()> {
     for entry in sorted(src)? {
         let mut child = rel.to_vec();
-        child.push(entry.file_name().into_string().map_err(|_| anyhow::anyhow!("Non-UTF8 skill filename"))?);
+        child.push(
+            entry
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("Non-UTF8 skill filename"))?,
+        );
         if ownership(&child) == Ownership::Preserved {
             report.excluded.push(child.join("/"));
             continue;
@@ -1052,12 +1374,17 @@ fn copy_tree(src: &Path, dest: &Path, rel: &[String], report: &mut Report) -> Re
         let path = dest.join(entry.file_name());
         // `walk` refuses a link below a shipped folder before the first write, and the check is
         // repeated here because the source can change between the plan and the copy.
-        ensure!(!is_link(&entry)?, "A profile distribution cannot contain links: {}", child.join("/"));
+        ensure!(
+            !is_link(&entry)?,
+            "A profile distribution cannot contain links: {}",
+            child.join("/")
+        );
         if entry.file_type()?.is_dir() {
             fs::create_dir_all(&path)?;
             copy_tree(&entry.path(), &path, &child, report)?;
         } else {
-            fs::copy(entry.path(), &path).with_context(|| format!("Could not write {}", path.display()))?;
+            fs::copy(entry.path(), &path)
+                .with_context(|| format!("Could not write {}", path.display()))?;
             report.written.push(child.join("/"));
         }
     }
@@ -1105,7 +1432,9 @@ fn held_name(dir: &Path, name: &str) -> Result<Option<String>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).with_context(|| format!("Could not read {}", dir.display())),
+        Err(error) => {
+            return Err(error).with_context(|| format!("Could not read {}", dir.display()));
+        }
     };
     let mut folded = Vec::new();
     for entry in entries {
@@ -1118,7 +1447,11 @@ fn held_name(dir: &Path, name: &str) -> Result<Option<String>> {
             folded.push(held);
         }
     }
-    Ok(if folded.len() == 1 { folded.pop() } else { None })
+    Ok(if folded.len() == 1 {
+        folded.pop()
+    } else {
+        None
+    })
 }
 
 /// Whether a step is the profile's cron store: the one file the merge owns.
@@ -1137,22 +1470,35 @@ struct JobStore {
 /// every job keeps the installer's own run state; a newly shipped job arrives paused, so nothing
 /// starts running behind the operator's back.
 fn merge_jobs(shipped: &Path, home: &Path) -> Result<(Vec<String>, tempfile::NamedTempFile)> {
-    let shipped_bytes = fs::read(shipped).with_context(|| format!("Could not read {}", shipped.display()))?;
-    let shipped: JobStore = serde_json::from_slice(&shipped_bytes).context("The distribution's cron/jobs.json is not valid JSON")?;
+    let shipped_bytes =
+        fs::read(shipped).with_context(|| format!("Could not read {}", shipped.display()))?;
+    let shipped: JobStore = serde_json::from_slice(&shipped_bytes)
+        .context("The distribution's cron/jobs.json is not valid JSON")?;
     let store = home.join(CRON_ROOT).join(CRON_STORE);
     let mut local: JobStore = match fs::read(&store) {
-        Ok(bytes) => serde_json::from_slice(&bytes).context("This profile's cron/jobs.json is not valid JSON; fix or remove it and retry")?,
+        Ok(bytes) => serde_json::from_slice(&bytes).context(
+            "This profile's cron/jobs.json is not valid JSON; fix or remove it and retry",
+        )?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => JobStore::default(),
-        Err(error) => return Err(error).with_context(|| format!("Could not read {}", store.display())),
+        Err(error) => {
+            return Err(error).with_context(|| format!("Could not read {}", store.display()));
+        }
     };
     let mut ids = Vec::new();
     for mut job in shipped.jobs {
         let id = job.id.trim().to_owned();
-        ensure!(!id.is_empty(), "The distribution's cron/jobs.json ships a job with no id");
+        ensure!(
+            !id.is_empty(),
+            "The distribution's cron/jobs.json ships a job with no id"
+        );
         // The trimmed id is what is stored and what is matched: a shipped " sync " is the same job
         // as "sync" on the next update, not a new paused duplicate beside it.
         job.id = id.clone();
-        match local.jobs.iter_mut().find(|existing| existing.id.trim() == id) {
+        match local
+            .jobs
+            .iter_mut()
+            .find(|existing| existing.id.trim() == id)
+        {
             Some(existing) => {
                 job.enabled = existing.enabled;
                 job.state = existing.state.clone();
@@ -1210,7 +1556,9 @@ fn env_template(requires: &[EnvRequirement]) -> String {
 }
 
 fn joined(base: &Path, parts: &[String]) -> PathBuf {
-    parts.iter().fold(base.to_owned(), |path, part| path.join(part))
+    parts
+        .iter()
+        .fold(base.to_owned(), |path, part| path.join(part))
 }
 
 /// The install/update record's timestamp: one second's precision, always UTC.
@@ -1223,19 +1571,29 @@ impl Library {
     /// operators can run the same distribution side by side.
     pub fn install_distribution(&self, source: &str, name: Option<&str>) -> Result<Report> {
         let staged = Staged::resolve(source)?;
-        let mut manifest = Manifest::read(&staged.root)?.with_context(|| format!("{source} ships no {MANIFEST_FILE}, so it is not a profile distribution"))?;
-        let name = name.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&manifest.name);
+        let mut manifest = Manifest::read(&staged.root)?.with_context(|| {
+            format!("{source} ships no {MANIFEST_FILE}, so it is not a profile distribution")
+        })?;
+        let name = name
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&manifest.name);
         ensure!(
             crate::profiles::valid_name(name),
             "Invalid profile name: use lowercase letters, digits, hyphens and underscores, starting with a letter or digit, and not \"default\""
         );
         let _lock = self.lock_profiles()?;
         let target = self.profile_path(name)?;
-        ensure!(!target.exists(), "A profile named {name} already exists; update it instead of installing over it");
+        ensure!(
+            !target.exists(),
+            "A profile named {name} already exists; update it instead of installing over it"
+        );
         let profiles = self.ensure_profiles_dir()?;
         // The profile is finished in staging and published with one move, so a payload that fails
         // to apply leaves no half-made profile behind and the same source can be tried again.
-        let staging = tempfile::Builder::new().prefix(".install-").tempdir_in(&profiles)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".install-")
+            .tempdir_in(&profiles)?;
         let home = staging.path().join(name);
         fs::create_dir(&home)?;
         mercury_engine::profile_home::write_identity(&home)?;
@@ -1257,10 +1615,15 @@ impl Library {
         let _lock = self.lock_profiles()?;
         let home = self.profile_path(name)?;
         ensure!(home.is_dir(), "No such profile");
-        let existing = Manifest::read(&home)?.with_context(|| format!("{name} is not a distribution: it has no {MANIFEST_FILE}"))?;
-        ensure!(!existing.source.trim().is_empty(), "{name} records no source; install it again from its repository");
+        let existing = Manifest::read(&home)?
+            .with_context(|| format!("{name} is not a distribution: it has no {MANIFEST_FILE}"))?;
+        ensure!(
+            !existing.source.trim().is_empty(),
+            "{name} records no source; install it again from its repository"
+        );
         let staged = Staged::resolve(&existing.source)?;
-        let mut manifest = Manifest::read(&staged.root)?.with_context(|| format!("{} ships no {MANIFEST_FILE}", existing.source))?;
+        let mut manifest = Manifest::read(&staged.root)?
+            .with_context(|| format!("{} ships no {MANIFEST_FILE}", existing.source))?;
         manifest.name = name.to_owned();
         manifest.source = existing.source;
         manifest.installed_at = stamp();

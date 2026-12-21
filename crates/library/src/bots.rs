@@ -30,8 +30,13 @@ pub struct RegisteredBot {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RosterAudience {
-    Bot { registration_id: String, profile_name: String },
-    Group { group_id: String },
+    Bot {
+        registration_id: String,
+        profile_name: String,
+    },
+    Group {
+        group_id: String,
+    },
 }
 
 pub struct BotDeletion {
@@ -40,7 +45,8 @@ pub struct BotDeletion {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Roster {
-    #[serde(default)] bots: Vec<Bot>,
+    #[serde(default)]
+    bots: Vec<Bot>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     profile_owners: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -49,13 +55,16 @@ struct Roster {
 
 impl Roster {
     fn registration(&self, bot: &Bot) -> String {
-        self.profile_owners.get(&bot.name).cloned().unwrap_or_else(|| {
-            format!("legacy:{}:{}", bot.name, bot.created_at)
-        })
+        self.profile_owners
+            .get(&bot.name)
+            .cloned()
+            .unwrap_or_else(|| format!("legacy:{}:{}", bot.name, bot.created_at))
     }
 
     fn bot_by_registration(&self, id: &str) -> Option<&Bot> {
-        self.bots.iter().find(|bot| !self.profile_deletions.contains_key(&bot.name) && self.registration(bot) == id)
+        self.bots.iter().find(|bot| {
+            !self.profile_deletions.contains_key(&bot.name) && self.registration(bot) == id
+        })
     }
 }
 
@@ -78,22 +87,32 @@ fn owner_marker(profile: &Path, name: &str, expected: Option<&str>) -> Result<Pa
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(marker),
         Err(error) => return Err(error.into()),
     };
-    ensure!(metadata.is_file(), "Legacy bot ownership marker must be a regular file");
-    ensure!(matches!(fs::symlink_metadata(&marker), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
-        "Conflicting bot ownership markers; its files were retained");
+    ensure!(
+        metadata.is_file(),
+        "Legacy bot ownership marker must be a regular file"
+    );
+    ensure!(
+        matches!(fs::symlink_metadata(&marker), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
+        "Conflicting bot ownership markers; its files were retained"
+    );
     let owner: ProfileOwner = serde_json::from_reader(File::open(&legacy)?)?;
-    ensure!(owner.name == name && Some(owner.id.as_str()) == expected,
-        "Bot profile ownership changed; its files were retained");
+    ensure!(
+        owner.name == name && Some(owner.id.as_str()) == expected,
+        "Bot profile ownership changed; its files were retained"
+    );
     fs::rename(legacy, &marker)?;
     Ok(marker)
 }
 
 fn retry_profile_operation<T>(mut operation: impl FnMut() -> Result<T>) -> Result<T> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(if cfg!(windows) { 20 } else { 0 });
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_secs(if cfg!(windows) { 20 } else { 0 });
     loop {
         match operation() {
             Ok(value) => return Ok(value),
-            Err(_) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(250)),
+            Err(_) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(250))
+            }
             Err(error) => return Err(error),
         }
     }
@@ -109,25 +128,37 @@ fn remove_owned_profile_once(profile: &Path, name: &str, expected: &str) -> Resu
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
-    ensure!(metadata.file_type().is_dir(), "Bot deletion directory must be a regular directory");
+    ensure!(
+        metadata.file_type().is_dir(),
+        "Bot deletion directory must be a regular directory"
+    );
     let marker = owner_marker(profile, name, Some(expected))?;
     match fs::symlink_metadata(&marker) {
         Ok(metadata) => {
-            ensure!(metadata.file_type().is_file(), "Bot ownership marker must be a regular file");
+            ensure!(
+                metadata.file_type().is_file(),
+                "Bot ownership marker must be a regular file"
+            );
             let owner: ProfileOwner = serde_json::from_reader(File::open(&marker)?)?;
-            ensure!(owner.name == name && owner.id == expected, "Bot profile ownership changed; its files were retained");
+            ensure!(
+                owner.name == name && owner.id == expected,
+                "Bot profile ownership changed; its files were retained"
+            );
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             // A previous attempt may have removed the marker immediately before
             // the final directory removal. Only an empty directory is safe here.
-            fs::remove_dir(profile).context("Bot profile ownership is unavailable; its files were retained")?;
+            fs::remove_dir(profile)
+                .context("Bot profile ownership is unavailable; its files were retained")?;
             return Ok(());
         }
         Err(error) => return Err(error.into()),
     }
     for entry in fs::read_dir(profile)? {
         let entry = entry?;
-        if entry.file_name() == PROFILE_OWNER { continue; }
+        if entry.file_name() == PROFILE_OWNER {
+            continue;
+        }
         if entry.file_type()?.is_dir() {
             fs::remove_dir_all(entry.path())?;
         } else {
@@ -143,28 +174,49 @@ fn remove_owned_profile_once(profile: &Path, name: &str, expected: &str) -> Resu
 fn profile_name(display: &str) -> String {
     let mut out = String::new();
     for c in display.trim().chars().flat_map(char::to_lowercase) {
-        if c.is_ascii_alphanumeric() { out.push(c); } else if !out.ends_with('-') && !out.is_empty() { out.push('-'); }
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
     }
     out.trim_end_matches('-').chars().take(48).collect()
 }
 
 /// The SOUL a bot is born with (soul.ts), written to its profile's SOUL.md.
 fn soul(bot: &Bot, instructions: &str) -> String {
-    let mut text = format!("# {}\n\nYou are {}, a named Mercury agent.", bot.display_name, bot.display_name);
-    if !bot.description.trim().is_empty() { text.push_str(&format!(" {}", bot.description.trim())); }
-    if !instructions.trim().is_empty() { text.push_str(&format!("\n\n## How you work\n\n{}", instructions.trim())); }
+    let mut text = format!(
+        "# {}\n\nYou are {}, a named Mercury agent.",
+        bot.display_name, bot.display_name
+    );
+    if !bot.description.trim().is_empty() {
+        text.push_str(&format!(" {}", bot.description.trim()));
+    }
+    if !instructions.trim().is_empty() {
+        text.push_str(&format!("\n\n## How you work\n\n{}", instructions.trim()));
+    }
     text.push('\n');
     text
 }
 
 impl Library {
-    fn roster_path(&self) -> PathBuf { self.root.join("bots.json") }
+    fn roster_path(&self) -> PathBuf {
+        self.root.join("bots.json")
+    }
     fn lock_roster(&self) -> Result<File> {
         let path = self.root.join(".bots.lock");
         if let Ok(metadata) = fs::symlink_metadata(&path) {
-            ensure!(metadata.file_type().is_file(), "Bot roster lock must be a regular file");
+            ensure!(
+                metadata.file_type().is_file(),
+                "Bot roster lock must be a regular file"
+            );
         }
-        let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)?;
         lock.lock_exclusive()?;
         Ok(lock)
     }
@@ -176,7 +228,10 @@ impl Library {
         }
     }
     fn checked_bot_profile(&self, roster: &Roster, name: &str) -> Result<Option<(PathBuf, bool)>> {
-        ensure!(roster.bots.iter().any(|bot| bot.name == name), "This bot no longer exists");
+        ensure!(
+            roster.bots.iter().any(|bot| bot.name == name),
+            "This bot no longer exists"
+        );
         let profile = self.bot_profile(name)?;
         self.ensure_profiles_dir()?;
         let metadata = match fs::symlink_metadata(&profile) {
@@ -184,13 +239,29 @@ impl Library {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        ensure!(metadata.file_type().is_dir(), "Bot profile must be a regular directory");
-        ensure!(fs::canonicalize(&profile)? == profile, "Bot profile path does not match its library-owned location");
-        let marker = owner_marker(&profile, name, roster.profile_owners.get(name).map(String::as_str))?;
-        let owned = match (roster.profile_owners.get(name), fs::symlink_metadata(&marker)) {
+        ensure!(
+            metadata.file_type().is_dir(),
+            "Bot profile must be a regular directory"
+        );
+        ensure!(
+            fs::canonicalize(&profile)? == profile,
+            "Bot profile path does not match its library-owned location"
+        );
+        let marker = owner_marker(
+            &profile,
+            name,
+            roster.profile_owners.get(name).map(String::as_str),
+        )?;
+        let owned = match (
+            roster.profile_owners.get(name),
+            fs::symlink_metadata(&marker),
+        ) {
             (Some(expected), Ok(metadata)) if metadata.file_type().is_file() => {
                 let owner: ProfileOwner = serde_json::from_reader(File::open(marker)?)?;
-                ensure!(owner.name == name && &owner.id == expected, "Bot profile ownership changed; its files were retained");
+                ensure!(
+                    owner.name == name && &owner.id == expected,
+                    "Bot profile ownership changed; its files were retained"
+                );
                 true
             }
             // An old roster cannot prove that its directory was created for the bot.
@@ -210,8 +281,12 @@ impl Library {
         let _profiles = self.lock_profiles()?;
         let _bots = self.lock_roster()?;
         let roster = self.read_roster()?;
-        ensure!(!roster.profile_deletions.contains_key(name), "Retry deleting this bot before opening it");
-        let (home, _) = self.checked_bot_profile(&roster, name)?
+        ensure!(
+            !roster.profile_deletions.contains_key(name),
+            "Retry deleting this bot before opening it"
+        );
+        let (home, _) = self
+            .checked_bot_profile(&roster, name)?
             .context("The bot profile is unavailable")?;
         Self::refuse_incomplete_deletion(&home)?;
         profiles::named_home_identity(&home)?;
@@ -229,25 +304,42 @@ impl Library {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        ensure!(metadata.file_type().is_dir(), "Bot profile path is not a directory");
-        let canonical = fs::canonicalize(&expected).context("Could not verify bot profile ownership")?;
-        ensure!(canonical == expected, "Bot profile path does not match its library-owned location");
+        ensure!(
+            metadata.file_type().is_dir(),
+            "Bot profile path is not a directory"
+        );
+        let canonical =
+            fs::canonicalize(&expected).context("Could not verify bot profile ownership")?;
+        ensure!(
+            canonical == expected,
+            "Bot profile path does not match its library-owned location"
+        );
         Ok(Some(canonical))
     }
-    pub fn bots(&self) -> Result<Vec<Bot>> { Ok(self.read_roster()?.bots) }
+    pub fn bots(&self) -> Result<Vec<Bot>> {
+        Ok(self.read_roster()?.bots)
+    }
 
     /// Registrations survive display-name edits and are never reused after deletion.
     pub fn registered_bots(&self) -> Result<Vec<RegisteredBot>> {
         let roster = self.read_roster()?;
-        Ok(roster.bots.iter().filter(|bot| !roster.profile_deletions.contains_key(&bot.name)).map(|bot| RegisteredBot {
-            id: roster.registration(bot),
-            bot: bot.clone(),
-        }).collect())
+        Ok(roster
+            .bots
+            .iter()
+            .filter(|bot| !roster.profile_deletions.contains_key(&bot.name))
+            .map(|bot| RegisteredBot {
+                id: roster.registration(bot),
+                bot: bot.clone(),
+            })
+            .collect())
     }
 
     pub fn bot_registration(&self, name: &str) -> Result<String> {
         let roster = self.read_roster()?;
-        let bot = roster.bots.iter().find(|bot| bot.name == name && !roster.profile_deletions.contains_key(name))
+        let bot = roster
+            .bots
+            .iter()
+            .find(|bot| bot.name == name && !roster.profile_deletions.contains_key(name))
             .context("This bot no longer exists")?;
         Ok(roster.registration(bot))
     }
@@ -265,46 +357,102 @@ impl Library {
     }
 
     /// The current verified audience of a transcript that is still roster-owned.
-    pub fn active_roster_audience(&self, session: &SessionSummary) -> Result<Option<RosterAudience>> {
-        let Some(owner) = session.bot.as_deref() else { return Ok(None) };
-        let resolved = if let Some(id) = owner.strip_prefix("group:") {
-            ensure!(self.groups()?.iter().any(|group| group.id == id), "This group no longer exists");
-            RosterAudience::Group { group_id: id.to_owned() }
-        } else {
-            RosterAudience::Bot { registration_id: self.bot_registration(owner)?, profile_name: owner.to_owned() }
+    pub fn active_roster_audience(
+        &self,
+        session: &SessionSummary,
+    ) -> Result<Option<RosterAudience>> {
+        let Some(owner) = session.bot.as_deref() else {
+            return Ok(None);
         };
-        ensure!(session.roster_audience.as_ref().is_none_or(|stored| stored == &resolved), "The roster registration changed");
+        let resolved = if let Some(id) = owner.strip_prefix("group:") {
+            ensure!(
+                self.groups()?.iter().any(|group| group.id == id),
+                "This group no longer exists"
+            );
+            RosterAudience::Group {
+                group_id: id.to_owned(),
+            }
+        } else {
+            RosterAudience::Bot {
+                registration_id: self.bot_registration(owner)?,
+                profile_name: owner.to_owned(),
+            }
+        };
+        ensure!(
+            session
+                .roster_audience
+                .as_ref()
+                .is_none_or(|stored| stored == &resolved),
+            "The roster registration changed"
+        );
         Ok(Some(resolved))
     }
 
-    pub fn create_bot(&self, display_name: &str, description: &str, instructions: &str, emoji: &str) -> Result<Bot> {
+    pub fn create_bot(
+        &self,
+        display_name: &str,
+        description: &str,
+        instructions: &str,
+        emoji: &str,
+    ) -> Result<Bot> {
         let display_name = display_name.trim();
         ensure!(!display_name.is_empty(), "Give the bot a name");
-        ensure!(display_name.chars().count() <= 60, "A bot name must contain at most 60 characters");
+        ensure!(
+            display_name.chars().count() <= 60,
+            "A bot name must contain at most 60 characters"
+        );
         let name = profile_name(display_name);
-        ensure!(!name.is_empty() && safe_id(&name), "Use letters or digits in the bot's name");
-        ensure!(name != "default", "\"default\" is reserved for your main profile");
+        ensure!(
+            !name.is_empty() && safe_id(&name),
+            "Use letters or digits in the bot's name"
+        );
+        ensure!(
+            name != "default",
+            "\"default\" is reserved for your main profile"
+        );
         let _profiles_lock = self.lock_profiles()?;
         let _roster_lock = self.lock_roster()?;
         let mut roster = self.read_roster()?;
-        ensure!(!roster.bots.iter().any(|bot| bot.name == name), "A bot named {display_name} already exists");
-        let bot = Bot { name: name.clone(), display_name: display_name.into(), emoji: emoji.trim().chars().take(4).collect(), description: description.trim().into(), created_at: now() };
+        ensure!(
+            !roster.bots.iter().any(|bot| bot.name == name),
+            "A bot named {display_name} already exists"
+        );
+        let bot = Bot {
+            name: name.clone(),
+            display_name: display_name.into(),
+            emoji: emoji.trim().chars().take(4).collect(),
+            description: description.trim().into(),
+            created_at: now(),
+        };
         let profile = self.bot_profile(&name)?;
         self.ensure_profiles_dir()?;
         fs::create_dir(&profile).context("A profile with that name already exists")?;
         let owner = new_id("bot-owner");
         let initialized = (|| -> Result<()> {
-            atomic_json(&profile.join(PROFILE_OWNER), &ProfileOwner { name: name.clone(), id: owner.clone() })?;
+            atomic_json(
+                &profile.join(PROFILE_OWNER),
+                &ProfileOwner {
+                    name: name.clone(),
+                    id: owner.clone(),
+                },
+            )?;
             mercury_engine::profile_home::write_identity(&profile)?;
             fs::write(profile.join("SOUL.md"), soul(&bot, instructions))?;
             // A bot starts from the main profile's settings, then owns its own copy.
             let main_settings = self.root.join("agent-settings.json");
-            if main_settings.is_file() { fs::copy(main_settings, profile.join("agent-settings.json"))?; }
+            if main_settings.is_file() {
+                fs::copy(main_settings, profile.join("agent-settings.json"))?;
+            }
             Ok(())
         })();
         if let Err(error) = initialized {
             // Remove only files initialized here; unrelated files are retained.
-            for file in [PROFILE_OWNER, mercury_engine::profile_home::IDENTITY_FILE, "SOUL.md", "agent-settings.json"] {
+            for file in [
+                PROFILE_OWNER,
+                mercury_engine::profile_home::IDENTITY_FILE,
+                "SOUL.md",
+                "agent-settings.json",
+            ] {
                 let _ = fs::remove_file(profile.join(file));
             }
             let _ = fs::remove_dir(&profile);
@@ -316,14 +464,29 @@ impl Library {
         Ok(bot)
     }
 
-    pub fn update_bot(&self, name: &str, display_name: &str, description: &str, emoji: &str) -> Result<Bot> {
+    pub fn update_bot(
+        &self,
+        name: &str,
+        display_name: &str,
+        description: &str,
+        emoji: &str,
+    ) -> Result<Bot> {
         let _profiles = self.lock_profiles()?;
         let _lock = self.lock_roster()?;
         let mut roster = self.read_roster()?;
-        ensure!(!roster.profile_deletions.contains_key(name), "Retry deleting this bot before changing it");
-        let bot = roster.bots.iter_mut().find(|bot| bot.name == name).context("This bot no longer exists")?;
+        ensure!(
+            !roster.profile_deletions.contains_key(name),
+            "Retry deleting this bot before changing it"
+        );
+        let bot = roster
+            .bots
+            .iter_mut()
+            .find(|bot| bot.name == name)
+            .context("This bot no longer exists")?;
         ensure!(!display_name.trim().is_empty(), "Give the bot a name");
-        bot.display_name = display_name.trim().into(); bot.description = description.trim().into(); bot.emoji = emoji.trim().chars().take(4).collect();
+        bot.display_name = display_name.trim().into();
+        bot.description = description.trim().into();
+        bot.emoji = emoji.trim().chars().take(4).collect();
         let updated = bot.clone();
         atomic_json(&self.roster_path(), &roster)?;
         Ok(updated)
@@ -336,10 +499,16 @@ impl Library {
         let _profiles_lock = self.lock_profiles()?;
         let _roster_lock = self.lock_roster()?;
         let roster = self.read_roster()?;
-        ensure!(!roster.profile_deletions.contains_key(name), "Retry deleting this bot before changing it");
-        let (profile, _) = self.checked_bot_profile(&roster, name)?
+        ensure!(
+            !roster.profile_deletions.contains_key(name),
+            "Retry deleting this bot before changing it"
+        );
+        let (profile, _) = self
+            .checked_bot_profile(&roster, name)?
             .context("The bot profile is unavailable")?;
-        let mut file = NamedTempFile::new_in(&profile)?; file.write_all(text.as_bytes())?; file.persist(profile.join("SOUL.md"))?;
+        let mut file = NamedTempFile::new_in(&profile)?;
+        file.write_all(text.as_bytes())?;
+        file.persist(profile.join("SOUL.md"))?;
         Ok(())
     }
 
@@ -363,27 +532,44 @@ impl Library {
         let _profiles_lock = self.lock_profiles()?;
         let _roster_lock = self.lock_roster()?;
         let mut roster = self.read_roster()?;
-        ensure!(roster.bots.iter().any(|bot| bot.name == name), "This bot no longer exists");
+        ensure!(
+            roster.bots.iter().any(|bot| bot.name == name),
+            "This bot no longer exists"
+        );
         let profile = if let Some(owner) = roster.profile_deletions.get(name) {
-            ensure!(roster.profile_owners.get(name) == Some(owner), "Invalid bot profile deletion record");
+            ensure!(
+                roster.profile_owners.get(name) == Some(owner),
+                "Invalid bot profile deletion record"
+            );
             Some((self.bot_profile(name)?, true))
         } else {
             self.checked_bot_profile(&roster, name)?
         };
         let retained_profile = match profile {
             Some((profile, true)) => {
-                let owner = roster.profile_owners.get(name).context("Missing bot profile owner")?.clone();
+                let owner = roster
+                    .profile_owners
+                    .get(name)
+                    .context("Missing bot profile owner")?
+                    .clone();
                 ensure!(safe_id(&owner), "Invalid bot profile owner");
-                let staging = self.ensure_profiles_dir()?.join(format!(".deleting-bot-{name}-{owner}"));
+                let staging = self
+                    .ensure_profiles_dir()?
+                    .join(format!(".deleting-bot-{name}-{owner}"));
                 if !roster.profile_deletions.contains_key(name) {
                     cleanup(&profile)?;
-                    roster.profile_deletions.insert(name.to_owned(), owner.clone());
+                    roster
+                        .profile_deletions
+                        .insert(name.to_owned(), owner.clone());
                     atomic_json(&self.roster_path(), &roster)?;
                 }
                 if !staging.try_exists()? && fs::symlink_metadata(&profile).is_ok() {
                     retry_profile_operation(|| {
-                        self.checked_bot_profile(&roster, name)?.context("The bot profile is unavailable")?;
-                        fs::rename(&profile, &staging).context("Could not prepare bot profile removal; retry deleting the bot")
+                        self.checked_bot_profile(&roster, name)?
+                            .context("The bot profile is unavailable")?;
+                        fs::rename(&profile, &staging).context(
+                            "Could not prepare bot profile removal; retry deleting the bot",
+                        )
                     })?;
                 }
                 remove_owned_profile(&staging, name, &owner)
@@ -395,17 +581,27 @@ impl Library {
             Some((profile, false)) => Some(profile),
             None => None,
         };
-        let removed = roster.bots.iter().find(|bot| bot.name == name).context("This bot no longer exists")?;
+        let removed = roster
+            .bots
+            .iter()
+            .find(|bot| bot.name == name)
+            .context("This bot no longer exists")?;
         let audience = RosterAudience::Bot {
             registration_id: roster.registration(removed),
             profile_name: name.to_owned(),
         };
         self.with_catalog(true, |catalog| {
-            for record in catalog.sessions.iter_mut().filter(|r| r.bot.as_deref() == Some(name)) {
+            for record in catalog
+                .sessions
+                .iter_mut()
+                .filter(|r| r.bot.as_deref() == Some(name))
+            {
                 record.archived = true;
                 record.bot = None;
                 record.member_readable = Some(false);
-                record.roster_audience.get_or_insert_with(|| audience.clone());
+                record
+                    .roster_audience
+                    .get_or_insert_with(|| audience.clone());
                 record.title = format!("{} (deleted bot)", record.title);
             }
             Ok(())
@@ -435,25 +631,61 @@ impl Library {
     pub fn bot_chat(&self, name: &str) -> Result<SessionSummary> {
         let _lock = self.lock_roster()?;
         let roster = self.read_roster()?;
-        let bot = roster.bots.iter().find(|bot| bot.name == name).context("This bot no longer exists")?;
-        ensure!(!roster.profile_deletions.contains_key(name), "Retry deleting this bot before opening it");
-        let audience = RosterAudience::Bot { registration_id: roster.registration(bot), profile_name: name.to_owned() };
+        let bot = roster
+            .bots
+            .iter()
+            .find(|bot| bot.name == name)
+            .context("This bot no longer exists")?;
+        ensure!(
+            !roster.profile_deletions.contains_key(name),
+            "Retry deleting this bot before opening it"
+        );
+        let audience = RosterAudience::Bot {
+            registration_id: roster.registration(bot),
+            profile_name: name.to_owned(),
+        };
         self.open_roster_chat(name, BOT_CHAT_TITLE, audience, true, true)
     }
 
     /// Open by the stable bot registration and leave the owner's local selection unchanged.
-    pub fn registered_bot_chat(&self, registration: &str, allow_create: bool) -> Result<SessionSummary> {
+    pub fn registered_bot_chat(
+        &self,
+        registration: &str,
+        allow_create: bool,
+    ) -> Result<SessionSummary> {
         let _lock = self.lock_roster()?;
         let roster = self.read_roster()?;
-        let bot = roster.bot_by_registration(registration).context("This bot no longer exists")?;
-        let audience = RosterAudience::Bot { registration_id: registration.to_owned(), profile_name: bot.name.clone() };
+        let bot = roster
+            .bot_by_registration(registration)
+            .context("This bot no longer exists")?;
+        let audience = RosterAudience::Bot {
+            registration_id: registration.to_owned(),
+            profile_name: bot.name.clone(),
+        };
         self.open_roster_chat(&bot.name, BOT_CHAT_TITLE, audience, allow_create, false)
     }
 
-    fn open_roster_chat(&self, owner: &str, title: &str, audience: RosterAudience, allow_create: bool, local: bool) -> Result<SessionSummary> {
+    fn open_roster_chat(
+        &self,
+        owner: &str,
+        title: &str,
+        audience: RosterAudience,
+        allow_create: bool,
+        local: bool,
+    ) -> Result<SessionSummary> {
         self.with_catalog(true, |catalog| {
-            if let Some(record) = catalog.sessions.iter_mut().find(|record| record.bot.as_deref() == Some(owner)) {
-                ensure!(record.roster_audience.as_ref().is_none_or(|stored| stored == &audience), "The roster registration changed");
+            if let Some(record) = catalog
+                .sessions
+                .iter_mut()
+                .find(|record| record.bot.as_deref() == Some(owner))
+            {
+                ensure!(
+                    record
+                        .roster_audience
+                        .as_ref()
+                        .is_none_or(|stored| stored == &audience),
+                    "The roster registration changed"
+                );
                 record.roster_audience.get_or_insert(audience);
                 if local && !owner.starts_with("group:") {
                     record.archived = false;
@@ -469,7 +701,8 @@ impl Library {
             record.bot = Some(owner.to_owned());
             record.roster_audience = Some(audience);
             let directory = self.create_directory(&record.id)?;
-            if let Err(error) = mercury_engine::create_conversation(&directory, &History::default()) {
+            if let Err(error) = mercury_engine::create_conversation(&directory, &History::default())
+            {
                 let _ = fs::remove_dir(&directory);
                 return Err(error);
             }
@@ -481,7 +714,6 @@ impl Library {
             Ok(summary)
         })
     }
-
 }
 
 #[cfg(test)]
@@ -515,7 +747,13 @@ mod tests {
         let home = library.bot_profile("worker").unwrap();
         fs::create_dir_all(&home).unwrap();
         fs::write(home.join("important.txt"), "retained").unwrap();
-        let bot = Bot { name: "worker".into(), display_name: "Worker".into(), emoji: String::new(), description: String::new(), created_at: now() };
+        let bot = Bot {
+            name: "worker".into(),
+            display_name: "Worker".into(),
+            emoji: String::new(),
+            description: String::new(),
+            created_at: now(),
+        };
         atomic_json(&library.roster_path(), &serde_json::json!({"bots":[bot]})).unwrap();
         let opened = library.bot_session_profile("worker").unwrap();
         let runtime = mercury_engine::plugins::PluginRuntime::new(opened, None);
@@ -524,9 +762,14 @@ mod tests {
         library.bot_session_profile("worker").unwrap();
         assert_eq!(identity(&home).unwrap(), Some(id));
         assert!(!home.join(PROFILE_OWNER).exists());
-        let outcome = library.delete_bot_with_cleanup("worker", |_| bail!("Unowned profile")).unwrap();
+        let outcome = library
+            .delete_bot_with_cleanup("worker", |_| bail!("Unowned profile"))
+            .unwrap();
         assert_eq!(outcome.retained_profile, Some(home.clone()));
-        assert_eq!(fs::read_to_string(home.join("important.txt")).unwrap(), "retained");
+        assert_eq!(
+            fs::read_to_string(home.join("important.txt")).unwrap(),
+            "retained"
+        );
     }
 
     #[test]
@@ -540,11 +783,18 @@ mod tests {
         let home = team.bot_session_profile("worker").unwrap();
         let runtime = mercury_engine::plugins::PluginRuntime::new(home.clone(), None);
         let worker = Library::open(&home).unwrap();
-        let lock = fs::OpenOptions::new().read(true).write(true).open(registry.root().join("profiles.lock")).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(registry.root().join("profiles.lock"))
+            .unwrap();
         for target in [runtime.as_ref() as &dyn ProfileTarget, &worker] {
             let _write = target.lock_for_write().unwrap();
             let busy = fs2::FileExt::try_lock_exclusive(&lock).unwrap_err();
-            assert_eq!(busy.raw_os_error(), fs2::lock_contended_error().raw_os_error());
+            assert_eq!(
+                busy.raw_os_error(),
+                fs2::lock_contended_error().raw_os_error()
+            );
         }
         registry.rename_profile("team", "office").unwrap();
         assert!(runtime.lock_for_write().is_err());
@@ -554,7 +804,11 @@ mod tests {
         assert!(runtime.lock_for_write().is_err());
         assert!(Library::open(&home).is_err());
         assert!(worker.lock_for_write().is_err());
-        assert!(worker.set_profile_soul("default", "late", worker.identity()).is_err());
+        assert!(
+            worker
+                .set_profile_soul("default", "late", worker.identity())
+                .is_err()
+        );
         assert!(!path.join("profiles.lock").exists());
         assert!(!home.exists());
         let replacement = Library::open(path).unwrap();
@@ -595,7 +849,9 @@ mod tests {
         let fresh = Library::open(restored.bot_session_profile("worker").unwrap()).unwrap();
         assert_ne!(worker.identity(), fresh.identity());
         fresh.lock_for_write().unwrap();
-        fresh.set_profile_soul("default", "restored", fresh.identity()).unwrap();
+        fresh
+            .set_profile_soul("default", "restored", fresh.identity())
+            .unwrap();
         assert_eq!(restored.bot_soul("worker").unwrap(), "restored");
     }
 
@@ -621,7 +877,9 @@ mod tests {
         let reopened = Library::open(&home).unwrap();
         assert_ne!(helper.identity(), reopened.identity());
         reopened.lock_for_write().unwrap();
-        mercury_engine::plugins::PluginRuntime::new(home, None).lock_for_write().unwrap();
+        mercury_engine::plugins::PluginRuntime::new(home, None)
+            .lock_for_write()
+            .unwrap();
     }
 
     #[test]
@@ -634,12 +892,18 @@ mod tests {
         let worker = Library::open(&home).unwrap();
         let runtime = mercury_engine::plugins::PluginRuntime::new(home, None);
         let mut roster = library.read_roster().unwrap();
-        roster.profile_deletions.insert(bot.name.clone(), roster.profile_owners[&bot.name].clone());
+        roster
+            .profile_deletions
+            .insert(bot.name.clone(), roster.profile_owners[&bot.name].clone());
         atomic_json(&library.roster_path(), &roster).unwrap();
         assert!(runtime.lock_for_write().is_err());
         assert!(worker.lock_for_write().is_err());
         assert!(Library::open(worker.root()).is_err());
-        assert!(library.set_profile_soul("worker", "late", worker.identity()).is_err());
+        assert!(
+            library
+                .set_profile_soul("worker", "late", worker.identity())
+                .is_err()
+        );
         assert!(library.set_bot_soul("worker", "late").is_err());
         library.delete_bot("worker").unwrap();
     }
@@ -664,7 +928,9 @@ mod tests {
         assert_eq!(identity(&home).unwrap().unwrap(), original);
 
         let mut roster = library.read_roster().unwrap();
-        roster.profile_deletions.insert(bot.name.clone(), roster.profile_owners[&bot.name].clone());
+        roster
+            .profile_deletions
+            .insert(bot.name.clone(), roster.profile_owners[&bot.name].clone());
         atomic_json(&library.roster_path(), &roster).unwrap();
         fs::remove_file(home.join(IDENTITY_FILE)).unwrap();
         assert!(library.bot_session_profile(&bot.name).is_err());
@@ -676,14 +942,36 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path()).unwrap();
         let profile = library.create_profile("work").unwrap();
-        fs::write(profile.path.join("SOUL.md"), "Existing profile instructions").unwrap();
-        fs::write(profile.path.join("agent-settings.json"), "{\"max_turns\":7}").unwrap();
-        fs::write(library.root().join("agent-settings.json"), "{\"max_turns\":9}").unwrap();
+        fs::write(
+            profile.path.join("SOUL.md"),
+            "Existing profile instructions",
+        )
+        .unwrap();
+        fs::write(
+            profile.path.join("agent-settings.json"),
+            "{\"max_turns\":7}",
+        )
+        .unwrap();
+        fs::write(
+            library.root().join("agent-settings.json"),
+            "{\"max_turns\":9}",
+        )
+        .unwrap();
 
-        assert!(library.create_bot("Work", "", "New bot instructions", "").is_err());
+        assert!(
+            library
+                .create_bot("Work", "", "New bot instructions", "")
+                .is_err()
+        );
         assert!(library.bots().unwrap().is_empty());
-        assert_eq!(fs::read_to_string(profile.path.join("SOUL.md")).unwrap(), "Existing profile instructions");
-        assert_eq!(fs::read_to_string(profile.path.join("agent-settings.json")).unwrap(), "{\"max_turns\":7}");
+        assert_eq!(
+            fs::read_to_string(profile.path.join("SOUL.md")).unwrap(),
+            "Existing profile instructions"
+        );
+        assert_eq!(
+            fs::read_to_string(profile.path.join("agent-settings.json")).unwrap(),
+            "{\"max_turns\":7}"
+        );
     }
 
     #[test]
@@ -711,18 +999,42 @@ mod tests {
         let profile = library.create_profile("work").unwrap();
         fs::write(profile.path.join("important.txt"), "Existing profile data").unwrap();
         fs::write(profile.path.join("SOUL.md"), "Legacy instructions").unwrap();
-        let bot = Bot { name: "work".into(), display_name: "Work".into(), emoji: String::new(), description: String::new(), created_at: now() };
+        let bot = Bot {
+            name: "work".into(),
+            display_name: "Work".into(),
+            emoji: String::new(),
+            description: String::new(),
+            created_at: now(),
+        };
         // This is the old format, including the state left by a past collision.
         atomic_json(&library.roster_path(), &serde_json::json!({"bots":[bot]})).unwrap();
         let chat = library.bot_chat("work").unwrap();
-        library.set_bot_soul("work", "Updated legacy instructions").unwrap();
+        library
+            .set_bot_soul("work", "Updated legacy instructions")
+            .unwrap();
 
-        let outcome = library.delete_bot_with_cleanup("work", |_| bail!("Legacy profile cleanup must not run")).unwrap();
-        assert_eq!(outcome.retained_profile.as_deref(), Some(profile.path.as_path()));
+        let outcome = library
+            .delete_bot_with_cleanup("work", |_| bail!("Legacy profile cleanup must not run"))
+            .unwrap();
+        assert_eq!(
+            outcome.retained_profile.as_deref(),
+            Some(profile.path.as_path())
+        );
         assert!(library.bots().unwrap().is_empty());
-        assert_eq!(fs::read_to_string(profile.path.join("important.txt")).unwrap(), "Existing profile data");
-        assert_eq!(fs::read_to_string(profile.path.join("SOUL.md")).unwrap(), "Updated legacy instructions");
-        let retained = library.profiles().unwrap().into_iter().find(|profile| profile.name == "work").unwrap();
+        assert_eq!(
+            fs::read_to_string(profile.path.join("important.txt")).unwrap(),
+            "Existing profile data"
+        );
+        assert_eq!(
+            fs::read_to_string(profile.path.join("SOUL.md")).unwrap(),
+            "Updated legacy instructions"
+        );
+        let retained = library
+            .profiles()
+            .unwrap()
+            .into_iter()
+            .find(|profile| profile.name == "work")
+            .unwrap();
         assert!(!retained.is_bot);
         let archived = library.session(&chat.id).unwrap();
         assert!(archived.archived);
@@ -740,7 +1052,10 @@ mod tests {
         fs::write(profile.join("important.txt"), "Replacement profile data").unwrap();
 
         assert!(library.delete_bot(&bot.name).is_err());
-        assert_eq!(fs::read_to_string(profile.join("important.txt")).unwrap(), "Replacement profile data");
+        assert_eq!(
+            fs::read_to_string(profile.join("important.txt")).unwrap(),
+            "Replacement profile data"
+        );
         assert_eq!(library.bots().unwrap().len(), 1);
     }
 
@@ -753,9 +1068,14 @@ mod tests {
         let profile = library.bot_profile(&bot.name).unwrap();
         let mut roster = library.read_roster().unwrap();
         let owner = roster.profile_owners[&bot.name].clone();
-        roster.profile_deletions.insert(bot.name.clone(), owner.clone());
+        roster
+            .profile_deletions
+            .insert(bot.name.clone(), owner.clone());
         atomic_json(&library.roster_path(), &roster).unwrap();
-        let staging = profile.parent().unwrap().join(format!(".deleting-bot-{}-{owner}", bot.name));
+        let staging = profile
+            .parent()
+            .unwrap()
+            .join(format!(".deleting-bot-{}-{owner}", bot.name));
         fs::rename(profile, &staging).unwrap();
         // A missing marker with remaining data cannot authorize deletion.
         fs::remove_file(staging.join(PROFILE_OWNER)).unwrap();
@@ -763,10 +1083,23 @@ mod tests {
         assert_eq!(library.bots().unwrap().len(), 1);
         assert!(library.session(&chat.id).unwrap().bot.is_some());
         assert!(library.create_profile(&bot.name).is_err());
-        atomic_json(&staging.join(PROFILE_OWNER), &ProfileOwner { name: bot.name.clone(), id: owner }).unwrap();
+        atomic_json(
+            &staging.join(PROFILE_OWNER),
+            &ProfileOwner {
+                name: bot.name.clone(),
+                id: owner,
+            },
+        )
+        .unwrap();
 
         let reopened = Library::open(library.root()).unwrap();
-        assert!(reopened.delete_bot_with_outcome(&bot.name).unwrap().retained_profile.is_none());
+        assert!(
+            reopened
+                .delete_bot_with_outcome(&bot.name)
+                .unwrap()
+                .retained_profile
+                .is_none()
+        );
         assert!(reopened.bots().unwrap().is_empty());
         assert!(!staging.exists());
         assert!(reopened.session(&chat.id).unwrap().archived);
@@ -780,11 +1113,22 @@ mod tests {
         let library = Library::open(dir.path()).unwrap();
         let bot = library.create_bot("Helper", "", "", "").unwrap();
         let profile = library.bot_profile(&bot.name).unwrap();
-        let held = fs::OpenOptions::new().create_new(true).write(true).share_mode(0).open(profile.join("held.txt")).unwrap();
+        let held = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .share_mode(0)
+            .open(profile.join("held.txt"))
+            .unwrap();
         assert!(library.delete_bot(&bot.name).is_err());
         assert_eq!(library.bots().unwrap().len(), 1);
         drop(held);
-        assert!(library.delete_bot_with_outcome(&bot.name).unwrap().retained_profile.is_none());
+        assert!(
+            library
+                .delete_bot_with_outcome(&bot.name)
+                .unwrap()
+                .retained_profile
+                .is_none()
+        );
         assert!(library.bots().unwrap().is_empty());
     }
 
@@ -792,16 +1136,31 @@ mod tests {
     fn bot_owns_one_hidden_canonical_chat() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path()).unwrap();
-        let bot = library.create_bot("Research Helper", "Finds papers.", "Cite sources.", "🔬").unwrap();
+        let bot = library
+            .create_bot("Research Helper", "Finds papers.", "Cite sources.", "🔬")
+            .unwrap();
         assert_eq!(bot.name, "research-helper");
-        assert!(library.bot_soul(&bot.name).unwrap().contains("Cite sources."));
-        assert!(library.create_bot("research helper", "", "", "").is_err(), "names are unique");
+        assert!(
+            library
+                .bot_soul(&bot.name)
+                .unwrap()
+                .contains("Cite sources.")
+        );
+        assert!(
+            library.create_bot("research helper", "", "", "").is_err(),
+            "names are unique"
+        );
         let chat = library.bot_chat(&bot.name).unwrap();
         assert_eq!(chat.title, BOT_CHAT_TITLE);
         // Same row every time, even after the user renames other chats or time passes.
         assert_eq!(library.bot_chat(&bot.name).unwrap().id, chat.id);
         // Hidden from the Sessions list, and never reused as a "New chat" draft.
-        assert!(library.list_sessions(&SessionQuery::default()).unwrap().is_empty());
+        assert!(
+            library
+                .list_sessions(&SessionQuery::default())
+                .unwrap()
+                .is_empty()
+        );
         assert_ne!(library.create_session(None, None).unwrap().id, chat.id);
         library.delete_bot(&bot.name).unwrap();
         assert!(library.bots().unwrap().is_empty());
@@ -814,7 +1173,10 @@ mod tests {
     fn owner_marker_propagates_lookup_errors_other_than_not_found() {
         let file = tempfile::NamedTempFile::new().unwrap();
         let error = owner_marker(file.path(), "bot", None).unwrap_err();
-        assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::NotADirectory);
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::NotADirectory
+        );
     }
 
     #[test]
@@ -834,7 +1196,13 @@ mod tests {
         assert!(library.checked_bot_profile(&roster, &bot.name).is_err());
         assert!(legacy.exists() && !marker.exists());
         fs::write(&legacy, &bytes).unwrap();
-        assert!(library.checked_bot_profile(&roster, &bot.name).unwrap().unwrap().1);
+        assert!(
+            library
+                .checked_bot_profile(&roster, &bot.name)
+                .unwrap()
+                .unwrap()
+                .1
+        );
         assert_eq!(fs::read(marker).unwrap(), bytes);
         assert!(!legacy.exists());
         library.delete_bot(&bot.name).unwrap();
@@ -852,7 +1220,13 @@ mod tests {
         fs::write(&profile, b"not a profile directory").unwrap();
 
         assert!(library.delete_bot(&bot.name).is_err());
-        assert!(library.bots().unwrap().iter().any(|entry| entry.name == bot.name));
+        assert!(
+            library
+                .bots()
+                .unwrap()
+                .iter()
+                .any(|entry| entry.name == bot.name)
+        );
         let retained = library.session(&chat.id).unwrap();
         assert!(!retained.archived);
         assert_eq!(retained.bot.as_deref(), Some(bot.name.as_str()));
@@ -861,7 +1235,13 @@ mod tests {
         fs::create_dir_all(&profile).unwrap();
         fs::write(profile.join(PROFILE_OWNER), owner).unwrap();
         library.delete_bot(&bot.name).unwrap();
-        assert!(library.bots().unwrap().iter().all(|entry| entry.name != bot.name));
+        assert!(
+            library
+                .bots()
+                .unwrap()
+                .iter()
+                .all(|entry| entry.name != bot.name)
+        );
         assert!(!profile.exists());
         let archived = library.session(&chat.id).unwrap();
         assert!(archived.archived);
@@ -876,17 +1256,23 @@ mod tests {
         let bot = library.create_bot("Helper", "", "", "").unwrap();
         let chat = library.bot_chat(&bot.name).unwrap();
         let profile = library.bot_profile(&bot.name).unwrap();
-        assert!(library.delete_bot_with_cleanup(&bot.name, |_| bail!("Cleanup is busy")).is_err());
+        assert!(
+            library
+                .delete_bot_with_cleanup(&bot.name, |_| bail!("Cleanup is busy"))
+                .is_err()
+        );
         assert!(profile.is_dir());
         assert_eq!(library.bots().unwrap().len(), 1);
         assert!(!library.session(&chat.id).unwrap().archived);
         assert!(library.read_roster().unwrap().profile_deletions.is_empty());
         let mut cleaned = false;
-        library.delete_bot_with_cleanup(&bot.name, |home| {
-            assert_eq!(home, profile);
-            cleaned = true;
-            Ok(())
-        }).unwrap();
+        library
+            .delete_bot_with_cleanup(&bot.name, |home| {
+                assert_eq!(home, profile);
+                cleaned = true;
+                Ok(())
+            })
+            .unwrap();
         assert!(cleaned);
         assert!(!profile.exists());
         assert!(library.session(&chat.id).unwrap().archived);
@@ -896,23 +1282,39 @@ mod tests {
 /// A group chat (plugins/mercury-bots group-chat*): a named room of bots that
 /// answer the user in turn. Its chat is a hidden session owned by "group:<id>".
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Group { pub id: String, pub name: String, pub members: Vec<String> }
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    pub members: Vec<String>,
+}
 
 #[derive(Default, Serialize, Deserialize)]
-struct Groups { #[serde(default)] groups: Vec<Group> }
+struct Groups {
+    #[serde(default)]
+    groups: Vec<Group>,
+}
 
 impl Library {
-    fn groups_path(&self) -> PathBuf { self.root.join("groups.json") }
+    fn groups_path(&self) -> PathBuf {
+        self.root.join("groups.json")
+    }
     /// Held across a read and rewrite of the group registry, so two windows editing groups at once
     /// cannot drop or revive each other's change.
     fn lock_groups(&self) -> Result<File> {
-        let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(self.root.join(".groups.lock"))?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(self.root.join(".groups.lock"))?;
         fs2::FileExt::lock_exclusive(&lock).context("Could not lock the group chats")?;
         Ok(lock)
     }
     pub fn groups(&self) -> Result<Vec<Group>> {
         match fs::read(self.groups_path()) {
-            Ok(bytes) => Ok(serde_json::from_slice::<Groups>(&bytes).context("Could not read group chats")?.groups),
+            Ok(bytes) => Ok(serde_json::from_slice::<Groups>(&bytes)
+                .context("Could not read group chats")?
+                .groups),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
             Err(e) => Err(e.into()),
         }
@@ -926,33 +1328,57 @@ impl Library {
         self.save_group(None, name, members, true)
     }
 
-    pub fn update_registered_group(&self, id: &str, name: &str, members: &[String]) -> Result<Group> {
+    pub fn update_registered_group(
+        &self,
+        id: &str,
+        name: &str,
+        members: &[String],
+    ) -> Result<Group> {
         self.save_group(Some(id), name, members, true)
     }
 
-    fn save_group(&self, id: Option<&str>, name: &str, members: &[String], resolve_registrations: bool) -> Result<Group> {
+    fn save_group(
+        &self,
+        id: Option<&str>,
+        name: &str,
+        members: &[String],
+        resolve_registrations: bool,
+    ) -> Result<Group> {
         let name = name.trim();
         ensure!(!name.is_empty(), "Name the group chat");
         let _roster = self.lock_roster()?;
         let roster = self.read_roster()?;
         ensure!(members.len() >= 2, "A group chat needs at least two bots");
-        let members = members.iter().map(|member| {
-            let bot = if resolve_registrations {
-                roster.bot_by_registration(member)
-            } else {
-                roster.bots.iter().find(|bot| &bot.name == member && !roster.profile_deletions.contains_key(member))
-            };
-            bot.map(|bot| bot.name.clone()).context("A selected bot no longer exists")
-        }).collect::<Result<Vec<_>>>()?;
+        let members = members
+            .iter()
+            .map(|member| {
+                let bot = if resolve_registrations {
+                    roster.bot_by_registration(member)
+                } else {
+                    roster.bots.iter().find(|bot| {
+                        &bot.name == member && !roster.profile_deletions.contains_key(member)
+                    })
+                };
+                bot.map(|bot| bot.name.clone())
+                    .context("A selected bot no longer exists")
+            })
+            .collect::<Result<Vec<_>>>()?;
         let _groups = self.lock_groups()?;
         let mut all = self.groups()?;
         let group = if let Some(id) = id {
-            let group = all.iter_mut().find(|group| group.id == id).context("This group chat no longer exists")?;
+            let group = all
+                .iter_mut()
+                .find(|group| group.id == id)
+                .context("This group chat no longer exists")?;
             group.name = name.into();
             group.members = members;
             group.clone()
         } else {
-            let group = Group { id: new_id("group"), name: name.into(), members };
+            let group = Group {
+                id: new_id("group"),
+                name: name.into(),
+                members,
+            };
             all.push(group.clone());
             group
         };
@@ -966,7 +1392,10 @@ impl Library {
         let _lock = self.lock_groups()?;
         let mut all = self.groups()?;
         all.retain(|g| g.id != id);
-        self.with_catalog(true, |catalog| { release_group_chats(catalog, &all); Ok(()) })?;
+        self.with_catalog(true, |catalog| {
+            release_group_chats(catalog, &all);
+            Ok(())
+        })?;
         atomic_json(&self.groups_path(), &Groups { groups: all })
     }
 
@@ -981,18 +1410,39 @@ impl Library {
 
     fn open_group_chat(&self, id: &str, allow_create: bool, local: bool) -> Result<SessionSummary> {
         let _lock = self.lock_groups()?;
-        let group = self.groups()?.into_iter().find(|group| group.id == id).context("This group chat no longer exists")?;
-        self.open_roster_chat(&format!("group:{id}"), &group.name, RosterAudience::Group { group_id: group.id }, allow_create, local)
+        let group = self
+            .groups()?
+            .into_iter()
+            .find(|group| group.id == id)
+            .context("This group chat no longer exists")?;
+        self.open_roster_chat(
+            &format!("group:{id}"),
+            &group.name,
+            RosterAudience::Group { group_id: group.id },
+            allow_create,
+            local,
+        )
     }
-
 }
 
 /// Archive and release every chat whose group is not in `groups`, so it shows in the chat list.
 pub(crate) fn release_group_chats(catalog: &mut Catalog, groups: &[Group]) {
     for record in &mut catalog.sessions {
-        let Some(id) = record.bot.as_deref().and_then(|owner| owner.strip_prefix("group:")) else { continue };
-        if groups.iter().any(|group| group.id == id) { continue; }
-        record.roster_audience.get_or_insert_with(|| RosterAudience::Group { group_id: id.to_owned() });
+        let Some(id) = record
+            .bot
+            .as_deref()
+            .and_then(|owner| owner.strip_prefix("group:"))
+        else {
+            continue;
+        };
+        if groups.iter().any(|group| group.id == id) {
+            continue;
+        }
+        record
+            .roster_audience
+            .get_or_insert_with(|| RosterAudience::Group {
+                group_id: id.to_owned(),
+            });
         record.archived = true;
         record.bot = None;
         record.member_readable = Some(false);
@@ -1006,26 +1456,50 @@ mod group_tests {
     fn a_deleted_bot_leaves_its_groups_and_a_renamed_bot_chat_keeps_its_history() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path()).unwrap();
-        let names: Vec<_> = ["Ada", "Bo", "Cy"].iter().map(|n| library.create_bot(n, "", "", "").unwrap().name).collect();
+        let names: Vec<_> = ["Ada", "Bo", "Cy"]
+            .iter()
+            .map(|n| library.create_bot(n, "", "", "").unwrap().name)
+            .collect();
         let group = library.create_group("Team", &names).unwrap();
         library.delete_bot(&names[2]).unwrap();
-        let kept = library.groups().unwrap().into_iter().find(|g| g.id == group.id).unwrap();
-        assert_eq!(kept.members, names[..2].to_vec(), "the group no longer names the deleted bot");
+        let kept = library
+            .groups()
+            .unwrap()
+            .into_iter()
+            .find(|g| g.id == group.id)
+            .unwrap();
+        assert_eq!(
+            kept.members,
+            names[..2].to_vec(),
+            "the group no longer names the deleted bot"
+        );
 
         let chat = library.bot_chat(&names[0]).unwrap();
         library.rename_session(&chat.id, "Planning").unwrap();
-        assert_eq!(library.bot_chat(&names[0]).unwrap().id, chat.id, "the renamed chat is reopened, not replaced");
+        assert_eq!(
+            library.bot_chat(&names[0]).unwrap().id,
+            chat.id,
+            "the renamed chat is reopened, not replaced"
+        );
     }
 
     #[test]
     fn concurrent_group_edits_keep_every_change() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path()).unwrap();
-        let names: Vec<_> = ["Ada", "Bo"].iter().map(|n| library.create_bot(n, "", "", "").unwrap().name).collect();
+        let names: Vec<_> = ["Ada", "Bo"]
+            .iter()
+            .map(|n| library.create_bot(n, "", "", "").unwrap().name)
+            .collect();
         std::thread::scope(|scope| {
             for n in 0..8 {
                 let (root, names) = (dir.path(), &names);
-                scope.spawn(move || Library::open(root).unwrap().create_group(&format!("Team {n}"), names).unwrap());
+                scope.spawn(move || {
+                    Library::open(root)
+                        .unwrap()
+                        .create_group(&format!("Team {n}"), names)
+                        .unwrap()
+                });
             }
         });
         assert_eq!(library.groups().unwrap().len(), 8, "no group was lost");
@@ -1037,10 +1511,18 @@ mod group_tests {
         let a = library.create_bot("Ada", "", "", "").unwrap();
         assert!(library.create_group("Solo", &[a.name.clone()]).is_err());
         let b = library.create_bot("Bo", "", "", "").unwrap();
-        let group = library.create_group("Team", &[a.name.clone(), b.name.clone()]).unwrap();
+        let group = library
+            .create_group("Team", &[a.name.clone(), b.name.clone()])
+            .unwrap();
         let chat = library.group_chat(&group.id).unwrap();
         assert_eq!(library.group_chat(&group.id).unwrap().id, chat.id);
-        assert!(library.list_sessions(&SessionQuery::default()).unwrap().is_empty(), "group chats stay out of Sessions");
+        assert!(
+            library
+                .list_sessions(&SessionQuery::default())
+                .unwrap()
+                .is_empty(),
+            "group chats stay out of Sessions"
+        );
         library.delete_group(&group.id).unwrap();
         assert!(library.groups().unwrap().is_empty());
     }

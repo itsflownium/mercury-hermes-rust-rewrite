@@ -27,7 +27,11 @@ fn keys(key: &str) -> impl Iterator<Item = &str> {
 }
 
 fn package_names(name: &str) -> [String; 3] {
-    [name.to_owned(), format!("platforms/{name}"), format!("{name}-platform")]
+    [
+        name.to_owned(),
+        format!("platforms/{name}"),
+        format!("{name}-platform"),
+    ]
 }
 
 pub(super) fn installed_dirs(root: &Path) -> BTreeSet<String> {
@@ -49,12 +53,16 @@ pub(super) fn installed_dirs(root: &Path) -> BTreeSet<String> {
 
 fn package_sources(key: &str, config: &Yaml, installed: &BTreeSet<String>) -> Vec<String> {
     let aliases: Vec<_> = keys(key).flat_map(package_names).collect();
-    let mut sources: Vec<_> = aliases.iter().filter(|name| installed.contains(*name))
-        .map(|name| format!("plugins/{name}")).collect();
+    let mut sources: Vec<_> = aliases
+        .iter()
+        .filter(|name| installed.contains(*name))
+        .map(|name| format!("plugins/{name}"))
+        .collect();
     for list in ["enabled", "disabled"] {
-        if config["plugins"][list].as_sequence().is_some_and(|names| {
-            names.iter().any(|v| aliases.iter().any(|alias| v == alias))
-        }) {
+        if config["plugins"][list]
+            .as_sequence()
+            .is_some_and(|names| names.iter().any(|v| aliases.iter().any(|alias| v == alias)))
+        {
             sources.push(format!("plugins.{list}"));
         }
     }
@@ -106,7 +114,11 @@ pub(super) fn items(root: &Path, config: &Yaml) -> Result<Vec<PreviewItem>> {
         .transpose()
     {
         Ok(None) => Yaml::Null,
-        Ok(Some(value)) if value.is_mapping() && value.get("platforms").is_none_or(Yaml::is_mapping) => value,
+        Ok(Some(value))
+            if value.is_mapping() && value.get("platforms").is_none_or(Yaml::is_mapping) =>
+        {
+            value
+        }
         Ok(Some(_)) | Err(_) => {
             items.push(PreviewItem {
                 folders: vec![], workspace: None, kind: PreviewKind::Other,

@@ -3,7 +3,8 @@
 //! nothing imported is used before the operator accepts it.
 use super::*;
 use mercury_engine::managed_skills::{
-    FileEdit, Operation, ProposalOrigin, ProposalSource, ReviewStatus, ReviewSummary, SkillAction, Store,
+    FileEdit, Operation, ProposalOrigin, ProposalSource, ReviewStatus, ReviewSummary, SkillAction,
+    Store,
 };
 
 /// What happened to one kept persona, note or skill.
@@ -42,7 +43,6 @@ impl Library {
         staged.extend(self.stage_settings(root, preview)?);
         Ok(staged)
     }
-
 
     /// Stage one skill folder as a managed-skill review. The same folder proposed again returns
     /// its first review instead of a second one.
@@ -84,12 +84,19 @@ impl Library {
         let key =
             hex_digest(format!("hermes-profile-import\0{}\0{relative}", root.display()).as_bytes());
         let fingerprint = hex_digest(&serde_json::to_vec(&operation)?);
-        let source = ProposalSource { origin: ProposalOrigin::ProfileImport, session_id: None };
+        let source = ProposalSource {
+            origin: ProposalOrigin::ProfileImport,
+            session_id: None,
+        };
         match store.propose_command_from(&key, &fingerprint, vec![operation], source) {
             Ok(review) => match review.status {
                 ReviewStatus::Pending => Ok(Staged::Review(item.clone(), review)),
-                ReviewStatus::Rejected => pending(format!("The import review for {name} was rejected. The skill stays inactive.")),
-                ReviewStatus::Approved => pending(format!("The earlier import of {name} was approved. Check the managed library before restoring it.")),
+                ReviewStatus::Rejected => pending(format!(
+                    "The import review for {name} was rejected. The skill stays inactive."
+                )),
+                ReviewStatus::Approved => pending(format!(
+                    "The earlier import of {name} was approved. Check the managed library before restoring it."
+                )),
             },
             Err(error) => pending(format!("Not staged: {error:#}")),
         }

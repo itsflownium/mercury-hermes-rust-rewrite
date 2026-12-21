@@ -194,9 +194,21 @@ fn invalid_folders_and_repo_roots_cannot_replace_a_catalog() {
     for (extra, repos, expected) in [
         (json!({"path": primary}), json!([]), folder_error),
         (json!({"path": "relative"}), json!([]), folder_error),
-        (json!({"path": other, "is_primary": true}), json!([]), "at most one primary"),
-        (json!({"path": other}), json!([{"root": "relative"}]), repo_error),
-        (json!({"path": other}), json!([{"root": primary}, {"root": primary}]), repo_error),
+        (
+            json!({"path": other, "is_primary": true}),
+            json!([]),
+            "at most one primary",
+        ),
+        (
+            json!({"path": other}),
+            json!([{"root": "relative"}]),
+            repo_error,
+        ),
+        (
+            json!({"path": other}),
+            json!([{"root": primary}, {"root": primary}]),
+            repo_error,
+        ),
     ] {
         let profile = tempfile::tempdir().unwrap();
         let file = profile.path().join("library.json");
@@ -207,7 +219,8 @@ fn invalid_folders_and_repo_roots_cannot_replace_a_catalog() {
                 "folders": [{"path": primary, "is_primary": true}, extra]
             }],
             "discovered_repos": repos
-        }).to_string();
+        })
+        .to_string();
         fs::write(&file, &source).unwrap();
         let error = Library::open(profile.path())
             .and_then(|library| library.rename_project("project-old", "Renamed"))
@@ -307,15 +320,18 @@ fn folder_paths_normalize_dotdot_and_only_primary_folders_must_exist() {
     let expected = canonical_base.join("missing");
     assert_eq!(library.resolve_folder_path(&aliased).unwrap(), expected);
     assert!(
-        added.folder_list().iter().any(|folder| folder.path == expected),
+        added
+            .folder_list()
+            .iter()
+            .any(|folder| folder.path == expected),
         "stored folders: {:?}",
         added.folder_list()
     );
     assert!(
-        !added
-            .folder_list()
-            .iter()
-            .any(|folder| folder.path.components().any(|part| part.as_os_str() == "..")),
+        !added.folder_list().iter().any(|folder| folder
+            .path
+            .components()
+            .any(|part| part.as_os_str() == "..")),
         "no stored folder may keep a `..` component: {:?}",
         added.folder_list()
     );
@@ -326,12 +342,19 @@ fn folder_paths_normalize_dotdot_and_only_primary_folders_must_exist() {
         let link = temporary.path().join("linked");
         std::os::unix::fs::symlink(&base, &link).unwrap();
         let missing = link.join("offline/repo");
-        assert_eq!(library.resolve_folder_path(&missing).unwrap(), canonical_base.join("offline/repo"));
+        assert_eq!(
+            library.resolve_folder_path(&missing).unwrap(),
+            canonical_base.join("offline/repo")
+        );
     }
 
     // The same lexical folder cannot be made primary, and neither can a file.
     let primary_before = project.primary_path();
-    assert!(library.add_folder(&project.id, &aliased, None, true).is_err());
+    assert!(
+        library
+            .add_folder(&project.id, &aliased, None, true)
+            .is_err()
+    );
     assert!(library.set_primary(&project.id, &aliased).is_err());
     let file = base.join("a-file");
     fs::write(&file, b"x").unwrap();
@@ -353,7 +376,11 @@ fn folder_paths_normalize_dotdot_and_only_primary_folders_must_exist() {
 
     // Removing an unattached folder is an error, never a silent success,
     // and leaves the project unchanged; removing the attached one works.
-    assert!(library.remove_folder(&project.id, &base.join("nope")).is_err());
+    assert!(
+        library
+            .remove_folder(&project.id, &base.join("nope"))
+            .is_err()
+    );
     assert_eq!(library.projects().unwrap()[0].folder_list().len(), 2);
     let removed = library.remove_folder(&project.id, &aliased).unwrap();
     assert_eq!(removed.folder_list().len(), 1);
@@ -387,10 +414,7 @@ fn creating_with_folders_is_atomic_when_a_folder_cannot_resolve() {
         .unwrap();
     assert_eq!(made.folder_list().len(), 2);
     assert_eq!(made.primary_path(), fs::canonicalize(&primary).unwrap());
-    assert_eq!(
-        library.selected_project().unwrap().unwrap().id,
-        made.id
-    );
+    assert_eq!(library.selected_project().unwrap().unwrap().id, made.id);
 }
 
 #[test]
@@ -403,9 +427,9 @@ fn removing_the_primary_never_promotes_a_file_or_an_offline_folder() {
     fs::create_dir(&folder).unwrap();
     fs::write(&file, b"text").unwrap();
     let library = Library::open(temporary.path().join("profile")).unwrap();
-    let project = library.create_project_with_folders(
-        &folder, None, false, &[file, offline],
-    ).unwrap();
+    let project = library
+        .create_project_with_folders(&folder, None, false, &[file, offline])
+        .unwrap();
     assert!(library.remove_folder(&project.id, &folder).is_err());
     let unchanged = &library.projects().unwrap()[0];
     assert_eq!(unchanged.primary_path(), fs::canonicalize(&folder).unwrap());
@@ -415,7 +439,14 @@ fn removing_the_primary_never_promotes_a_file_or_an_offline_folder() {
     library.add_folder(&project.id, &next, None, false).unwrap();
     let moved = library.remove_folder(&project.id, &folder).unwrap();
     assert_eq!(moved.primary_path(), fs::canonicalize(&next).unwrap());
-    assert_eq!(moved.folder_list().iter().filter(|row| row.is_primary).count(), 1);
+    assert_eq!(
+        moved
+            .folder_list()
+            .iter()
+            .filter(|row| row.is_primary)
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -427,20 +458,28 @@ fn creating_with_a_known_extra_folder_keeps_the_new_workspace_attached() {
     fs::create_dir(&new).unwrap();
     let library = Library::open(temporary.path().join("profile")).unwrap();
     let original = library.create_project(&old, None, false).unwrap();
-    let joined = library.create_project_with_folders(
-        &new, None, true, &[old.clone(), new.clone(), old.clone()],
-    ).unwrap();
+    let joined = library
+        .create_project_with_folders(&new, None, true, &[old.clone(), new.clone(), old.clone()])
+        .unwrap();
     assert_eq!(joined.id, original.id);
     assert_eq!(joined.primary_path(), fs::canonicalize(old).unwrap());
     assert_eq!(joined.folder_list().len(), 2);
-    assert_eq!(joined.folder_list()[1].path, fs::canonicalize(&new).unwrap());
+    assert_eq!(
+        joined.folder_list()[1].path,
+        fs::canonicalize(&new).unwrap()
+    );
     assert!(!joined.folder_list()[1].is_primary);
 
     let other = temporary.path().join("other");
     fs::create_dir(&other).unwrap();
     let separate = library.create_project(&other, None, false).unwrap();
-    let same = library.create_project_with_folders(&other, None, false, &[new]).unwrap();
-    assert_eq!(same.id, separate.id, "an extra folder cannot redirect the requested workspace");
+    let same = library
+        .create_project_with_folders(&other, None, false, &[new])
+        .unwrap();
+    assert_eq!(
+        same.id, separate.id,
+        "an extra folder cannot redirect the requested workspace"
+    );
 }
 
 #[test]
@@ -470,10 +509,10 @@ fn creating_a_project_dedupes_by_any_attached_folder_but_add_folder_may_share() 
 
     // Sharing through add_folder stays allowed by design: attach still does
     // not refuse a folder another project already owns.
-    let other = library.create_project(&third, Some("Other"), false).unwrap();
-    let shared = library
-        .add_folder(&other.id, &second, None, false)
+    let other = library
+        .create_project(&third, Some("Other"), false)
         .unwrap();
+    let shared = library.add_folder(&other.id, &second, None, false).unwrap();
     assert_eq!(shared.folder_list().len(), 2);
     assert!(
         shared

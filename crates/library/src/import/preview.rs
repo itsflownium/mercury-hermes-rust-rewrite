@@ -144,8 +144,13 @@ fn read_preview(root: &Path) -> Result<ImportPreview> {
     items.extend(file_items(root, &mut profile_text_digests)?);
     let mut attachment_digests = BTreeMap::new();
     let mut attachment_bytes = 0;
-    for item in items.iter_mut().filter(|item| item.kind == PreviewKind::Attachment) {
-        let Some(path) = item.destination.as_deref() else { continue };
+    for item in items
+        .iter_mut()
+        .filter(|item| item.kind == PreviewKind::Attachment)
+    {
+        let Some(path) = item.destination.as_deref() else {
+            continue;
+        };
         if let Ok(bytes) = attachments::read(root, path)
             && attachment_bytes + bytes.len() <= MAX_TRANSCRIPT_BYTES
         {
@@ -202,7 +207,11 @@ fn profile_stamps(root: &Path) -> Result<BTreeMap<PathBuf, Option<Stamp>>> {
 }
 
 fn conversation_items(history: &UpstreamHistory, projects: &[Project]) -> Result<Vec<PreviewItem>> {
-    let Lineage { sessions, origins, continues } = Lineage::read(history)?;
+    let Lineage {
+        sessions,
+        origins,
+        continues,
+    } = Lineage::read(history)?;
     let by_id: HashMap<&str, &UpstreamSession> = sessions
         .iter()
         .map(|session| (session.id.as_str(), session))
@@ -261,7 +270,9 @@ fn conversation_items(history: &UpstreamHistory, projects: &[Project]) -> Result
             None => "conversation".to_owned(),
         });
         let workspace = workspace.map(|(_, folder)| folder).or_else(|| {
-            let unavailable = session.cwd.as_ref()
+            let unavailable = session
+                .cwd
+                .as_ref()
                 .filter(|folder| disposition == Disposition::Transform && !folder.is_dir());
             if unavailable.is_some() {
                 reason.push_str(". Remap the unavailable workspace or continue without a project");
@@ -320,7 +331,6 @@ fn conversation_root<'a>(
     bail!("Invalid or excessively deep upstream compression lineage")
 }
 
-
 struct Project {
     id: String,
     name: String,
@@ -348,7 +358,11 @@ impl Project {
     fn item(&self) -> PreviewItem {
         let existing = self.existing();
         let (disposition, destination, reason) = if self.archived {
-            (Disposition::Skip, None, "Archived in the source profile".to_owned())
+            (
+                Disposition::Skip,
+                None,
+                "Archived in the source profile".to_owned(),
+            )
         } else if existing.is_empty() {
             (
                 Disposition::Skip,
@@ -701,7 +715,8 @@ fn env_keys(path: &Path) -> Result<BTreeSet<String>> {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
-            let key = key.strip_prefix("export")
+            let key = key
+                .strip_prefix("export")
                 .and_then(|rest| rest.strip_prefix(char::is_whitespace))
                 .unwrap_or(key)
                 .trim();

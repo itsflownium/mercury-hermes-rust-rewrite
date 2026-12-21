@@ -203,7 +203,9 @@ fn desktop_branching_stops_at_the_same_per_parent_bound_as_keyed_branching() {
     let library = Library::open(temporary.path()).unwrap();
     let parent = library.create_session(None, Some("Popular")).unwrap();
     let mut history = History::default();
-    history.turns.push(turn("only turn", Status::Complete, vec![]));
+    history
+        .turns
+        .push(turn("only turn", Status::Complete, vec![]));
     save_history(&parent.directory, &history);
 
     for _ in 0..32 {
@@ -218,7 +220,9 @@ fn desktop_branching_stops_at_the_same_per_parent_bound_as_keyed_branching() {
         "the desktop door refuses the 33rd copy"
     );
     assert!(
-        library.branch_session_keyed(&parent.id, None, None, None).is_err(),
+        library
+            .branch_session_keyed(&parent.id, None, None, None)
+            .is_err(),
         "keyed copies count toward the same bound"
     );
     assert_eq!(library.branches(&parent.id).unwrap().len(), 32);

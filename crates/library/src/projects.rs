@@ -183,10 +183,13 @@ impl Library {
             let was_primary = project.folders[index].is_primary;
             project.folders.remove(index);
             if was_primary {
-                let next = project.folders.iter()
+                let next = project
+                    .folders
+                    .iter()
                     .find(|folder| folder.path.is_dir())
                     .context("Choose an existing primary folder before removing this one")?
-                    .path.clone();
+                    .path
+                    .clone();
                 set_primary_locked(project, &next);
             }
             Ok(project.clone())
@@ -234,8 +237,7 @@ impl Library {
         folders: &[PathBuf],
     ) -> Result<Project> {
         let name = name.map(project_name).transpose()?;
-        let primary =
-            std::fs::canonicalize(path).context("Choose an existing workspace folder")?;
+        let primary = std::fs::canonicalize(path).context("Choose an existing workspace folder")?;
         ensure!(primary.is_dir(), "The workspace must be an existing folder");
         let mut resolved = vec![primary.clone()];
         for folder in folders {
@@ -247,9 +249,10 @@ impl Library {
         self.with_catalog(true, |catalog| {
             // Prefer the requested workspace over matches on extra folders.
             let index = match resolved.iter().find_map(|path| {
-                catalog.projects.iter().position(|project| {
-                    project.folders.iter().any(|folder| &folder.path == path)
-                })
+                catalog
+                    .projects
+                    .iter()
+                    .position(|project| project.folders.iter().any(|folder| &folder.path == path))
             }) {
                 Some(index) => index,
                 None => {
@@ -305,10 +308,12 @@ impl Library {
         let mut repos: Vec<DiscoveredRepo> = repos
             .into_iter()
             .filter(|repo| !repo.root.as_os_str().is_empty())
-            .map(|repo| Ok(DiscoveredRepo {
-                root: folder_path(&repo.root)?,
-                label: repo.label,
-            }))
+            .map(|repo| {
+                Ok(DiscoveredRepo {
+                    root: folder_path(&repo.root)?,
+                    label: repo.label,
+                })
+            })
             .collect::<Result<Vec<DiscoveredRepo>>>()?;
         self.with_catalog(true, |catalog| {
             for repo in repos.drain(..) {

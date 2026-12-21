@@ -21,7 +21,11 @@ pub(super) const LEGACY_ARCHIVE: &str = "hermes-source.json";
 /// Locate the immutable source rows for an imported chat, including older libraries.
 pub fn upstream_archive_path(directory: &Path) -> PathBuf {
     let current = directory.join(ARCHIVE);
-    if matches!(current.try_exists(), Ok(false)) { directory.join(LEGACY_ARCHIVE) } else { current }
+    if matches!(current.try_exists(), Ok(false)) {
+        directory.join(LEGACY_ARCHIVE)
+    } else {
+        current
+    }
 }
 
 mod apply;
@@ -114,7 +118,8 @@ pub struct UpstreamHistory {
 
 impl UpstreamHistory {
     pub fn open(path: &Path) -> Result<Self> {
-        let database = fs::canonicalize(path).context("Choose an existing upstream state.db file")?;
+        let database =
+            fs::canonicalize(path).context("Choose an existing upstream state.db file")?;
         ensure!(
             database.is_file(),
             "The upstream database path must be a file"
@@ -163,7 +168,10 @@ impl UpstreamHistory {
         self.session_metadata(None)
     }
 
-    fn session_metadata(&self, mut origins: Option<&mut HashMap<String, Origin>>) -> Result<Vec<UpstreamSession>> {
+    fn session_metadata(
+        &self,
+        mut origins: Option<&mut HashMap<String, Origin>>,
+    ) -> Result<Vec<UpstreamSession>> {
         // Only the lineage reader inspects model_config. Never copy it or
         // system prompts into the picker or the profile preview.
         let fields: Vec<_> = [
@@ -211,13 +219,21 @@ impl UpstreamHistory {
             );
             let session = parse_session(raw)?;
             if let Some(index) = &mut origins {
-                let model = if config.is_empty() { None } else { row.get_ref(names.len())?.as_str().ok() };
+                let model = if config.is_empty() {
+                    None
+                } else {
+                    row.get_ref(names.len())?.as_str().ok()
+                };
                 index.insert(session.id.clone(), Origin::read(&session, model));
             }
             sessions.push(session);
         }
         // Sort the bounded metadata alone, never the potentially large model configuration.
-        sessions.sort_by(|a, b| b.started_at.total_cmp(&a.started_at).then_with(|| b.id.cmp(&a.id)));
+        sessions.sort_by(|a, b| {
+            b.started_at
+                .total_cmp(&a.started_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         Ok(sessions)
     }
 
@@ -366,7 +382,8 @@ impl Library {
         id: &str,
         project_id: Option<&str>,
     ) -> Result<ImportReport> {
-        self.import_upstream_with_attachments(source, id, project_id, None, false).map(|(report, _)| report)
+        self.import_upstream_with_attachments(source, id, project_id, None, false)
+            .map(|(report, _)| report)
     }
 
     fn import_upstream_with_attachments(
@@ -385,9 +402,15 @@ impl Library {
             .rev()
             .find(|session| !session.title.is_empty())
             .map(|session| session.title.as_str());
-        let mut record = self.new_record(project_id, title, SessionSource::Upstream {
-            database: source.database.clone(), session_id: id.to_owned(), imported_at: archive.imported_at.clone(),
-        });
+        let mut record = self.new_record(
+            project_id,
+            title,
+            SessionSource::Upstream {
+                database: source.database.clone(),
+                session_id: id.to_owned(),
+                imported_at: archive.imported_at.clone(),
+            },
+        );
         self.holding_catalog(|| {
             let mut workspace_lock = None;
             let previous = self.locked_catalog(true, |catalog| {
@@ -469,9 +492,12 @@ impl Library {
     }
 
     fn discard_interrupted_import(&self, catalog: &mut Catalog) -> Result<()> {
-        let Some(id) = catalog.pending_import.take() else { return Ok(()) };
+        let Some(id) = catalog.pending_import.take() else {
+            return Ok(());
+        };
         ensure!(
-            safe_id(&id) && !catalog.sessions.iter().any(|chat| chat.id == id)
+            safe_id(&id)
+                && !catalog.sessions.iter().any(|chat| chat.id == id)
                 && !catalog.unavailable.iter().any(|(_, chat)| chat.id == id),
             "Invalid unfinished import"
         );
@@ -682,7 +708,11 @@ fn decode_json_field(value: &Value) -> Value {
 fn decode_display_metadata(value: &Value) -> Value {
     let decoded = decode_json_field(value);
     let decoded = decode_json_field(&decoded);
-    if decoded.is_object() { decoded } else { Value::Null }
+    if decoded.is_object() {
+        decoded
+    } else {
+        Value::Null
+    }
 }
 
 fn decode_content(value: &Value) -> Value {
@@ -709,7 +739,9 @@ fn parse_message(raw: BTreeMap<String, Value>) -> Result<UpstreamMessage> {
         timestamp: number(&raw, "timestamp"),
         active: flag(&raw, "active", true),
         compacted: flag(&raw, "compacted", false),
-        display_metadata: decode_display_metadata(raw.get("display_metadata").unwrap_or(&Value::Null)),
+        display_metadata: decode_display_metadata(
+            raw.get("display_metadata").unwrap_or(&Value::Null),
+        ),
         raw,
     })
 }
@@ -909,7 +941,9 @@ fn content_text(content: &Value, warnings: &mut HashSet<String>) -> String {
 }
 
 fn message_time(message: &UpstreamMessage) -> Option<i64> {
-    let nanos = Duration::try_from_secs_f64(message.timestamp).ok()?.as_nanos();
+    let nanos = Duration::try_from_secs_f64(message.timestamp)
+        .ok()?
+        .as_nanos();
     i64::try_from(nanos).ok().filter(|nanos| *nanos > 0)
 }
 
@@ -927,13 +961,17 @@ fn convert_history(archive: &UpstreamArchive) -> (History, usize, Vec<String>) {
             .unwrap_or_else(|| "imported-upstream".to_owned());
         let text = content_text(&message.content, &mut warnings);
         if message_time(message).is_none() {
-            warnings.insert("Some original message dates are unavailable; those messages use the import date.".to_owned());
+            warnings.insert(
+                "Some original message dates are unavailable; those messages use the import date."
+                    .to_owned(),
+            );
         }
         if message.role == "user" {
             if text.trim().is_empty() {
                 warnings.insert("An upstream user message has no text; its complete original content is retained in upstream-source.json.".to_owned());
             }
-            history.turns.push(Turn { context: String::new(),
+            history.turns.push(Turn {
+                context: String::new(),
                 attachments: vec![],
                 prompt: text,
                 model,
@@ -948,7 +986,8 @@ fn convert_history(archive: &UpstreamArchive) -> (History, usize, Vec<String>) {
             continue;
         }
         if history.turns.is_empty() {
-            history.turns.push(Turn { context: String::new(),
+            history.turns.push(Turn {
+                context: String::new(),
                 attachments: vec![],
                 prompt: "[Imported upstream conversation begins here]".to_owned(),
                 model,
@@ -989,7 +1028,11 @@ fn convert_history(archive: &UpstreamArchive) -> (History, usize, Vec<String>) {
                         .to_owned(),
                 );
             }
-            turn.entries.push(Entry::Assistant { continuation: None, text, calls });
+            turn.entries.push(Entry::Assistant {
+                continuation: None,
+                text,
+                calls,
+            });
         } else {
             warnings.insert("Historical tool results are recorded with approval=false because upstream history does not prove native user approval. Import never executes tools.".to_owned());
             let id = message
@@ -1134,7 +1177,13 @@ mod removal_projection_tests {
                 false,
                 json!({"display_identity":"d2"}),
             ),
-            row(8, "same timestamp", true, false, json!({"message_uid":"live"})),
+            row(
+                8,
+                "same timestamp",
+                true,
+                false,
+                json!({"message_uid":"live"}),
+            ),
             row(
                 9,
                 "same timestamp",

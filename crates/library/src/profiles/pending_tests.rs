@@ -135,9 +135,16 @@ fn a_nested_soul_edit_locks_both_registries_until_the_write_finishes() {
     parent.create_bot("Worker", "", "", "").unwrap();
     let locks = parent.lock_soul("worker").unwrap();
     for root in [registry.root(), parent.root()] {
-        let file = fs::OpenOptions::new().read(true).write(true).open(root.join("profiles.lock")).unwrap();
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(root.join("profiles.lock"))
+            .unwrap();
         let busy = fs2::FileExt::try_lock_exclusive(&file).unwrap_err();
-        assert_eq!(busy.raw_os_error(), fs2::lock_contended_error().raw_os_error());
+        assert_eq!(
+            busy.raw_os_error(),
+            fs2::lock_contended_error().raw_os_error()
+        );
     }
     drop(locks);
     parent.set_profile_soul("worker", "saved", None).unwrap();

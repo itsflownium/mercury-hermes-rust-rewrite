@@ -21,7 +21,10 @@ impl Candidate {
         &mut self.file
     }
 
-    pub(in super::super) fn hardlink_key(&self, metadata: &fs::Metadata) -> io::Result<Option<FileIdentity>> {
+    pub(in super::super) fn hardlink_key(
+        &self,
+        metadata: &fs::Metadata,
+    ) -> io::Result<Option<FileIdentity>> {
         Ok((metadata.nlink() > 1).then(|| unix_identity(metadata)))
     }
 }
@@ -40,18 +43,25 @@ pub(super) fn open_candidate(
 }
 
 pub(super) fn protected_file(path: &Path) -> io::Result<Option<ProtectedFile>> {
-    let Some(metadata) = optional_path(fs::metadata(path))? else { return Ok(None) };
+    let Some(metadata) = optional_path(fs::metadata(path))? else {
+        return Ok(None);
+    };
     if !metadata.is_file() {
         return Err(io::Error::new(ErrorKind::InvalidData, "not a regular file"));
     }
-    Ok(Some(ProtectedFile { identity: unix_identity(&metadata) }))
+    Ok(Some(ProtectedFile {
+        identity: unix_identity(&metadata),
+    }))
 }
 
 pub(crate) fn open_backup_directory(root: &Path) -> io::Result<(File, String)> {
     let file = File::open(root)?;
     let metadata = file.metadata()?;
     if !metadata.is_dir() {
-        return Err(io::Error::new(ErrorKind::InvalidData, "not a backup directory"));
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "not a backup directory",
+        ));
     }
     let (device, inode) = unix_identity(&metadata);
     Ok((file, format!("{device}-{inode}")))

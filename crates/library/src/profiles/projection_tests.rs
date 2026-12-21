@@ -4,10 +4,17 @@ use super::*;
 pub(super) fn owned_projection(home: &Path, owner: impl AsRef<Path>) {
     let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
     db.execute_batch(&format!("PRAGMA application_id={PROJECTION_APPLICATION_ID}; PRAGMA user_version={PROJECTION_VERSION}; CREATE TABLE projection_owner (home TEXT NOT NULL);")).unwrap();
-    db.execute("INSERT INTO projection_owner VALUES (?1)", [owner.as_ref().to_string_lossy()]).unwrap();
+    db.execute(
+        "INSERT INTO projection_owner VALUES (?1)",
+        [owner.as_ref().to_string_lossy()],
+    )
+    .unwrap();
 }
 pub(super) fn claimed(home: &Path) -> String {
-    rusqlite::Connection::open(home.join("state.db")).unwrap().query_row("SELECT home FROM projection_owner", [], |row| row.get(0)).unwrap()
+    rusqlite::Connection::open(home.join("state.db"))
+        .unwrap()
+        .query_row("SELECT home FROM projection_owner", [], |row| row.get(0))
+        .unwrap()
 }
 
 #[test]
