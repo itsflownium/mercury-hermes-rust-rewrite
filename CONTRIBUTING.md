@@ -4,9 +4,11 @@ When you send a message, the desktop shows the conversation, the gateway manages
 
 ## Run your first test
 
-Start with stable Rust, Git, and the native compiler and linker for your platform. The [platform prerequisites](README.md#build-from-source) cover compiler setup and the additional tools for building the desktop app.
+Install Rust through rustup, Git, and the native compiler and linker for your platform. [The workspace toolchain](rust-toolchain.toml) pins the compiler, Clippy and rustfmt used in CI. The [platform prerequisites](README.md#build-from-source) cover compiler setup and the additional tools for building the desktop app.
 
-From the root of your checkout, run:
+Use `cargo build --locked --profile local` for incremental workspace builds with line tables. It creates a separate `target/local` cache. The default development profile keeps disk use lower. To compare link time and packaged size, `--profile release-thin` enables thin LTO and four code generation units in a separate directory. Release packaging still uses the regular release profile.
+
+From the root of your checkout, run the following commands.
 
 ```sh
 cargo test --locked -p mercury-library --lib tests::title_comes_from_first_prompt_and_user_rename_is_retained -- --exact
@@ -46,7 +48,7 @@ Take a handler that scores 38 with a ceiling of 38. Adding a branch that raises 
 
 A move or rename changes the key, so simplify an over-limit function before moving it. Remove stale entries for deleted functions. Pitlord retains entries it cannot observe. Same-name functions in one file share the highest score. Closures are advisory because their identifiers change when lines move.
 
-When a function grows, separate parsing, authorization, execution and rendering where they have distinct responsibilities. Test the decisions at each boundary. The [size check](scripts/check-rust-size.sh) fails when a Rust file first exceeds 2,000 lines, including on creation. Further growth of an already oversized file produces a warning.
+When a function grows, separate parsing, authorization, execution and rendering where they have distinct responsibilities. Test the decisions at each boundary. The [size check](scripts/check-rust-size.sh) fails when a Rust file first exceeds 2,000 lines, including on creation. Further growth of an already oversized file produces a warning. Format new modules with `rustfmt --edition 2024 --config skip_children=true path/to/file.rs`. The [format check](scripts/check-new-rust-format.sh) reads only added Rust files under `crates/`. Clippy reports performance warnings and fails on correctness or suspicious behavior.
 
 ### Keep dependencies pointing toward their owners
 
@@ -91,6 +93,7 @@ Run this from the repository root in Bash with Python 3.12, `curl`, `tar` and `j
 
   bash scripts/check-rust-only.sh "$(git merge-base origin/main HEAD)" HEAD "$(git branch --show-current)"
   bash scripts/check-rust-size.sh origin/main HEAD
+  bash scripts/check-new-rust-format.sh origin/main HEAD
   "$py" -B scripts/check_crate_boundaries.py
   "$py" -B scripts/test_standards.py
   "$py" -B scripts/check_semantic_architecture.py --naming-only

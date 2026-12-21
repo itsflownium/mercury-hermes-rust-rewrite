@@ -20,6 +20,16 @@ tokio-util = "0.7"
 debug = 0
 incremental = false
 
+# Opt in with --profile local when iterating on the desktop or gateway.
+# Leave dependency symbols out to keep the cache useful on smaller machines.
+[profile.local]
+inherits = "dev"
+incremental = true
+debug = "line-tables-only"
+
+[profile.local.package."*"]
+debug = 0
+
 # Mutation testing (CI's "Changed code is tested"): rebuilds one crate per mutant, so keep
 # incremental compilation on there even though plain dev builds turn it off.
 [profile.mutants]
@@ -41,6 +51,12 @@ opt-level = 2
 
 [profile.release]
 strip = true
+
+# Compare package size, startup and link time before changing shipped builds.
+[profile.release-thin]
+inherits = "release"
+lto = "thin"
+codegen-units = 4
 
 # Reliquary without its optional Lore project history, which Mercury does not use and which would
 # bring in a QUIC and telemetry stack.
