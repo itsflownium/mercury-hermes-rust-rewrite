@@ -3,6 +3,8 @@
 //! defaults match STATUSBAR_HIDDEN_BY_DEFAULT; changing visibility never
 //! changes execution or approval policy.
 use crate::i18n::tr;
+use super::{Mercury, Message, slash};
+use iced::Task;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path, time::Instant};
 
@@ -130,6 +132,66 @@ impl State {
         }
         Ok(())
     }
+}
+
+pub(super) fn handle(app: &mut Mercury, action: Action) -> Task<Message> {
+    match action {
+        Action::Memory(None) if app.statusbar.shows("system-resources") => {
+            let memory = Task::perform(
+                async {
+                    tokio::task::spawn_blocking(sample_memory)
+                        .await
+                        .ok()
+                        .flatten()
+                },
+                |sample| {
+                    Message::Statusbar(sample.map_or(Action::Tick, |s| Action::Memory(Some(s))))
+                },
+            );
+            if app.statusbar.menu == Some(Menu::Resources) {
+                return Task::batch([memory, gpu_task()]);
+            }
+            memory
+        }
+        Action::SetApproval(mode) => {
+            let _ = app.statusbar.update(action, None);
+            app.change_approval(mode)
+        }
+        Action::Approval => {
+            let _ = app.statusbar.update(action, None);
+            if app.statusbar.menu == Some(Menu::Approval) {
+                return app.refresh_approval(false);
+            }
+            Task::none()
+        }
+        action => {
+            let compact = matches!(action, Action::Compact);
+            let resources = matches!(action, Action::Resources);
+            let root = app.library.as_ref().map(|library| library.root());
+            if let Err(error) = app.statusbar.update(action, root) {
+                app.error(crate::tr_format!(
+                    "Could not save status bar layout: {error}",
+                    "无法保存状态栏布局：{error}",
+                    "無法儲存狀態列版面：{error}"
+                ));
+            }
+            if compact {
+                return slash::run(app, "/compress")
+                    .unwrap_or_else(|| app.submit_gateway("/compress".into()));
+            }
+            if resources && app.statusbar.menu == Some(Menu::Resources) {
+                return gpu_task();
+            }
+            Task::none()
+        }
+    }
+}
+
+fn gpu_task() -> Task<Message> {
+    Task::perform(
+        async { tokio::task::spawn_blocking(sample_gpu).await.ok().flatten() },
+        |gpu| Message::Statusbar(Action::Gpu(gpu)),
+    )
 }
 
 pub(super) fn build_label() -> Option<(String, String)> {

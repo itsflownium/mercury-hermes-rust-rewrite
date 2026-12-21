@@ -5627,6 +5627,7 @@ dependencies = [
  "secret-service 5.2.0",
  "serde",
  "serde_json",
+ "strum_macros",
  "tempfile",
  "tiny-skia",
  "tokio",

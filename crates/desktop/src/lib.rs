@@ -47,6 +47,8 @@ mod window_bounds;
 mod scheduled;
 mod local_gateway;
 mod checkpoint_ui;
+mod message;
+use message::Message;
 mod messaging;
 mod backup;
 mod project_discovery;
@@ -110,7 +112,7 @@ use mercury_engine::{CancellationToken, Config, Entry, History, ProviderKind, Se
 use mercury_library::{ArchiveFilter, Library, Project, SessionQuery, SessionSource, SessionSummary};
 use iced::{Element, Subscription, Task, Theme, keyboard, widget::{self, markdown, text_editor}};
 use serde::{Deserialize, Serialize};
-use std::{fmt, ops::Range, path::{Path, PathBuf}, sync::Arc};
+use std::{ops::Range, path::{Path, PathBuf}, sync::Arc};
 
 const SCROLL_ID: &str = "conversation";
 const COMPOSER_ID: &str = "composer";
@@ -456,112 +458,6 @@ struct PinReorder {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PinSlot { Before(String), End }
-
-#[derive(Clone)]
-enum Message {
-    Hud(hud::Action), SyncTick, #[cfg(feature = "ui-test")] HudTestInput, WindowClose(iced::window::Id), WindowFrame(window_frame::Action), Account(accounts::Action), OpenInWindow(String), SubagentOpen(Option<String>), QuickEntry(quick_entry::Action), Overlay(overlays::Action), Pet(pets::Action), OpenRoutineChat(String), Cron(CronUi), Webhook(webhooks::Action), Profile(profiles::Action), Starmap(starmap::Action), WindowId(Option<iced::window::Id>), WebviewBounds(Option<iced::Rectangle>), WebviewTick, Slash(slash::Action), Onboarding(onboarding::Action), PortalAccent(shell_art::Accent), PortalBackground(shell_art::Ground), PortalArtwork(shell_art::Artwork), PortalLayout { classic: bool }, ColorPicker(color_picker::Action), Connection(connections::Action), Tls(tls_prompt::Action), Bot(bots::Action), Reasoning(reasoning::Action), Notification(notifications::Action), Billing(billing::Action), Capability(capabilities::Action), Tray(tray::Action), Starter(starter::Action), UsageStats(usage_stats::Action), UsageFrames(usage_frames::Action), BotScreen(bot_screen::Action),
-    Edit(text_editor::Action), Send, Stop,
-    GatewayListing(chat_view::listing::Event),
-    MachineChats(chat_view::machines::Event),
-    ApprovalResult(chat_view::approval_mode::Reply),
-    Goal(chat_view::approval_mode::goal::Action),
-    Approve(String, u64, bool), Gateway(u64, remote::Update), GatewayPolicy(remote::Route, bool), GatewayOffline(std::sync::Weak<remote::Connection>), Teams(teams::Action),
-    NewChat, SelectChat(String), Search(String), Navigate(Screen), GatewayScope(Option<String>), GatewayQueue(String, String, chat_view::QueueAction),
-    ChoosePortal(bool), BaseUrl(String), Model(String), ApiKey(String), SaveProvider,
-    Models(models::Action),
-    Voice(voice::Action),
-    PortalStart, PortalBegun(u64, Result<portal::DeviceLogin, String>), PortalFinished(u64, Result<(), String>), PortalCancel,
-    WorkspacePath(String), AddWorkspace, SelectWorkspace(Option<String>), BrowseWorkspace, ProjectDiscovery(project_discovery::Action),
-    RenameWorkspace(String), MoveWorkspace(String, bool), WorkspaceName(String), SaveWorkspaceName, CancelWorkspaceRename, WorkspaceMemorySynced(Result<serde_json::Value,String>),
-    ArchiveResults(ArchiveScope, Result<serde_json::Value, String>), DismissArchiveResults, OpenPluginPage(plugin_pages::Page), OpenPluginLink(String), Updates(updates::Action), MachineVersions(machine_versions::Action),
-    FolderChosen(u64, Result<Option<PathBuf>, String>), Dismiss, DismissRecovery,
-    RenameStart, RenameChanged(String), RenameSave, Copy(String), Link(String),
-    Scrolled(bool, bool, widget::scrollable::AbsoluteOffset), HistoryPage(u64, chat_scroll::Direction), ChatAnchorMeasured(bool, Option<chat_scroll::Anchor>), RestoreChatScroll(u64), ApplyChatScroll(u64, bool, Option<widget::scrollable::AbsoluteOffset>), FinishChatScrollRestore(u64),
-    Files(files::Action), Git(git::GitMessage), Import(imports::Message), Close,
-    SystemTheme(iced::theme::Mode), SystemThemePoll, ToggleSidebar, ToggleChatSearch, FlipPanes, ToggleLayout, ToggleAttach, DragWindow,
-    SettingsView(settings::View), ToggleSettingsNavigation, HandoffTick,
-    /// System motion changes and frames during a floating surface's reveal.
-    Motion(motion::Event),
-    WindowMinimized(u64, Option<bool>),
-    SettingsSearch(String), ProfileSetting(profile_settings::Action), Checkpoint(checkpoint_ui::Action),
-    Terminal(terminal::Action), OpenAgentTerminal(String), Artifacts(artifacts::Message), Scheduled(scheduled::Action), Messaging(messaging::Message), LocalGateway(local_gateway::Action), Backup(backup::Action),
-    Attachment(attachments::Action),
-    ToggleBackdrop, BackdropLoaded(Result<iced::widget::image::Handle,String>),
-    DraftIdle(u64), IntroSize(iced::Size),
-    QueueCurrent, QueueResume, QueuePause,
-    SessionMenu(String), TogglePin(String), ArchiveSession(String, bool), UndoArchive(String),
-    ArchiveUndoDone(String, Result<serde_json::Value, String>),
-    MessageMenu(u64, usize, usize), Resend(u64, usize), ToggleToolRun(u64, usize, usize, bool), TogglePinnedSection, ToggleAgentChats(String), ToggleFolder(String),
-    ComposerMenu, ComposerCut, ComposerCopy, ComposerPaste, ComposerSelectAll, PasteIntoComposer(u64, u64, Option<String>),
-    CatalogPinned(u64, String, bool, Result<serde_json::Value, String>),
-    /// Reordering pinned chats by dragging (reorderable-list.tsx).
-    PinDrag(PinDrag),
-    FreeTier(free_tier::Action),
-    PinMoved(u64, Result<serde_json::Value, String>),
-    CatalogSessionChanged(u64, String, bool, Result<serde_json::Value, String>),
-    RenameFor(String),
-    CommandSearch(String), CommandSource(command_center::Source), CommandRefresh, CommandOpenSession(String),
-    ToggleSessionFilter, ToggleAgentsMenu, PickAgent(String), ToggleThinking(usize, usize), PasteImageCheck(iced::window::Id), PastedImage(u64, u64, bool, Result<Option<std::path::PathBuf>, String>), ArchiveFilter(ArchiveFilter), SessionOrder(session_order::SessionOrder),
-    Statusbar(statusbar::Action),
-    Appearance(appearance::Action),
-    Tab(tabs::Action),
-    OpenCommands, Commands(commands::Message), FocusCommands,
-    Shortcuts(shortcuts::Message), GlobalKey(keyboard::Event, iced::event::Status),
-    Vault(vault::Message),
-    #[cfg(feature = "ui-test")]
-    Capture,
-    #[cfg(feature = "ui-test")]
-    Captured(iced::window::Screenshot),
-}
-
-// API-key messages must not be exposed by widget diagnostics or debug logs.
-impl fmt::Debug for Message {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::ApiKey(_) => "ApiKey([redacted])", Self::SyncTick => "SyncTick", #[cfg(feature = "ui-test")] Self::HudTestInput => "HudTestInput", Self::Edit(_) => "Edit", Self::Send => "Send", Self::Stop => "Stop",
-            Self::GatewayListing(_) => "GatewayListing",
-            Self::MachineChats(_) => "MachineChats",
-            Self::ApprovalResult(_) => "ApprovalResult",
-            Self::Goal(_) => "Goal",
-            Self::Approve(..) => "Approve", Self::Gateway(..) => "Gateway", Self::GatewayPolicy(..) => "GatewayPolicy", Self::GatewayOffline(_) => "GatewayOffline", Self::Teams(_) => "Teams",
-            Self::NewChat => "NewChat", Self::SelectChat(_) => "SelectChat", Self::Search(_) => "Search", Self::GatewayScope(_) => "GatewayScope", Self::GatewayQueue(..) => "GatewayQueue",
-            Self::Navigate(_) => "Navigate", Self::ChoosePortal(_) => "ChoosePortal", Self::BaseUrl(_) => "BaseUrl",
-            Self::Model(_) => "Model", Self::SaveProvider => "SaveProvider", Self::PortalStart => "PortalStart",
-            Self::Models(_) => "ProviderAction",
-            Self::Voice(_) => "VoiceAction",
-            Self::PortalBegun(..) => "PortalBegun", Self::PortalFinished(..) => "PortalFinished", Self::PortalCancel => "PortalCancel",
-            Self::WorkspacePath(_) => "WorkspacePath", Self::AddWorkspace => "AddWorkspace", Self::SelectWorkspace(_) => "SelectWorkspace",
-            Self::RenameWorkspace(_) => "RenameWorkspace", Self::MoveWorkspace(..) => "MoveWorkspace", Self::WorkspaceName(_) => "WorkspaceName", Self::SaveWorkspaceName => "SaveWorkspaceName",
-            Self::CancelWorkspaceRename => "CancelWorkspaceRename", Self::WorkspaceMemorySynced(_) => "WorkspaceMemorySynced",
-            Self::Updates(_) => "Updates", Self::MachineVersions(_) => "MachineVersions", Self::OpenPluginPage(_) => "OpenPluginPage", Self::OpenPluginLink(_) => "OpenPluginLink", Self::ArchiveResults(..) => "ArchiveResults", Self::DismissArchiveResults => "DismissArchiveResults",
-            Self::BrowseWorkspace => "BrowseWorkspace", Self::FolderChosen(..) => "FolderChosen", Self::ProjectDiscovery(_) => "ProjectDiscovery",
-            Self::Dismiss | Self::DismissRecovery => "Dismiss", Self::RenameStart => "RenameStart", Self::RenameChanged(_) => "RenameChanged",
-            Self::RenameSave => "RenameSave", Self::Copy(_) => "Copy", Self::Link(_) => "Link",
-            Self::Scrolled(..) => "Scrolled", Self::HistoryPage(..) => "HistoryPage", Self::ChatAnchorMeasured(..) => "ChatAnchorMeasured", Self::RestoreChatScroll(_) => "RestoreChatScroll", Self::ApplyChatScroll(..) => "ApplyChatScroll", Self::FinishChatScrollRestore(_) => "FinishChatScrollRestore",
-            Self::Files(_) => "Files", Self::Git(_) => "Git", Self::Import(_) => "Import", Self::Close => "Close",
-            Self::SystemTheme(_) => "SystemTheme", Self::SystemThemePoll => "SystemThemePoll", Self::ToggleSidebar => "ToggleSidebar", Self::ToggleChatSearch => "ToggleChatSearch", Self::FlipPanes => "FlipPanes",
-            Self::ToggleSettingsNavigation => "ToggleSettingsNavigation",
-            Self::Hud(_)=>"Hud", Self::WindowClose(_)=>"WindowClose", Self::WindowFrame(_)=>"WindowFrame", Self::Account(_)=>"Account", Self::OpenInWindow(_)=>"OpenInWindow", Self::SubagentOpen(_)=>"SubagentOpen", Self::QuickEntry(_)=>"QuickEntry", Self::Overlay(_)=>"Overlay", Self::Pet(_)=>"Pet", Self::OpenRoutineChat(_)=>"OpenRoutineChat", Self::Cron(_)=>"Cron", Self::Webhook(_)=>"Webhook", Self::Profile(_)=>"Profile", Self::Starmap(_)=>"Starmap", Self::WindowId(_)=>"WindowId", Self::WebviewBounds(_)=>"WebviewBounds", Self::WebviewTick=>"WebviewTick", Self::Slash(_)=>"Slash", Self::Onboarding(_)=>"Onboarding", Self::PortalAccent(_)=>"PortalAccent", Self::PortalBackground(_)=>"PortalBackground", Self::ColorPicker(_)=>"ColorPicker", Self::PortalArtwork(_)=>"PortalArtwork", Self::PortalLayout { .. }=>"PortalLayout", Self::Connection(_)=>"Connection", Self::Tls(_)=>"Tls", Self::Bot(_)=>"Bot", Self::Reasoning(_)=>"Reasoning", Self::Notification(_)=> "Notification", Self::Billing(_)=>"Billing", Self::Capability(_)=>"Capability", Self::Tray(_)=>"Tray", Self::Starter(_)=>"Starter", Self::UsageStats(_)=>"UsageStats", Self::UsageFrames(_)=>"UsageFrames", Self::BotScreen(_)=>"BotScreen", Self::ToggleLayout => "ToggleLayout", Self::ToggleAttach => "ToggleAttach", Self::DragWindow => "DragWindow", Self::SettingsView(_) => "SettingsView", Self::HandoffTick => "HandoffTick", Self::Motion(_) => "Motion", Self::WindowMinimized(..) => "WindowMinimized", Self::SettingsSearch(_) => "SettingsSearch", Self::ProfileSetting(_) => "ProfileSetting",
-            Self::Terminal(_) => "Terminal", Self::OpenAgentTerminal(_) => "OpenAgentTerminal", Self::Artifacts(_) => "Artifacts",
-            Self::ToggleBackdrop => "ToggleBackdrop", Self::BackdropLoaded(_) => "BackdropLoaded", Self::DraftIdle(_) => "DraftIdle", Self::IntroSize(_) => "IntroSize",
-            Self::Attachment(_) => "Attachment", Self::Scheduled(_) => "Scheduled", Self::Messaging(_) => "Messaging", Self::LocalGateway(_) => "LocalGateway", Self::Backup(_) => "Backup",
-            Self::QueueCurrent => "QueueCurrent", Self::QueueResume => "QueueResume", Self::QueuePause => "QueuePause",
-            Self::SessionMenu(_) => "SessionMenu", Self::TogglePin(_) => "TogglePin", Self::ArchiveSession(..) | Self::UndoArchive(_) | Self::ArchiveUndoDone(..) => "ArchiveSession",
-            Self::MessageMenu(..) => "MessageMenu", Self::Resend(..) => "Resend", Self::ToggleToolRun(..) => "ToggleToolRun", Self::TogglePinnedSection => "TogglePinnedSection", Self::ToggleAgentChats(_) => "ToggleAgentChats", Self::ToggleFolder(_) => "ToggleFolder",
-            Self::ComposerMenu => "ComposerMenu", Self::ComposerCut => "ComposerCut", Self::ComposerCopy => "ComposerCopy", Self::ComposerPaste => "ComposerPaste", Self::ComposerSelectAll => "ComposerSelectAll", Self::PasteIntoComposer(..) => "PasteIntoComposer",
-            Self::CatalogPinned(..) => "CatalogPinned", Self::PinDrag(_) => "PinDrag", Self::FreeTier(action) => return write!(f, "{action:?}"), Self::PinMoved(..) => "PinMoved", Self::CatalogSessionChanged(..) => "CatalogSessionChanged", Self::RenameFor(_) => "RenameFor", Self::ToggleSessionFilter => "ToggleSessionFilter", Self::ToggleAgentsMenu => "ToggleAgentsMenu", Self::PickAgent(_) => "PickAgent", Self::ToggleThinking(..) => "ToggleThinking", Self::PasteImageCheck(..) => "PasteImageCheck", Self::PastedImage(..) => "PastedImage", Self::ArchiveFilter(_) => "ArchiveFilter", Self::SessionOrder(_) => "SessionOrder",
-            Self::CommandSearch(_) => "CommandSearch", Self::CommandSource(_) => "CommandSource", Self::CommandRefresh => "CommandRefresh", Self::CommandOpenSession(_) => "CommandOpenSession",
-            Self::Statusbar(_) => "Statusbar",
-            Self::Appearance(_) => "Appearance",
-            Self::Tab(_) => "SessionTab",
-            Self::OpenCommands => "OpenCommands", Self::Commands(_) => "Commands", Self::FocusCommands => "FocusCommands",
-            Self::Shortcuts(_) => "Shortcuts", Self::GlobalKey(..) => "GlobalKey",
-            Self::Vault(_) => "Vault([redacted])", Self::Checkpoint(_) => "Checkpoint",
-            #[cfg(feature = "ui-test")]
-            Self::Capture | Self::Captured(_) => "Capture",
-        })
-    }
-}
 
 struct Approval { call: ToolCall, generation: u64 }
 struct Banner { text: String, error: bool, undo: Option<archive_undo::Archived> }
@@ -2366,56 +2262,13 @@ impl Mercury {
             }
             Message::ProfileSetting(action)=>return profiles::with_owner(self, |app| profile_settings::update(app,action)),
             Message::Checkpoint(action)=>return checkpoint_ui::update(self,action),
-            Message::SettingsView(view) if self.hud.on => {
-                // Settings pages belong in the app window, just like other full-page destinations.
-                // Closing the HUD does not depend on whether a turn is busy.
-                let leave = self.hud.update(self.webview.window, false, hud::Action::Toggle, Message::Hud);
-                return Task::batch([leave, self.update_message(Message::SettingsView(view))]);
-            }
-            Message::SettingsView(view) => {
-                self.shortcuts.cancel_capture();
-                self.settings_navigation_open = false;
-                if view==settings::View::Vault { self.profile_settings.feedback=None; self.settings_view=view; self.screen=Screen::Provider; return vault::update(self,vault::Message::Refresh); }
-                if view==settings::View::Sessions && let Some(lib)=&self.library {self.profile_settings.archived(lib);}
-                self.profile_settings.feedback=None; self.settings_view = view; self.screen = Screen::Provider;
-                if view==settings::View::Accounts { return accounts::sign_in::refresh(self, None); }
-                if view==settings::View::Safety{return checkpoint_ui::update(self,checkpoint_ui::Action::Refresh);}
-                if view==settings::View::Billing{return billing::update(self,billing::Action::Refresh);}
-                if view==settings::View::About{return machine_versions::update(self,machine_versions::Action::Refresh);}
-                if view==settings::View::Memory{return profile_settings::load_memory_providers(self);}
-                if view==settings::View::Teams{return teams::update(self,teams::Action::Refresh);}
-                if view==settings::View::Models && self.models.catalog.is_empty() && !self.models.loading && self.ready() {return self.update(Message::Models(models::Action::Refresh));} }
+            Message::SettingsView(view) => return settings::open(self, view),
             Message::SettingsSearch(query) => self.settings_query = query,
             Message::ToggleSettingsNavigation => {
                 self.shortcuts.cancel_capture();
                 self.settings_navigation_open = !self.settings_navigation_open;
             }
-            Message::Statusbar(statusbar::Action::Memory(None)) if self.statusbar.shows("system-resources") => {
-                let memory = Task::perform(async { tokio::task::spawn_blocking(statusbar::sample_memory).await.ok().flatten() },
-                    |sample| Message::Statusbar(sample.map_or(statusbar::Action::Tick, |s| statusbar::Action::Memory(Some(s)))));
-                if self.statusbar.menu != Some(statusbar::Menu::Resources) { return memory; }
-                let gpu = Task::perform(async { tokio::task::spawn_blocking(statusbar::sample_gpu).await.ok().flatten() }, |gpu| Message::Statusbar(statusbar::Action::Gpu(gpu)));
-                return Task::batch([memory, gpu]);
-            }
-            Message::Statusbar(statusbar::Action::SetApproval(mode)) => {
-                let _ = self.statusbar.update(statusbar::Action::SetApproval(mode), None);
-                return self.change_approval(mode);
-            }
-            Message::Statusbar(statusbar::Action::Approval) => {
-                let _ = self.statusbar.update(statusbar::Action::Approval, None);
-                if self.statusbar.menu == Some(statusbar::Menu::Approval) {
-                    return self.refresh_approval(false);
-                }
-            }
-            Message::Statusbar(action) => {
-                let compact = matches!(action, statusbar::Action::Compact);
-                let resources = matches!(action, statusbar::Action::Resources);
-                if let Err(error) = self.statusbar.update(action, self.library.as_ref().map(|library| library.root())) { self.error(crate::tr_format!("Could not save status bar layout: {error}", "无法保存状态栏布局：{error}", "無法儲存狀態列版面：{error}")); }
-                if compact { return slash::run(self, "/compress").unwrap_or_else(|| self.submit_gateway("/compress".into())); }
-                if resources && self.statusbar.menu == Some(statusbar::Menu::Resources) {
-                    return Task::perform(async { tokio::task::spawn_blocking(statusbar::sample_gpu).await.ok().flatten() }, |gpu| Message::Statusbar(statusbar::Action::Gpu(gpu)));
-                }
-            }
+            Message::Statusbar(action) => return statusbar::handle(self, action),
             Message::Appearance(action) => {
                 let Some(library) = &self.library else { self.error(tr("Appearance settings need an open local library.")); return Task::none(); };
                 let language = i18n::language();
@@ -2759,12 +2612,6 @@ mod tests {
     #[test]
     fn only_linux_opens_the_main_window_without_the_desktops_title_bar() {
         assert_eq!(window_settings(1.0).decorations, !cfg!(target_os = "linux"));
-    }
-    #[test]
-    fn credential_messages_are_redacted() {
-        let secret = "provider-secret-that-must-not-appear";
-        let debug = format!("{:?}", Message::ApiKey(secret.into()));
-        assert!(!debug.contains(secret)); assert!(debug.contains("redacted"));
     }
     #[test]
     fn preferences_have_no_credential_field() {

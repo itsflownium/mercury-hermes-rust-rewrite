@@ -20,6 +20,7 @@ ui-test = []
 video-frames = ["dep:mercury-video-plugin"]
 
 [dependencies]
+strum_macros = "0.17"
 global-hotkey = "0.10"
 anyhow.workspace = true
 mercury-engine = { path = "../engine" }

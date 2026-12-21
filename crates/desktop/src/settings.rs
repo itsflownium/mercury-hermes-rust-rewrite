@@ -26,7 +26,70 @@ pub(super) enum View {
     Models,
     Accounts,
     ApiKeys,
-    CustomEndpoints, Chat, Workspace, Safety, Memory, Advanced, Sessions, Appearance, Shortcuts, Notifications, Gateways, Teams, Backup, Voice, About, Vault, Billing,
+    CustomEndpoints,
+    Chat,
+    Workspace,
+    Safety,
+    Memory,
+    Advanced,
+    Sessions,
+    Appearance,
+    Shortcuts,
+    Notifications,
+    Gateways,
+    Teams,
+    Backup,
+    Voice,
+    About,
+    Vault,
+    Billing,
+}
+
+/// Settings always open in the main window. Restore it even when there
+/// is an active turn in the floating chat.
+pub(super) fn open(app: &mut Mercury, view: View) -> iced::Task<Message> {
+    let leave = app.hud.on.then(|| {
+        app.hud.update(
+            app.webview.window,
+            false,
+            super::hud::Action::Toggle,
+            Message::Hud,
+        )
+    });
+    app.shortcuts.cancel_capture();
+    app.settings_navigation_open = false;
+    if view == View::Sessions
+        && let Some(library) = &app.library
+    {
+        app.profile_settings.archived(library);
+    }
+    app.profile_settings.feedback = None;
+    app.settings_view = view;
+    app.screen = Screen::Provider;
+    let refresh = refresh_page(app, view);
+    match leave {
+        Some(leave) => iced::Task::batch([leave, refresh]),
+        None => refresh,
+    }
+}
+
+fn refresh_page(app: &mut Mercury, view: View) -> iced::Task<Message> {
+    use super::{
+        accounts, billing, checkpoint_ui, machine_versions, models, profile_settings, teams, vault,
+    };
+    match view {
+        View::Vault => vault::update(app, vault::Message::Refresh),
+        View::Accounts => accounts::sign_in::refresh(app, None),
+        View::Safety => checkpoint_ui::update(app, checkpoint_ui::Action::Refresh),
+        View::Billing => billing::update(app, billing::Action::Refresh),
+        View::About => machine_versions::update(app, machine_versions::Action::Refresh),
+        View::Memory => profile_settings::load_memory_providers(app),
+        View::Teams => teams::update(app, teams::Action::Refresh),
+        View::Models if app.models.catalog.is_empty() && !app.models.loading && app.ready() => {
+            app.update(Message::Models(models::Action::Refresh))
+        }
+        _ => iced::Task::none(),
+    }
 }
 
 pub(super) fn provider(app: &Mercury) -> Element<'_, Message> {
