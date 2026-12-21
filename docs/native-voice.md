@@ -10,7 +10,7 @@ Dictate, have a voice conversation, or turn on a wake phrase without a Python re
 
 Windows and Linux use Mercury's Rust recognizer for dictation and conversation input. It runs quantized Whisper base on the CPU, without taking graphics memory. macOS desktop uses the system's on-device speech recognizer. The gateway uses the Rust recognizer for eligible voice notes. None of these paths use the Python plugin host.
 
-After ten minutes without a recognition request, Mercury releases the Rust model from memory. The model files stay on disk for the next request. An active wake phrase listener keeps a loaded model available until listening stops.
+Mercury releases the Rust model from memory after ten minutes of inactivity. An active wake phrase listener keeps a loaded model in memory. When you stop listening, the ten-minute timer starts again. The model files stay on disk for the next request.
 
 While the Rust recorder is listening for dictation or a conversation, the composer shows a small level meter beside the microphone, so you can tell whether sound is reaching Mercury. During dictation it also shows the words heard so far. These words are temporary: they come from the same recording and the same local model, appear only once the model is installed, and are replaced by the transcript when you finish. A preview never downloads or repairs the model: if a file is missing or damaged there are no previews, and the final transcript fetches it as usual. When the recording ends, by you or because the microphone stopped, a preview still being recognized is cancelled so the final transcript does not wait for it. A preview is never added to your draft or sent. Stopping, cancelling, changing chats or switching microphones clears it. Silence asks for no preview, one preview runs at a time at most every two seconds, and a recording longer than thirty seconds keeps its level meter and leaves the words to the final transcript.
 
@@ -75,6 +75,6 @@ You can preinstall the three pinned files below under `speech-models/whisper-bas
 
 ## Notes
 
-Windows and Linux match the wake phrase at the start of an utterance, ignoring punctuation and case. They wait for a pause before processing the request. The quantized model stays in RAM after first use. macOS looks for the greeting anywhere in the live transcript.
+Windows and Linux match the wake phrase at the start of an utterance, ignoring punctuation and case. They wait for a pause before processing the request. macOS looks for the greeting anywhere in the live transcript.
 
 Wake listening pauses during inference, dictation and speech playback. Quiet or very long utterances and names that the model spells differently can still be missed. Turn off the wake listener with `/wake off` or, on Windows and Linux, under **Settings → Voice**.
