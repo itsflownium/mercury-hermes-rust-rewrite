@@ -640,6 +640,22 @@ fn opening_voice_settings_starts_discovery_before_redraw_without_starting_speech
 }
 
 #[test]
+fn the_agent_voice_panel_starts_and_retries_discovery_once() {
+    use crate::profiles::{self, Action as Profile, Section};
+    isolated_ui_test(|| {
+        let (mut app, fake) = waiting();
+        let _ = profiles::update(&mut app, Profile::Select(profiles::current_name()));
+        let open = |app: &mut Mercury| profiles::update(app, Profile::Settings(Some(Section::Voice)));
+        assert_eq!(open(&mut app).units(), 1);
+        assert_eq!(open(&mut app).units(), 0);
+        let _ = app.voice_update(Action::Discovered(Err(discovery::Failure::Unavailable)));
+        assert_eq!(open(&mut app).units(), 1);
+        assert_eq!(open(&mut app).units(), 0);
+        assert!(fake.0.borrow().messages.is_empty());
+    });
+}
+
+#[test]
 fn a_failed_scan_preserves_the_saved_voice_and_retry_cannot_replay_a_stale_request() {
     isolated_ui_test(|| {
         for failure in [discovery::Failure::TimedOut, discovery::Failure::Unavailable] {

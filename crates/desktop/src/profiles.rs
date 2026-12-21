@@ -318,6 +318,7 @@ fn open_section(app: &mut Mercury, section: Option<Section>) -> Task<Message> {
     if viewed.as_deref() == Some(current_name().as_str()) {
         return match section {
             Some(Section::Memory) => super::profile_settings::load_memory_providers(app),
+            Some(Section::Voice) => app.open_voice_settings(),
             _ => Task::none(),
         };
     }
@@ -336,6 +337,9 @@ fn open_section(app: &mut Mercury, section: Option<Section>) -> Task<Message> {
             && let Some(root) = owner.library.as_ref().map(|library| library.root().to_path_buf()) {
             // Read afresh each time a section opens, so its own window's changes show.
             owner.prefs = Some(super::agent_prefs::State::load(&root));
+            if section == Section::Voice {
+                return app.open_voice_settings();
+            }
         },
         _ => {}
     }
