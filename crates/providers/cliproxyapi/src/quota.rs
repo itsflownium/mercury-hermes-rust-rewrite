@@ -3,16 +3,16 @@ mod usage;
 pub(super) use usage::{Usage, iso, recorded};
 
 use super::catalog::{ReadError, read, request};
-use mercury_engine::cliproxyapi::url;
 use chrono::{DateTime, Utc};
+use mercury_engine::cliproxyapi::url;
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::OnceCell;
 use std::{
     sync::atomic::{AtomicBool, AtomicU16, Ordering},
     time::{Duration, Instant},
 };
+use tokio::sync::OnceCell;
 
 const V8_API: &str = "/v8/management/requests/api-call";
 const V0_API: &str = "/v0/management/api-call";
@@ -164,12 +164,7 @@ pub(super) struct Runner<'a> {
 }
 
 impl<'a> Runner<'a> {
-    pub fn new(
-        client: &'a Client,
-        root: &'a Url,
-        key: &'a str,
-        budget: Duration,
-    ) -> Self {
+    pub fn new(client: &'a Client, root: &'a Url, key: &'a str, budget: Duration) -> Self {
         Self {
             client,
             root,
@@ -413,9 +408,9 @@ impl<'a> Runner<'a> {
                     }
                 })
         };
-        usage.windows.retain(|window| {
-            safe(&window.label) && window.group_name.as_deref().is_none_or(safe)
-        });
+        usage
+            .windows
+            .retain(|window| safe(&window.label) && window.group_name.as_deref().is_none_or(safe));
         if !usage.present() {
             return Err(Failure::Empty);
         }

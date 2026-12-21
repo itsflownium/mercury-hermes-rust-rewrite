@@ -53,7 +53,10 @@ pub(super) fn cached_projection(
     let index: Index<Record> = read_index(&index_path(STORAGE, root)?)?;
     let record = if key.is_empty() {
         let id = binding_id(&index, binding.expect("management binding is configured"));
-        let mut candidates = index.records.values().filter(|record| record.bindings.contains(&id));
+        let mut candidates = index
+            .records
+            .values()
+            .filter(|record| record.bindings.contains(&id));
         let candidate = candidates.next();
         candidate.filter(|_| candidates.next().is_none())
     } else {
@@ -69,10 +72,12 @@ pub(super) fn rejected(root: &Url, key: &str) -> bool {
     if key.is_empty() {
         return false;
     }
-    let record = index_path(STORAGE, root)
-        .and_then(|path| read_index::<Record>(&path));
+    let record = index_path(STORAGE, root).and_then(|path| read_index::<Record>(&path));
     record.is_ok_and(|index| {
-        index.records.get(&index.fingerprint(key)).is_some_and(|record| record.rejected)
+        index
+            .records
+            .get(&index.fingerprint(key))
+            .is_some_and(|record| record.rejected)
     })
 }
 
@@ -179,7 +184,8 @@ pub(super) async fn refresh(
         .unwrap_or_default()
         .as_secs();
     let state =
-        tokio::task::spawn_blocking(move || prepare(&root_for_disk, &key_for_disk, binding, now)).await;
+        tokio::task::spawn_blocking(move || prepare(&root_for_disk, &key_for_disk, binding, now))
+            .await;
     let (disk, mut index, fingerprint, mut record) = match state {
         Ok(Ok(Refresh::Cached(cached))) => return cached,
         Ok(Ok(Refresh::Check {

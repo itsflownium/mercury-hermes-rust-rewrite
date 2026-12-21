@@ -75,9 +75,16 @@ impl Usage {
     }
 
     pub fn scoped_limits(&self, now: DateTime<Utc>) -> BTreeSet<&str> {
-        self.windows.iter().filter(|window| window.exhausted(now)).filter_map(|window| {
-            window.group_name.as_deref().or_else(|| window.scoped.then_some(window.label.as_str()))
-        }).collect()
+        self.windows
+            .iter()
+            .filter(|window| window.exhausted(now))
+            .filter_map(|window| {
+                window
+                    .group_name
+                    .as_deref()
+                    .or_else(|| window.scoped.then_some(window.label.as_str()))
+            })
+            .collect()
     }
 
     pub fn fullness(&self, now: DateTime<Utc>) -> Vec<f64> {

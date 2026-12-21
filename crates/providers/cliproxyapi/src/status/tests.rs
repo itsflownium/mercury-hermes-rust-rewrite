@@ -84,7 +84,10 @@ fn account_health_reports_renewal_and_cooldown_without_private_data() {
     );
 
     let error_text = account_row(&error, now, false);
-    assert!(error_text.contains("Subscription expired"), "missing subscription status");
+    assert!(
+        error_text.contains("Subscription expired"),
+        "missing subscription status"
+    );
     assert!(error_text.contains("Renew"), "missing renewal guidance");
     for secret in [
         "internal.test",
@@ -93,7 +96,10 @@ fn account_health_reports_renewal_and_cooldown_without_private_data() {
         "devin-example@example.com",
         "::1",
     ] {
-        assert!(!error_text.contains(secret), "health report exposes a private field");
+        assert!(
+            !error_text.contains(secret),
+            "health report exposes a private field"
+        );
     }
     let cooling_text = account_row(&cooling, now, false);
     assert!(cooling_text.contains(&format!("cooling until {}", utc(retry))));
@@ -103,7 +109,10 @@ fn account_health_reports_renewal_and_cooldown_without_private_data() {
     assert_eq!(cooling.state(expires + TimeDelta::seconds(1)), "error");
     let summary = health_summary("Devin".into(), &[&error, &cooling, &limited], now, true);
     for marker in ["next retry", "next free", "1 requires sign-in"] {
-        assert!(summary.contains(marker), "health summary is missing {marker}");
+        assert!(
+            summary.contains(marker),
+            "health summary is missing {marker}"
+        );
     }
     let limited_text = account_row(&limited, now, false);
     assert!(limited_text.contains("day 100% used"));
@@ -207,22 +216,40 @@ async fn health_reads_recorded_claude_and_codex_quota_from_the_listing() {
     let unexpected = Arc::new(AtomicUsize::new(0));
     let unexpected_requests = unexpected.clone();
     let app = Router::new()
-        .route(V8_LIST, get(move || async move {
-            count.fetch_add(1, Ordering::Relaxed);
-            Json(accounts)
-        }))
+        .route(
+            V8_LIST,
+            get(move || async move {
+                count.fetch_add(1, Ordering::Relaxed);
+                Json(accounts)
+            }),
+        )
         .fallback(move || async move {
             unexpected_requests.fetch_add(1, Ordering::Relaxed);
             StatusCode::NOT_FOUND
         });
     let (endpoint, server) = serve(app).await;
     let key = "recorded-quota-fixture";
-    let pool = Pool { endpoint, credential: key_digest(key) };
+    let pool = Pool {
+        endpoint,
+        credential: key_digest(key),
+    };
     let client = Client::builder().no_proxy().build().unwrap();
 
     for (provider, markers) in [
-        ("claude", ["5h 75% used".into(), format!("wk 100% used → {}", utc(claude_reset))]),
-        ("codex", [format!("5h 100% used → {}", utc(codex_reset)), "wk 29% used".into()]),
+        (
+            "claude",
+            [
+                "5h 75% used".into(),
+                format!("wk 100% used → {}", utc(claude_reset)),
+            ],
+        ),
+        (
+            "codex",
+            [
+                format!("5h 100% used → {}", utc(codex_reset)),
+                "wk 29% used".into(),
+            ],
+        ),
     ] {
         let view = fetch(&client, &pool, key, Some(provider), false, &[key])
             .await
@@ -232,7 +259,10 @@ async fn health_reads_recorded_claude_and_codex_quota_from_the_listing() {
         for marker in markers {
             assert!(text.contains(&marker), "{text}");
         }
-        assert!(text.contains("last seen") && text.contains("5m ago"), "{text}");
+        assert!(
+            text.contains("last seen") && text.contains("5m ago"),
+            "{text}"
+        );
     }
     assert_eq!(listings.load(Ordering::Relaxed), 1);
     assert_eq!(unexpected.load(Ordering::Relaxed), 0);

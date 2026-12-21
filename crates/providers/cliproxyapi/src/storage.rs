@@ -131,9 +131,9 @@ impl Disk {
             match Self::open(path.clone()) {
                 Err(error)
                     if Instant::now() < deadline
-                        && error.downcast_ref::<std::io::Error>().is_some_and(|error| {
-                            error.raw_os_error() == contended
-                        }) =>
+                        && error
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|error| error.raw_os_error() == contended) =>
                 {
                     std::thread::sleep(Duration::from_millis(20));
                 }

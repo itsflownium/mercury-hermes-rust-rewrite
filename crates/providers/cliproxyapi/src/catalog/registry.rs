@@ -38,13 +38,16 @@ fn request(client: &Client) -> RequestBuilder {
         .timeout(TIMEOUT)
 }
 
-pub(in crate) fn cached() -> Option<Arc<Value>> {
+pub(crate) fn cached() -> Option<Arc<Value>> {
     CACHE.lock().expect("models.dev registry").data.clone()
 }
 
-pub(in crate) async fn load(settings: &CliproxyApiOptions) -> Option<Arc<Value>> {
+pub(crate) async fn load(settings: &CliproxyApiOptions) -> Option<Arc<Value>> {
     if !settings.metadata.values().any(|preference| {
-        preference.catalog_provider.as_deref().is_some_and(valid_group)
+        preference
+            .catalog_provider
+            .as_deref()
+            .is_some_and(valid_group)
     }) {
         return None;
     }
@@ -53,7 +56,10 @@ pub(in crate) async fn load(settings: &CliproxyApiOptions) -> Option<Arc<Value>>
     };
     {
         let registry = CACHE.lock().expect("models.dev registry");
-        if registry.retry_at.is_some_and(|retry| Instant::now() < retry) {
+        if registry
+            .retry_at
+            .is_some_and(|retry| Instant::now() < retry)
+        {
             return registry.data.clone();
         }
     }
@@ -110,7 +116,9 @@ fn lookup<'a>(registry: &'a Value, provider: &str, model: &str) -> Option<&'a Va
 fn text(value: &Value) -> Option<String> {
     value
         .as_str()
-        .filter(|value| !value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control))
+        .filter(|value| {
+            !value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
+        })
         .map(str::to_owned)
 }
 
@@ -153,21 +161,27 @@ fn model_override(row: &Value) -> Metadata {
         supports_structured_output: row["supports_structured_output"].as_bool(),
         supports_tools: row["supports_tools"].as_bool(),
         supports_reasoning: row["supports_reasoning"].as_bool().or_else(|| {
-            levels.as_ref().is_some_and(|levels| !levels.is_empty()).then_some(true)
+            levels
+                .as_ref()
+                .is_some_and(|levels| !levels.is_empty())
+                .then_some(true)
         }),
         reasoning_efforts: levels,
         model_family: text(&row["model_family"]),
     }
 }
 
-pub(in crate) fn project(
+pub(crate) fn project(
     id: &str,
     disclosed: &Metadata,
     preference: Option<&CatalogMetadataPreference>,
     registry: Option<&Value>,
 ) -> Metadata {
-    let Some(preference) = preference else { return disclosed.clone(); };
-    let external_row = registry.zip(preference.catalog_provider.as_deref())
+    let Some(preference) = preference else {
+        return disclosed.clone();
+    };
+    let external_row = registry
+        .zip(preference.catalog_provider.as_deref())
         .and_then(|(registry, provider)| lookup(registry, provider, id));
     let mut metadata = external_row.map(external).unwrap_or_default();
     if external_row.is_none()
@@ -177,9 +191,10 @@ pub(in crate) fn project(
     }
     metadata.merge(disclosed.clone());
     let explicit = preference.model_overrides.get(id).or_else(|| {
-        preference.model_overrides.iter().find_map(|(name, value)| {
-            name.eq_ignore_ascii_case(id).then_some(value)
-        })
+        preference
+            .model_overrides
+            .iter()
+            .find_map(|(name, value)| name.eq_ignore_ascii_case(id).then_some(value))
     });
     if let Some(explicit) = explicit {
         metadata.merge(model_override(explicit));

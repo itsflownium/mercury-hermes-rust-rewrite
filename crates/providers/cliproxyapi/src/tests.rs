@@ -1,14 +1,14 @@
 use super::*;
-use mercury_engine::{
-    CancellationToken, Entry, Session,
-    cliproxyapi::BillingGateway,
-    models::{self, GenerationOptions},
-};
 use axum::{
     Json, Router,
     extract::{Query, State},
     http::{HeaderMap, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
+};
+use mercury_engine::{
+    CancellationToken, Entry, Session,
+    cliproxyapi::BillingGateway,
+    models::{self, GenerationOptions},
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -79,10 +79,7 @@ async fn cli_proxy_catalog_reopens_from_disk_without_crossing_client_keys() {
     };
     assert!(cached_catalog(&other).is_none());
     assert_eq!(listings.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        reload(config.clone()).await.unwrap()[0].name,
-        "Live Devin"
-    );
+    assert_eq!(reload(config.clone()).await.unwrap()[0].name, "Live Devin");
     assert_eq!(listings.load(Ordering::SeqCst), 2);
     server.abort();
     let _ = server.await;
@@ -98,13 +95,28 @@ async fn cli_proxy_catalog_reopens_from_disk_without_crossing_client_keys() {
         base_url: config.base_url.clone(),
         api_key: "route-fixture-key".into(),
     });
-    options.groups.insert("cognition".into(), GroupOverride {
-        models: vec!["devin/*".into()], ..Default::default()
-    });
+    options.groups.insert(
+        "cognition".into(),
+        GroupOverride {
+            models: vec!["devin/*".into()],
+            ..Default::default()
+        },
+    );
     let inherited = cached_catalog(&billed).unwrap();
     assert_eq!(inherited[0].id, "devin/cached");
-    assert!(inherited[0].provider_groups.iter().any(|group| group == "cognition"));
-    assert!(cached_catalog(&Config { api_key: other.api_key, ..billed }).is_none());
+    assert!(
+        inherited[0]
+            .provider_groups
+            .iter()
+            .any(|group| group == "cognition")
+    );
+    assert!(
+        cached_catalog(&Config {
+            api_key: other.api_key,
+            ..billed
+        })
+        .is_none()
+    );
 }
 
 #[tokio::test]
@@ -135,7 +147,13 @@ async fn missing_imported_client_key_cannot_reuse_an_anonymous_listing() {
         ..Default::default()
     });
     assert!(cached_catalog(&config).is_none());
-    assert!(reload(config).await.unwrap_err().to_string().contains("CPA_CLIENT"));
+    assert!(
+        reload(config)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("CPA_CLIENT")
+    );
     assert_eq!(requests.load(Ordering::SeqCst), requests_before_import);
     server.abort();
 }
@@ -166,7 +184,9 @@ async fn model_picker_persists_an_empty_catalog_and_ignores_invalid_listings() {
         .await
         .unwrap();
     let refresh = json!({"refresh": true});
-    let new = dispatch(&gateway, "model.options", &refresh, true).await.unwrap();
+    let new = dispatch(&gateway, "model.options", &refresh, true)
+        .await
+        .unwrap();
     assert_eq!(new["providers"][0]["models"], json!(["devin/cached"]));
     assert_eq!(new["providers"][0]["groups"][0]["slug"], "devin");
 
@@ -175,13 +195,17 @@ async fn model_picker_persists_an_empty_catalog_and_ignores_invalid_listings() {
         json!({"data": null, "models": []}),
     ] {
         *listing.lock().unwrap() = invalid_payload;
-        let invalid = dispatch(&gateway, "model.options", &refresh, true).await.unwrap();
+        let invalid = dispatch(&gateway, "model.options", &refresh, true)
+            .await
+            .unwrap();
         assert_eq!(invalid["providers"][0]["models"], json!(["devin/cached"]));
         assert!(invalid["providers"][0]["warning"].is_string());
     }
 
     *listing.lock().unwrap() = json!({"data": []});
-    let empty = dispatch(&gateway, "model.options", &refresh, true).await.unwrap();
+    let empty = dispatch(&gateway, "model.options", &refresh, true)
+        .await
+        .unwrap();
     assert_eq!(empty["providers"][0]["models"], json!([]));
     assert_eq!(empty["providers"][0]["groups"], json!([]));
     assert!(empty["providers"][0]["warning"].is_null());
@@ -190,14 +214,19 @@ async fn model_picker_persists_an_empty_catalog_and_ignores_invalid_listings() {
     server.abort();
     let _ = server.await;
     let key = CatalogKey::new(&config, root(&config.base_url).unwrap()).unwrap();
-    CATALOGS.lock().unwrap().retain(|(candidate, _)| *candidate != key);
+    CATALOGS
+        .lock()
+        .unwrap()
+        .retain(|(candidate, _)| *candidate != key);
     assert!(cached_catalog(&config).unwrap().is_empty());
     assert!(context_length(&config).is_none());
 
     let gateway = Gateway::start(GatewayConfig::new(profile.path(), config))
         .await
         .unwrap();
-    let offline = dispatch(&gateway, "model.options", &refresh, true).await.unwrap();
+    let offline = dispatch(&gateway, "model.options", &refresh, true)
+        .await
+        .unwrap();
     assert_eq!(offline["providers"][0]["models"], json!([]));
     assert_eq!(offline["providers"][0]["groups"], json!([]));
     assert!(offline["providers"][0]["warning"].is_string());
@@ -209,16 +238,33 @@ async fn normal_catalog_refreshes_on_expiry_and_group_labels_keep_the_saved_snap
     register();
     let listings = Arc::new(AtomicUsize::new(0));
     let requests = listings.clone();
-    let app = Router::new().route("/v1/models", axum::routing::get(move |headers: HeaderMap| {
-        // Track the authoritative listing separately from the metadata probes.
-        let extended = headers.contains_key("anthropic-version")
-            || headers.get("user-agent").is_some_and(|ua| ua.as_bytes().ends_with(b"grok-shell-compatible"));
-        let number = if extended { requests.load(Ordering::SeqCst) } else { requests.fetch_add(1, Ordering::SeqCst) };
-        async move { Json(json!({"data":[{"id":if number == 0 { "devin/old" } else { "devin/new" }}]})) }
-    }));
+    let app = Router::new().route(
+        "/v1/models",
+        axum::routing::get(move |headers: HeaderMap| {
+            // Track the authoritative listing separately from the metadata probes.
+            let extended = headers.contains_key("anthropic-version")
+                || headers
+                    .get("user-agent")
+                    .is_some_and(|ua| ua.as_bytes().ends_with(b"grok-shell-compatible"));
+            let number = if extended {
+                requests.load(Ordering::SeqCst)
+            } else {
+                requests.fetch_add(1, Ordering::SeqCst)
+            };
+            async move {
+                Json(json!({"data":[{"id":if number == 0 { "devin/old" } else { "devin/new" }}]}))
+            }
+        }),
+    );
     let (url, server) = serve(app).await;
     let mut settings = CliproxyApiOptions::default();
-    settings.groups.insert("devin".into(), GroupOverride { display_name: "Before".into(), ..Default::default() });
+    settings.groups.insert(
+        "devin".into(),
+        GroupOverride {
+            display_name: "Before".into(),
+            ..Default::default()
+        },
+    );
     let mut config = fixture_config(url, settings);
     let list = |config: Config| models::list_catalog(config, false);
     assert_eq!(list(config.clone()).await.unwrap()[0].id, "devin/old");
@@ -230,8 +276,15 @@ async fn normal_catalog_refreshes_on_expiry_and_group_labels_keep_the_saved_snap
     assert_eq!(list(config.clone()).await.unwrap()[0].id, "devin/new");
     assert_eq!(listings.load(Ordering::SeqCst), 2);
 
-    CATALOGS.lock().unwrap().retain(|(candidate, _)| *candidate != key);
-    Arc::make_mut(config.cliproxyapi.as_mut().unwrap()).groups.get_mut("devin").unwrap().display_name = "Renamed".into();
+    CATALOGS
+        .lock()
+        .unwrap()
+        .retain(|(candidate, _)| *candidate != key);
+    Arc::make_mut(config.cliproxyapi.as_mut().unwrap())
+        .groups
+        .get_mut("devin")
+        .unwrap()
+        .display_name = "Renamed".into();
     server.abort();
     let _ = server.await;
     assert_eq!(cached_catalog(&config).unwrap()[0].id, "devin/new");
@@ -249,14 +302,20 @@ fn provider_preferences_patch_each_disclosed_metadata_field_in_its_own_group() {
         catalog_provider: Some("anthropic".into()),
         model_overrides: BTreeMap::from([(id.into(), model)]),
     };
-    settings.metadata.insert("".into(), preference(json!({
-        "context_window": 32000,
-        "model_family": "custom-family",
-    })));
-    settings.metadata.insert("claude".into(), preference(json!({
-        "max_output_tokens": 8192,
-        "supports_reasoning": false,
-    })));
+    settings.metadata.insert(
+        "".into(),
+        preference(json!({
+            "context_window": 32000,
+            "model_family": "custom-family",
+        })),
+    );
+    settings.metadata.insert(
+        "claude".into(),
+        preference(json!({
+            "max_output_tokens": 8192,
+            "supports_reasoning": false,
+        })),
+    );
     let registry = json!({"anthropic": {"models": {
         id: {
             "limit": {"context": 11000, "output": 3000},
@@ -271,22 +330,37 @@ fn provider_preferences_patch_each_disclosed_metadata_field_in_its_own_group() {
         provider_groups: vec!["claude".into(), "xai".into()],
         ..Default::default()
     }];
-    let disclosed = HashMap::from([(id.into(), Metadata {
-        context_length: Some(16000),
-        max_output_tokens: Some(4096),
-        supports_vision: Some(true),
-        ..Metadata::default()
-    })]);
-    let management = management::Management {
-        definitions: HashMap::from([(id.into(), Metadata {
-            context_length: Some(24000),
-            supports_reasoning: Some(true),
-            reasoning_efforts: Some(vec!["low".into(), "high".into()]),
+    let disclosed = HashMap::from([(
+        id.into(),
+        Metadata {
+            context_length: Some(16000),
+            max_output_tokens: Some(4096),
+            supports_vision: Some(true),
             ..Metadata::default()
-        })]),
+        },
+    )]);
+    let management = management::Management {
+        definitions: HashMap::from([(
+            id.into(),
+            Metadata {
+                context_length: Some(24000),
+                supports_reasoning: Some(true),
+                reasoning_efforts: Some(vec!["low".into(), "high".into()]),
+                ..Metadata::default()
+            },
+        )]),
         ..Default::default()
     };
-    let snapshot = snapshot(models, disclosed, management, Default::default(), &settings, Some(&registry), true).unwrap();
+    let snapshot = snapshot(
+        models,
+        disclosed,
+        management,
+        Default::default(),
+        &settings,
+        Some(&registry),
+        true,
+    )
+    .unwrap();
     assert_eq!(snapshot.models.len(), 1);
     let model = &snapshot.models[0];
     assert_eq!(model.context_length, Some(32000));
@@ -315,9 +389,8 @@ fn provider_preferences_patch_each_disclosed_metadata_field_in_its_own_group() {
 #[tokio::test]
 async fn imported_management_binding_keeps_its_projection_only_until_rejection() {
     let service = Arc::new(Proxy::default());
-    let (proxy_url, server) = serve(
-        Router::new().fallback(proxy).with_state(service.clone()),
-    ).await;
+    let (proxy_url, server) =
+        serve(Router::new().fallback(proxy).with_state(service.clone())).await;
     let mut settings = CliproxyApiOptions::default();
     settings.management_api_key = ADMIN_KEY.into();
     settings.management_binding = Some([23; 32]);
@@ -330,7 +403,9 @@ async fn imported_management_binding_keeps_its_projection_only_until_rejection()
     assert!(requests > 0);
 
     let mut unavailable = config.clone();
-    Arc::make_mut(unavailable.cliproxyapi.as_mut().unwrap()).management_api_key.clear();
+    Arc::make_mut(unavailable.cliproxyapi.as_mut().unwrap())
+        .management_api_key
+        .clear();
     let borrowed = shared(cached_catalog(&unavailable).unwrap());
     assert_eq!(borrowed.provider_groups, observed.provider_groups);
     assert_eq!(borrowed.context_length, observed.context_length);
@@ -344,7 +419,13 @@ async fn imported_management_binding_keeps_its_projection_only_until_rejection()
         shared(cached_catalog(&changed).unwrap()).provider_groups,
         ["claude"],
     );
-    assert!(cached_catalog(&Config { api_key: "different-client".into(), ..changed }).is_none());
+    assert!(
+        cached_catalog(&Config {
+            api_key: "different-client".into(),
+            ..changed
+        })
+        .is_none()
+    );
 
     management::OperatorGuard::acquire(root(&config.base_url).unwrap(), ADMIN_KEY.into())
         .await
@@ -364,10 +445,13 @@ async fn imported_management_binding_keeps_its_projection_only_until_rejection()
 async fn cpa_operator_waits_for_catalog_and_coalesces_status() {
     let requests = Arc::new(AtomicUsize::new(0));
     let calls = requests.clone();
-    let app = Router::new().route("/v8/management/credentials", axum::routing::get(move || {
-        calls.fetch_add(1, Ordering::SeqCst);
-        async { Json(json!({"files":[{"provider":"devin","status":"active"}]})) }
-    }));
+    let app = Router::new().route(
+        "/v8/management/credentials",
+        axum::routing::get(move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async { Json(json!({"files":[{"provider":"devin","status":"active"}]})) }
+        }),
+    );
     let (url, server) = serve(app).await;
     let mut settings = CliproxyApiOptions::default();
     settings.management_api_key = ADMIN_KEY.into();
@@ -382,8 +466,14 @@ async fn cpa_operator_waits_for_catalog_and_coalesces_status() {
     assert_eq!(requests.load(Ordering::SeqCst), 0);
     drop(discovery);
     for report in [first, second] {
-        assert!(tokio::time::timeout(Duration::from_secs(3), report).await.unwrap().unwrap()
-            .unwrap().contains("Devin · 1 account · 1 active"));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3), report)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+                .contains("Devin · 1 account · 1 active")
+        );
     }
     assert_eq!(requests.load(Ordering::SeqCst), 1);
     server.abort();
@@ -471,9 +561,16 @@ async fn cpa_status_reports_cached_and_live_devin_quota_with_shared_auth_latch()
     );
     assert!(quota.contains("Devin · 3 accounts · 1 have room · 1 out (next free"));
     assert!(quota.contains("1 failed"));
-    let positions = ["day 75% used", "day 100% used", "Devin rejected the account token"]
-        .map(|marker| quota.find(marker).unwrap());
-    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{quota}");
+    let positions = [
+        "day 75% used",
+        "day 100% used",
+        "Devin rejected the account token",
+    ]
+    .map(|marker| quota.find(marker).unwrap());
+    assert!(
+        positions.windows(2).all(|pair| pair[0] < pair[1]),
+        "{quota}"
+    );
     for text in [&health, &quota] {
         for private in [
             "alice@example.test",
@@ -486,7 +583,9 @@ async fn cpa_status_reports_cached_and_live_devin_quota_with_shared_auth_latch()
         }
     }
     assert_eq!(operations.lock().unwrap().len(), 4);
-    let cached = report(config.clone(), Some("devin"), true, true).await.unwrap();
+    let cached = report(config.clone(), Some("devin"), true, true)
+        .await
+        .unwrap();
     assert!(cached.contains("Cached ") && cached.ends_with(&quota));
     assert_eq!(operations.lock().unwrap().len(), 4);
 
@@ -506,10 +605,7 @@ async fn cpa_status_reports_cached_and_live_devin_quota_with_shared_auth_latch()
             .to_string()
             .contains("rejected")
     );
-    assert_eq!(
-        reload(config).await.unwrap()[0].provider_groups,
-        ["gemini"]
-    );
+    assert_eq!(reload(config).await.unwrap()[0].provider_groups, ["gemini"]);
     assert_eq!(
         operations
             .lock()
@@ -575,13 +671,15 @@ async fn catalog_rejection_invalidates_cached_health_and_quota_for_that_key() {
             match uri.path() {
                 "/v8/management/credentials" => Json(json!({"files":[
                     {"provider":"devin","auth_index":"fixture-index","status":"active"}
-                ]})).into_response(),
+                ]}))
+                .into_response(),
                 "/v8/management/requests/api-call" => Json(json!({
                     "status_code":200,
                     "body":json!({"userStatus":{"planStatus":{
                         "dailyQuotaRemainingPercent":if key == ADMIN_KEY { 70 } else { 55 },
                     }}}).to_string()
-                })).into_response(),
+                }))
+                .into_response(),
                 _ => panic!("Unexpected management operation"),
             }
         }
@@ -707,7 +805,8 @@ async fn cpa_quota_probes_selected_vendors_and_plugin_without_disclosing_identif
                 status = 503;
                 json!({})
             }
-            "https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:retrieveUserQuotaSummary" => {
+            "https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:retrieveUserQuotaSummary" =>
+            {
                 json!({"groups":[
                     {"displayName":"Gemini Pro","buckets":[{"window":"5h","remainingFraction":0.0}]},
                     {"displayName":"Gemini Flash","buckets":[{"window":"weekly","remainingFraction":"20%"}]}
@@ -762,13 +861,13 @@ async fn cpa_quota_probes_selected_vendors_and_plugin_without_disclosing_identif
             && codex.contains("subscription until Dec 04")
     );
     assert_eq!(operations.lock().unwrap().len(), 2);
-    let cached = report(config.clone(), Some("codex"), true, true).await.unwrap();
+    let cached = report(config.clone(), Some("codex"), true, true)
+        .await
+        .unwrap();
     assert!(cached.contains("Cached ") && cached.ends_with(&codex));
     assert_eq!(operations.lock().unwrap().len(), 2);
 
-    let output = report(config.clone(), None, true, true)
-        .await
-        .unwrap();
+    let output = report(config.clone(), None, true, true).await.unwrap();
     for figure in [
         "max20",
         "fable 90% used",
@@ -804,9 +903,7 @@ async fn cpa_quota_probes_selected_vendors_and_plugin_without_disclosing_identif
         );
     }
     let before_plugin = operations.lock().unwrap().len();
-    let plugin = report(config, Some("plugin"), true, true)
-        .await
-        .unwrap();
+    let plugin = report(config, Some("plugin"), true, true).await.unwrap();
     assert!(plugin.contains("kiro_pro") && !plugin.contains("Codex"));
     assert_eq!(
         &operations.lock().unwrap()[before_plugin..],
@@ -1097,16 +1194,30 @@ async fn cliproxyapi_catalog_and_billing_use_three_credential_scopes() {
         let profile = tempfile::tempdir().unwrap();
         let mut session = Session::open_for_profile(profile.path(), None, profile.path()).unwrap();
         let (events, _receive) = async_channel::unbounded();
-        session.turn_with_options(config, GenerationOptions {
-            provider_group: group.map(str::to_owned),
-            reasoning_effort: Some(effort.into()),
-            ..Default::default()
-        }, "Test the configured route".into(), vec![], events, CancellationToken::new()).await.unwrap();
+        session
+            .turn_with_options(
+                config,
+                GenerationOptions {
+                    provider_group: group.map(str::to_owned),
+                    reasoning_effort: Some(effort.into()),
+                    ..Default::default()
+                },
+                "Test the configured route".into(),
+                vec![],
+                events,
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
         let turn = session.history().turns.last().unwrap();
-        let text: String = turn.entries.iter().filter_map(|entry| match entry {
-            Entry::Assistant { text, .. } => Some(text.as_str()),
-            _ => None,
-        }).collect();
+        let text: String = turn
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Assistant { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
         assert_eq!(text, expected, "{:?}", turn.status);
     }
     let requests = billing_state.requests.lock().unwrap();
@@ -1167,10 +1278,7 @@ async fn cliproxyapi_stops_rejected_management_key_and_supports_legacy_api() {
             api_key: token.to_owned(),
             ..config.clone()
         };
-        assert_eq!(
-            reload(config).await.unwrap()[0].provider_groups,
-            ["gemini"]
-        );
+        assert_eq!(reload(config).await.unwrap()[0].provider_groups, ["gemini"]);
     }
     assert_eq!(denied.load(Ordering::SeqCst), 1);
     let mut config = config;
@@ -1193,11 +1301,15 @@ async fn cliproxyapi_groups_catalog_models_and_routes_each_model() {
     register();
 
     const OPENAI_TEXT: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
-    const ANTHROPIC_TEXT: &str = include_str!("../../../engine/src/provider/fixtures/anthropic_text.sse");
+    const ANTHROPIC_TEXT: &str =
+        include_str!("../../../engine/src/provider/fixtures/anthropic_text.sse");
 
     fn sse(text: &'static str) -> Response {
-        let chunks = text.as_bytes().chunks(7)
-            .map(|part| Ok::<_, Infallible>(Bytes::copy_from_slice(part))).collect::<Vec<_>>();
+        let chunks = text
+            .as_bytes()
+            .chunks(7)
+            .map(|part| Ok::<_, Infallible>(Bytes::copy_from_slice(part)))
+            .collect::<Vec<_>>();
         Response::builder()
             .header("content-type", "text/event-stream; charset=utf-8")
             .body(Body::from_stream(futures_util::stream::iter(chunks)))
@@ -1207,49 +1319,67 @@ async fn cliproxyapi_groups_catalog_models_and_routes_each_model() {
     let catalog_calls = Arc::new(AtomicUsize::new(0));
     let seen = catalog_calls.clone();
     let app = Router::new()
-        .route("/proxy/v1/models", get(move |headers: HeaderMap, uri: Uri| {
-            let seen = seen.clone();
-            async move {
-                seen.fetch_add(1, Ordering::SeqCst);
-                assert!(uri.query().is_none());
-                let models = match headers["authorization"].to_str().unwrap() {
-                    "Bearer catalog-test-key" => json!([
-                        {"id":"shared-model","owned_by":"openai"},
-                        {"id":"messages-model","owned_by":"anthropic"},
-                        {"id":"chat-model","owned_by":"google"},
-                        {"id":"devin/claude-opus-5","owned_by":"anthropic"},
-                        {"id":"devin/gpt-5-5","owned_by":"openai"},
-                        {"id":"devin/swe-2","owned_by":"cognition"},
-                        {"id":"team/devin/claude-fable-5-2","owned_by":"anthropic"},
-                    ]),
-                    "Bearer second-test-key" => json!([{"id":"shared-model","owned_by":"google"}]),
-                    key => panic!("Unexpected test key {key}"),
+        .route(
+            "/proxy/v1/models",
+            get(move |headers: HeaderMap, uri: Uri| {
+                let seen = seen.clone();
+                async move {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    assert!(uri.query().is_none());
+                    let models = match headers["authorization"].to_str().unwrap() {
+                        "Bearer catalog-test-key" => json!([
+                            {"id":"shared-model","owned_by":"openai"},
+                            {"id":"messages-model","owned_by":"anthropic"},
+                            {"id":"chat-model","owned_by":"google"},
+                            {"id":"devin/claude-opus-5","owned_by":"anthropic"},
+                            {"id":"devin/gpt-5-5","owned_by":"openai"},
+                            {"id":"devin/swe-2","owned_by":"cognition"},
+                            {"id":"team/devin/claude-fable-5-2","owned_by":"anthropic"},
+                        ]),
+                        "Bearer second-test-key" => {
+                            json!([{"id":"shared-model","owned_by":"google"}])
+                        }
+                        key => panic!("Unexpected test key {key}"),
+                    };
+                    Json(json!({"data":models}))
+                }
+            }),
+        )
+        .route(
+            "/proxy/v1/chat/completions",
+            post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                let key = if body["model"] == "shared-model" {
+                    "second-test-key"
+                } else {
+                    "catalog-test-key"
                 };
-                Json(json!({"data":models}))
-            }
-        }))
-        .route("/proxy/v1/chat/completions", post(|headers: HeaderMap, Json(body): Json<Value>| async move {
-            let key = if body["model"] == "shared-model" { "second-test-key" } else { "catalog-test-key" };
-            assert_eq!(headers["authorization"], format!("Bearer {key}").as_str());
-            assert!(body["messages"].is_array());
-            sse(OPENAI_TEXT)
-        }))
-        .route("/proxy/v1/messages", post(|headers: HeaderMap, Json(body): Json<Value>| async move {
-            assert_eq!(headers["x-api-key"], "catalog-test-key");
-            assert_eq!(headers["anthropic-version"], "2023-06-01");
-            assert_eq!(body["model"], "messages-model");
-            sse(ANTHROPIC_TEXT)
-        }))
-        .route("/proxy/v1/responses", post(|headers: HeaderMap, Json(body): Json<Value>| async move {
-            assert_eq!(headers["authorization"], "Bearer catalog-test-key");
-            assert!(!headers.contains_key("originator"));
-            assert_eq!(body["model"], "shared-model");
-            assert!(body["input"].is_array());
-            sse(concat!(
-                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Responses\"}\n\n",
-                "data: {\"type\":\"response.completed\"}\n\n",
-            ))
-        }));
+                assert_eq!(headers["authorization"], format!("Bearer {key}").as_str());
+                assert!(body["messages"].is_array());
+                sse(OPENAI_TEXT)
+            }),
+        )
+        .route(
+            "/proxy/v1/messages",
+            post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert_eq!(headers["x-api-key"], "catalog-test-key");
+                assert_eq!(headers["anthropic-version"], "2023-06-01");
+                assert_eq!(body["model"], "messages-model");
+                sse(ANTHROPIC_TEXT)
+            }),
+        )
+        .route(
+            "/proxy/v1/responses",
+            post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert_eq!(headers["authorization"], "Bearer catalog-test-key");
+                assert!(!headers.contains_key("originator"));
+                assert_eq!(body["model"], "shared-model");
+                assert!(body["input"].is_array());
+                sse(concat!(
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Responses\"}\n\n",
+                    "data: {\"type\":\"response.completed\"}\n\n",
+                ))
+            }),
+        );
     let (base, server) = serve(app).await;
     let config = Config {
         base_url: format!("{base}/proxy"),
@@ -1260,16 +1390,22 @@ async fn cliproxyapi_groups_catalog_models_and_routes_each_model() {
         cliproxyapi: None,
     };
     let models = models::discover(config.clone()).await.unwrap();
-    let groups = models.iter().map(|model| (model.id.as_str(), model.provider_groups[0].as_str())).collect::<Vec<_>>();
-    assert_eq!(groups, [
-        ("chat-model", "gemini"),
-        ("devin/claude-opus-5", "devin"),
-        ("devin/gpt-5-5", "devin"),
-        ("devin/swe-2", "devin"),
-        ("messages-model", "claude"),
-        ("shared-model", "codex"),
-        ("team/devin/claude-fable-5-2", "devin"),
-    ]);
+    let groups = models
+        .iter()
+        .map(|model| (model.id.as_str(), model.provider_groups[0].as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        groups,
+        [
+            ("chat-model", "gemini"),
+            ("devin/claude-opus-5", "devin"),
+            ("devin/gpt-5-5", "devin"),
+            ("devin/swe-2", "devin"),
+            ("messages-model", "claude"),
+            ("shared-model", "codex"),
+            ("team/devin/claude-fable-5-2", "devin"),
+        ]
+    );
     for (model, text) in [
         ("chat-model", "Hello"),
         ("devin/claude-opus-5", "Hello"),
@@ -1280,16 +1416,29 @@ async fn cliproxyapi_groups_catalog_models_and_routes_each_model() {
         ("shared-model", "Responses"),
         ("unlisted-model", "Hello"),
     ] {
-        let config = Config { model: model.into(), ..config.clone() };
-        let reply = mercury_engine::oneshot(config, "Be brief.", "Hello").await
+        let config = Config {
+            model: model.into(),
+            ..config.clone()
+        };
+        let reply = mercury_engine::oneshot(config, "Be brief.", "Hello")
+            .await
             .unwrap_or_else(|error| panic!("{model}: {error}"));
         assert_eq!(reply, text);
     }
     assert_eq!(catalog_calls.load(Ordering::SeqCst), 3);
 
     // A second key at the same URL sees a different owner for the same model.
-    let config = Config { model: "shared-model".into(), api_key: "second-test-key".into(), ..config };
-    assert_eq!(mercury_engine::oneshot(config, "Be brief.", "Hello").await.unwrap(), "Hello");
+    let config = Config {
+        model: "shared-model".into(),
+        api_key: "second-test-key".into(),
+        ..config
+    };
+    assert_eq!(
+        mercury_engine::oneshot(config, "Be brief.", "Hello")
+            .await
+            .unwrap(),
+        "Hello"
+    );
     assert_eq!(catalog_calls.load(Ordering::SeqCst), 4);
     server.abort();
 }

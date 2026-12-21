@@ -50,7 +50,11 @@ impl Proxy {
         // test in this process would otherwise serve the earlier test's
         // cached listing without touching this proxy's counters.
         static PROXY_KEYS: AtomicUsize = AtomicUsize::new(0);
-        let key = format!("fixture-management-key-{}-{}", std::process::id(), PROXY_KEYS.fetch_add(1, Ordering::SeqCst));
+        let key = format!(
+            "fixture-management-key-{}-{}",
+            std::process::id(),
+            PROXY_KEYS.fetch_add(1, Ordering::SeqCst)
+        );
         let list_key = key.clone();
         let probe_key = key.clone();
         let app = Router::new()

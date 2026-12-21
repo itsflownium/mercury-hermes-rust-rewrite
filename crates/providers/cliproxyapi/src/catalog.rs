@@ -2,9 +2,9 @@ use super::{
     Metadata, key_digest,
     storage::{Disk, Index, index_path, read_index},
 };
-use mercury_engine::cliproxyapi::{self, CliproxyApiOptions, url};
 use anyhow::{Result, ensure};
 use futures_util::{StreamExt, stream};
+use mercury_engine::cliproxyapi::{self, CliproxyApiOptions, url};
 use reqwest::{Client, RequestBuilder, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -42,7 +42,9 @@ pub(super) async fn read<T: DeserializeOwned>(
     request: RequestBuilder,
     max_bytes: usize,
 ) -> Result<T, ReadError> {
-    read_with_headers(request, max_bytes).await.map(|(body, _)| body)
+    read_with_headers(request, max_bytes)
+        .await
+        .map(|(body, _)| body)
 }
 
 pub(super) async fn read_with_headers<T: DeserializeOwned>(
@@ -211,9 +213,9 @@ pub(super) fn definition(row: &Value) -> Metadata {
             .or_else(|| number(&row["outputTokenLimit"])),
         supports_vision: vision(&row["supportedInputModalities"]),
         supports_reasoning: thinking.then_some(true),
-        reasoning_efforts: thinking.then(|| {
-            efforts(entries(&row["thinking"], "levels").filter_map(Value::as_str))
-        }).filter(|levels| !levels.is_empty()),
+        reasoning_efforts: thinking
+            .then(|| efforts(entries(&row["thinking"], "levels").filter_map(Value::as_str)))
+            .filter(|levels| !levels.is_empty()),
         ..Metadata::default()
     }
 }
@@ -274,8 +276,13 @@ fn billing_keys(settings: &CliproxyApiOptions) -> BTreeMap<[u8; 32], String> {
 }
 
 pub(super) fn cached_billing(settings: &CliproxyApiOptions) -> Result<BillingLists> {
-    let Some(billing) = &settings.billing else { return Ok(BillingLists::new()); };
-    load_billing(&cliproxyapi::root(&billing.base_url)?, billing_keys(settings))
+    let Some(billing) = &settings.billing else {
+        return Ok(BillingLists::new());
+    };
+    load_billing(
+        &cliproxyapi::root(&billing.base_url)?,
+        billing_keys(settings),
+    )
 }
 
 pub(super) async fn billing_lists(
@@ -340,9 +347,7 @@ pub(super) async fn billing_lists(
     Ok(previous)
 }
 
-pub(super) fn group_patterns(
-    group: &cliproxyapi::GroupOverride,
-) -> Result<Vec<glob::Pattern>> {
+pub(super) fn group_patterns(group: &cliproxyapi::GroupOverride) -> Result<Vec<glob::Pattern>> {
     let patterns = group
         .models
         .iter()

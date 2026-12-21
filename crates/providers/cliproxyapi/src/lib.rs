@@ -15,7 +15,10 @@ use futures_util::future::BoxFuture;
 use mercury_engine::{
     Config, ProviderKind,
     cliproxyapi::{CliproxyApiOptions, GroupOverride, Wire, root, url, valid_group},
-    models::{Model, ModelMetadata as Metadata, ModelRoute, ProviderCatalog, read_catalog, register_cliproxyapi},
+    models::{
+        Model, ModelMetadata as Metadata, ModelRoute, ProviderCatalog, read_catalog,
+        register_cliproxyapi,
+    },
 };
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
@@ -248,7 +251,10 @@ impl PartialEq for CatalogKey {
 }
 
 fn uses_configured_management_root(settings: &CliproxyApiOptions, root: &Url) -> bool {
-    settings.imported.as_ref().and_then(|profile| profile.source_base.as_deref())
+    settings
+        .imported
+        .as_ref()
+        .and_then(|profile| profile.source_base.as_deref())
         .is_none_or(|configured| configured == root.as_str())
 }
 
@@ -288,7 +294,10 @@ impl CatalogKey {
                 group.billing_api_key = group.billing_api_key.trim().to_owned();
                 *group != GroupOverride::default()
             });
-            if !settings.management_api_key.is_empty() || settings.billing.is_some() || !settings.groups.is_empty() {
+            if !settings.management_api_key.is_empty()
+                || settings.billing.is_some()
+                || !settings.groups.is_empty()
+            {
                 digest.update(&serde_json::to_vec(&settings)?);
             }
             if let Some(binding) = settings.management_binding {
@@ -305,18 +314,25 @@ impl CatalogKey {
                 && !profile.group_key_envs.is_empty()
             {
                 digest.update(b"\0billing-bindings\0");
-                digest.update(&serde_json::to_vec(&profile.group_key_envs.keys().collect::<Vec<_>>())?);
+                digest.update(&serde_json::to_vec(
+                    &profile.group_key_envs.keys().collect::<Vec<_>>(),
+                )?);
                 legacy = digest.clone();
             }
         }
-        if let Some(selection) = config.cliproxyapi.as_deref()
+        if let Some(selection) = config
+            .cliproxyapi
+            .as_deref()
             .and_then(|settings| settings.imported.as_ref())
             .and_then(|profile| profile.selected.as_ref())
             .filter(|route| route.wire.is_some() || route.base_url.is_some())
         {
             digest.update(b"\0explicit-route\0");
             digest.update(&serde_json::to_vec(&(
-                &selection.model, &selection.group, selection.wire, &selection.base_url,
+                &selection.model,
+                &selection.group,
+                selection.wire,
+                &selection.base_url,
             ))?);
             legacy = digest.clone();
         }
@@ -431,18 +447,34 @@ impl Source {
             .map(|snapshot| snapshot.billing.clone())
             .unwrap_or_default();
         let (metadata, management, billing, registry) = if models.is_empty() {
-            (HashMap::new(), management::Management::default(), last_billing, None)
+            (
+                HashMap::new(),
+                management::Management::default(),
+                last_billing,
+                None,
+            )
         } else if extended {
             let (metadata, management, billing, registry) = tokio::join!(
                 catalog::metadata(&self.client, &self.root, client_key, &known),
-                management::refresh(&self.client, &self.root, management_key, key.management_binding),
+                management::refresh(
+                    &self.client,
+                    &self.root,
+                    management_key,
+                    key.management_binding
+                ),
                 catalog::billing_lists(&self.client, settings, last_billing),
                 catalog::registry::load(settings),
             );
             (metadata, management, billing?, registry)
         } else {
-            let management = management::cached(&self.root, management_key, key.management_binding).await;
-            (HashMap::new(), management, last_billing, catalog::registry::cached())
+            let management =
+                management::cached(&self.root, management_key, key.management_binding).await;
+            (
+                HashMap::new(),
+                management,
+                last_billing,
+                catalog::registry::cached(),
+            )
         };
         let source = extended.then(|| SourceCatalog {
             fetched_at: chrono::Utc::now().timestamp_millis(),
@@ -450,7 +482,15 @@ impl Source {
             public: metadata.clone(),
         });
         Ok((
-            snapshot(models, metadata, management, billing, settings, registry.as_deref(), extended)?,
+            snapshot(
+                models,
+                metadata,
+                management,
+                billing,
+                settings,
+                registry.as_deref(),
+                extended,
+            )?,
             source,
         ))
     }
@@ -505,11 +545,13 @@ fn snapshot(
         if let Some(definition) = definition {
             disclosed.merge(definition.clone());
         }
-        let defaults = catalog::registry::project(&model.id, &disclosed, settings.metadata.get(""), registry);
+        let defaults =
+            catalog::registry::project(&model.id, &disclosed, settings.metadata.get(""), registry);
         for group in &memberships {
             let preference = settings.metadata.get(group);
             if preference.is_some() || settings.metadata.contains_key("") {
-                let metadata = catalog::registry::project(&model.id, &disclosed, preference, registry);
+                let metadata =
+                    catalog::registry::project(&model.id, &disclosed, preference, registry);
                 if metadata != defaults {
                     model.group_metadata.insert(group.clone(), metadata);
                 }
@@ -518,7 +560,14 @@ fn snapshot(
         let group_metadata = model.group_metadata.clone();
         defaults.apply(&mut model);
         model.provider_groups = memberships;
-        routes.insert(model.id.clone(), Route { protocol, metadata: defaults, group_metadata });
+        routes.insert(
+            model.id.clone(),
+            Route {
+                protocol,
+                metadata: defaults,
+                group_metadata,
+            },
+        );
         catalog.push(model);
     }
     Ok(Snapshot {
@@ -541,7 +590,9 @@ fn filter_billed(
         return models;
     }
     let available = |group| {
-        settings.billing_key(group).map(|key| billing.get(&key_digest(key)))
+        settings
+            .billing_key(group)
+            .map(|key| billing.get(&key_digest(key)))
     };
     let default = available(None);
     let group_billing: HashMap<_, _> = settings
@@ -558,7 +609,9 @@ fn filter_billed(
                 .unwrap_or(default)
                 .is_some_and(|sold| sold.is_none_or(|sold| sold.contains(id)))
         });
-        model.group_metadata.retain(|group, _| model.provider_groups.contains(group));
+        model
+            .group_metadata
+            .retain(|group, _| model.provider_groups.contains(group));
         model.group_only = !default.is_some_and(|sold| sold.is_none_or(|sold| sold.contains(id)));
         !model.group_only || !model.provider_groups.is_empty()
     });
@@ -566,9 +619,12 @@ fn filter_billed(
 }
 
 fn discard_catalogs(root: &Url, only_borrowed_management: bool) {
-    CATALOGS.lock().expect("CLIProxyAPI catalogs").retain(|(key, _)| {
-        key.root != *root || (only_borrowed_management && !key.borrowed_management)
-    });
+    CATALOGS
+        .lock()
+        .expect("CLIProxyAPI catalogs")
+        .retain(|(key, _)| {
+            key.root != *root || (only_borrowed_management && !key.borrowed_management)
+        });
 }
 
 fn cache_for(key: &CatalogKey) -> Arc<Cache> {
@@ -612,7 +668,8 @@ fn restore_source(key: &CatalogKey, config: &Config) -> Result<Option<Snapshot>>
             &key.root,
             management_key_for(settings, &key.root),
             key.management_binding,
-        ).unwrap_or_default();
+        )
+        .unwrap_or_default();
         let mut restored = snapshot(
             source.models,
             source.public,
@@ -630,7 +687,9 @@ fn restore_source(key: &CatalogKey, config: &Config) -> Result<Option<Snapshot>>
 
     // Earlier builds stored complete unbilled catalogs under a route-specific key.
     // An exact match for the same source, management key and group rules can be reused.
-    if key.borrowed_management || management::rejected(&key.root, settings.management_api_key.trim()) {
+    if key.borrowed_management
+        || management::rejected(&key.root, settings.management_api_key.trim())
+    {
         return Ok(None);
     }
     let Some(_) = settings.billing else {
@@ -820,7 +879,9 @@ async fn infer(source: Source, model: &str) -> Result<Option<Route>> {
             // A concurrent extended refresh may be waiting for management or billing.
             // A public-only read supplies the first turn without publishing over that refresh.
             let plain = tokio::time::timeout(CATALOG_TIMEOUT, source.load(&key, None, false))
-                .await.ok().and_then(Result::ok);
+                .await
+                .ok()
+                .and_then(Result::ok);
             return Ok(cache.snapshot().map_or_else(
                 || plain.and_then(|(snapshot, _)| snapshot.routes.get(model).cloned()),
                 |snapshot| snapshot.routes.get(model).cloned(),

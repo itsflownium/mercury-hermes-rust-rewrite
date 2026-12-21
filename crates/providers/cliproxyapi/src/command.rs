@@ -149,7 +149,10 @@ fn overview(instances: BTreeMap<String, Vec<Instance>>) -> Vec<Target> {
         let mut keyless = Vec::new();
         for alias in aliases {
             if alias.imported_problem().is_some() {
-                targets.push(Target { instance: alias, aliases: Vec::new() });
+                targets.push(Target {
+                    instance: alias,
+                    aliases: Vec::new(),
+                });
             } else if alias.key().is_empty() {
                 keyless.push(alias);
             } else if keys.insert(super::key_digest(alias.key())) {
@@ -165,12 +168,17 @@ fn overview(instances: BTreeMap<String, Vec<Instance>>) -> Vec<Target> {
             }
         }
         // Group aliases with a working management configuration when the same proxy has one.
-        let owner = targets[first..].iter().position(|target| !target.instance.key().is_empty())
+        let owner = targets[first..]
+            .iter()
+            .position(|target| !target.instance.key().is_empty())
             .map(|index| first + index)
             .or_else(|| {
                 let instance = keyless.pop()?;
                 let index = targets.len();
-                targets.push(Target { instance, aliases: Vec::new() });
+                targets.push(Target {
+                    instance,
+                    aliases: Vec::new(),
+                });
                 Some(index)
             });
         if let Some(target) = owner.and_then(|index| targets.get_mut(index)) {
@@ -216,7 +224,8 @@ pub(super) async fn run(root: &Path, current: Config, args: &str) -> Result<Stri
         let instances = settings(&root, current)?;
         let diagnostics = configuration::diagnostics(&root, owned_endpoint.as_deref());
         Ok::<_, anyhow::Error>((instances, diagnostics))
-    }).await??;
+    })
+    .await??;
     if instances.is_empty() {
         return Ok(if diagnostics.is_empty() {
             "Add a CLIProxyAPI endpoint in Provider settings".into()
@@ -263,7 +272,8 @@ pub(super) async fn run(root: &Path, current: Config, args: &str) -> Result<Stri
             .unwrap()
             .1;
         let instance = aliases.remove(index);
-        if instance.key().is_empty() && instance.imported_problem().is_none()
+        if instance.key().is_empty()
+            && instance.imported_problem().is_none()
             && let Some(owner) = aliases.iter().find(|alias| !alias.key().is_empty())
         {
             let name = &owner.names[0];
@@ -292,7 +302,9 @@ pub(super) async fn run(root: &Path, current: Config, args: &str) -> Result<Stri
                 match tokio::time::timeout(
                     remaining,
                     cliproxyapi_status(target.instance.config, group, detail, live),
-                ).await {
+                )
+                .await
+                {
                     Ok(Ok(text)) => text,
                     Ok(Err(error)) => error.to_string(),
                     Err(_) => "Account status check timed out".into(),

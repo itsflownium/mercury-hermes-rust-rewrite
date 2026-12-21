@@ -139,21 +139,32 @@ async fn model_options_lists_cliproxyapi_groups() {
         "expected_revision":created["revision"],
         "expected_generation":created["execution_generation"]
     });
-    let selected = dispatch(&gateway, "slash.exec", &model_edit, true).await.unwrap();
-    assert_eq!(selected["result"]["operation"], "model");
-    // The in-process dispatch fixture drops its event receiver after each call.
-    let resumed = dispatch(&gateway, "session.resume", &json!({"session_id":initial_session}), true)
+    let selected = dispatch(&gateway, "slash.exec", &model_edit, true)
         .await
         .unwrap();
+    assert_eq!(selected["result"]["operation"], "model");
+    // The in-process dispatch fixture drops its event receiver after each call.
+    let resumed = dispatch(
+        &gateway,
+        "session.resume",
+        &json!({"session_id":initial_session}),
+        true,
+    )
+    .await
+    .unwrap();
     assert_eq!(resumed["info"]["provider"], *group);
-    let retried = dispatch(&gateway, "slash.exec", &model_edit, true).await.unwrap();
+    let retried = dispatch(&gateway, "slash.exec", &model_edit, true)
+        .await
+        .unwrap();
     assert_eq!(selected, retried);
     let active = dispatch(
         &gateway,
         "slash.exec",
         &json!({"session_id":initial_session,"command":"/model"}),
         true,
-    ).await.unwrap();
+    )
+    .await
+    .unwrap();
     assert_eq!(active["result"]["provider"], *group);
     let created = dispatch(&gateway, "session.create", &json!({"provider":group}), true)
         .await
@@ -192,7 +203,8 @@ async fn current_group_sessions_require_reselection_after_billing_key_rotation()
 
     let calls = Arc::new(Mutex::new(Vec::new()));
     let billing = calls.clone();
-    let listing = || async { Json(json!({"data":[{"id":"devin/fixture","owned_by":"cognition"}]})) };
+    let listing =
+        || async { Json(json!({"data":[{"id":"devin/fixture","owned_by":"cognition"}]})) };
     let app = Router::new()
         .route("/v1/models", axum::routing::get(listing))
         .route("/billing/v1/models", axum::routing::get(listing))
@@ -231,9 +243,13 @@ async fn current_group_sessions_require_reselection_after_billing_key_rotation()
             base_url: format!("{base}/billing/v1"),
             api_key: "fixture-default-billing".into(),
         });
-        settings.groups.insert("devin".into(), GroupOverride {
-            billing_api_key: group_key.into(), ..Default::default()
-        });
+        settings.groups.insert(
+            "devin".into(),
+            GroupOverride {
+                billing_api_key: group_key.into(),
+                ..Default::default()
+            },
+        );
         let config = Config {
             base_url: format!("{base}/v1"),
             model: "devin/fixture".into(),
@@ -242,48 +258,77 @@ async fn current_group_sessions_require_reselection_after_billing_key_rotation()
             commandcode_env_zdr: None,
             cliproxyapi: Some(Arc::new(settings)),
         };
-        Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap()
+        Gateway::start(GatewayConfig::new(dir.path(), config))
+            .await
+            .unwrap()
     };
     let resume = async |gateway: &RunningGateway, id: &Value| {
-        dispatch(gateway, "session.resume", &json!({"session_id":id}), true).await.unwrap()
+        dispatch(gateway, "session.resume", &json!({"session_id":id}), true)
+            .await
+            .unwrap()
     };
     let select = async |gateway: &RunningGateway, id: &Value, request_id: &str| {
         let snapshot = resume(gateway, id).await;
-        dispatch(gateway, "session.mutate", &json!({
-            "session_id":id, "operation":"model", "request_id":request_id,
-            "expected_revision":snapshot["revision"],
-            "expected_generation":snapshot["execution_generation"],
-            "payload":{"provider":"cpa-current-devin","model":"devin/fixture"},
-        }), true).await.unwrap()
+        dispatch(
+            gateway,
+            "session.mutate",
+            &json!({
+                "session_id":id, "operation":"model", "request_id":request_id,
+                "expected_revision":snapshot["revision"],
+                "expected_generation":snapshot["execution_generation"],
+                "payload":{"provider":"cpa-current-devin","model":"devin/fixture"},
+            }),
+            true,
+        )
+        .await
+        .unwrap()
     };
     let submit = async |gateway: &RunningGateway, id: &Value| {
-        dispatch(gateway, "prompt.submit", &json!({
-            "session_id":id,"text":"Reply with OK",
-        }), true).await
+        dispatch(
+            gateway,
+            "prompt.submit",
+            &json!({
+                "session_id":id,"text":"Reply with OK",
+            }),
+            true,
+        )
+        .await
     };
     let prompt = async |gateway: &RunningGateway, id: &Value| {
-        let turn = transcript(gateway, id.as_str().unwrap()).await["turns"].as_array().unwrap().len();
+        let turn = transcript(gateway, id.as_str().unwrap()).await["turns"]
+            .as_array()
+            .unwrap()
+            .len();
         let admitted = submit(gateway, id).await.unwrap();
         let status = tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 let history = transcript(gateway, id.as_str().unwrap()).await;
                 let status = &history["turns"][turn]["status"];
-                if matches!(status["state"].as_str(), Some("complete" | "failed" | "interrupted")) {
+                if matches!(
+                    status["state"].as_str(),
+                    Some("complete" | "failed" | "interrupted")
+                ) {
                     break status.clone();
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-        }).await.expect("turn did not finish");
+        })
+        .await
+        .expect("turn did not finish");
         let receipt = tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 resume(gateway, id).await;
                 let receipt = dispatch(gateway, "prompt.receipt", &json!({
                     "session_id":id, "admission_id":admitted["admission_id"], "include_result":true,
                 }), true).await.unwrap();
-                if receipt["status"] == "terminal" { break receipt; }
+                if receipt["status"] == "terminal" {
+                    break receipt;
+                }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-        }).await.expect("receipt did not finish");
+        })
+        .await
+        .expect("receipt did not finish");
         assert_eq!(receipt["result"]["route"]["model"], "devin/fixture");
         assert_eq!(receipt["result"]["route"]["group"], "devin");
         assert!(!receipt.to_string().contains("fixture-group-"));
@@ -291,20 +336,48 @@ async fn current_group_sessions_require_reselection_after_billing_key_rotation()
     };
 
     let original = start("fixture-group-before").await;
-    let created = dispatch(&original, "session.create", &json!({"provider":"cpa-current-devin"}), true)
-        .await.unwrap()["session_id"].clone();
+    let created = dispatch(
+        &original,
+        "session.create",
+        &json!({"provider":"cpa-current-devin"}),
+        true,
+    )
+    .await
+    .unwrap()["session_id"]
+        .clone();
     let changed = dispatch(&original, "session.create", &json!({}), true)
-        .await.unwrap()["session_id"].clone();
+        .await
+        .unwrap()["session_id"]
+        .clone();
     select(&original, &changed, "choose-group").await;
-    let legacy = dispatch(&original, "session.create", &json!({
-        "generation_options":{"provider_group":"devin"},
-    }), true).await.unwrap()["session_id"].clone();
+    let legacy = dispatch(
+        &original,
+        "session.create",
+        &json!({
+            "generation_options":{"provider_group":"devin"},
+        }),
+        true,
+    )
+    .await
+    .unwrap()["session_id"]
+        .clone();
     original.shutdown().await.unwrap();
 
     // Represent a session saved before current-provider scopes were persisted.
-    let legacy_file = dir.path().join("sessions").join(legacy.as_str().unwrap()).join("gateway.json");
-    let mut legacy_settings: Value = serde_json::from_slice(&std::fs::read(&legacy_file).unwrap()).unwrap();
-    assert!(legacy_settings.as_object_mut().unwrap().remove("model_endpoint").is_some());
+    let legacy_file = dir
+        .path()
+        .join("sessions")
+        .join(legacy.as_str().unwrap())
+        .join("gateway.json");
+    let mut legacy_settings: Value =
+        serde_json::from_slice(&std::fs::read(&legacy_file).unwrap()).unwrap();
+    assert!(
+        legacy_settings
+            .as_object_mut()
+            .unwrap()
+            .remove("model_endpoint")
+            .is_some()
+    );
     std::fs::write(&legacy_file, serde_json::to_vec(&legacy_settings).unwrap()).unwrap();
 
     let original = start("fixture-group-before").await;
@@ -321,14 +394,22 @@ async fn current_group_sessions_require_reselection_after_billing_key_rotation()
     for id in [&created, &changed, &legacy] {
         let reopened = resume(&replacement, id).await;
         assert_eq!(reopened["info"]["provider"], "cpa-current-devin");
-        assert_eq!(reopened["info"]["credential_warning"], "The selected provider changed. Select it again.");
+        assert_eq!(
+            reopened["info"]["credential_warning"],
+            "The selected provider changed. Select it again."
+        );
         assert_eq!(submit(&replacement, id).await.unwrap_err(), 4001);
-        assert_eq!(dispatch(
-            &replacement,
-            "slash.exec",
-            &json!({"session_id":id,"command":"/learn A draft after provider rotation"}),
-            true,
-        ).await.unwrap_err(), 4001);
+        assert_eq!(
+            dispatch(
+                &replacement,
+                "slash.exec",
+                &json!({"session_id":id,"command":"/learn A draft after provider rotation"}),
+                true,
+            )
+            .await
+            .unwrap_err(),
+            4001
+        );
     }
     assert_eq!(*calls.lock().unwrap(), ["original", "original"]);
     select(&replacement, &created, "reselect-group").await;
@@ -343,7 +424,10 @@ async fn current_group_sessions_require_reselection_after_billing_key_rotation()
     .await
     .unwrap();
     assert_eq!(draft["result"]["status"], "no_change");
-    assert_eq!(*calls.lock().unwrap(), ["original", "original", "replacement"]);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["original", "original", "replacement"]
+    );
 
     assert_eq!(prompt(&replacement, &created).await["state"], "complete");
     assert_eq!(
@@ -646,19 +730,28 @@ async fn telegram_cpa_is_operator_only_and_uses_the_durable_command_reply_in_bot
     proxy.abort();
 }
 
-
 #[tokio::test]
 async fn ambiguous_group_names_keep_distinct_structured_choices() {
     mercury_cliproxyapi_plugin::register();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let app = axum::Router::new().route("/v1/models", axum::routing::get(|| async {
-        axum::Json(json!({"data":[{"id":"grok-fixture","owned_by":"xai"}]}))
-    }));
+    let app = axum::Router::new().route(
+        "/v1/models",
+        axum::routing::get(|| async {
+            axum::Json(json!({"data":[{"id":"grok-fixture","owned_by":"xai"}]}))
+        }),
+    );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(".env"), "CPA_COLLISION_FIRST=first-key\nCPA_COLLISION_SECOND=second-key\n").unwrap();
-    std::fs::write(dir.path().join("config.yaml"), format!(r#"
+    std::fs::write(
+        dir.path().join(".env"),
+        "CPA_COLLISION_FIRST=first-key\nCPA_COLLISION_SECOND=second-key\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("config.yaml"),
+        format!(
+            r#"
 cliproxyapi:
   instances:
     home:
@@ -670,25 +763,56 @@ cliproxyapi:
       base_url: http://{address}
       key_env: CPA_COLLISION_SECOND
 model: {{provider: cpa-home, default: grok-fixture}}
-"#)).unwrap();
+"#
+        ),
+    )
+    .unwrap();
     let config = Config::from_profile_env(Some(dir.path()));
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap();
-    let options = dispatch(&gateway, "model.options", &json!({}), true).await.unwrap();
-    let handles: Vec<_> = options["providers"].as_array().unwrap().iter()
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config))
+        .await
+        .unwrap();
+    let options = dispatch(&gateway, "model.options", &json!({}), true)
+        .await
+        .unwrap();
+    let handles: Vec<_> = options["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
         .flat_map(|provider| provider["groups"].as_array().into_iter().flatten())
         .filter_map(|group| group["provider"].as_str())
         .collect();
-    assert!(handles.contains(&"endpoint:cpa-home:backup-xai"), "{handles:?}");
-    assert!(handles.contains(&"endpoint:cpa-home-backup:xai"), "{handles:?}");
-    let vault = mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers")).unwrap();
-    let error = vault.model_route("cpa-home-backup-xai").err().expect("ambiguous group name");
+    assert!(
+        handles.contains(&"endpoint:cpa-home:backup-xai"),
+        "{handles:?}"
+    );
+    assert!(
+        handles.contains(&"endpoint:cpa-home-backup:xai"),
+        "{handles:?}"
+    );
+    let vault =
+        mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers")).unwrap();
+    let error = vault
+        .model_route("cpa-home-backup-xai")
+        .err()
+        .expect("ambiguous group name");
     assert!(error.to_string().contains("ambiguous"), "{error}");
     assert_eq!(
-        dispatch(&gateway, "model.options", &json!({"provider":"cpa-home-backup-xai"}), true).await,
+        dispatch(
+            &gateway,
+            "model.options",
+            &json!({"provider":"cpa-home-backup-xai"}),
+            true
+        )
+        .await,
         Err(4001),
     );
-    for handle in ["endpoint:cpa-home:backup-xai", "endpoint:cpa-home-backup:xai"] {
-        let choices = dispatch(&gateway, "model.options", &json!({"provider":handle}), true).await.unwrap();
+    for handle in [
+        "endpoint:cpa-home:backup-xai",
+        "endpoint:cpa-home-backup:xai",
+    ] {
+        let choices = dispatch(&gateway, "model.options", &json!({"provider":handle}), true)
+            .await
+            .unwrap();
         assert_eq!(choices["providers"][0]["models"], json!(["grok-fixture"]));
     }
     drop(gateway);
@@ -698,7 +822,10 @@ model: {{provider: cpa-home, default: grok-fixture}}
 #[tokio::test]
 async fn explicit_inference_base_cannot_redirect_cpa_administration() {
     use axum::{http::HeaderMap, routing::get};
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     mercury_cliproxyapi_plugin::register();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -726,8 +853,15 @@ async fn explicit_inference_base_cannot_redirect_cpa_administration() {
         }));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(".env"), "CPA_OVERRIDE_SOURCE=override-source-key\nCPA_OVERRIDE_ADMIN=override-admin-key\n").unwrap();
-    std::fs::write(dir.path().join("config.yaml"), format!(r#"
+    std::fs::write(
+        dir.path().join(".env"),
+        "CPA_OVERRIDE_SOURCE=override-source-key\nCPA_OVERRIDE_ADMIN=override-admin-key\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("config.yaml"),
+        format!(
+            r#"
 cliproxyapi:
   instances:
     work:
@@ -738,11 +872,18 @@ model:
   provider: cpa-work
   default: devin/model
   base_url: http://{address}/inference/v1
-"#)).unwrap();
+"#
+        ),
+    )
+    .unwrap();
     let config = Config::from_profile_env(Some(dir.path()));
-    let models = mercury_engine::models::list_catalog(config.clone(), true).await.unwrap();
+    let models = mercury_engine::models::list_catalog(config.clone(), true)
+        .await
+        .unwrap();
     assert_eq!(models[0].id, "devin/model");
-    let health = mercury_engine::models::cliproxyapi_status(config, Some("devin"), true, false).await.unwrap();
+    let health = mercury_engine::models::cliproxyapi_status(config, Some("devin"), true, false)
+        .await
+        .unwrap();
     assert!(health.contains("1 active"), "{health}");
     assert_eq!(status_calls.load(Ordering::SeqCst), 1);
     assert_eq!(unexpected_admin.load(Ordering::SeqCst), 0);
