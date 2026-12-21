@@ -10,28 +10,55 @@ use std::{io::Write, path::{Path, PathBuf}, sync::Mutex, time::{Duration, Instan
 pub(super) enum Kind { All, Approval, Ready, Failed, Mute }
 #[derive(Clone,Debug)]
 pub(super) enum Action { Focus(bool), Set(Kind,bool), Test, Receipt(Result<(),String>,bool) }
-#[derive(Clone,Serialize,Deserialize)]
+#[derive(Clone,PartialEq,Serialize,Deserialize)]
 #[serde(default)]
-struct Prefs {enabled:bool,approval:bool,ready:bool,failed:bool,mute:bool}
+pub(super) struct Prefs {enabled:bool,approval:bool,ready:bool,failed:bool,mute:bool}
 impl Default for Prefs {fn default()->Self{Self{enabled:true,approval:true,ready:true,failed:true,mute:false}}}
 impl Prefs {
     fn field(&mut self,kind:Kind)->&mut bool {
         match kind{Kind::All=>&mut self.enabled,Kind::Approval=>&mut self.approval,Kind::Ready=>&mut self.ready,Kind::Failed=>&mut self.failed,Kind::Mute=>&mut self.mute}
     }
 }
-pub(super) struct State {prefs:Prefs, focused:bool, feedback:Option<Result<String,String>>}
-impl Default for State{fn default()->Self{Self{prefs:Prefs::default(),focused:true,feedback:None}}}
+pub(super) struct State {
+    prefs: Prefs,
+    focused: bool,
+    feedback: Option<Result<String, String>>,
+    updated: Instant,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self { prefs: Prefs::default(), focused: true, feedback: None, updated: Instant::now() }
+    }
+}
+
+pub(super) fn read(root: &Path) -> Result<Prefs, String> {
+    match std::fs::File::open(root.join("desktop-notifications.json")) {
+        Ok(file) => serde_json::from_reader(file).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Prefs::default()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 impl State{
     pub fn load(root:&Path)->Self{
         let mut state=Self::default();
         state.refresh(root);
         state
     }
-    fn refresh(&mut self,root:&Path){
-        match std::fs::File::open(root.join("desktop-notifications.json")){
-            Ok(file)=>match serde_json::from_reader(file){Ok(p)=>self.prefs=p,Err(e)=>self.feedback=Some(Err(e.to_string()))},
-            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>self.prefs=Prefs::default(),
-            Err(e)=>self.feedback=Some(Err(e.to_string())),
+    fn refresh(&mut self, root: &Path) {
+        self.apply(Instant::now(), read(root));
+    }
+
+    pub(super) fn apply(&mut self, started: Instant, result: Result<Prefs, String>) {
+        // A slow cross-window read must not roll back a newer local edit.
+        if started < self.updated {
+            return;
+        }
+        self.updated = started;
+        match result {
+            Ok(prefs) => self.prefs = prefs,
+            Err(error) => self.feedback = Some(Err(error)),
         }
     }
 }
@@ -129,7 +156,7 @@ pub(super) fn update(app:&mut Mercury,action:Action)->Task<Message>{
                 serde_json::to_writer_pretty(&mut file,&prefs)?; file.flush()?;file.as_file().sync_all()?;file.persist(path)?;
                 Ok(prefs)
             };
-            match write(){Ok(prefs)=>{state.prefs=prefs;state.feedback=None;},Err(e)=>state.feedback=Some(Err(e.to_string()))}
+            match write(){Ok(prefs)=>{state.prefs=prefs;state.feedback=None;state.updated=Instant::now();},Err(e)=>state.feedback=Some(Err(e.to_string()))}
         }
         Action::Test=>if state.prefs.enabled{return send(tr("Notifications are working."),state.prefs.mute,true)},
         Action::Receipt(Err(e),_)=>state.feedback=Some(Err(e)),

@@ -1000,13 +1000,26 @@ impl Library {
             }
             migrate_project_folders(&mut catalog);
             validate_catalog(&catalog)?;
-            db::write_document(&mut db, CATALOG, saved.as_ref(), &catalog.to_document()?)
-                .context("Could not save the native conversation catalog")?;
+            let document = catalog.to_document()?;
+            if saved.as_ref() != Some(&document) {
+                db::write_document(&mut db, CATALOG, saved.as_ref(), &document)
+                    .context("Could not save the native conversation catalog")?;
+                self.signal_catalog_change();
+            }
             if saved.is_none() {
                 db::retire(&legacy);
             }
         }
         Ok(result)
+    }
+
+    /// Publish only an empty invalidation hint after commit. Replacing the
+    /// directory entry avoids following an existing link. A missed hint is
+    /// recoverable by checking the authoritative SQLite revision.
+    fn signal_catalog_change(&self) {
+        if let Ok(hint) = NamedTempFile::new_in(&self.root) {
+            let _ = hint.persist(self.root.join(CATALOG_CHANGED));
+        }
     }
 
     fn has_catalog(&self) -> Result<bool> {
@@ -1018,6 +1031,9 @@ impl Library {
         db::document_revision(&self.root, CATALOG).ok().flatten()
     }
 }
+
+/// Observed by local clients, including those without a gateway connection.
+pub const CATALOG_CHANGED: &str = ".mercury-catalog-changed";
 
 const CATALOG: &str = "catalog";
 

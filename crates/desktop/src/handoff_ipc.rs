@@ -1,6 +1,15 @@
 //! Local delivery of protocol links to the first running desktop process.
+use super::{
+    Message,
+    changes::{Changes, Interest},
+};
 use fs2::FileExt;
-use std::{fs::{self, File, OpenOptions}, io::Write, path::Path};
+use iced::{Subscription, futures::SinkExt};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::Path,
+};
 
 pub(super) struct HandoffLock(File);
 
@@ -13,7 +22,13 @@ impl Drop for HandoffLock {
 
 pub(super) fn acquire(root: &Path) -> Option<HandoffLock> {
     fs::create_dir_all(root).ok()?;
-    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(root.join("mercury-handoff.lock")).ok()?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("mercury-handoff.lock"))
+        .ok()?;
     file.try_lock_exclusive().ok()?;
     Some(HandoffLock(file))
 }
@@ -24,7 +39,10 @@ pub(super) const LAUNCH: &str = "mercury://launch";
 pub(super) fn canonical_link(uri: &str) -> Option<&str> {
     if let Some((scheme, rest)) = uri.split_once("://")
         && scheme.eq_ignore_ascii_case("mercury")
-        && rest.split(['/', '?', '#']).next()?.eq_ignore_ascii_case("launch")
+        && rest
+            .split(['/', '?', '#'])
+            .next()?
+            .eq_ignore_ascii_case("launch")
     {
         return Some(LAUNCH);
     }
@@ -45,7 +63,9 @@ pub(super) fn argument_link(args: impl Iterator<Item = String>) -> Option<String
 
 /// The browser sign-in link this launch was opened with. A launch request outranks it.
 pub(super) fn sign_in_argument(args: impl Iterator<Item = String>) -> String {
-    argument_link(args).filter(|link| link != LAUNCH).unwrap_or_default()
+    argument_link(args)
+        .filter(|link| link != LAUNCH)
+        .unwrap_or_default()
 }
 
 pub(super) fn send(root: &Path, uri: &str) -> Result<(), String> {
@@ -54,33 +74,135 @@ pub(super) fn send(root: &Path, uri: &str) -> Result<(), String> {
     fs::create_dir_all(&queue).map_err(|e| e.to_string())?;
     let id = uuid::Uuid::new_v4();
     let temporary = queue.join(format!("{id}.tmp"));
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(|e| e.to_string())?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|e| e.to_string())?;
     file.write_all(uri.as_bytes()).map_err(|e| e.to_string())?;
     drop(file);
     fs::rename(temporary, queue.join(format!("{id}.uri"))).map_err(|e| e.to_string())
 }
 
-pub(super) fn receive(root: &Path) -> Option<String> {
-    let queue = root.join("mercury-handoffs");
-    for entry in fs::read_dir(queue).ok()?.flatten() {
+fn drain(queue: &Path) -> Vec<String> {
+    let mut links = Vec::new();
+    let Ok(entries) = fs::read_dir(queue) else {
+        return links;
+    };
+    for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("uri") { continue; }
-        let value = fs::read_to_string(&path).ok();
-        let _ = fs::remove_file(path);
-        if let Some(link) = value.as_deref().and_then(canonical_link) { return Some(link.to_owned()); }
+        if path.extension().is_none_or(|ext| ext != "uri")
+            || !entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            continue;
+        }
+        let Ok(file) = File::open(&path) else {
+            continue;
+        };
+        let mut value = String::new();
+        let read = file.take(4097).read_to_string(&mut value);
+        if fs::remove_file(path).is_ok()
+            && read.is_ok()
+            && value.len() <= 4096
+            && let Some(link) = canonical_link(&value)
+        {
+            links.push(link.to_owned());
+        }
     }
-    None
+    links
+}
+
+fn links(root: &Path) -> impl iced::futures::Stream<Item = Message> + use<> {
+    let root = root.to_owned();
+    iced::stream::channel(
+        8,
+        move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+            let queue = root.join("mercury-handoffs");
+            let mut changes = Changes::start(queue.clone(), Interest::Links).await;
+            loop {
+                let path = queue.clone();
+                if let Ok(batch) = tokio::task::spawn_blocking(move || drain(&path)).await {
+                    for uri in batch {
+                        if out.send(Message::Handoff(root.clone(), uri)).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                changes.changed().await;
+            }
+        },
+    )
+}
+
+pub(super) fn subscription(library: Option<&mercury_library::Library>) -> Subscription<Message> {
+    match library {
+        Some(library) => Subscription::run_with(library.root().to_owned(), |root| links(root)),
+        None => Subscription::none(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn receive(root: &Path) -> Option<String> {
+        drain(&root.join("mercury-handoffs")).into_iter().next()
+    }
+
+    #[tokio::test]
+    async fn preexisting_and_coalesced_links_are_delivered_once() {
+        use iced::futures::StreamExt;
+        use std::time::Duration;
+        let profile = tempfile::tempdir().unwrap();
+        let root = profile.path().to_owned();
+        send(&root, LAUNCH).unwrap();
+        let mut stream = std::pin::pin!(links(&root));
+        let first = tokio::time::timeout(Duration::from_secs(4), stream.next())
+            .await
+            .unwrap();
+        assert!(
+            matches!(first, Some(Message::Handoff(path, uri)) if path == root && uri == LAUNCH)
+        );
+        let queue = root.join("mercury-handoffs");
+        fs::write(queue.join("partial.tmp"), LAUNCH).unwrap();
+        fs::write(queue.join("oversize.uri"), "x".repeat(8192)).unwrap();
+        for i in 0..3 {
+            send(&root, &format!("mercury://gateway-sign-in?request={i}")).unwrap();
+        }
+        let mut received = std::collections::HashSet::new();
+        for _ in 0..3 {
+            let event = tokio::time::timeout(Duration::from_secs(4), stream.next())
+                .await
+                .unwrap();
+            let Some(Message::Handoff(path, uri)) = event else {
+                panic!("missing link")
+            };
+            assert_eq!(root, path);
+            assert!(received.insert(uri));
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(180), stream.next())
+                .await
+                .is_err()
+        );
+        assert!(queue.join("partial.tmp").is_file());
+        assert!(drain(&queue).is_empty());
+    }
+
     #[test]
     fn the_first_sign_in_link_is_kept_unless_a_launch_request_comes_too() {
-        let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>().into_iter();
+        let args = |list: &[&str]| {
+            list.iter()
+                .map(|arg| (*arg).to_owned())
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
         let first = "mercury://gateway-sign-in?request=first";
         let second = "mercury://gateway-sign-in?request=second";
-        assert_eq!(argument_link(args(&["mercury", first, second])).as_deref(), Some(first));
+        assert_eq!(
+            argument_link(args(&["mercury", first, second])).as_deref(),
+            Some(first)
+        );
         assert_eq!(sign_in_argument(args(&["mercury", first, second])), first);
         assert_eq!(sign_in_argument(args(&["mercury", first, LAUNCH])), "");
         assert_eq!(sign_in_argument(args(&["mercury"])), "");
@@ -89,13 +211,34 @@ mod tests {
     #[test]
     fn launch_handoffs_discard_everything_after_the_host() {
         let profile = tempfile::tempdir().unwrap();
-        assert_eq!(argument_link(["mercury://gateway-sign-in?request=existing", "mercury://launch/?ignored"].map(str::to_owned).into_iter()).as_deref(), Some(LAUNCH));
-        for uri in [LAUNCH, "mercury://launch/", "MERCURY://LAUNCH?route=chat", "mercury://launch/%#settings"] {
+        assert_eq!(
+            argument_link(
+                [
+                    "mercury://gateway-sign-in?request=existing",
+                    "mercury://launch/?ignored"
+                ]
+                .map(str::to_owned)
+                .into_iter()
+            )
+            .as_deref(),
+            Some(LAUNCH)
+        );
+        for uri in [
+            LAUNCH,
+            "mercury://launch/",
+            "MERCURY://LAUNCH?route=chat",
+            "mercury://launch/%#settings",
+        ] {
             send(profile.path(), uri).unwrap();
             assert_eq!(receive(profile.path()).as_deref(), Some(LAUNCH));
             assert!(receive(profile.path()).is_none());
         }
-        for uri in ["mercury://launcher", "mercury://open/launch", "other://launch", "mercury://launch@example.com"] {
+        for uri in [
+            "mercury://launcher",
+            "mercury://open/launch",
+            "other://launch",
+            "mercury://launch@example.com",
+        ] {
             assert!(send(profile.path(), uri).is_err());
         }
     }
@@ -104,17 +247,27 @@ mod tests {
     async fn launch_restores_the_existing_window_after_boot_without_changing_the_chat() {
         use crate::{Mercury, Message, Screen};
         use iced::futures::StreamExt;
-        if !crate::interaction_tests::in_isolated_profile() { return; }
+        if !crate::interaction_tests::in_isolated_profile() {
+            return;
+        }
         let (mut app, _) = Mercury::new();
         app.screen = Screen::Starmap;
         let root = app.library.as_ref().unwrap().root().to_owned();
         let main = app.webview.window.unwrap();
         send(&root, "mercury://launch/%?chat=new").unwrap();
-        assert!(iced_runtime::task::into_stream(app.update_inner(Message::HandoffTick)).is_none());
+        assert!(
+            iced_runtime::task::into_stream(
+                app.update_inner(Message::Handoff(root.clone(), receive(&root).unwrap()))
+            )
+            .is_none()
+        );
         let _ = app.update(Message::WindowId(Some(main)));
         let _ = app.update(Message::WindowId(Some(iced::window::Id::unique())));
         send(&root, "mercury://launch/another/chat").unwrap();
-        let mut actions = iced_runtime::task::into_stream(app.update_inner(Message::HandoffTick)).unwrap();
+        let mut actions = iced_runtime::task::into_stream(
+            app.update_inner(Message::Handoff(root.clone(), receive(&root).unwrap())),
+        )
+        .unwrap();
         let (mut restored, mut focused) = (false, false);
         while let Some(iced_runtime::Action::Window(action)) = actions.next().await {
             match action {

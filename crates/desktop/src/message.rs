@@ -6,7 +6,7 @@ use std::fmt;
 #[derive(Clone, strum_macros::IntoStaticStr)]
 pub(super) enum Message {
     Hud(hud::Action),
-    SyncTick,
+    Sync(sync::Observation),
     #[cfg(feature = "ui-test")]
     HudTestInput,
     WindowClose(iced::window::Id),
@@ -124,7 +124,7 @@ pub(super) enum Message {
     DragWindow,
     SettingsView(settings::View),
     ToggleSettingsNavigation,
-    HandoffTick,
+    Handoff(PathBuf, String),
     /// System motion changes and frames during a floating surface's reveal.
     Motion(motion::Event),
     WindowMinimized(u64, Option<bool>),

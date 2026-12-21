@@ -22,6 +22,7 @@ video-frames = ["dep:mercury-video-plugin"]
 [dependencies]
 strum_macros = "0.17"
 global-hotkey = "0.10"
+notify = "8.2"
 anyhow.workspace = true
 mercury-engine = { path = "../engine" }
 mercury-document-plugin = { path = "../plugins/document", optional = true }
@@ -84,7 +85,7 @@ objc2-speech = { version = "0.3.2", default-features = false, features = ["std",
 objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["std", "AVAudioApplication", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioNode", "AVAudioTime", "AVAudioTypes", "AVSpeechSynthesis", "block2"] }
 dispatch = "0.2"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSError", "NSGeometry", "NSLocale", "NSObject", "NSString", "NSURL"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSScreen", "NSSavePanel", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSScreen", "NSSavePanel", "NSWindow", "NSView", "NSEvent", "NSGraphics", "NSVisualEffectView", "objc2-quartz-core"] }
 
 [target.'cfg(target_os = "macos")'.dependencies.objc2-user-notifications]
 version="0.3"

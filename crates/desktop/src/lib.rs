@@ -12,6 +12,8 @@ mod wayland;
 mod window_frame;
 mod startup;
 mod chat_scroll;
+mod changes;
+mod subscriptions;
 mod sync;
 mod hud_native;
 mod files;
@@ -623,13 +625,12 @@ impl Mercury {
         if !app.secondary { app.quick_entry.register(); initial.push(updates::at_startup(&mut app)); initial.push(capabilities::at_launch(&app)); }
         let (main_window, open) = iced::window::open(window_settings(app.appearance.preferences.ui_scale as f32 / 100.0));
         app.webview.window = Some(main_window);
-        // Resolve the OS theme before the first window exists, so the first frame
-        // already uses the system light/dark choice instead of repainting after
-        // the theme query returns.
-        initial.insert(0, iced::system::theme().map(|mode| {
+        // Paint with the saved appearance while the system theme resolves.
+        initial.insert(0, open.map(|id| Message::WindowId(Some(id))));
+        initial.push(iced::system::theme().map(|mode| {
             startup::mark("theme");
             Message::SystemTheme(mode)
-        }).chain(open.map(|id| Message::WindowId(Some(id)))));
+        }));
         #[cfg(feature = "ui-test")]
         if std::env::var_os("MERCURY_OPEN_ARTIFACT").is_some() {
             app.onboarding.open = false;
@@ -680,25 +681,6 @@ impl Mercury {
         app.free_tier = free_tier;
         initial.push(claim);
         (app, Task::batch(initial))
-    }
-    fn subscription(&self) -> Subscription<Message> {
-        // A tab drag ends wherever the button is released.
-        // A pin drag ends wherever the button comes up; it drops on the row under the pointer.
-        let pin_drag = if self.pin_drag.is_some() { iced::event::listen_with(|event,_,_| matches!(event, iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))).then_some(Message::PinDrag(PinDrag::Drop))) } else { Subscription::none() };
-        let tab_drag=if self.tabs.dragging.is_some() {iced::event::listen_with(|event,_,_|matches!(event,iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left))).then_some(Message::Tab(tabs::Action::Release)))} else {Subscription::none()};
-        let maintain=if self.profile_settings.saved.auto_archive {iced::time::every(std::time::Duration::from_secs(3600)).map(|_|Message::ProfileSetting(profile_settings::Action::Maintain))}else{Subscription::none()};
-        let memory=if self.statusbar.preferences.visible && self.statusbar.shows("system-resources") {iced::time::every(std::time::Duration::from_secs(3)).map(|_|Message::Statusbar(statusbar::Action::Memory(None)))}else{Subscription::none()};
-        let clock=if self.statusbar.preferences.visible && ((self.running && self.statusbar.shows("running-timer")) || self.statusbar.shows("session-timer")) {iced::time::every(std::time::Duration::from_secs(1)).map(|_|Message::Statusbar(statusbar::Action::Tick))}else{Subscription::none()};
-        // KDE's portal can stay stale for the whole session, so keep reading the
-        // active scheme while the app follows the system appearance.
-        let system_theme=if self.appearance.preferences.mode==appearance::Mode::System && appearance::kde_session() {iced::time::every(std::time::Duration::from_secs(5)).map(|_|Message::SystemThemePoll)}else{Subscription::none()};
-        let preview=if self.screen==Screen::Artifacts && self.artifacts.html_preview().is_some() {iced::time::every(std::time::Duration::from_millis(500)).map(|_|Message::WebviewTick)}else{Subscription::none()};
-        // Keep an idle goal's age current, so its dismissal appears while the window sits open.
-        let goal=if self.chat.goal.wants_read(self.chat.session_id(), self.run_id) {iced::time::every(std::time::Duration::from_secs(60)).map(|_|Message::Goal(chat_view::approval_mode::goal::Action::Tick))}else{Subscription::none()};
-        // The main window's id, for the native preview webview (window::latest can run before it opens).
-        let window=iced::window::open_events().map(|id|Message::WindowId(Some(id)));
-        let window = if window_frame::INTEGRATED { Subscription::batch([window, window_frame::subscription()]) } else { window };
-        Subscription::batch([self.voice.first_redraw().map(Message::Voice), if HANDOFF_PRIMARY.load(std::sync::atomic::Ordering::Relaxed) { iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::HandoffTick) } else { Subscription::none() },pin_drag,tab_drag,maintain,memory,clock,preview,goal,window,iced::event::listen_with(notifications::focus),iced::event::listen_with(attachments::drop_event), iced::event::listen_with(paste_image_event), iced::event::listen_with(palette_keyboard_event), iced::window::close_requests().map(Message::WindowClose), self.quick_entry.subscription(), if self.voice.preferences.wake_word && !self.voice.wake_listening { iced::time::every(std::time::Duration::from_secs(5)).map(|_| Message::Voice(voice::Action::WakeArm)) } else { Subscription::none() }, overlays::subscription(self), iced::event::listen_with(quick_entry_window_event), system_theme, iced::system::theme_changes().map(Message::SystemTheme), self.scheduled.subscription().map(Message::Scheduled), sync::subscription(), self.reveal.subscription().map(Message::Motion), self.hud.subscription().map(Message::Hud), self.free_tier.subscription(self.running), if self.usage_stats.sharing() { iced::time::every(std::time::Duration::from_secs(3600)).map(|_| Message::UsageStats(usage_stats::Action::Due)) } else { Subscription::none() }, usage_frames::subscription(self), if self.updates.at_startup && !self.secondary { iced::time::every(updates::RECHECK).map(|_| Message::Updates(updates::Action::Recheck)) } else { Subscription::none() }, bot_screen::subscription(self)])
     }
     /// Read the clipboard's image and attach it. `fallback_to_text` pastes the clipboard's text
     /// when it holds no image (the menu); the Ctrl+V listener passes false.
@@ -1274,6 +1256,7 @@ impl Mercury {
         if self.hud.on && matches!(&message, Message::Edit(_) | Message::Send | Message::Gateway(..)) { self.hud.touch(); }
         if matches!(&message,Message::Models(models::Action::Disconnected(_))|Message::PortalStart){self.billing.clear();}
         let work = self.update_inner(message);
+        sync::flush(self);
         let drafting = self.settle_endpoint_draft(endpoint_draft);
         accounts::sign_in::retain_local(self);
         let after = (self.config.kind, self.config.base_url.clone(), self.config.model.clone(), self.config.api_key.clone(), self.config.cliproxyapi.clone(), serde_json::json!(self.models.options));
@@ -2125,8 +2108,8 @@ impl Mercury {
                 if self.chat.is_remote() || self.connections.config.mode != connections::Mode::Local { return bots::update_remote(self, action); }
                 return bots::update(self, action);
             }
-            Message::HandoffTick => {
-                if let Some(uri) = self.library.as_ref().and_then(|l| handoff_ipc::receive(l.root())) {
+            Message::Handoff(root, uri) => {
+                if self.library.as_ref().is_some_and(|library| library.root() == root) {
                     if uri == handoff_ipc::LAUNCH {
                         if self.main_window_ready && let Some(main) = self.webview.window {
                             let reveal = if self.hud.on { self.update(Message::Hud(hud::Action::Toggle)) } else { Task::none() };
@@ -2207,7 +2190,7 @@ impl Mercury {
                     Err(e) => self.error(crate::tr_format!("Could not open a new window: {e}", "无法打开新窗口：{e}", "無法開啟新視窗：{e}")),
                 }
             }
-            Message::SyncTick => sync::tick(self),
+            Message::Sync(observation) => sync::observe(self, observation),
             #[cfg(feature = "ui-test")]
             Message::HudTestInput => {
                 #[cfg(target_os = "macos")]

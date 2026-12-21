@@ -4,8 +4,13 @@ use mercury_library::CatalogSnapshot;
 
 impl Mercury {
     fn read_catalog(&mut self) -> Option<CatalogSnapshot> {
+        let started = std::time::Instant::now();
         match self.library.as_ref()?.catalog_snapshot() {
-            Ok(catalog) => Some(catalog),
+            Ok(catalog) => {
+                // Never apply an older background snapshot over a local edit.
+                self.sync.last_read = Some(started);
+                Some(catalog)
+            }
             Err(error) => {
                 self.error(crate::tr_format!("Could not list chats: {error:#}", "无法列出聊天：{error:#}", "無法列出聊天：{error:#}"));
                 None
@@ -99,7 +104,7 @@ impl Mercury {
         }
     }
 
-    fn refresh_local_sessions(&mut self, catalog: &CatalogSnapshot) {
+    pub(super) fn refresh_local_sessions(&mut self, catalog: &CatalogSnapshot) {
         match catalog.list_sessions(&SessionQuery {
             project_id: self.project.as_ref().map(|p| p.id.clone()),
             archive: self.archive_filter,
