@@ -92,7 +92,7 @@ pub(crate) fn redact_capture(text: &str, protected: &[&str]) -> String {
     let urls = redact_capture_urls(&signins);
     let form = capture_specialized::form_body(&urls);
     PHONE
-        .replace_all(&form, |groups: &fancy_regex::Captures<'_>| {
+        .replace_all(&form, |groups: &fancy_regex::Captures<'_, str>| {
             let phone: Vec<_> = groups[0].chars().collect();
             let keep = if phone.len() <= 8 { 2 } else { 4 };
             phone[..keep]

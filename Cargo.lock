@@ -2670,17 +2670,6 @@ checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "fancy-regex"
-version = "0.16.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "998b056554fbe42e03ae0e152895cd1a7e1002aec800fdc6635d20270260c46f"
-dependencies = [
- "bit-set 0.8.0",
- "regex-automata",
- "regex-syntax",
-]
-
-[[package]]
-name = "fancy-regex"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72cf461f865c862bb7dc573f643dd6a2b6842f7c30b07882b56bd148cc2761b8"
@@ -5570,10 +5559,10 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
- "serde_yaml",
  "tempfile",
  "tokio",
  "url",
+ "yaml_serde",
 ]
 
 [[package]]
@@ -5699,7 +5688,7 @@ dependencies = [
  "chrono-tz",
  "directories",
  "eventsource-stream",
- "fancy-regex 0.16.2",
+ "fancy-regex 0.19.2",
  "flate2",
  "fs2",
  "futures-util",
@@ -5723,7 +5712,6 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "serde_yaml",
  "sys-locale",
  "tempfile",
  "tokio",
@@ -5731,6 +5719,7 @@ dependencies = [
  "unicode-normalization",
  "winapi-util",
  "windows 0.101.0",
+ "yaml_serde",
 ]
 
 [[package]]
@@ -5801,7 +5790,6 @@ dependencies = [
  "scrypt",
  "serde",
  "serde_json",
- "serde_yaml",
  "subtle",
  "tempfile",
  "tokio",
@@ -5811,6 +5799,7 @@ dependencies = [
  "uuid",
  "webpki-roots 1.0.12",
  "windows-sys 0.61.2",
+ "yaml_serde",
  "zeroize",
 ]
 
@@ -5844,10 +5833,10 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "serde_yaml",
  "tar",
  "tempfile",
  "windows-sys 0.61.2",
+ "yaml_serde",
 ]
 
 [[package]]
@@ -9649,19 +9638,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_yaml"
-version = "0.9.34+deprecated"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a8b1a1a2ebf674015cc02edccce75287f1a0130d394307b36743c2f5d504b47"
-dependencies = [
- "indexmap",
- "itoa",
- "ryu",
- "serde",
- "unsafe-libyaml",
-]
-
-[[package]]
 name = "serdect"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11460,12 +11436,6 @@ dependencies = [
  "crypto-common 0.2.2",
  "ctutils",
 ]
-
-[[package]]
-name = "unsafe-libyaml"
-version = "0.2.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "untrusted"

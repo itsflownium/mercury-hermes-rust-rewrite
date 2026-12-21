@@ -47,7 +47,7 @@ tempfile.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 zeroize = { workspace = true, optional = true }
 
-reqwest = { workspace = true, features = ["blocking", "json", "multipart", "rustls-tls", "stream"] }
+reqwest = { workspace = true, features = ["json", "multipart", "rustls-tls", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 webpki-roots = "1.0"

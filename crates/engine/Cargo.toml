@@ -30,7 +30,7 @@ fs2.workspace = true
 glob.workspace = true
 regex.workspace = true
 flate2.workspace = true
-fancy-regex = "0.16"
+fancy-regex = "0.19"
 unicode-normalization.workspace = true
 futures-util.workspace = true
 reqwest = { workspace = true, features = ["json", "stream", "rustls-tls"] }

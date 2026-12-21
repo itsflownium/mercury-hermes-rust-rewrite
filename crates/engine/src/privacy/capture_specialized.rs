@@ -127,7 +127,7 @@ pub(super) fn discord_tokens(text: &str) -> Cow<'_, str> {
     static ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?:\\[nrtbf]|\\x[0-9A-Fa-f]{2}|%[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|(?:\x1b|\\x1b|\\033|\\e)\[[0-9;]*m)$").unwrap()
     });
-    DISCORD.replace_all(text, |groups: &fancy_regex::Captures<'_>| {
+    DISCORD.replace_all(text, |groups: &fancy_regex::Captures<'_, str>| {
         let candidate = groups.get(0).unwrap();
         let token = candidate.as_str();
         let valid = if token.starts_with("mfa.") {
@@ -177,7 +177,7 @@ pub(super) fn cookie_assignments(text: &str) -> Cow<'_, str> {
         ))
         .unwrap()
     });
-    COOKIE.replace_all(text, |groups: &fancy_regex::Captures<'_>| {
+    COOKIE.replace_all(text, |groups: &fancy_regex::Captures<'_, str>| {
         let (quote, value) = if let Some(value) = groups.get(2) {
             ("\"", value.as_str())
         } else if let Some(value) = groups.get(3) {
@@ -332,7 +332,7 @@ pub(super) fn structured_fields(text: &str) -> String {
     let header = TRUNCATED_HEADER.replace_all(&json, |groups: &Captures<'_>| {
         format!("{}{}", &groups[1], json_mask(&groups[2]))
     });
-    let escaped = ESCAPED_JSON.replace_all(&header, |groups: &fancy_regex::Captures<'_>| {
+    let escaped = ESCAPED_JSON.replace_all(&header, |groups: &fancy_regex::Captures<'_, str>| {
         if is_structured_credential(&groups[3], &groups[4]) {
             let slashes = &groups[2];
             format!(
@@ -474,7 +474,7 @@ pub(super) fn zhipu_keys(text: &str) -> Cow<'_, str> {
         .unwrap()
     });
     if text.contains('.') {
-        KEY.replace_all(text, |groups: &fancy_regex::Captures<'_>| {
+        KEY.replace_all(text, |groups: &fancy_regex::Captures<'_, str>| {
             mask_capture_token(&groups[0])
         })
     } else {
@@ -509,7 +509,7 @@ pub(super) fn azure_credentials(text: &str) -> String {
         ))
         .unwrap()
     });
-    let mask = |groups: &fancy_regex::Captures<'_>| {
+    let mask = |groups: &fancy_regex::Captures<'_, str>| {
         let value = groups[2].trim_matches(['\'', '"']);
         if value.is_empty()
             || is_capture_marker(value)
