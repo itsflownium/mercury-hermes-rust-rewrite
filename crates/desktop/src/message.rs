@@ -143,7 +143,7 @@ pub(super) enum Message {
     BackdropLoaded(Result<iced::widget::image::Handle, String>),
     DraftIdle(u64),
     IntroSize(iced::Size),
-    QueueCurrent,
+    Submit(chat_view::Delivery),
     QueueResume,
     QueuePause,
     SessionMenu(String),
@@ -204,6 +204,9 @@ pub(super) enum Message {
 
 impl fmt::Debug for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Self::Submit(delivery) = self {
+            return write!(f, "Submit({delivery:?})");
+        }
         if let Self::FreeTier(action) = self {
             return fmt::Debug::fmt(action, f);
         }

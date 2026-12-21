@@ -102,11 +102,7 @@ fn needs_recovery(directory: &Path, hosted_rooms: bool) -> Result<bool> {
     else {
         return Ok(false);
     };
-    let Some(head) = authority
-        .receipts
-        .iter()
-        .find(|receipt| receipt.status != "terminal")
-    else {
+    let Some(head) = authority.next_receipt() else {
         return Ok(false);
     };
     if authority
@@ -215,7 +211,7 @@ impl Shared {
         let origin = AdmissionOrigin::Background {
             unattended: false, scheduled_route: None, submitter, client: Some(peer),
         };
-        let receipt = self.admit(session, text, Vec::new(), Some(input_id), true, origin, None).await?;
+        let receipt = self.admit(session, text, Vec::new(), Some(input_id), true, &Default::default(), origin, None).await?;
         let mut result = if peer.canonical {
             receipt
         } else {
@@ -230,7 +226,7 @@ impl Shared {
             return Err(RpcError::invalid("Invalid background submission"));
         }
         let origin = AdmissionOrigin::Background { unattended, scheduled_route, submitter, client: None };
-        self.admit(session, text, Vec::new(), Some(submission_id), true, origin, None).await
+        self.admit(session, text, Vec::new(), Some(submission_id), true, &Default::default(), origin, None).await
     }
 
     /// Whether a submission's trusted submitter still holds this conversation.
@@ -294,7 +290,7 @@ impl Receipt {
             return Err(RpcError::new(
                 4001,
                 "admission_conflict",
-                "Submission identity was reused by a different actor or with a different payload",
+                "Submission identity was reused by a different actor or with a different payload or delivery",
             ));
         }
         Ok(())

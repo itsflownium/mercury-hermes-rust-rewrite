@@ -6,6 +6,8 @@ mod batch;
 pub(crate) use background::Submitter;
 pub(super) use batch::Claim;
 mod recovery;
+mod receipt;
+pub(super) use receipt::Receipt;
 use group::GroupMember;
 use crate::peer_routes::{
     PeerAdmission, PeerIdentity, PeerRouteGrant, RouteHandoff, SessionRoute,
@@ -38,89 +40,6 @@ pub(super) struct ChannelExecution {
     pub first_tool_feedback: Option<messaging::FirstToolFeedback>,
     #[serde(skip)]
     pub approval_context: Option<messaging::ToolApprovalContext>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Receipt {
-    pub(super) id: String,
-    pub(super) input_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) loop_occurrence: Option<LoopOccurrence>,
-    pub(super) text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    original_text_digest: Option<[u8; 32]>,
-    pub(super) attachments: Vec<Attachment>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    rewound_attachments_digest: Option<[u8; 32]>,
-    pub(super) model: String,
-    pub(super) options: GenerationOptions,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) admitted_endpoint: Option<provider_catalog::ModelEndpoint>,
-    sequence: u64,
-    pub(super) generation: u64,
-    #[serde(default = "initial_route_generation", skip_serializing_if = "is_initial_route_generation")]
-    pub(super) route_generation: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) peer_admission: Option<PeerAdmission>,
-    /// A connection may lend the executing turn tools, never a restart or a retry.
-    #[serde(skip)]
-    pub(super) client_turn: Option<ClientTurn>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    owner_epoch: Option<u64>,
-    pub(super) status: String,
-    pub(super) outcome: Option<String>,
-    pub(super) result: Option<Value>,
-    pub(super) turn_index: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    legacy_turn_hint: Option<usize>,
-    pub(super) admitted_ns: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) committed_ns: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) python_selection: Option<python_memory::PythonSelection>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) python_delivery: Option<python_memory::PythonDelivery>,
-    #[serde(default)]
-    pub(super) unattended: bool,
-    /// Distinguish new internal jobs from older RPCs that also ran as `delegated`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    internal_background: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) model_route_pinned: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) channel: Option<ChannelExecution>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) capture: Option<PendingMemoryCapture>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) memory_retention: Option<mercury_engine::memory_capture::MemoryRetentionBinding>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) ordinary_chat: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) group: Option<GroupMember>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) member_turn: Option<teams::MemberTurn>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) verified_login: Option<auth::mercury::VerifiedLogin>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) governed_memory: Option<governed_memory::ProtectedRoute>,
-    /// Who asked for this turn and where it runs. Recorded at admission so every
-    /// later effect the owner performs for it, including after restart, can prove
-    /// which profile, session, workspace, actor and generation it speaks for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) actor: Option<EffectActor>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) workspace: Option<String>,
-    /// Only a workspace created under this session may move with a profile copy.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[serde(rename = "session_workspace", alias = "private_workspace")]
-    private_workspace: bool,
-    /// The member this background submission speaks for, recorded from the credential
-    /// that submitted it. The claim rechecks it; a submission ID never proves it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) submitter: Option<Submitter>,
-    /// A delegated delivery still belongs to the credential that provided it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) delegated_by: Option<EffectActor>,
 }
 
 impl Receipt {
@@ -163,9 +82,12 @@ impl Receipt {
     }
 
     pub(super) fn check_controller(&self, peer: &Peer) -> Result<(), RpcError> {
-        let controller = peer.effect_actor();
+        self.check_actor(&peer.effect_actor())
+    }
+
+    pub(super) fn check_actor(&self, controller: &EffectActor) -> Result<(), RpcError> {
         let allowed = match self.effect_actor() {
-            Some(actor) => actor.admit_controller(&controller).is_ok(),
+            Some(actor) => actor.admit_controller(controller).is_ok(),
             None => matches!(controller, EffectActor::Operator { .. }),
         };
         if !allowed {
@@ -217,8 +139,13 @@ impl Receipt {
             }),
             None => self.attachments == candidate.attachments,
         };
+        // A replacement and a queued send are different deliveries of the same identity: replaying
+        // one as the other would return the stored receipt as if the new delivery had been admitted.
+        // `replacement` is the durable marker for that: `priority` is only the scheduling hint and
+        // parking clears it, so a resumed replacement still replays under its own identity.
         text_matches && attachments_match && self.unattended == candidate.unattended
             && self.submitter == candidate.submitter
+            && self.replacement == candidate.replacement
     }
 
     fn remember_original_text(&mut self) {
@@ -422,6 +349,8 @@ impl Authority {
                 loop_occurrence: None,
                 id: new_id(),
                 input_id: Some(format!("legacy-queue-v1-{}", entry.id)),
+                priority: false,
+                replacement: false,
                 sequence: self.receipts.len() as u64 + 1,
                 text: entry.text,
                 original_text_digest: None,
@@ -496,7 +425,7 @@ impl Authority {
         let receipt = match active {
             Some(id) => self.receipts.iter().find(|receipt| receipt.id == id),
             // A parked or unknown head blocks the queue; do not skip it.
-            None => self.receipts.iter().find(|receipt| receipt.status != "terminal")
+            None => self.next_receipt()
                 .filter(|receipt| receipt.status == "queued"),
         }?;
         receipt.group.as_ref().map(|group| group.round.as_str())
@@ -569,9 +498,21 @@ impl Authority {
         }
     }
 
+    /// A replacement admitted while a parked row waited claimed a slot that row holds. Once the
+    /// row returns to the queue it keeps its place ahead of the replacement, so the replacement
+    /// loses that claim; it still carries `replacement`, so it never joins a batch either way.
+    fn release_parked_claims(next: &mut Authority, resumed: usize) {
+        for later in next.receipts.iter_mut().skip(resumed + 1) {
+            later.priority = false;
+        }
+    }
+
     pub(super) fn park_queued(&mut self) {
         for receipt in self.receipts.iter_mut().filter(|receipt| receipt.status == "queued") {
             receipt.status = "parked".into();
+            // Parking suspends the queue the replacement claimed its slot against, so the claim
+            // does not survive the resume: the resumed queue runs in admission order again.
+            receipt.priority = false;
         }
     }
 
@@ -628,7 +569,7 @@ impl Authority {
             return Ok(None);
         }
         let allows_scheduled_work = self.allows_background();
-        let Some(head_index) = self.receipts.iter().position(|item| item.status != "terminal") else {
+        let Some(head_index) = self.next_execution() else {
             return Ok(None);
         };
         let head = &self.receipts[head_index];
@@ -644,12 +585,44 @@ impl Authority {
         if !admits(head) {
             return Ok(None);
         }
-        let plan = if drain {
+        // An interrupting admission is a whole execution of its own: the turn it replaced
+        // stopped for it, and the waiting batch drains unchanged afterwards.
+        let plan = if drain && !head.priority && !head.replacement {
             self.drain_plan(head_index, admits)
         } else {
             vec![head_index]
         };
         Ok(Some(self.start_execution(&plan, turns, authority_epoch)))
+    }
+
+    pub(super) fn next_receipt(&self) -> Option<&Receipt> {
+        self.receipts.get(self.next_execution()?)
+    }
+
+    /// The admission the next execution starts. An interrupting send takes the slot ahead
+    /// of older queued work; every other case leaves the first unfinished admission where
+    /// it is, so a parked or unknown head still blocks the queue instead of being skipped.
+    ///
+    /// A replacement that a lost worker left unresolved keeps that slot even when it was
+    /// stored behind older rows, because the waiting batch must not run in the place it
+    /// took before a client resolves it. Parking is a deliberate suspension and keeps the
+    /// old behaviour: `park_queued` parks the queue with it.
+    fn next_execution(&self) -> Option<usize> {
+        if let Some(unresolved) = self
+            .receipts
+            .iter()
+            .position(|item| item.priority && item.status == "unknown")
+        {
+            return Some(unresolved);
+        }
+        let first = self.receipts.iter().position(|item| item.status != "terminal")?;
+        if self.receipts[first].status != "queued" {
+            return Some(first);
+        }
+        self.receipts
+            .iter()
+            .position(|item| item.priority && item.status == "queued")
+            .or(Some(first))
     }
 }
 
@@ -936,7 +909,10 @@ impl Shared {
             ));
         }
         let queue = params["queued"].as_bool().unwrap_or(false);
+        // An interrupting send names the running admission it replaces: it is admitted beside
+        // that turn and is never one more member of the waiting batch.
         let canonical = peer.is_none_or(|peer| peer.canonical);
+        let interrupt = super::turn_control::Interrupting::parse(params, queue, canonical)?;
         if queue && !canonical {
             return Err(RpcError::unsupported(
                 "Queueing requires the native gateway protocol",
@@ -969,10 +945,14 @@ impl Shared {
             ));
             AdmissionOrigin::Chat { login, expected_route_generation, actor, local_native, client_turn }
         };
+        // Check the stop after capturing the member revision that publication fences.
+        interrupt.authorize(self, peer, params)?;
         let input = member.zip(input.as_deref()).map_or(input.clone(), |(actor, id)| {
             Some(format!("teams:{}:{id}", actor.member()))
         });
-        let receipt = self.admit(session, text, attachments, input, queue, origin, fence).await?;
+        let receipt = self
+            .admit(session, text, attachments, input, queue, &interrupt, origin, fence)
+            .await?;
         if canonical { Ok(receipt) } else { Ok(json!({"status":"streaming","admission_id":receipt["admission_id"]})) }
     }
 
@@ -1001,13 +981,13 @@ impl Shared {
             admission: PeerAdmission { identity: grant.identity.clone(), request_id: request_id.into() },
             grant: grant.clone(),
         };
-        self.admit(session, text.into(), Vec::new(), None, true, origin, None).await
+        self.admit(session, text.into(), Vec::new(), None, true, &Default::default(), origin, None).await
     }
 
     pub(super) async fn submit_loop(
         self: &Arc<Self>, session: Arc<LiveSession>, occurrence: LoopOccurrence,
     ) -> RpcResult {
-        self.admit(session, String::new(), Vec::new(), None, true, AdmissionOrigin::Loop(occurrence), None).await
+        self.admit(session, String::new(), Vec::new(), None, true, &Default::default(), AdmissionOrigin::Loop(occurrence), None).await
     }
 
     pub(super) async fn submit_channel(
@@ -1017,7 +997,7 @@ impl Shared {
         if (text.trim().is_empty() && attachments.is_empty()) || text.len() > MAX_PROMPT_BYTES {
             return Err(RpcError::invalid("Invalid channel input"));
         }
-        self.admit(session, text, attachments, Some(id), true, AdmissionOrigin::Channel, None).await
+        self.admit(session, text, attachments, Some(id), true, &Default::default(), AdmissionOrigin::Channel, None).await
     }
 
     pub(super) fn start_channel_turn(
@@ -1063,7 +1043,7 @@ impl Shared {
         if !mercury_engine::text::valid_prompt(&text) {
             return Err(RpcError::invalid("Invalid Telegram submission"));
         }
-        self.admit(session, text, Vec::new(), Some(submission_id), true, AdmissionOrigin::Telegram, None).await
+        self.admit(session, text, Vec::new(), Some(submission_id), true, &Default::default(), AdmissionOrigin::Telegram, None).await
     }
 
     pub(super) fn start_telegram_turn(self: &Arc<Self>, session: Arc<LiveSession>) -> Result<()> {
@@ -1127,7 +1107,7 @@ impl Shared {
         authority.generation += 1;
         authority.receipts.push_back(Receipt {
             loop_occurrence: None,
-            id: new_id(), input_id: Some(source), text: turn.prompt.clone(), original_text_digest: None, attachments: turn.attachments.clone(),
+            id: new_id(), input_id: Some(source), text: turn.prompt.clone(), priority: false, replacement: false, original_text_digest: None, attachments: turn.attachments.clone(),
             rewound_attachments_digest: None,
             model: turn.model.clone(), options: GenerationOptions::default(), admitted_endpoint: None, sequence: authority.receipts.len() as u64 + 1,
             generation: authority.generation, owner_epoch: Some(self.authority_epoch), status: "terminal".into(), outcome: Some("published".into()),
@@ -1175,7 +1155,7 @@ impl Shared {
         Ok(RosterGuards { _bots: bots, _group: group })
     }
 
-    async fn admit(self: &Arc<Self>, session: Arc<LiveSession>, text:String, attachments:Vec<Attachment>, input:Option<String>, queue: bool, origin: AdmissionOrigin<'_>, fence: Option<SubmissionFence>) -> RpcResult {
+    async fn admit(self: &Arc<Self>, session: Arc<LiveSession>, text:String, attachments:Vec<Attachment>, input:Option<String>, queue: bool, interrupt: &super::turn_control::Interrupting, origin: AdmissionOrigin<'_>, fence: Option<SubmissionFence>) -> RpcResult {
         let channel = matches!(origin, AdmissionOrigin::Channel);
         let telegram = matches!(origin, AdmissionOrigin::Telegram);
         let (session_is_channel, session_is_telegram) = {
@@ -1233,6 +1213,8 @@ impl Shared {
                 _ => None,
             },
             text,
+            priority: interrupt.priority(),
+            replacement: interrupt.priority(),
             original_text_digest: None,
             attachments,
             rewound_attachments_digest: None,
@@ -1326,6 +1308,7 @@ impl Shared {
                 return Ok(self.admission_value(existing, &sid));
             }
             self.require_admission()?;
+            interrupt.check_controller(&view, &origin.actor())?;
             candidate.check_submission_workspace(&settings, &view)?;
             candidate.private_workspace = settings.private_workspace(&session.dir);
             if let Some(fence) = &fence {
@@ -1373,7 +1356,9 @@ impl Shared {
                 .iter()
                 .filter(|r| r.status != "terminal")
                 .count();
-            if pending > 0 && !queue {
+            // An interrupting send is admitted beside the work it replaces; everything else
+            // that is not a deliberate queue entry has to wait for the session.
+            if interrupt.waits_behind_pending(pending, queue, &view) {
                 return Err(RpcError::fenced(
                     "session_busy",
                     "Session has pending work",
@@ -1471,6 +1456,7 @@ impl Shared {
         if !started {
             self.emit(&session, "session.info", self.info(&session));
         }
+        interrupt.committed(&session);
         Ok(self.admission_value(&candidate, &sid))
     }
 
@@ -1565,7 +1551,7 @@ impl Shared {
         Self::settle_unadmitted_queue(&session.writer, &mut view, &admits)?;
         let mut next = view.authority.clone();
         if let Some((key, permissions)) = channel {
-            let Some(head) = next.receipts.iter_mut().find(|receipt| receipt.status != "terminal") else {
+            let Some(head) = next.next_execution().and_then(|index| next.receipts.get_mut(index)) else {
                 return Ok(None);
             };
             if head.status != "queued" || head.input_id.as_deref() != Some(key) {
@@ -1727,6 +1713,7 @@ impl Shared {
             let mut sequence = root.sequence;
             for receipt in next.receipts.iter_mut().skip(index + 1) { sequence += 1; receipt.sequence = sequence; }
         }
+        Authority::release_parked_claims(next, index);
         Ok(root)
     }
 
@@ -1825,7 +1812,7 @@ impl Shared {
             } else {
                 self.require_admission()?;
                 let mut next = view.authority.clone();
-                if next.receipts.iter().find(|receipt| receipt.status != "terminal")
+                if next.next_receipt()
                     .is_some_and(|head| !next.route.matches_receipt(head))
                     || next.receipts.iter().any(|receipt| receipt.status == "parked" && !next.route.matches_receipt(receipt))
                 {

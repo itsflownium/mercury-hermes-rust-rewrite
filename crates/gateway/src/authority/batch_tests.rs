@@ -26,6 +26,8 @@ mod tests {
             peer_admission: None,
             client_turn: None,
             owner_epoch: None,
+            priority: false,
+            replacement: false,
             status: "queued".into(),
             outcome: None,
             result: None,
@@ -69,9 +71,38 @@ mod tests {
         assert!(identity.admit_settlement(&owner, "profile", "session", 0).is_err());
         assert!(identity.admit_settlement(&other, "profile", "session", 0).is_ok());
         assert!(saved.matches_submission(&result, false));
+        assert!(saved.check_actor(&owner).is_err());
+        assert!(saved.check_actor(&other).is_ok());
         result.delegated_by = Some(owner);
         assert!(!saved.matches_submission(&result, false));
         assert_eq!(ids(&claim(&mut queue(vec![prompt, result]))), ["p", "r"]);
+    }
+
+    #[test]
+    fn a_restored_replacement_keeps_its_workspace_and_delivery_mode() {
+        let mut replacement = receipt("next", "replace");
+        replacement.priority = true;
+        replacement.replacement = true;
+        replacement.workspace = Some("project".into());
+        let restored: Receipt = serde_json::from_slice(&serde_json::to_vec(&replacement).unwrap()).unwrap();
+        let mut waiting = queue(vec![receipt("older", "waiting"), restored]);
+        let head = waiting.next_receipt().unwrap();
+        assert_eq!(head.id, "next");
+        let mut ordinary = replacement.clone();
+        ordinary.replacement = false;
+        ordinary.priority = false;
+        assert!(!head.matches_submission(&ordinary, false));
+        replacement.priority = false;
+        assert!(head.matches_submission(&replacement, false));
+
+        let mut settings = Settings { cwd: Some("elsewhere".into()), ..Default::default() };
+        let attempt = waiting.claim(0, 7, false, &settings, true, || true, &|_| true);
+        assert!(matches!(attempt, Err(1)));
+        assert!(waiting.receipts.iter().all(|row| row.status == "queued"));
+        settings.cwd = Some("project".into());
+        let claimed = waiting.claim(0, 7, false, &settings, true, || true, &|_| true).unwrap().unwrap();
+        assert_eq!(ids(&claimed), ["next"]);
+        assert_eq!(waiting.receipts[0].status, "queued");
     }
 
     #[test]
@@ -423,6 +454,40 @@ third");
         claim(&mut partial);
         partial.receipts[0].status = "unknown".into();
         assert!(partial.resolve_unknown_execution("b").is_none(), "a started member is not resolvable");
+    }
+
+    #[test]
+    fn unknown_replacement_blocks_waiting_admissions() {
+        let mut a = queue(vec![receipt("b", "older"), receipt("c", "replace")]);
+        a.receipts[1].priority = true;
+        assert_eq!(ids(&claim(&mut a)), ["c"]);
+        a.fence_execution_unknown("c", &json!({"status":"unknown"}));
+        assert!(a.claim(1, 8, false, &Settings::default(), true, || true, &|_| true).unwrap().is_none());
+        a.resolve_unknown_execution("c").unwrap();
+        assert_eq!(ids(&claim(&mut a)), ["b"]);
+    }
+
+    #[test]
+    fn a_reopened_session_keeps_an_unknown_replacement_ahead_of_the_queue() {
+        let mut authority = queue(vec![receipt("b", "older"), receipt("c", "replace")]);
+        authority.receipts[1].priority = true;
+        assert_eq!(ids(&claim(&mut authority)), ["c"]);
+        authority.fence_execution_unknown("c", &json!({"status":"unknown"}));
+
+        // The statuses are what a restart reads back, so the reopened authority has to refuse the
+        // queue for the same reason the running one does.
+        let stored = serde_json::to_value(&authority).expect("the authority is persisted");
+        let mut reopened: Authority = serde_json::from_value(stored).expect("recovery reads it back");
+        assert!(reopened.claim(1, 8, false, &Settings::default(), true, || true, &|_| true).unwrap().is_none(),
+            "a reopened session still waits behind the unresolved replacement");
+
+        // Resolving it is what releases the waiting admission, and it releases it once.
+        reopened.resolve_unknown_execution("c").expect("the replacement resolves");
+        assert_eq!(ids(&claim(&mut reopened)), ["b"]);
+        assert!(reopened.claim(1, 8, false, &Settings::default(), true, || true, &|_| true).unwrap().is_none(),
+            "the released admission is claimed once");
+        assert!(reopened.receipts.iter().all(|row| row.id != "c" || row.status == "terminal"),
+            "the resolved replacement stays settled");
     }
 
     #[test]
