@@ -74,6 +74,34 @@ async fn opt_in_and_authentication_precede_any_provider_work() {
 }
 
 #[tokio::test]
+async fn duplicate_session_headers_return_a_structured_error_before_admission() {
+    let home = profile();
+    let provider = Provider::start().await;
+    let g = launch(home.path(), &provider).await;
+    let response = post(&http(), &g, "/v1/responses")
+        .header("x-mercury-session-id", "one")
+        .header("x-mercury-session-id", "two")
+        .json(&json!({"input":"sdk text"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.headers()["cache-control"],
+        "no-store, no-transform"
+    );
+    let error = response.json::<Value>().await.unwrap();
+    assert_eq!(error["error"]["type"], "invalid_request_error");
+    assert_eq!(error["error"]["code"], "unsupported_request");
+    assert_eq!(
+        error["error"]["message"],
+        "Supply a single session identifier"
+    );
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 0);
+    g.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn continuation_checks_model_latest_receipt_and_session_scope() {
     let home = profile();
     let provider = Provider::start().await;

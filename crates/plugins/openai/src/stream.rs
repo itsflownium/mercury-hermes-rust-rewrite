@@ -1,16 +1,16 @@
 //! The owner keeps executing if a client drops the response. Reconnecting
 //! with the same idempotency key starts a fresh observer of the same ticket.
-use crate::{input::Protocol, wire};
+use crate::{Reply, input::Protocol, wire};
 use axum::http::HeaderValue;
 use axum::response::{
-    IntoResponse, Response, Sse,
+    IntoResponse, Sse,
     sse::{Event, KeepAlive},
 };
 use mercury_gateway_core::RunTicket;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
 
-pub(super) async fn serve(protocol: Protocol, ticket: RunTicket) -> Result<Response, Response> {
+pub(super) async fn serve(protocol: Protocol, ticket: RunTicket) -> Reply {
     let first = ticket.snapshot(0, None).await?;
     let mut stream = Observer {
         ticket,

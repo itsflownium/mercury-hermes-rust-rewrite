@@ -8,7 +8,7 @@ use axum::extract::{
 use axum::http::request::Parts;
 
 mod adapter;
-pub use adapter::{RunClient, RunTicket};
+pub use adapter::{RunClient, RunError, RunTicket};
 mod discovery;
 mod events;
 mod jobs;

@@ -1,6 +1,23 @@
 //! Stock HTTP routes share the native run access and idempotency checks.
 use super::*;
 
+/// An adapter failure keeps the gateway's complete HTTP response, including
+/// headers and status, off the success path of each receipt operation.
+#[derive(Debug)]
+pub struct RunError(Box<Response>);
+
+impl From<Response> for RunError {
+    fn from(response: Response) -> Self {
+        Self(Box::new(response))
+    }
+}
+
+impl IntoResponse for RunError {
+    fn into_response(self) -> Response {
+        *self.0
+    }
+}
+
 /// A stock HTTP adapter receives this capability only after the same
 /// authentication, profile check and key validation as the native run API.
 /// It cannot select an endpoint, access provider credentials or settle a tool.
@@ -27,7 +44,7 @@ async fn authorize_adapter(
     axum::Extension(locks): axum::Extension<keys::Locks>,
     mut request: axum::extract::Request,
     next: axum::middleware::Next,
-) -> Result<Response, Response> {
+) -> Result<Response, RunError> {
     let q = query(Query::<ProfileQuery>::try_from_uri(request.uri()))?;
     check_profile(&shared, q.profile.as_deref())?;
     let key = keys::key(request.headers(), &access, "run-adapter")?;
@@ -59,23 +76,24 @@ pub(super) fn routes(shared: &Arc<Shared>) -> Router<Arc<Shared>> {
 }
 
 impl RunClient {
-    fn active(&self) -> Result<(), Response> {
+    fn active(&self) -> Result<(), RunError> {
         if self.access.inactive() {
             return Err(failure(
                 StatusCode::UNAUTHORIZED,
                 4403,
                 "unauthenticated",
                 "Access expired",
-            ));
+            )
+            .into());
         }
         Ok(())
     }
 
-    fn failure(&self, error: RpcError) -> Response {
-        result(Err(error), StatusCode::OK, &self.access)
+    fn failure(&self, error: RpcError) -> RunError {
+        result(Err(error), StatusCode::OK, &self.access).into()
     }
 
-    pub async fn model(&self) -> Result<String, Response> {
+    pub async fn model(&self) -> Result<String, RunError> {
         self.active()?;
         let shared = self.shared.clone();
         let model = tokio::task::spawn_blocking(move || shared.profile_model().config.model)
@@ -92,7 +110,7 @@ impl RunClient {
         Ok(model)
     }
 
-    pub async fn lookup(&self, protocol: &'static str, id: &str) -> Result<RunTicket, Response> {
+    pub async fn lookup(&self, protocol: &'static str, id: &str) -> Result<RunTicket, RunError> {
         self.active()?;
         let run = Run::lookup(&self.shared, &self.access, id)
             .await
@@ -116,7 +134,7 @@ impl RunClient {
         model: Option<String>,
         session: Option<String>,
         previous: Option<String>,
-    ) -> Result<RunTicket, Response> {
+    ) -> Result<RunTicket, RunError> {
         self.active()?;
         let previous = match previous {
             Some(id) => Some(self.lookup(protocol, &id).await?.run),
@@ -169,7 +187,7 @@ impl RunTicket {
         self.replayed
     }
 
-    pub async fn cancel(&self) -> Result<(), Response> {
+    pub async fn cancel(&self) -> Result<(), RunError> {
         self.client.active()?;
         self.run
             .cancel(&self.client.shared, &self.client.access)
@@ -180,7 +198,7 @@ impl RunTicket {
 
     /// Expose a bounded projection. Never export tool arguments, tool
     /// output, approval commands or the session's earlier transcript.
-    pub async fn snapshot(&self, after: u64, epoch: Option<&str>) -> Result<Value, Response> {
+    pub async fn snapshot(&self, after: u64, epoch: Option<&str>) -> Result<Value, RunError> {
         self.client.active()?;
         let shared = &self.client.shared;
         let state = self

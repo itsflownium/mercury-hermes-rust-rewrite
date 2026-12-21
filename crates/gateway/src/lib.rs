@@ -8,7 +8,7 @@ pub mod messaging;
 pub mod owner;
 pub mod replay;
 pub mod stock_plugins;
-pub use http_runs::{RunClient, RunTicket};
+pub use http_runs::{RunClient, RunError, RunTicket};
 mod memory_capture;
 mod memory_move;
 mod profile_memory;

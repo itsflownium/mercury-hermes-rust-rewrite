@@ -12,7 +12,7 @@ use axum::{
     routing::{get, post},
 };
 use input::{Protocol, Request};
-use mercury_gateway_core::{RunClient, RunTicket, stock_plugins::RunAdapter};
+use mercury_gateway_core::{RunClient, RunError, RunTicket, stock_plugins::RunAdapter};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fs, io::Read, path::Path as FilePath, time::Duration};
@@ -64,7 +64,7 @@ fn routes() -> Router {
         .route("/v1/responses/{id}/cancel", post(cancel))
 }
 
-type Reply = Result<Response, Response>;
+type Reply = Result<Response, RunError>;
 type Body = Result<Json<Request>, JsonRejection>;
 
 async fn models(Extension(client): Extension<RunClient>) -> Reply {
@@ -93,7 +93,7 @@ fn invalid(message: &str) -> Response {
     wire::error(StatusCode::BAD_REQUEST, "unsupported_request", message)
 }
 
-fn session(headers: &HeaderMap) -> Result<Option<&str>, Response> {
+fn session(headers: &HeaderMap) -> Result<Option<&str>, RunError> {
     let mut values = headers.get_all("x-mercury-session-id").iter();
     let id = values
         .next()
@@ -101,7 +101,7 @@ fn session(headers: &HeaderMap) -> Result<Option<&str>, Response> {
         .transpose()
         .map_err(|_| invalid("Invalid session identifier"))?;
     if values.next().is_some() {
-        return Err(invalid("Supply a single session identifier"));
+        return Err(invalid("Supply a single session identifier").into());
     }
     Ok(id)
 }
@@ -143,7 +143,7 @@ async fn submit(protocol: Protocol, client: RunClient, headers: HeaderMap, body:
     Ok(identified(&ticket, response))
 }
 
-async fn lookup(client: &RunClient, id: &str) -> Result<RunTicket, Response> {
+async fn lookup(client: &RunClient, id: &str) -> Result<RunTicket, RunError> {
     let run = input::run_id(id).ok_or_else(|| invalid("Invalid response ID"))?;
     client.lookup(Protocol::Responses.name(), &run).await
 }
@@ -186,7 +186,7 @@ enum WaitFor {
     Terminal,
 }
 
-async fn observe(ticket: &RunTicket, until: WaitFor) -> Result<Value, Response> {
+async fn observe(ticket: &RunTicket, until: WaitFor) -> Result<Value, RunError> {
     let mut snapshot = ticket.snapshot(0, None).await?;
     while !wire::terminal(&snapshot) {
         if matches!(until, WaitFor::ResultOrPrompt) && !snapshot["pending"].is_null() {
