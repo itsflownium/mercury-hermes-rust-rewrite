@@ -536,12 +536,12 @@ fn publish_prompts(
                     command, reuse.is_some(), reuse == Some(super::ApprovalReuse::Persistent),
                     scope.capabilities().prompt_text,
                 );
-                (id.clone(), "approval", pending.expires_ms, pending.tool.clone(), prompt, shortened)
+                (id.clone(), "approval", pending.deadline.expires_ms, pending.tool.clone(), prompt, shortened)
             });
         let clarifications = view
             .clarifications
             .iter()
-            .filter(|(_, pending)| !pending.answer.is_closed())
+            .filter(|(_, pending)| pending.live())
             .map(|(id, pending)| {
                 let question = pending.payload["question"]
                     .as_str()
@@ -552,7 +552,7 @@ fn publish_prompts(
                 (
                     id.clone(),
                     "clarification",
-                    pending.expires_ms,
+                    pending.deadline.expires_ms,
                     None,
                     Prompt::Clarification { question, choices },
                     None,

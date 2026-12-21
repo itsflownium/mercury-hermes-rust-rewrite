@@ -41,16 +41,6 @@ pub enum ClassificationError {
     UnknownAction,
 }
 
-/// The string an `action` field names, Unicode-trimmed the way the
-/// `plugins.manage` handler trims it (`str::trim`). The dispatch
-/// write-gate and this classifier must read the action through the same
-/// normalization as the handler, or a whitespace-padded write action
-/// (`" toggle "`) slips past the gate/classifier as an unknown read
-/// while the handler still executes it as the write.
-pub(crate) fn trimmed_action<'a>(params: &'a Value, field: &str) -> Option<&'a str> {
-    params.get(field)?.as_str().map(str::trim)
-}
-
 pub fn classify(method: &str, params: &Value) -> Result<Operation, ClassificationError> {
     use ClassificationError::{UnknownAction, UnknownMethod};
     use Target::*;
@@ -271,19 +261,14 @@ pub fn classify(method: &str, params: &Value) -> Result<Operation, Classificatio
         "tools.list" | "tools.show" | "toolsets.list" => on(Profile, &["discover_tools"]),
         "tools.configure" => on(Profile, &["configure_tools"]),
         "plugins.list" | "plugins.catalog.lookup" => on(Profile, &["discover_plugins"]),
-        "plugins.manage" => match params.get("action") {
-            None | Some(Value::Null) => on(Profile, &["discover_plugins"]),
-            Some(action) => match action.as_str().map(str::trim) {
-                Some("" | "list" | "inspect" | "onboarding" | "presence") => {
-                    on(Profile, &["discover_plugins"])
-                }
-                Some(
-                    "toggle" | "install" | "install_desktop" | "remove_desktop" | "update"
-                    | "remove" | "settings" | "update_all" | "auto_update",
-                ) => on(Profile, &["manage_plugins"]),
-                _ => return Err(UnknownAction),
-            },
-        },
+        "plugins.manage" => {
+            let action = crate::profile_registry::PluginAction::parse(params).ok_or(UnknownAction)?;
+            if action.writes() {
+                on(Profile, &["manage_plugins"])
+            } else {
+                on(Profile, &["discover_plugins"])
+            }
+        }
         "mcp.catalog" | "mcp.servers.list" | "mcp.servers.status" | "mcp.servers.test" => {
             on(Profile, &["discover_mcp_servers"])
         }

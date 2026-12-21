@@ -609,12 +609,22 @@ impl Shared {
                         "Enter a clarification answer within the prompt limit",
                     ));
                 }
-                let now = chrono::Utc::now().timestamp_millis();
-                view.clarifications
-                    .get(request)
-                    .is_some_and(|ask| !ask.answer.is_closed() && ask.expires_ms > now)
+                if let Some(ask) = view.clarifications.get(request).filter(|ask| ask.live()) {
+                    self.check_prompt(view, id, ask.identity.as_ref(), settler)?;
+                    true
+                } else {
+                    false
+                }
             }
-            _ => view.approvals.get(request).is_some_and(Approval::tool_is_live),
+            _ => {
+                if let Some(approval) = view.approvals.get(request).filter(|approval| approval.tool_is_live()) {
+                    // Recording reusable channel permission is itself an effect.
+                    self.check_prompt(view, id, approval.identity.as_ref(), settler)?;
+                    true
+                } else {
+                    false
+                }
+            }
         };
         if !live {
             return Err(RpcError::new(
@@ -628,7 +638,7 @@ impl Shared {
             messaging::Response::Clarify(answer) => {
                 let settled = view.clarifications
                     .remove(request)
-                    .is_some_and(|ask| ask.answer.try_send(answer.clone()).is_ok());
+                    .is_some_and(|ask| ask.settle(answer.clone()));
                 if settled {
                     self.emit_locked(
                         session, id, view, "clarify.settled",
@@ -666,16 +676,7 @@ impl Shared {
         let Some(live) = view.approvals.get(request).filter(|approval| approval.tool_is_live()) else {
             return Ok(false);
         };
-        match &live.identity {
-            Some(identity) => identity
-                .admit_settlement(settler, &self.profile_id, id, view.generation)
-                .map_err(|refusal| refusal_error(refusal, view))?,
-            // An approval recorded before the identity existed is settled by an operator only.
-            None if !matches!(settler, EffectActor::Operator { .. }) => {
-                return Err(refusal_error(Refusal::ReadOnly, view));
-            }
-            None => {}
-        }
+        self.check_prompt(view, id, live.identity.as_ref(), settler)?;
         if let Some(Approval { action: ApprovalAction::Tool(answer), timeout, .. }) =
             view.approvals.remove(request)
         {
@@ -753,19 +754,15 @@ impl Shared {
             let mut view = lock(&session.view);
             if view.clarifications.contains_key(&id) {
                 peer.check_native_route(&view)?;
-                let now = chrono::Utc::now().timestamp_millis();
-                let live = view
-                    .clarifications
-                    .get(&id)
-                    .is_some_and(|ask| !ask.answer.is_closed() && ask.expires_ms > now);
-                if !live {
+                let Some(ask) = view.clarifications.get(&id).filter(|q| q.live()) else {
                     return Ok(json!({"status": "expired"}));
-                }
+                };
+                self.check_prompt(&view, &sid, ask.identity.as_ref(), &settler)?;
                 let answer = clarification_answer(result)?;
                 let settled = view
                     .clarifications
                     .remove(&id)
-                    .is_some_and(|ask| ask.answer.try_send(answer).is_ok());
+                    .is_some_and(|ask| ask.settle(answer));
                 if settled {
                     self.emit_locked(
                         &session,
@@ -828,5 +825,298 @@ fn refusal_error(refusal: Refusal, view: &View) -> RpcError {
     match refusal {
         Refusal::StaleGeneration => RpcError::fenced(refusal.reason(), refusal.message(), view),
         _ => RpcError::new(4403, refusal.reason(), refusal.message()),
+    }
+}
+
+impl PromptDeadline {
+    fn new(until: tokio::time::Instant) -> Self {
+        let remaining = until.saturating_duration_since(tokio::time::Instant::now());
+        Self {
+            until,
+            expires_ms: chrono::Utc::now()
+                .timestamp_millis()
+                .saturating_add(i64::try_from(remaining.as_millis()).unwrap_or(i64::MAX)),
+        }
+    }
+
+    pub(super) fn after(seconds: u64) -> Self {
+        Self::new(tokio::time::Instant::now() + Duration::from_secs(seconds))
+    }
+
+    pub(super) fn live(self) -> bool {
+        tokio::time::Instant::now() < self.until
+    }
+
+    fn seconds(self) -> u64 {
+        let remaining = self
+            .until
+            .saturating_duration_since(tokio::time::Instant::now());
+        remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0)
+    }
+}
+
+impl Clarification {
+    pub(super) fn live(&self) -> bool {
+        self.deadline.live() && !self.answer.is_closed()
+    }
+
+    fn settle(self, text: String) -> bool {
+        self.timeout.cancel();
+        self.deadline.live() && self.answer.try_send(text).is_ok()
+    }
+}
+
+impl Shared {
+    /// The engine starts the clock. Transport delay, a second client and a
+    /// delegated request must never grant a fresh timeout.
+    fn arm_prompt_timer(
+        self: &Arc<Self>,
+        session: &Arc<LiveSession>,
+        sid: String,
+        request: String,
+        deadline: PromptDeadline,
+        timeout: CancellationToken,
+        cancel: &CancellationToken,
+    ) {
+        let shared = self.clone();
+        let session = session.clone();
+        let cancel = cancel.clone();
+        self.gateway_tasks.spawn(async move {
+            tokio::select! {
+                _ = timeout.cancelled() => return,
+                _ = cancel.cancelled() => return,
+                _ = tokio::time::sleep_until(deadline.until) => {},
+            }
+            let mut view = lock(&session.view);
+            shared.expire_prompt(&session, &sid, &mut view, &request);
+        });
+    }
+
+    fn expire_prompt(&self, session: &LiveSession, sid: &str, view: &mut View, request: &str) {
+        let event = if view
+            .clarifications
+            .get(request)
+            .is_some_and(|q| !q.deadline.live())
+        {
+            if let Some(q) = view.clarifications.remove(request) {
+                q.timeout.cancel();
+            }
+            "clarify.settled"
+        } else if view
+            .approvals
+            .get(request)
+            .is_some_and(|p| matches!(p.action, ApprovalAction::Tool(_)) && !p.deadline.live())
+        {
+            if let Some(p) = view.approvals.remove(request) {
+                p.timeout.cancel();
+                p.decline();
+            }
+            "approval.settled"
+        } else {
+            return;
+        };
+        self.emit_locked(
+            session,
+            sid,
+            view,
+            event,
+            json!({"prompt_id":request,"request_id":request,"status":"expired"}),
+        );
+    }
+
+    /// The engine can finish before the timer is polled. Remove under the
+    /// same view lock so a timeout cannot turn into a second cancellation.
+    pub(super) fn finish_prompts(&self, session: &LiveSession, sid: &str, view: &mut View) {
+        let pending: Vec<_> = view
+            .approvals
+            .keys()
+            .chain(view.clarifications.keys())
+            .cloned()
+            .collect();
+        for request in pending {
+            self.expire_prompt(session, sid, view, &request);
+        }
+        let questions = std::mem::take(&mut view.clarifications);
+        for question in questions.values() {
+            question.timeout.cancel();
+        }
+        self.messaging
+            .close_requests(sid, &questions.into_keys().collect::<Vec<_>>());
+        view.corrections = None;
+    }
+
+    pub(super) fn ask_clarification(
+        self: &Arc<Self>,
+        session: &Arc<LiveSession>,
+        stream: &TurnStream,
+        cancel: &CancellationToken,
+        question: String,
+        choices: Vec<String>,
+        answer: async_channel::Sender<String>,
+        until: tokio::time::Instant,
+    ) {
+        let deadline = PromptDeadline::new(until);
+        if stream.unattended || !deadline.live() || answer.is_closed() {
+            return;
+        }
+        let request = new_id();
+        let sid = lock(&session.summary).id.clone();
+        let timeout = CancellationToken::new();
+        {
+            let mut view = lock(&session.view);
+            let payload = json!({"kind":"clarification","request_id":request,"execution_generation":view.generation,
+                "question":question,"choices":choices,"timeout_s":deadline.seconds(),"expires_ms":deadline.expires_ms});
+            let identity = self.prompt_identity(&view, &sid, stream);
+            view.clarifications.insert(
+                request.clone(),
+                Clarification {
+                    payload: payload.clone(),
+                    deadline,
+                    answer,
+                    identity: Some(identity),
+                    timeout: timeout.clone(),
+                },
+            );
+            self.emit_locked(session, &sid, &mut view, "clarify.request", payload);
+        }
+        self.arm_prompt_timer(session, sid, request, deadline, timeout, cancel);
+    }
+
+    fn prompt_identity(&self, view: &View, sid: &str, stream: &TurnStream) -> EffectIdentity {
+        view.authority
+            .receipts
+            .iter()
+            .find(|receipt| receipt.id == stream.id)
+            .and_then(|receipt| receipt.effect_identity(&self.profile_id, sid))
+            .unwrap_or_else(|| EffectIdentity {
+                profile: self.profile_id.clone(),
+                session: sid.to_owned(),
+                workspace: stream.workspace.clone(),
+                actor: stream.actor.clone(),
+                execution_generation: view.generation,
+                route_generation: Some(view.authority.route.generation),
+            })
+    }
+
+    pub(super) fn ask_approval(
+        self: &Arc<Self>,
+        session: &Arc<LiveSession>,
+        stream: &TurnStream,
+        cancel: &CancellationToken,
+        call: mercury_engine::ToolCall,
+        answer: async_channel::Sender<bool>,
+        until: tokio::time::Instant,
+    ) {
+        let deadline = PromptDeadline::new(until);
+        if stream.unattended || !deadline.live() || answer.is_closed() {
+            let _ = answer.try_send(false);
+            return;
+        }
+        let tool = messaging::tool_key(&call.name, &call.arguments).ok();
+        let reusable = stream
+            .approval_context
+            .as_ref()
+            .zip(tool.as_ref())
+            .is_some_and(|(context, tool)| context.authorized(tool));
+        let request = new_id();
+        let timeout = CancellationToken::new();
+        let mut command = format!("{}({})", call.name, call.arguments);
+        let key = lock(&session.config).api_key.clone();
+        if !key.is_empty() {
+            command = command.replace(&key, "[redacted]");
+        }
+        let sid = lock(&session.summary).id.clone();
+        {
+            let mut view = lock(&session.view);
+            let identity = self.prompt_identity(&view, &sid, stream);
+            if reusable {
+                let current = identity.actor == EffectActor::producer("channel")
+                    && identity.actor == stream.actor
+                    && identity.workspace == stream.workspace
+                    && self.check_current_prompt(&view, &sid, &identity).is_ok();
+                let _ = answer.try_send(current && deadline.live() && !cancel.is_cancelled());
+                return;
+            }
+            let payload = json!({"kind":"approval","prompt_id":request,"request_id":request,"execution_generation":view.generation,
+                "choices":["once","deny"],"allow_session":false,"allow_permanent":false,"tool_name":call.name,"tool_id":call.id,
+                "command":command,"description":"Approve this Rust tool call once?","timeout_s":deadline.seconds(),"expires_ms":deadline.expires_ms});
+            view.approvals.insert(
+                request.clone(),
+                Approval {
+                    payload: payload.clone(),
+                    action: ApprovalAction::Tool(answer),
+                    tool,
+                    deadline,
+                    timeout: timeout.clone(),
+                    identity: Some(identity),
+                },
+            );
+            self.emit_locked(session, &sid, &mut view, "approval.request", payload);
+        }
+        // Legacy Desktop refreshes pending approval cards on session.info.
+        self.emit(session, "session.info", self.info(session));
+        self.arm_prompt_timer(session, sid, request, deadline, timeout, cancel);
+    }
+
+    fn check_prompt(
+        &self,
+        view: &View,
+        sid: &str,
+        identity: Option<&EffectIdentity>,
+        settler: &EffectActor,
+    ) -> Result<(), RpcError> {
+        let Some(identity) = identity else {
+            // Pre-identity requests can be supervised only by the owner.
+            return if matches!(settler, EffectActor::Operator { .. }) {
+                Ok(())
+            } else {
+                Err(refusal_error(Refusal::ReadOnly, view))
+            };
+        };
+        identity
+            .admit_settlement(settler, &self.profile_id, sid, view.generation)
+            .map_err(|reason| refusal_error(reason, view))?;
+        self.check_current_prompt(view, sid, identity)
+    }
+
+    // A previously granted channel permission has no new settling operator.
+    // It must still belong to the currently executing receipt.
+    fn check_current_prompt(
+        &self,
+        view: &View,
+        sid: &str,
+        identity: &EffectIdentity,
+    ) -> Result<(), RpcError> {
+        if identity.profile != self.profile_id || identity.session != sid {
+            return Err(refusal_error(Refusal::OtherProfile, view));
+        }
+        let current = view
+            .current_admission
+            .as_ref()
+            .and_then(|id| {
+                view.authority
+                    .receipts
+                    .iter()
+                    .find(|receipt| &receipt.id == id)
+            })
+            .filter(|receipt| {
+                receipt.status == "started" && view.authority.route.matches_receipt(receipt)
+            });
+        if identity.execution_generation != view.generation
+            || identity.route_generation != Some(view.authority.route.generation)
+            || !view.running
+            || view
+                .cancel
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+            || current.is_none_or(|receipt| {
+                receipt.generation != identity.execution_generation
+                    || receipt.workspace != identity.workspace
+                    || receipt.effect_actor().is_some_and(|actor| actor != &identity.actor)
+            })
+        {
+            return Err(refusal_error(Refusal::StaleGeneration, view));
+        }
+        Ok(())
     }
 }

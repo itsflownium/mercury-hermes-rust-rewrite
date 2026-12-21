@@ -58,13 +58,12 @@ impl Shared {
         snapshot["messages"] = json!([]);
         snapshot["model"] = json!(receipt.model);
         if view.running && view.current_admission.as_deref() == Some(admission_id) {
-            let now = chrono::Utc::now().timestamp_millis();
             let approvals =
                 live_tool_approvals(&view.approvals).map(|(_, approval)| &approval.payload);
             let clarifications = view
                 .clarifications
                 .values()
-                .filter(|prompt| prompt.expires_ms > now && !prompt.answer.is_closed())
+                .filter(|prompt| prompt.live())
                 .map(|prompt| &prompt.payload);
             snapshot["open_requests"] = json!(approvals.chain(clarifications).collect::<Vec<_>>());
             if snapshot["snapshot_required"] == true
@@ -449,7 +448,7 @@ fn public_message(mut message: Value, protected: &[&str]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Clarification, Config, Gateway, GatewayConfig, History};
+    use crate::{Clarification, Config, Gateway, GatewayConfig, History, PromptDeadline};
     use mercury_engine::{Entry, Status, ToolCall, Turn};
 
     #[tokio::test]
@@ -491,7 +490,7 @@ mod tests {
             view.sequence = 30;
             view.evicted_through = 20;
             view.replay_epoch = "current-epoch".into();
-            view.clarifications.insert("pending-1".into(), Clarification { payload: pending.clone(), expires_ms: i64::MAX, answer });
+            view.clarifications.insert("pending-1".into(), Clarification { payload: pending.clone(), deadline: PromptDeadline::after(300), timeout: CancellationToken::new(), identity: None, answer });
         }
         for (cursor, epoch) in [(0, "current-epoch"), (30, "previous-epoch")] {
             let snapshot = shared.http_run_snapshot(&chat.id, "run-1", cursor, Some(epoch)).await.unwrap();

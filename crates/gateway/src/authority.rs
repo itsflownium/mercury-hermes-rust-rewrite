@@ -107,22 +107,28 @@ pub(super) struct Receipt {
     pub(super) actor: Option<EffectActor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) workspace: Option<String>,
+    /// Only a workspace created under this session may move with a profile copy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    private_workspace: bool,
     /// The member this background submission speaks for, recorded from the credential
     /// that submitted it. The claim rechecks it; a submission ID never proves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) submitter: Option<Submitter>,
+    /// A delegated delivery still belongs to the credential that provided it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) delegated_by: Option<EffectActor>,
 }
 
 impl Receipt {
     /// The identity an effect of this turn is performed under.
-    pub(super) fn effect_identity(&self, profile: &str, sid: &str, route_generation: u64) -> Option<EffectIdentity> {
-        self.actor.as_ref().map(|actor| EffectIdentity {
+    pub(super) fn effect_identity(&self, profile: &str, sid: &str) -> Option<EffectIdentity> {
+        self.effect_actor().map(|actor| EffectIdentity {
             profile: profile.to_owned(),
             session: sid.to_owned(),
             workspace: self.workspace.clone(),
             actor: actor.clone(),
             execution_generation: self.generation,
-            route_generation: Some(route_generation),
+            route_generation: Some(self.route_generation),
         })
     }
 
@@ -164,6 +170,8 @@ impl Receipt {
             None => self.attachments == candidate.attachments,
         };
         text_matches && attachments_match && self.unattended == candidate.unattended
+            && (self.actor.is_none() || self.actor == candidate.actor)
+            && self.delegated_by == candidate.delegated_by && self.submitter == candidate.submitter
     }
 
     fn remember_original_text(&mut self) {
@@ -307,6 +315,7 @@ impl Authority {
             .max(settings.execution_generation)
             .max(turns as u64);
         for receipt in &mut authority.receipts {
+            changed |= receipt.restore_workspace(dir, settings);
             if receipt.admitted_endpoint.is_none()
                 && receipt.status != "terminal"
                 && receipt.channel.is_none()
@@ -341,7 +350,7 @@ impl Authority {
         if !authority.imported_queue && authority.allows_background() {
             match fs::read(dir.join("queued-prompts.json")) {
                 Ok(bytes) => {
-                    authority.import_legacy(serde_json::from_slice(&bytes)?, settings)?;
+                    authority.import_legacy(serde_json::from_slice(&bytes)?, settings, dir)?;
                     authority.imported_queue = true;
                     changed = true;
                 }
@@ -355,7 +364,7 @@ impl Authority {
         Ok(authority)
     }
 
-    fn import_legacy(&mut self, queue: LegacyQueue, settings: &Settings) -> Result<()> {
+    fn import_legacy(&mut self, queue: LegacyQueue, settings: &Settings, dir: &Path) -> Result<()> {
         let pending = queue
             .in_flight
             .into_iter()
@@ -408,9 +417,10 @@ impl Authority {
                 capture: None,
                 memory_retention: None,
                 group: None,
-                submitter: None,
+                submitter: None, delegated_by: None,
                 actor: Some(EffectActor::producer("legacy-queue")),
                 workspace: settings.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned()),
+                private_workspace: settings.private_workspace(dir),
             });
         }
         Ok(())
@@ -621,6 +631,7 @@ enum AdmissionOrigin<'a> {
         unattended: bool,
         scheduled_route: Option<&'a provider_catalog::Selection>,
         submitter: Option<Submitter>,
+        caller: Option<EffectActor>,
     },
     Channel,
     Telegram,
@@ -1056,7 +1067,8 @@ impl Shared {
             capture: None, memory_retention: None, ordinary_chat: false, legacy_turn_hint: None, group: None, member_turn: None, verified_login: None, governed_memory: None,
             actor: Some(producer),
             workspace,
-            submitter: None,
+            private_workspace: false,
+            submitter: None, delegated_by: None,
         });
         authority.persist(&session.writer, Some(&history))?;
         engine.accept_committed_history(history.clone());
@@ -1185,7 +1197,9 @@ impl Shared {
             governed_memory,
             actor: Some(actor),
             workspace,
+            private_workspace: false,
             submitter: origin.submitter(),
+            delegated_by: origin.delegated_by(),
         };
         let started = {
             let _admissions = lock(&self.admissions);
@@ -1228,19 +1242,12 @@ impl Shared {
                 }),
             };
             if let Some(existing) = existing {
-                if !view.authority.route.matches_receipt(existing) {
-                    return Err(stale_route(&view));
-                }
-                if !existing.matches_submission(&candidate) {
-                    return Err(RpcError::new(
-                        4001,
-                        "admission_conflict",
-                        "Submission identity was reused with a different payload",
-                    ));
-                }
+                existing.check_retry(&candidate, &view)?;
                 return Ok(self.admission_value(existing, &sid));
             }
             self.require_admission()?;
+            candidate.check_submission_workspace(&settings, &view)?;
+            candidate.private_workspace = settings.private_workspace(&session.dir);
             if let Some(fence) = &fence {
                 if fence.instance != self.instance_id {
                     return Err(RpcError::fenced("owner_changed", "The gateway restarted; reconnect before sending", &view));
@@ -1567,9 +1574,10 @@ impl Shared {
     }
 
     fn queue_parked_receipt(
-        &self, next: &mut Authority, index: usize, peer: &Peer, summary: &SessionSummary,
+        &self, next: &mut Authority, index: usize, peer: &Peer, summary: &SessionSummary, cwd: Option<&Path>,
     ) -> Result<Receipt, RpcError> {
         let mut root = next.receipts[index].clone();
+        root.check_parked_scope(cwd, peer, &self.profile_id, &summary.id)?;
         root.member_turn = self.refresh_member_turn(root.member_turn.as_ref(), peer, summary)?;
         if let Some(login) = peer.verified_identity.as_ref()
             && root.verified_login.as_ref().is_some_and(|prior| prior.identity() == login.identity())
@@ -1656,6 +1664,7 @@ impl Shared {
         let id = required_string(params, "admission_id")?;
         let result = {
             let _admissions = lock(&self.admissions);
+            let cwd = lock(&session.settings).cwd.clone();
             let mut view = lock(&session.view);
             peer.check_native_route(&view)?;
             if view.authority.route.hosted_room.is_some() {
@@ -1671,7 +1680,7 @@ impl Shared {
                 return Ok(next.receipts[index].value(&self.profile_id, &sid, self.authority_epoch, false));
             }
             self.require_admission()?;
-            let root = self.queue_parked_receipt(&mut next, index, peer, &summary)?;
+            let root = self.queue_parked_receipt(&mut next, index, peer, &summary, cwd.as_deref())?;
             let result = root.value(&self.profile_id, &sid, self.authority_epoch, false);
             if peer.member.is_some() {
                 let actions: &[&str] = if root.attachments.is_empty() {
@@ -1733,6 +1742,7 @@ impl Shared {
         let sid = summary.id.clone();
         let should_wake = {
             let _admissions = lock(&self.admissions);
+            let cwd = lock(&session.settings).cwd.clone();
             let mut view = lock(&session.view);
             peer.check_native_route(&view)?;
             if view.authority.route.hosted_room.is_some() {
@@ -1761,7 +1771,7 @@ impl Shared {
                     // A legacy group root can insert members and shift the following indices.
                     let index = next.receipts.iter().position(|receipt| &receipt.id == id)
                         .expect("expanding a parked round retains the other parked receipts");
-                    let receipt = self.queue_parked_receipt(&mut next, index, peer, &summary)?;
+                    let receipt = self.queue_parked_receipt(&mut next, index, peer, &summary, cwd.as_deref())?;
                     if !receipt.attachments.is_empty() && !actions.contains(&"attach_files") {
                         actions.push("attach_files");
                     }
@@ -1839,6 +1849,7 @@ impl Shared {
             if !next.route.matches_receipt(&receipt) {
                 return Err(stale_route(&view));
             }
+            receipt.check_recovery_actor(peer, &self.profile_id, &sid)?;
             if receipt.generation != generation {
                 return Err(RpcError::fenced(
                     "stale_generation",

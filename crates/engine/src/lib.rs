@@ -111,8 +111,9 @@ pub enum Event {
     Snapshot(History),
     Text(String),
     Warning(String),
-    Approval { call: ToolCall, answer: Sender<bool> },
-    Clarification { question: String, choices: Vec<String>, answer: Sender<String> },
+    /// The deadline follows the request across queues and delegated agents.
+    Approval { call: ToolCall, answer: Sender<bool>, deadline: tokio::time::Instant },
+    Clarification { question: String, choices: Vec<String>, answer: Sender<String>, deadline: tokio::time::Instant },
     Correction { text: String },
     /// A delegated child agent changed state (Agents page spawn tree).
     Subagent(subagents::Progress),
@@ -120,6 +121,15 @@ pub enum Event {
     MemoryRecall(RecallStatus),
     /// A provider request finished and reported the tokens it used.
     Usage(usage::Record),
+}
+
+struct FallbackRequest<'a> {
+    messages: &'a mut Vec<Value>,
+    advertised: &'a [Value],
+    request_size: usize,
+    replay: Option<&'a str>,
+    events: &'a Sender<Event>,
+    restricted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -748,6 +758,48 @@ impl Session {
         Ok(())
     }
 
+    /// Select and fit a replacement before publishing a route change. Only
+    /// callers that have emitted no provider output may enter this stage.
+    async fn next_fallback(
+        &mut self,
+        index: usize,
+        mut exhausted: anyhow::Error,
+        failed: &Provider,
+        fallbacks: &mut fallback::Chain,
+        tried: &mut std::collections::HashSet<[u8; 32]>,
+        request: FallbackRequest<'_>,
+    ) -> Result<Provider> {
+        let FallbackRequest { messages, advertised, request_size, replay, events, restricted } = request;
+        fallbacks.set_tools(!advertised.is_empty());
+        fallbacks.set_images(messages_have_images(messages));
+        fallbacks.set_pdf(provider::messages_have_pdf(messages));
+        fallbacks.set_audio(fallback::sends_audio(failed, messages));
+        tried.insert(failed.route_identity());
+        let protected = failed.failed_credentials();
+        while let Some(candidate) = fallbacks.next(&self.profile_root, tried).await {
+            let next = candidate.protect_fallback(protected.clone());
+            let route = next.continuation_route();
+            if route.as_deref() != replay {
+                provider::clear_replay(messages);
+            }
+            let budget = context::budget(&next, request_size).await;
+            if request_size > budget {
+                self.fit_model_messages(
+                    index, &next, messages, advertised, budget, route.as_deref(), events, restricted,
+                ).await?;
+                if context::estimate(messages, advertised) > budget {
+                    exhausted = anyhow::anyhow!(
+                        "The current turn exceeds the context budget for fallback model {}",
+                        next.config().model
+                    );
+                    continue;
+                }
+            }
+            return Ok(next);
+        }
+        Err(fallbacks.exhaustion_error(exhausted))
+    }
+
     async fn run_model(
         &mut self, index: usize, mut provider: Provider, mut fallbacks: fallback::Chain,
         mut tried: std::collections::HashSet<[u8; 32]>,
@@ -1245,39 +1297,12 @@ impl Session {
                 }
                 match reply {
                     Err(error) if !streamed && provider::can_fallback(&error) => {
-                        fallbacks.set_tools(!advertised.is_empty());
-                        fallbacks.set_images(messages_have_images(&messages));
-                        fallbacks.set_pdf(provider::messages_have_pdf(&messages));
-                        fallbacks.set_audio(fallback::sends_audio(&provider, &messages));
-                        tried.insert(provider.route_identity());
-                        let protected = provider.failed_credentials();
-                        let mut exhausted = error;
-                        loop {
-                            let Some(next) = fallbacks.next(&self.profile_root, &mut tried).await else {
-                                return Err(fallbacks.exhaustion_error(exhausted));
-                            };
-                            let next = next.protect_fallback(protected.clone());
-                            let route = next.continuation_route();
-                            if route != continuation_route {
-                                provider::clear_replay(&mut messages);
-                            }
-                            let budget = context::budget(&next, request_size).await;
-                            if request_size > budget {
-                                self.fit_model_messages(
-                                    index, &next, &mut messages, advertised, budget, route.as_deref(), events, controls.restricted,
-                                ).await?;
-                                if context::estimate(&messages, advertised) > budget {
-                                    exhausted = anyhow::anyhow!(
-                                        "The current turn exceeds the context budget for fallback model {}",
-                                        next.config().model
-                                    );
-                                    continue;
-                                }
-                            }
-                            provider = next;
-                            continuation_route = route;
-                            break;
-                        }
+                        let next = self.next_fallback(index, error, &provider, &mut fallbacks, &mut tried, FallbackRequest {
+                            messages: &mut messages, advertised, request_size, replay: continuation_route.as_deref(),
+                            events, restricted: controls.restricted,
+                        }).await?;
+                        provider = next;
+                        continuation_route = provider.continuation_route();
                         active_route = active_provider_route(&provider);
                         plugin_worker::update_route(active_route.clone());
                         context_notice = match &native {
@@ -1649,8 +1674,12 @@ fn unavailable_tool() -> Value {
     json!({"error":"Tool is unavailable for this turn"})
 }
 
+fn current_tool_settings(profile: &Path, name: &str) -> Option<settings::ProfileSettings> {
+    settings::ProfileSettings::load(profile).ok().filter(|current| current.tool_enabled(name))
+}
+
 fn tool_enabled_now(profile: &Path, name: &str) -> bool {
-    settings::ProfileSettings::load(profile).is_ok_and(|current| current.tool_enabled(name))
+    current_tool_settings(profile, name).is_some()
 }
 
 fn pinned_tool_is_current(
@@ -1740,7 +1769,8 @@ async fn handle_tool(call: &ToolCall, index: usize, events: &Sender<Event>, cont
                 return Ok((false, denial_result()));
             }
         }
-        let Ok(current) = settings::ProfileSettings::load(profile) else { return Ok((false, unavailable_tool())); };
+        // A pending confirmation can outlive the permission to start a process.
+        let Some(current) = current_tool_settings(profile, &call.name) else { return Ok((false, unavailable_tool())); };
         let _effect = hosted_effects::enter()?;
         registry.configure_output(&current);
         let result = registry.invoke(request, index, &call.id, checkpoint.map(|plan| (plan, context)))
@@ -1786,13 +1816,12 @@ async fn handle_tool(call: &ToolCall, index: usize, events: &Sender<Event>, cont
     }
     // Local operations are bounded and replace each file atomically. Execute synchronously once
     // approved so cancelling the model future cannot detach an in-flight filesystem write.
-    let Ok(current) = settings::ProfileSettings::load(profile) else { return Ok((false, unavailable_tool())); };
-    if !current.tool_enabled(&call.name) { return Ok((false, unavailable_tool())); }
+    let Some(current) = current_tool_settings(profile, &call.name) else { return Ok((false, unavailable_tool())); };
     let mut value = match external {
         Some(mcp) => {
             if !mcp.current(profile, &current) || !mcp.matches_spec(&call.name, contract.spec)
                 || mcp.refresh_tools().await.is_err()
-                || !settings::ProfileSettings::load(profile).is_ok_and(|settings| mcp.current(profile, &settings))
+                || !current_tool_settings(profile, &call.name).is_some_and(|settings| mcp.current(profile, &settings))
                 || !mcp.matches_spec(&call.name, contract.spec)
             {
                 return Ok((false, unavailable_tool()));
@@ -1908,8 +1937,13 @@ fn messages_have_images(messages: &[Value]) -> bool {
 
 async fn request_approval(call: ToolCall, events: &Sender<Event>, timeout:u64) -> Result<bool> {
     let (answer, decision) = async_channel::bounded(1);
-    events.send(Event::Approval { call, answer }).await.context("Conversation window closed")?;
-    match tokio::time::timeout(Duration::from_secs(timeout), decision.recv()).await { Ok(decision)=>decision.context("Approval dialog closed"), Err(_)=>Ok(false) }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
+    events.send(Event::Approval { call, answer, deadline }).await.context("Conversation window closed")?;
+    match tokio::time::timeout_at(deadline, decision.recv()).await {
+        Ok(Ok(approved)) => Ok(approved),
+        Ok(Err(_)) if tokio::time::Instant::now() < deadline => bail!("Approval dialog closed"),
+        _ => Ok(false),
+    }
 }
 fn denied() -> (bool, String) {
     (false, denial_result().to_string())

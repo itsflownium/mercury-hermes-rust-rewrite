@@ -1124,6 +1124,7 @@ async fn a_card_whose_command_was_not_delivered_whole_can_only_be_denied() {
     card.finish(confirmed("card"));
     answer_card(&driver, &gateway, "approve", &action, Response::Approve, "forbidden").await;
     answer_card(&driver, &gateway, "session", &action, Response::ApproveForSession, "forbidden").await;
+    answer_card(&driver, &gateway, "persistent", &action, Response::ApprovePersistently, "forbidden").await;
     answer_card(&driver, &gateway, "deny", &action, Response::Deny, "applied").await;
     driver.sent().await.finish(confirmed("reply"));
     gateway.shutdown().await.unwrap();

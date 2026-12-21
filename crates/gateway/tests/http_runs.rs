@@ -61,6 +61,10 @@ impl Provider {
                 }else if last["content"].as_str()==Some("ask my choice"){
                     let call=json!({"index":0,"id":"choose","function":{"name":"clarify","arguments":json!({"question":"Which colour?"}).to_string()}});
                     format!("data: {}\n\ndata: [DONE]\n\n",json!({"choices":[{"index":0,"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]}))
+                } else if last["role"] == "tool" && last["content"].as_str().is_some_and(|s| s.contains("approval expired") || s.contains("Clarification expired")) {
+                    format!("data: {}\n\ndata: [DONE]\n\n",json!({"choices":[{"index":0,"delta":{"content":"Request expired."},"finish_reason":"stop"}]}))
+                } else if last["role"] == "tool" && last["content"].as_str().is_some_and(|s| s.contains("Tool is unavailable for this turn")) {
+                    format!("data: {}\n\ndata: [DONE]\n\n",json!({"choices":[{"index":0,"delta":{"content":"Permission withdrawn."},"finish_reason":"stop"}]}))
                 }else if last["role"] == "tool" {
                     let result: Value =
                         serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
@@ -446,6 +450,165 @@ async fn http_run_retries_approval_and_replay_survive_owner_restart() {
     assert_ne!(replay["replay_epoch"], old_epoch);
 
     restarted.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn engine_deadlines_expire_once_across_http_and_replay() {
+    let home = TempDir::new().unwrap();
+    let changes = json!({"approval_mode":"manual","approval_timeout":2});
+    ProfileSettings::update(
+        &Library::open(home.path()).unwrap(),
+        changes.as_object().unwrap(),
+    )
+    .unwrap();
+    let provider = Provider::start().await;
+    let client = http();
+    let gateway = launch(home.path(), &provider).await;
+    for (text, kind, route, reply) in [
+        (
+            "Wait before echo",
+            "approval",
+            "approvals",
+            json!({"choice":"once"}),
+        ),
+        (
+            "ask my choice",
+            "clarify",
+            "clarifications",
+            json!({"answer":"choice-blue"}),
+        ),
+    ] {
+        let submit = format!("{}/v1/runs", gateway.http_url());
+        let submission = json!({"input":text});
+        let key = format!("timeout-{kind}");
+        let started: Value = client
+            .post(&submit)
+            .header("Idempotency-Key", &key)
+            .bearer_auth(gateway.token())
+            .json(&submission)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let session = started["session_id"].as_str().unwrap();
+        let url = format!("{}/api/sessions/{session}/runs", gateway.http_url());
+        let admission = started["admission_id"].as_str().unwrap();
+        let snapshot = wait_for_open_request(&client, &gateway, session, admission).await;
+        let prompt = &snapshot["open_requests"][0];
+        assert_eq!(prompt["timeout_s"], 2, "{prompt}");
+        assert!(prompt["expires_ms"].as_i64().is_some_and(|ms| ms > 0));
+        let request = prompt["request_id"].as_str().unwrap();
+        let settled = wait_for_terminal(&client, &gateway, session, admission).await;
+        assert_eq!(settled["receipt"]["outcome"], "complete", "{settled}");
+        let events = settled["events"].as_array().unwrap();
+        let final_events: Vec<_> = events
+            .iter()
+            .filter(|event| event["type"] == format!("{kind}.settled"))
+            .collect();
+        assert_eq!(final_events.len(), 1, "{events:?}");
+        assert_eq!(final_events[0]["payload"]["status"], "expired");
+        assert_eq!(final_events[0]["payload"]["request_id"], request);
+        assert!(
+            !events
+                .iter()
+                .any(|event| event["type"] == "approval.cancelled")
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event["type"] == "tool.complete"
+                    && event["payload"]["approved"] == false)
+        );
+        let mut late = reply;
+        late["execution_generation"] = prompt["execution_generation"].clone();
+        let refused = client
+            .post(format!("{url}/{admission}/{route}/{request}"))
+            .bearer_auth(gateway.token())
+            .json(&late)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), reqwest::StatusCode::CONFLICT);
+        let duplicate: Value = client
+            .post(&submit)
+            .header("Idempotency-Key", &key)
+            .bearer_auth(gateway.token())
+            .json(&submission)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(duplicate["admission_id"], admission);
+    }
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 4);
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn disabling_terminal_after_the_prompt_prevents_execution() {
+    let home = TempDir::new().unwrap();
+    manual_approvals(home.path());
+    let session = new_session(home.path());
+    let provider = Provider::start().await;
+    let gateway = launch(home.path(), &provider).await;
+    let client = http();
+    let url = format!("{}/api/sessions/{session}/runs", gateway.http_url());
+    let started: Value = client
+        .post(&url)
+        .bearer_auth(gateway.token())
+        .json(&json!({"text":"Run after review","submission_id":"withdraw"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let admission = started["admission_id"].as_str().unwrap();
+    let snapshot = wait_for_open_request(&client, &gateway, &session, admission).await;
+    let prompt = &snapshot["open_requests"][0];
+    let request = prompt["request_id"].as_str().unwrap();
+    let changes = json!({"terminal_tools":false});
+    ProfileSettings::update(
+        &Library::open(home.path()).unwrap(),
+        changes.as_object().unwrap(),
+    )
+    .unwrap();
+    client
+        .post(format!("{url}/{admission}/approvals/{request}"))
+        .bearer_auth(gateway.token())
+        .json(&json!({"choice":"once","execution_generation":prompt["execution_generation"]}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let settled = wait_for_terminal(&client, &gateway, &session, admission).await;
+    assert_eq!(
+        settled["receipt"]["result"]["text"], "Permission withdrawn.",
+        "{settled}"
+    );
+    let events = settled["events"].as_array().unwrap();
+    let tool = events
+        .iter()
+        .find(|e| e["type"] == "tool.complete")
+        .unwrap();
+    assert_eq!(tool["payload"]["approved"], false);
+    assert!(
+        !tool["payload"]["result"]
+            .to_string()
+            .contains("http-run-fixture")
+    );
+    gateway.shutdown().await.unwrap();
 }
 
 #[tokio::test]

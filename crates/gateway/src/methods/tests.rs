@@ -1207,7 +1207,7 @@ async fn every_advertised_method_answers_in_its_published_shape() {
         "mcp.servers.oauth.start", "mcp.servers.oauth.callback",
         "mcp.servers.oauth.poll", "mcp.servers.oauth.cancel",
     ];
-    for method in METHODS.iter().filter(|name| !name.starts_with("session.") && !name.starts_with("rollback.") && !unanswered.contains(name)
+    for method in crate::profile_registry::METHODS.iter().filter(|name| !name.starts_with("session.") && !name.starts_with("rollback.") && !unanswered.contains(name)
         && !exercised_with_arguments.contains(name))
     {
         call(method, json!({})).await.unwrap_or_else(|error| panic!("{method}: {}", error.message));
@@ -1221,7 +1221,7 @@ async fn every_advertised_method_answers_in_its_published_shape() {
     assert!(shared.dispatch("projects.list", &json!({}), &other).await.is_ok());
     assert!(shared.dispatch("skill.learning.graph", &json!({}), &other).await.is_err());
     assert!(shared.dispatch("skill.curator.status", &json!({}), &other).await.is_err());
-    assert_eq!(METHODS.len(), METHODS.iter().collect::<std::collections::BTreeSet<_>>().len());
+    assert_eq!(crate::profile_registry::METHODS.len(), crate::profile_registry::METHODS.iter().collect::<std::collections::BTreeSet<_>>().len());
     gateway.shutdown().await.unwrap();
 }
 

@@ -767,7 +767,7 @@ impl Shared {
         };
         for method in crate::METHODS
             .iter()
-            .chain(crate::methods::METHODS)
+            .chain(crate::profile_registry::METHODS)
             .chain(roster_sessions::METHODS)
         {
             add(actions::classify(method, &json!({})));
@@ -1195,12 +1195,14 @@ mod tests {
 
     #[test]
     fn all_advertised_rpc_methods_are_explicitly_classified() {
-        let methods: std::collections::BTreeSet<_> = crate::METHODS
-            .iter()
-            .chain(crate::methods::METHODS)
-            .copied()
-            .collect();
-        assert_eq!(methods.len(), 247);
+        let methods: std::collections::BTreeSet<_> = crate::static_methods().collect();
+        assert_eq!(methods.len(), crate::static_methods().count());
+        assert_eq!(methods.len(), 266 + crate::governed_memory::METHODS.len());
+        // These take the separate Teams policy path before normal RPC dispatch.
+        assert_eq!(METHODS, &[
+            "teams.status", "teams.initialize", "teams.policy", "teams.pending",
+            "teams.apply", "teams.audit",
+        ]);
         assert!(!member_profile_read("profiles.configure"));
         assert!(member_profile_read("subagent.roster"));
         for method in ["subagent.list", "subagent.tail", "subagent.steer", "subagent.interrupt"] {
@@ -1218,6 +1220,9 @@ mod tests {
         // has no session scope to authorize: members stay refused.
         assert_eq!(actions::classify("request.answer", &json!({})).unwrap().target, Target::UnscopedProfile);
         for method in methods {
+            if METHODS.contains(&method) {
+                continue;
+            }
             let params = match method {
                 "session.mutate" => json!({"operation":"rename"}),
                 "catalog.session.set" => json!({"pinned":true}),

@@ -84,7 +84,7 @@ impl Shared {
                 Approval {
                     payload: payload.clone(),
                     tool: None,
-                    expires_ms: chrono::Utc::now().timestamp_millis() + 300_000,
+                    deadline: PromptDeadline::after(300),
                     timeout: timeout.clone(),
                     identity: None,
                     action: ApprovalAction::Identity {
@@ -138,7 +138,7 @@ mod tests {
         let payload = json!({"kind":"approval","prompt_id":id,"request_id":id,
             "execution_generation":view.generation,"tool_name":"ego_identity"});
         view.approvals.insert(id.into(), Approval {
-            payload, tool: None, expires_ms: chrono::Utc::now().timestamp_millis() + 300_000,
+            payload, tool: None, deadline: PromptDeadline::after(300),
             timeout: CancellationToken::new(), identity: None,
             action: ApprovalAction::Identity { peer: peer.id.clone(), apply: Box::new(move || {
                 applied.store(true, Ordering::Release);
@@ -194,7 +194,7 @@ mod tests {
         let (answer, decided) = async_channel::bounded(1);
         lock(&session.view).approvals.insert("1-tool".into(), Approval {
             payload: json!({"prompt_id":"1-tool"}), tool: Some("terminal".into()),
-            expires_ms: chrono::Utc::now().timestamp_millis() + 300_000, timeout: CancellationToken::new(), identity: None,
+            deadline: PromptDeadline::after(300), timeout: CancellationToken::new(), identity: None,
             action: ApprovalAction::Tool(answer),
         });
         let legacy = Peer { id: "legacy".into(), events: Arc::default(), stop: CancellationToken::new(), canonical: false, local_native: false, provider_admin: false, verified_identity: None, member: None, principal: None, allow_unattached: false };

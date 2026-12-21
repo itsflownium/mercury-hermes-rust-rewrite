@@ -26,6 +26,7 @@ pub(crate) struct Claim {
 /// execution, and every other receipt records the same absent value.
 #[derive(Clone, PartialEq)]
 struct DrainScope {
+    actor: Option<EffectActor>,
     route: u64,
     workspace: Option<String>,
     model: String,
@@ -223,6 +224,7 @@ impl Authority {
         }
         let actor = receipt.actor.clone()?;
         let scope = DrainScope {
+            actor: receipt.batch_actor(),
             route: receipt.route_generation,
             workspace: receipt.workspace.clone(),
             model: receipt.model.clone(),

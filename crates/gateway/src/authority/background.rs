@@ -15,6 +15,13 @@ pub(crate) struct Submitter {
 }
 
 impl AdmissionOrigin<'_> {
+    pub(super) fn delegated_by(&self) -> Option<EffectActor> {
+        match self {
+            Self::Background { caller, .. } => caller.clone(),
+            _ => None,
+        }
+    }
+
     /// The member a delegated submission speaks for, recorded with the receipt so the
     /// claim can recheck the permission it was admitted under.
     pub(super) fn submitter(&self) -> Option<Submitter> {
@@ -26,6 +33,19 @@ impl AdmissionOrigin<'_> {
 }
 
 impl Receipt {
+    pub(crate) fn effect_actor(&self) -> Option<&EffectActor> {
+        self.delegated_by.as_ref().or(self.actor.as_ref())
+    }
+
+    /// A service-produced result may join a local operator's prompt.
+    /// Authenticated users and scoped credentials keep distinct batches.
+    pub(super) fn batch_actor(&self) -> Option<EffectActor> {
+        match self.effect_actor()? {
+            EffectActor::Producer { .. } | EffectActor::Operator { account: None } => None,
+            actor => Some(actor.clone()),
+        }
+    }
+
     /// Whether both receipts were started by the same claim, at one generation and
     /// owner epoch. A queued receipt has no generation, so it is never a member.
     pub(crate) fn same_execution(&self, other: &Receipt) -> bool {

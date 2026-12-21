@@ -625,6 +625,11 @@ async fn lost_private_topic_does_not_resend_a_confirmed_part_or_downgrade_the_de
 }
 
 #[tokio::test]
+async fn a_topic_closed_mid_reply_does_not_replay_part_one_as_plain_text() {
+    reject_rich_part(1, "Bad Request: TOPIC_CLOSED").await;
+}
+
+#[tokio::test]
 async fn a_missing_reply_anchor_is_not_a_formatting_error() {
     reject_rich_part(0, "Bad Request: message to be replied not found").await;
 }

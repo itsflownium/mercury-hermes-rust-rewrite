@@ -59,7 +59,7 @@ fn catalog_lookup_decision_covers_every_status() {
 async fn plugins_catalog_lookup_answers_found_unknown_and_invalid() {
     let dir = tempfile::tempdir().unwrap();
     let (gateway, root) = start_gateway(&dir).await;
-    assert!(METHODS.contains(&"plugins.catalog.lookup"));
+    assert!(crate::profile_registry::METHODS.contains(&"plugins.catalog.lookup"));
     let offered = plugins::updates::catalog(&root);
     let entry = &offered.first().expect("the bundled catalog offers a plugin").entry;
     let local = peer(true);

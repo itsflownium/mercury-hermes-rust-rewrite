@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::authority::*;
     use crate::{EffectActor, MAX_PROMPT_BYTES};
     use crate::authority::batch::Budget;
@@ -48,7 +47,64 @@ mod tests {
             group: None,
             actor: Some(EffectActor::operator(None)),
             workspace: None,
+            private_workspace: false,
             submitter: None,
+            delegated_by: None,
+        }
+    }
+
+    #[test]
+    fn retries_and_batched_work_keep_the_authenticated_caller() {
+        let owner = EffectActor::operator(Some("one".into()));
+        let other = EffectActor::operator(Some("two".into()));
+        let mut prompt = receipt("p", "question");
+        prompt.actor = Some(owner.clone());
+        let mut result = producer("r", "delegated");
+        result.delegated_by = Some(other.clone());
+        assert_eq!(ids(&claim(&mut queue(vec![prompt.clone(), result.clone()]))), ["p"]);
+        assert_eq!(ids(&claim(&mut queue(vec![result.clone(), prompt.clone()]))), ["r"]);
+        let saved: Receipt = serde_json::from_value(serde_json::to_value(&result).unwrap()).unwrap();
+        let identity = saved.effect_identity("profile", "session").unwrap();
+        assert!(identity.admit_settlement(&owner, "profile", "session", 0).is_err());
+        assert!(identity.admit_settlement(&other, "profile", "session", 0).is_ok());
+        assert!(saved.matches_submission(&result));
+        result.delegated_by = Some(owner);
+        assert!(!saved.matches_submission(&result));
+        assert_eq!(ids(&claim(&mut queue(vec![prompt, result]))), ["p", "r"]);
+    }
+
+    #[test]
+    fn a_profile_rename_moves_only_the_private_session_workspace() {
+        let root = tempfile::tempdir().unwrap();
+        let session = root.path().join("renamed/sessions/chat");
+        let cwd = session.join("workspace");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let settings = Settings { cwd: Some(cwd.clone()), ..Default::default() };
+        let mut chat = receipt("a", "work");
+        let old = root.path().join("old/sessions/chat/workspace");
+        chat.workspace = Some(old.to_string_lossy().into_owned());
+        assert!(chat.restore_workspace(&session, &settings));
+        assert_eq!(chat.status, "queued");
+        assert!(chat.matches_workspace(Some(&cwd)));
+        for path in ["other/project", "old/sessions/another/workspace", "old/sessions/chat/workspace"] {
+            let original = root.path().join(path);
+            if path.ends_with("chat/workspace") {
+                std::fs::create_dir_all(&original).unwrap();
+            }
+            let mut pending = receipt("b", "work");
+            pending.workspace = Some(original.to_string_lossy().into_owned());
+            assert!(pending.restore_workspace(&session, &settings));
+            assert_eq!(pending.status, "parked");
+            assert!(pending.matches_workspace(Some(&original)));
+            assert!(!pending.restore_workspace(&session, &settings));
+            if path.ends_with("chat/workspace") {
+                let mut copied = receipt("c", "copy");
+                copied.private_workspace = true;
+                copied.workspace = pending.workspace;
+                assert!(copied.restore_workspace(&session, &settings));
+                assert!(copied.matches_workspace(Some(&cwd)));
+                assert_eq!(copied.status, "queued");
+            }
         }
     }
 

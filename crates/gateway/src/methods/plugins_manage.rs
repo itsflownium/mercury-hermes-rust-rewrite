@@ -271,15 +271,15 @@ impl Shared {
             return Err(RpcError::invalid(format!("Unknown plugins.manage parameter {key}")));
         }
         let _profile = optional_string(params, "profile")?;
-        let action = optional_string(params, "action")?
-            .map(str::trim)
-            .filter(|action| !action.is_empty())
-            .unwrap_or("list")
-            .to_owned();
+        use crate::profile_registry::PluginAction;
+        let name = optional_string(params, "action")?.unwrap_or("list").trim();
+        let action = PluginAction::parse(params).ok_or_else(|| {
+            RpcError::invalid(format!("Unknown plugins.manage action: {name}"))
+        })?;
         let profile = self.library.clone();
         let root = profile.root().to_path_buf();
-        match action.as_str() {
-            "list" => {
+        match action {
+            PluginAction::List => {
                 let rows = plugins_manage_blocking({
                     let root = root.clone();
                     move || -> anyhow::Result<Value> {
@@ -306,7 +306,7 @@ impl Shared {
                 .await?;
                 Ok(rows)
             }
-            "toggle" => {
+            PluginAction::Toggle => {
                 let name = plugins_manage_plugin(params)?;
                 let enable = plugins_manage_bool(params, "enable")?
                     .ok_or_else(|| RpcError::invalid("enable is required"))?;
@@ -343,7 +343,7 @@ impl Shared {
                 .await?;
                 Ok(toggled)
             }
-            "remove" => {
+            PluginAction::Remove => {
                 let name = plugins_manage_plugin(params)?;
                 let removed = plugins_manage_blocking({
                     let root = root.clone();
@@ -372,7 +372,7 @@ impl Shared {
                 .await?;
                 Ok(removed)
             }
-            "inspect" => {
+            PluginAction::Inspect => {
                 // Inspect installs nothing, so the consent params carry
                 // no decision here — but they must still be booleans when
                 // supplied, exactly as on install.
@@ -401,7 +401,7 @@ impl Shared {
                 .await?;
                 Ok(inspected)
             }
-            "install" => {
+            PluginAction::Install => {
                 let force = plugins_manage_bool(params, "force")?;
                 let accept = plugins_manage_bool(params, "accept_capabilities")?;
                 let enable = plugins_manage_bool(params, "enable")?;
@@ -484,20 +484,20 @@ impl Shared {
                 .await?;
                 Ok(installed)
             }
-            "install_desktop" => {
+            PluginAction::InstallDesktop => {
                 let _force = plugins_manage_bool(params, "force")?;
                 plugins_manage_refused(
                     "Desktop-half installs are not supported; the agent install carries the desktop page this gateway can show",
                 )
             }
-            "remove_desktop" => {
+            PluginAction::RemoveDesktop => {
                 let _name = plugins_manage_plugin(params)?;
                 let _force = plugins_manage_bool(params, "force")?;
                 plugins_manage_refused(
                     "Removing a desktop half alone is not supported; remove the plugin or toggle it instead",
                 )
             }
-            "update" => {
+            PluginAction::Update => {
                 let name = plugins_manage_plugin(params)?;
                 // Type-checked for shape honesty, but neither param can
                 // unlock a moved pin: there is no capability-delta
@@ -533,7 +533,7 @@ impl Shared {
                 .await?;
                 Ok(outcome)
             }
-            "settings" => {
+            PluginAction::Settings => {
                 let name = plugins_manage_plugin(params)?;
                 let values = match params.get("values") {
                     Some(Value::Object(values)) => values.clone(),
@@ -584,13 +584,13 @@ impl Shared {
                 .await?;
                 Ok(saved)
             }
-            "onboarding" => plugins_manage_refused(
+            PluginAction::Onboarding => plugins_manage_refused(
                 "The onboarding catalog has no substrate here; no app-state check exists to answer with",
             ),
-            "presence" => plugins_manage_refused(
+            PluginAction::Presence => plugins_manage_refused(
                 "Catalog presence has no substrate here; no app-state check exists to answer with",
             ),
-            "update_all" => {
+            PluginAction::UpdateAll => {
                 let updated = plugins_manage_blocking(move || -> anyhow::Result<Value> {
                     let status = plugins::updates::status(&root);
                     let catalog = plugins::updates::catalog(&root);
@@ -705,15 +705,12 @@ impl Shared {
                 .await?;
                 Ok(updated)
             }
-            "auto_update" => {
+            PluginAction::AutoUpdate => {
                 let _enable = plugins_manage_bool(params, "enable")?;
                 plugins_manage_refused(
                     "Automatic plugin updates cannot be configured here; no such setting exists",
                 )
             }
-            other => Err(RpcError::invalid(format!(
-                "Unknown plugins.manage action: {other}"
-            ))),
         }
     }
 }

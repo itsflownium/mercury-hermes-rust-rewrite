@@ -241,6 +241,10 @@ Follow a run by polling with the returned `latest_seq` as the next `last_sequenc
 
 The mounted listener selects the profile. Each request uses the existing full-profile HTTP credentials for that listener. Replaying a submission against the same session preserves its admission ID. A stale approval or clarification returns HTTP 409 and the native error reason. During drain, new work receives HTTP 503 and pending decisions remain available through their original run addresses.
 
+An approval or clarification has one engine deadline. Requests include the remaining whole seconds rounded up in `timeout_s` and a wall-clock estimate in `expires_ms`. Opening another client or reconnecting leaves that deadline unchanged. Expiry emits a single `approval.settled` or `clarify.settled` event with `status: "expired"`. A late answer cannot start the tool. Disabling a terminal tool during review also prevents execution.
+
+A retry must match the admitted actor and input. A queued turn whose workspace has changed stays parked until you restore its original directory. A workspace created under a session moves with that session during a profile rename or restore. External projects do not follow that rule.
+
 #### Public API sessions and live runs
 
 These routes use the same mounted gateway, authentication, admission ledger and scheduler. They are available without enabling a model compatibility server. Use the profile's API base and send the bearer credential in the authorization header. A team member credential cannot use full-profile run routes.

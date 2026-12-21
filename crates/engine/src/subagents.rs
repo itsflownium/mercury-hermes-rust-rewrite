@@ -501,9 +501,9 @@ async fn forward_child_events(
 ) {
     while let Ok(event) = rx.recv().await {
         match event {
-            Event::Approval { call, answer } => {
+            Event::Approval { call, answer, deadline } => {
                 if let Some(events) = &events {
-                    let _ = events.send(Event::Approval { call, answer }).await;
+                    let _ = events.send(Event::Approval { call, answer, deadline }).await;
                 } else {
                     let _ = answer.try_send(false);
                 }

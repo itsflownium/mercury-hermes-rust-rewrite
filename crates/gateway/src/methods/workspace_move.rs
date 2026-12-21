@@ -241,6 +241,13 @@ impl LiveSession {
                 "session_busy", "Change the working directory after the turn finishes", &view,
             ));
         }
+        if view.authority.receipts.iter().any(|receipt| {
+            receipt.status != "terminal" && receipt.workspace.is_some() && !receipt.matches_workspace(Some(cwd))
+        }) {
+            return Err(RpcError::fenced(
+                "session_busy", "Resolve the pending turns before changing the workspace", &view,
+            ));
+        }
         let saved = settings_at_workspace(settings.clone(), cwd);
         if let Some(moved) = persist(&settings, &saved).map_err(RpcError::internal)? {
             summary.project_id = moved.project_id;

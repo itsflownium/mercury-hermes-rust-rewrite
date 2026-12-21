@@ -1,17 +1,10 @@
 use super::*;
 
-// Legacy startup probes are served before a native session exists. Keep the
-// discovery list and the profile handler on the same transport rules.
-const LEGACY_PROBES: &[&str] = &["onboarding.state", "setup.runtime_check", "setup.status"];
-const LOCAL_WRITES: &[&str] = &["cron.submit", "cron.cancel", "image.attach"];
-const MEMBER_WRITES: &[&str] = &[
-    "session.archive", "session.branch_stored", "session.delete", "session.save",
-    "session.set_hidden", "session.workspace.move", "terminal.resize", "llm.oneshot",
-];
+use crate::profile_registry::{access, Access, PluginAction};
 
 impl Peer {
     fn profile_write_allowed(&self, method: &str) -> bool {
-        self.local_native || (self.member.is_some() && MEMBER_WRITES.contains(&method))
+        self.local_native || (self.member.is_some() && access(method) == Some(Access::Member))
     }
 
     /// A method with a permitted read and restricted actions stays visible.
@@ -27,9 +20,9 @@ impl Peer {
             name if name.starts_with("messaging.") || name.starts_with("telegram.") => {
                 self.local_native
             }
-            name if !METHODS.contains(&name) => true,
+            name if access(name).is_none() => true,
             name if !self.canonical => Shared::legacy_profile_read(name, &Value::Null, self),
-            name if PRIVATE.contains(&name) || LOCAL_WRITES.contains(&name) => {
+            name if access(name).is_some_and(Access::restricted) => {
                 self.profile_write_allowed(name)
             }
             _ => true,
@@ -38,15 +31,7 @@ impl Peer {
 }
 
 fn mutates_plugins(method: &str, params: &Value) -> bool {
-    let action = crate::teams::actions::trimmed_action(params, "action")
-        .filter(|action| !action.is_empty())
-        .unwrap_or("list");
-    method == "plugins.manage"
-        && matches!(
-            action,
-            "toggle" | "install" | "install_desktop" | "remove_desktop" | "update" | "remove"
-                | "settings" | "update_all" | "auto_update"
-        )
+    method == "plugins.manage" && PluginAction::parse(params).is_some_and(PluginAction::writes)
 }
 
 /// Which stored sessions one `session.prune` request selects.
@@ -431,15 +416,11 @@ impl Shared {
             return true;
         }
         // Stock Desktop probes readiness on its legacy connection before opening a chat.
-        let startup_read = LEGACY_PROBES.contains(&method);
+        let startup_read = access(method) == Some(Access::Probe);
         // Token-authenticated stock clients open the agent and its saved
         // sessions before they have a native chat. Keep writes native-only.
         let stock_read = peer.stock_profile_reader()
-            && (matches!(method, "projects.tree" | "projects.list" | "projects.get"
-                | "profiles.list" | "profiles.describe" | "complete.slash" | "command.complete"
-                | "command.resolve" | "command.dispatch"
-                | "projects.project_sessions" | "session.most_recent" | "model.options"
-                | "plugins.list" | "mcp.servers.list" | "cron.status")
+            && (access(method) == Some(Access::StockRead)
                 || (matches!(method, "plugins.manage" | "cron.manage")
                     && (params["action"].is_null() || params["action"] == "list")));
         let discovery = method == "profiles.list" && peer.legacy_owner(crate::permissions::SocketAuth::DirectLocalToken);
@@ -455,11 +436,10 @@ impl Shared {
         // work, so they stay open to any canonical peer; the boot scan settles runs.
         let changes = (method == "cron.manage" && params["action"].as_str().is_some_and(|action| action != "list"))
             || mutates_plugins(method, params)
-            || LOCAL_WRITES.contains(&method)
             || (method == "cron.recover"
                 && params.get("job_id").is_none_or(|value| value.is_null())
                 && params.get("request_id").is_none_or(|value| value.is_null()));
-        if (changes || PRIVATE.contains(&method)) && !peer.profile_write_allowed(method) {
+        if (changes || access(method).is_some_and(Access::restricted)) && !peer.profile_write_allowed(method) {
             return Err(RpcError::new(4403, "permission_denied", "This needs the private profile client"));
         }
         Ok(())
@@ -468,7 +448,7 @@ impl Shared {
     pub(crate) async fn profile_method(self: &Arc<Self>, method: &str, params: &Value, peer: &Peer) -> RpcResult {
         let unknown = || RpcError::new(-32601, "method_not_found", format!("Method not implemented by the Rust gateway: {method}"));
         // Clients on any connection read -32601 as a missing method, so the name is checked before access.
-        if !METHODS.contains(&method) {
+        if access(method).is_none() {
             return Err(unknown());
         }
         Self::check_profile_control(method, params, peer)?;

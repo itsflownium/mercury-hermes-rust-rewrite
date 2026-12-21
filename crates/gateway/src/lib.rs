@@ -20,6 +20,7 @@ mod native_command_runner;
 mod cpa_status;
 mod ego_commands;
 mod methods;
+mod profile_registry;
 mod permissions;
 mod peer_routes;
 pub use permissions::{SessionGrant, SessionOperation};
@@ -236,7 +237,7 @@ pub const METHODS: &[&str] = &[
 // Keep discovery and the default-build inventory on the same compiled registrations.
 fn static_methods() -> impl Iterator<Item = &'static str> {
     METHODS.iter()
-        .chain(methods::METHODS)
+        .chain(profile_registry::METHODS)
         .chain(teams::METHODS)
         .chain(roster_sessions::METHODS)
         .chain(governed_memory::METHODS)
@@ -1369,16 +1370,25 @@ impl View {
     }
 }
 
+/// Keep the engine's monotonic clock for admission. The wall clock is
+/// only a projection for delivery to clients and durable messaging cards.
+#[derive(Clone, Copy)]
+struct PromptDeadline {
+    until: tokio::time::Instant,
+    expires_ms: i64,
+}
 struct Clarification {
     payload: Value,
-    expires_ms: i64,
+    deadline: PromptDeadline,
+    timeout: CancellationToken,
+    identity: Option<EffectIdentity>,
     answer: async_channel::Sender<String>,
 }
 struct Approval {
     payload: Value,
     action: ApprovalAction,
     tool: Option<String>,
-    expires_ms: i64,
+    deadline: PromptDeadline,
     timeout: CancellationToken,
     /// Who asked for the tool, on which profile, session, workspace and turn.
     /// A settle must speak for that identity before the tool may run.
@@ -1402,7 +1412,7 @@ fn live_tool_approvals(approvals: &BTreeMap<String, Approval>) -> impl Iterator<
 impl Approval {
     fn tool_is_live(&self) -> bool {
         matches!(&self.action, ApprovalAction::Tool(answer) if !answer.is_closed())
-            && self.expires_ms > chrono::Utc::now().timestamp_millis()
+            && self.deadline.live()
     }
 
     /// Whether this approval belongs to the given actor and turn.
@@ -3608,7 +3618,7 @@ impl Shared {
                 let can_review = view.approvals.get(&id).is_some_and(|approval| {
                     matches!(&approval.action, ApprovalAction::Identity { peer: actor, .. }
                         if actor == &peer.id && requested == Some(id.as_str()) && peer.local_native
-                            && approval.expires_ms > chrono::Utc::now().timestamp_millis())
+                            && approval.deadline.live())
                 });
                 if can_review
                     && let Some(Approval { action: ApprovalAction::Identity { apply, .. }, timeout, .. }) =
@@ -3937,8 +3947,9 @@ impl Shared {
         );
     }
 
-    fn can_run_member(&self, admission: &Receipt, summary: &SessionSummary) -> bool {
-        self.publish_member_turn(admission.member_turn.as_ref(), || ()).is_ok()
+    fn can_start_admission(&self, session: &LiveSession, admission: &Receipt, summary: &SessionSummary) -> bool {
+        let workspace_matches = admission.matches_workspace(lock(&session.settings).cwd.as_deref());
+        workspace_matches && self.publish_member_turn(admission.member_turn.as_ref(), || ()).is_ok()
             && admission.group.as_ref().is_none_or(|member| {
                 member.check_owner(&self.library, summary.bot.as_deref()).is_ok()
             })
@@ -3978,7 +3989,7 @@ impl Shared {
         let _client_watch = admission.client_turn.as_ref().map(|scope| scope.watch(cancel.clone()));
         let summary = lock(&session.summary).clone();
         let id = summary.id.clone();
-        if !self.can_run_member(&admission, &summary) {
+        if !self.can_start_admission(&session, &admission, &summary) {
             let mut view = lock(&session.view);
             let mut authority = view.authority.clone();
             let members = authority.member_indices(&member_ids);
@@ -4087,7 +4098,7 @@ impl Shared {
         let silence_eligible = unattended
             || admission.input_id.as_deref().is_some_and(|id| id.starts_with("cron:"));
         let mut stream = TurnStream {
-            actor: admission.actor.clone().unwrap_or_else(|| EffectActor::producer("recovered")),
+            actor: admission.effect_actor().cloned().unwrap_or_else(|| EffectActor::producer("recovered")),
             workspace: admission.workspace.clone(),
             first_tool_feedback: admission.channel.as_mut()
                 .and_then(|channel| channel.first_tool_feedback.take())
@@ -4166,7 +4177,7 @@ impl Shared {
                     tokio::select! {
                         result=&mut future => break result,
                         _=recheck.tick(), if restricted || admission.group.is_some() => {
-                            if !self.can_run_member(&admission, &summary) {
+                            if !self.can_start_admission(&session, &admission, &summary) {
                                 cancel.cancel();
                             }
                             #[cfg(feature = "reliquary")]
@@ -4389,9 +4400,7 @@ impl Shared {
                 view.history = history.clone();
                 view.authority = authority;
             }
-            let questions: Vec<_> = std::mem::take(&mut view.clarifications).into_keys().collect();
-            self.messaging.close_requests(&id, &questions);
-            view.corrections = None;
+            self.finish_prompts(&session, &id, &mut view);
             // The turn's tool approvals end with it. A draft review outlives it until answered or expired.
             let (reviews, approvals): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut view.approvals)
                 .into_iter()
@@ -4545,19 +4554,8 @@ impl Shared {
                 self.emit(session, "session.usage", json!({"usage": usage, "latest": true}))
             }
             Event::Warning(message) => self.emit(session, "message.warning", json!({"message":message})),
-            Event::Clarification { question, choices, answer } => {
-                if stream.unattended {
-                    return;
-                }
-                let request = new_id();
-                let id = lock(&session.summary).id.clone();
-                let mut view = lock(&session.view);
-                let payload = json!({"kind":"clarification","request_id":request,"execution_generation":view.generation,
-                    "question":question,"choices":choices});
-                view.clarifications.insert(request, Clarification {
-                    payload:payload.clone(), expires_ms:chrono::Utc::now().timestamp_millis() + 300_000, answer,
-                });
-                self.emit_locked(session, &id, &mut view, "clarify.request", payload);
+            Event::Clarification { question, choices, answer, deadline } => {
+                self.ask_clarification(session, stream, cancel, question, choices, answer, deadline);
             }
             Event::Correction { text } => {
                 self.settle_boundary(session, stream);
@@ -4605,76 +4603,8 @@ impl Shared {
                 self.settle_snapshot(session, stream, history.turns.last());
                 lock(&session.view).history = history;
             }
-            Event::Approval { call, answer } => {
-                if stream.unattended { let _ = answer.try_send(false); return; }
-                let tool = messaging::tool_key(&call.name, &call.arguments).ok();
-                if let (Some(context), Some(tool)) = (&stream.approval_context, &tool)
-                    && context.authorized(tool)
-                {
-                    let _ = answer.try_send(true);
-                    return;
-                }
-                let expires_ms = chrono::Utc::now().timestamp_millis() + 300_000;
-                let id = new_id();
-                let timeout = CancellationToken::new();
-                let mut command = format!("{}({})", call.name, call.arguments);
-                let key = lock(&session.config).api_key.clone();
-                if !key.is_empty() {
-                    command = command.replace(&key, "[redacted]");
-                }
-                let session_id = lock(&session.summary).id.clone();
-                {
-                    let mut view = lock(&session.view);
-                    let identity = view.authority.receipts.iter()
-                        .find(|receipt| receipt.id == stream.id)
-                        .and_then(|receipt| receipt.effect_identity(&self.profile_id, &session_id, view.authority.route.generation))
-                        .unwrap_or_else(|| EffectIdentity {
-                            profile: self.profile_id.clone(),
-                            session: session_id.clone(),
-                            workspace: stream.workspace.clone(),
-                            actor: stream.actor.clone(),
-                            execution_generation: view.generation,
-                            route_generation: Some(view.authority.route.generation),
-                        });
-                    let payload = json!({"kind":"approval","prompt_id":id,"request_id":id,"execution_generation":view.generation,
-                        "choices":["once","deny"],"allow_session":false,"allow_permanent":false,"tool_name":call.name,"tool_id":call.id,
-                        "command":command,"description":"Approve this Rust tool call once?","timeout_s":300});
-                    view.approvals.insert(
-                        id.clone(),
-                        Approval {
-                            payload: payload.clone(),
-                            action: ApprovalAction::Tool(answer),
-                            tool,
-                            expires_ms,
-                            timeout: timeout.clone(),
-                            identity: Some(identity),
-                        },
-                    );
-                    self.emit_locked(session, &session_id, &mut view, "approval.request", payload);
-                }
-                // Legacy Desktop refreshes pending approval cards on session.info.
-                self.emit(session, "session.info", self.info(session));
-                let shared = self.clone();
-                let session = session.clone();
-                let cancel = cancel.clone();
-                self.gateway_tasks.spawn(async move {
-                    tokio::select! {
-                        _=timeout.cancelled()=>return,
-                        _=cancel.cancelled()=>return,
-                        _=tokio::time::sleep(Duration::from_secs(300))=>{},
-                    }
-                    let mut view = lock(&session.view);
-                    if let Some(approval) = view.approvals.remove(&id) {
-                        approval.decline();
-                        shared.emit_locked(
-                            &session,
-                            &session_id,
-                            &mut view,
-                            "approval.settled",
-                            json!({"prompt_id":id,"request_id":id,"status":"expired"}),
-                        );
-                    }
-                });
+            Event::Approval { call, answer, deadline } => {
+                self.ask_approval(session, stream, cancel, call, answer, deadline);
             }
         }
     }

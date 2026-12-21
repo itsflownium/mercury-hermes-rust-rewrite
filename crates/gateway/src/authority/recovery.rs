@@ -163,9 +163,13 @@ impl Shared {
         } else {
             (submission_id.clone(), None)
         };
-        let receipt = self
-            .submit_background(session, text, input_id, false, None, submitter)
-            .await?;
+        if input_id.len() > 256 {
+            return Err(RpcError::invalid("Invalid background submission"));
+        }
+        let origin = AdmissionOrigin::Background {
+            unattended: false, scheduled_route: None, submitter, caller: Some(peer.effect_actor()),
+        };
+        let receipt = self.admit(session, text, Vec::new(), Some(input_id), true, origin, None).await?;
         let mut result = if peer.canonical {
             receipt
         } else {
@@ -179,7 +183,7 @@ impl Shared {
         if text.trim().is_empty() || text.len() > MAX_PROMPT_BYTES || submission_id.is_empty() || submission_id.len() > 256 {
             return Err(RpcError::invalid("Invalid background submission"));
         }
-        let origin = AdmissionOrigin::Background { unattended, scheduled_route, submitter };
+        let origin = AdmissionOrigin::Background { unattended, scheduled_route, submitter, caller: None };
         self.admit(session, text, Vec::new(), Some(submission_id), true, origin, None).await
     }
 
@@ -209,6 +213,121 @@ impl Shared {
             next.persist(writer, None)?;
             view.authority = next;
             view.revision += 1;
+        }
+        Ok(())
+    }
+}
+
+impl Settings {
+    pub(super) fn private_workspace(&self, dir: &Path) -> bool {
+        !self.cwd_explicit && self.source != "scheduled" && self.cwd.as_ref() == Some(&dir.join("workspace"))
+    }
+}
+
+impl Receipt {
+    pub(super) fn check_submission_workspace(
+        &self,
+        settings: &Settings,
+        view: &View,
+    ) -> Result<(), RpcError> {
+        if self.matches_workspace(settings.cwd.as_deref()) {
+            return Ok(());
+        }
+        Err(RpcError::fenced(
+            "workspace_changed",
+            "The workspace changed during submission. Reconnect before sending.",
+            view,
+        ))
+    }
+
+    pub(super) fn check_retry(&self, candidate: &Receipt, view: &View) -> Result<(), RpcError> {
+        if !view.authority.route.matches_receipt(self) {
+            return Err(stale_route(view));
+        }
+        if !self.matches_submission(candidate) {
+            return Err(RpcError::new(
+                4001,
+                "admission_conflict",
+                "Submission identity was reused by a different actor or with a different payload",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn matches_workspace(&self, cwd: Option<&Path>) -> bool {
+        self.workspace.as_deref().map(Path::new) == cwd
+    }
+
+    /// A chat's private workspace travels with its profile. An external
+    /// project (including a missing directory that fell back to an ancestor)
+    /// must never be rebound just because the owner reopened the chat.
+    pub(super) fn restore_workspace(&mut self, dir: &Path, settings: &Settings) -> bool {
+        if self.status == "terminal" || self.matches_workspace(settings.cwd.as_deref()) {
+            return false;
+        }
+        let target = dir.join("workspace");
+        let portable = settings.private_workspace(dir)
+            && self.workspace.as_deref().is_some_and(|old| {
+                let prior = Path::new(old);
+                let Some(id) = dir.file_name() else { return false };
+                prior.is_absolute()
+                    && prior.ends_with(Path::new("sessions").join(id).join("workspace"))
+                    && (self.private_workspace || prior.try_exists().is_ok_and(|exists| !exists))
+            });
+        if portable {
+            self.private_workspace = true;
+            self.workspace = Some(target.to_string_lossy().into_owned());
+            return true;
+        }
+        if self.status == "queued" {
+            self.status = "parked".into();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn check_recovery_actor(
+        &self,
+        peer: &Peer,
+        profile: &str,
+        sid: &str,
+    ) -> Result<(), RpcError> {
+        let actor = peer.effect_actor();
+        let Some(identity) = self.effect_identity(profile, sid) else {
+            return if matches!(actor, EffectActor::Operator { .. }) {
+                Ok(())
+            } else {
+                Err(RpcError::new(
+                    4403,
+                    "permission_denied",
+                    "Only an owner can recover a legacy turn",
+                ))
+            };
+        };
+        identity
+            .admit_settlement(&actor, profile, sid, self.generation)
+            .map_err(|error| RpcError::new(4403, error.reason(), error.message()))
+    }
+
+    pub(super) fn check_parked_scope(
+        &mut self,
+        cwd: Option<&Path>,
+        peer: &Peer,
+        profile: &str,
+        sid: &str,
+    ) -> Result<(), RpcError> {
+        self.check_recovery_actor(peer, profile, sid)?;
+        // A pre-binding record gets its first workspace only on explicit
+        // operator resume, never on the automatic startup scan.
+        if self.workspace.is_none() && matches!(peer.effect_actor(), EffectActor::Operator { .. }) {
+            self.workspace = cwd.map(|path| path.to_string_lossy().into_owned());
+        }
+        if !self.matches_workspace(cwd) {
+            return Err(RpcError::new(
+                4001,
+                "workspace_changed",
+                "Restore the original workspace before resuming this turn",
+            ));
         }
         Ok(())
     }

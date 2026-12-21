@@ -36,7 +36,12 @@ Plugin prompt text joins this snapshot before the first model request. A fresh s
 
 The [engine route resolver](../crates/engine/src/inference.rs) keeps endpoint, model, group, and transport together for native and nested inference. The [gateway](../crates/gateway/src/provider_catalog.rs) supplies the saved profile or session choice and fences queued work against changed endpoint authority. Each provider request shares classified recovery for a rejected managed credential or a short transient failure. The conversation driver checks a fallback's context window before sending and retains partial output in the terminal receipt when a turn stops.
 
+The [profile method registry](../crates/gateway/src/profile_registry.rs) supplies discovery names and the baseline transport rules. [Dispatch](../crates/gateway/src/methods/dispatch.rs) also checks the requested operation. For example, reading the terminal size and setting its width have different permissions. Team policy, session grants and provider administration remain separate checks.
+
 ## Reconnect and recover
+
+- An approval or clarification follows one engine deadline across clients and delegated turns. The [gateway](../crates/gateway/src/turn_control.rs) checks the live admission, route, generation, actor and workspace before settling it. Withdrawing tool access while a prompt is open prevents execution.
+- [Recovery](../crates/gateway/src/authority/recovery.rs) preserves the submitting actor when work is delegated. A private workspace can travel with its chat. A queued turn for a different external workspace stays parked until the original path is available.
 
 - At startup, the [desktop](../crates/desktop/src/session_catalog.rs) uses one [catalog snapshot](../crates/library/src/catalog_snapshot.rs) for onboarding, project selection, local tabs, the active chat and the sidebar. An explicit window request takes priority over the saved tab and last active chat. Each refresh reads fresh metadata. Remote connections restore their own chat lists.
 - The [sidebar](../crates/desktop/src/chat_view/listing.rs) searches the local catalog immediately. For remote chats it waits 150 ms after the last edit, then requests one listing. Clearing the search or changing the archive filter refreshes immediately. A reply can update chats, projects, profiles or errors only while the connection, chat and listing request are still current.

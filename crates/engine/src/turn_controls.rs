@@ -56,15 +56,17 @@ pub(super) async fn clarify(
         ));
     }
     let (answer, response) = async_channel::bounded(1);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
     events
         .send(Event::Clarification {
             question: question.question,
             choices: question.choices,
             answer,
+            deadline,
         })
         .await
         .context("Conversation window closed")?;
-    match tokio::time::timeout(Duration::from_secs(timeout), response.recv()).await {
+    match tokio::time::timeout_at(deadline, response.recv()).await {
         Ok(Ok(answer)) => Ok((true, json!({"answer":answer}).to_string())),
         _ => Ok((false, json!({"error":"Clarification expired"}).to_string())),
     }

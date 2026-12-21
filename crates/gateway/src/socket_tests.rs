@@ -12,7 +12,7 @@ use tokio_tungstenite::{
 async fn a_scoped_controller_cannot_settle_an_operators_tool_approval() {
     use super::client::{ClientOptions, GatewayClient};
     use super::permissions::{SessionGrant, SessionOperation};
-    use super::{Approval, ApprovalAction, EffectActor, EffectIdentity};
+    use super::{Approval, ApprovalAction, EffectActor, EffectIdentity, PromptDeadline};
 
     let profile = tempfile::tempdir().unwrap();
     let gateway = Gateway::start(GatewayConfig::new(profile.path(), Config::from_env()))
@@ -38,19 +38,29 @@ async fn a_scoped_controller_cannot_settle_an_operators_tool_approval() {
     {
         let session = gateway.shared.session(&sid).await.unwrap();
         let mut view = super::lock(&session.view);
+        // Model the same live receipt and route that a real tool request names.
+        let receipt: super::Receipt = serde_json::from_value(json!({
+            "id":"test-turn","input_id":"test-input","text":"request","attachments":[],
+            "model":"fixture","options":{},"sequence":1,"generation":view.generation,
+            "route_generation":view.authority.route.generation,"status":"started",
+            "admitted_ns":1,"actor":EffectActor::operator(None)
+        })).unwrap();
+        view.authority.receipts.push_back(receipt);
+        view.current_admission = Some("test-turn".into());
+        view.running = true;
         let identity = EffectIdentity {
             profile: gateway.shared.profile_id.clone(),
             session: sid.clone(),
             workspace: None,
             actor: EffectActor::operator(None),
             execution_generation: view.generation,
-            route_generation: None,
+            route_generation: Some(view.authority.route.generation),
         };
         view.approvals.insert("tool-once".into(), Approval {
             payload: json!({"prompt_id":"tool-once"}),
             action: ApprovalAction::Tool(answer),
             tool: Some("get_current_time".into()),
-            expires_ms: i64::MAX,
+            deadline: PromptDeadline::after(300),
             timeout: tokio_util::sync::CancellationToken::new(),
             identity: Some(identity),
         });
@@ -97,6 +107,13 @@ async fn a_scoped_controller_cannot_settle_an_operators_tool_approval() {
         .unwrap();
     assert_eq!(settled["status"], "resolved");
     assert_eq!(decided.try_recv(), Ok(true));
+    {
+        let session = gateway.shared.session(&sid).await.unwrap();
+        let mut view = super::lock(&session.view);
+        view.running = false;
+        view.current_admission = None;
+        view.authority.receipts.clear();
+    }
     native.close();
     gateway.shutdown().await.unwrap();
 }

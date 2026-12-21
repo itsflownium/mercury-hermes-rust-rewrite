@@ -43,7 +43,7 @@ async fn request_answer_settles_clarification_by_id_across_sessions() {
             "req-clarify".into(),
             Clarification {
                 payload: json!({"kind": "clarification", "request_id": "req-clarify"}),
-                expires_ms: i64::MAX,
+                deadline: PromptDeadline::after(300), timeout: CancellationToken::new(), identity: None,
                 answer: send,
             },
         );
@@ -133,7 +133,7 @@ async fn request_answer_settles_clarification_by_id_across_sessions() {
             "req-stale".into(),
             Clarification {
                 payload: json!({}),
-                expires_ms: 0,
+                deadline: PromptDeadline::after(0), timeout: CancellationToken::new(), identity: None,
                 answer: send,
             },
         );
@@ -179,7 +179,7 @@ async fn request_answer_settles_tool_approval_by_choice() {
                     payload: json!({"prompt_id": id}),
                     action: ApprovalAction::Tool(send),
                     tool: Some("fixture_tool".into()),
-                    expires_ms: i64::MAX,
+                    deadline: PromptDeadline::after(300),
                     timeout: CancellationToken::new(),
                     identity: None,
                 },
@@ -194,7 +194,7 @@ async fn request_answer_settles_tool_approval_by_choice() {
                     apply: Box::new(|| Ok(())),
                 },
                 tool: None,
-                expires_ms: i64::MAX,
+                deadline: PromptDeadline::after(300),
                 timeout: CancellationToken::new(),
                 identity: None,
             },
@@ -273,7 +273,7 @@ async fn request_answer_expires_a_stale_session_arc_without_settling() {
         "req-stale-arc".into(),
         Clarification {
             payload: json!({"kind": "clarification", "request_id": "req-stale-arc"}),
-            expires_ms: i64::MAX,
+            deadline: PromptDeadline::after(300), timeout: CancellationToken::new(), identity: None,
             answer: send,
         },
     );

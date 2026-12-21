@@ -501,7 +501,7 @@ async fn run_mcp_pair(
             let mut approvals = Vec::new();
             let mut discoveries_at_approval = None;
             while let Ok(event) = messages.recv().await {
-                if let Event::Approval { call, answer } = event {
+                if let Event::Approval { call, answer, .. } = event {
                     assert!(fixture.calls.lock().unwrap().is_empty(), "tool dispatched before approval");
                     discoveries_at_approval = Some(fixture.discoveries.load(SeqCst));
                     answer.send(call.id != "first").await.unwrap();
@@ -675,7 +675,7 @@ async fn approval_streams_real_clock_returns_result_and_reopens() {
     let mut pieces = 0;
     while let Ok(event) = rx.recv().await {
         match event {
-            Event::Approval { call, answer } => {
+            Event::Approval { call, answer, .. } => {
                 assert_eq!(call.name, "get_current_time");
                 assert_eq!(seen.lock().unwrap().len(), 1);
                 answer.send(true).await.unwrap();
@@ -799,7 +799,7 @@ async fn profile_memory_write_is_reviewed_and_context_is_frozen_until_reopen() {
     let task=tokio::spawn(async move{session.turn(model,"Save my preference".into(),tx,CancellationToken::new()).await.unwrap(); session});
     let mut approved=false;
     while let Ok(event)=rx.recv().await {
-        if let Event::Approval {call,answer}=event {
+        if let Event::Approval { call, answer, .. }=event {
             assert_eq!(call.name,"memory");
             let review:Value=serde_json::from_str(&call.arguments).unwrap();
             assert_eq!(review["target"],"user");
@@ -1264,6 +1264,51 @@ async fn provider_fallback_uses_the_same_prompt_and_ordered_tools() {
     assert_eq!(requests[2]["model"], "secondary");
     assert_eq!(requests[0]["messages"], requests[2]["messages"]);
     assert_eq!(requests[0]["tools"], requests[2]["tools"]);
+    server.abort();
+}
+
+#[tokio::test]
+async fn late_provider_failure_never_replays_a_streamed_answer_on_a_fallback() {
+    async fn model(State(seen): State<Requests>, Json(body): Json<Value>) -> Response {
+        let primary = body["model"] == "primary";
+        seen.lock().unwrap().push(body);
+        if primary {
+            model_reply(json!({"content":"Already shown."}), "error")
+        } else {
+            model_reply(json!({"content":"Duplicate answer."}), "stop")
+        }
+    }
+    let dir = tempdir().unwrap();
+    let settings = json!({"fallback_providers":[{"provider":"chat","model":"secondary"}]});
+    mercury_engine::settings::ProfileSettings::update(dir.path(), settings.as_object().unwrap())
+        .unwrap();
+    let seen = Requests::default();
+    let app = Router::new()
+        .route("/v1/chat/completions", post(model))
+        .with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = Config {
+        model: "primary".into(),
+        api_key: String::new(),
+        base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
+        ..Default::default()
+    };
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (tx, rx) = async_channel::unbounded();
+    let mut session = Session::open(dir.path()).unwrap();
+    session
+        .turn(config, "Show once".into(), tx, CancellationToken::new())
+        .await
+        .unwrap();
+    let mut shown = String::new();
+    while let Ok(event) = rx.try_recv() {
+        if let Event::Text(part) = event {
+            shown.push_str(&part);
+        }
+    }
+    assert_eq!(shown, "Already shown.");
+    assert!(matches!(session.history().turns[0].status, Status::Failed(_)));
+    assert_eq!(seen.lock().unwrap().len(), 1);
     server.abort();
 }
 
