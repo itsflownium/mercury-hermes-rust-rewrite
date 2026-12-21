@@ -291,7 +291,7 @@ optional = true
 default-features = false
 
 [dependencies.tokio-tungstenite]
-version = "0.26"
+version = "0.30"
 features = ["url"]
 optional = true
 
