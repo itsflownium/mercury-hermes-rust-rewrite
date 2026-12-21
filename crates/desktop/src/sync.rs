@@ -65,12 +65,15 @@ struct Seen {
 
 impl Seen {
     fn read(&mut self, source: &Source) -> Option<Observation> {
-        let started = Instant::now();
         let library = &source.library;
+        // A local refresh can finish while SQLite is opening. Date the read
+        // after probing the revision so that refresh cannot supersede a newer
+        // revision we are about to mark as seen.
+        let revision = source.local.then(|| library.catalog_revision()).flatten();
+        let started = Instant::now();
         let prefs = notifications::read(library.root());
         let mut catalog = None;
-        if source.local
-            && let Some(revision) = library.catalog_revision()
+        if let Some(revision) = revision
             && self.revision != Some(revision)
             && let Ok(snapshot) = library.catalog_snapshot()
         {
@@ -139,7 +142,12 @@ impl State {
             return;
         }
         notifications.apply(observation.started, observation.prefs.clone());
-        if observation.catalog.is_some() {
+        if observation.catalog.is_some()
+            && self
+                .pending
+                .as_ref()
+                .is_none_or(|pending| pending.started <= observation.started)
+        {
             self.pending = Some(observation);
         }
     }

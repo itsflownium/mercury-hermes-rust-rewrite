@@ -35,6 +35,34 @@ fn unchanged_reads_stay_silent_and_a_rename_defers_publication() {
 }
 
 #[test]
+fn a_late_read_cannot_displace_a_newer_snapshot_waiting_for_a_rename() {
+    crate::interaction_tests::isolated_ui_test(|| {
+        let (mut app, _) = Mercury::new();
+        let source = super::Source::new(app.library.as_ref(), true).unwrap();
+        let other = mercury_library::Library::open(source.library.root()).unwrap();
+        let made = other.create_session(None, None).unwrap();
+        let mut seen = super::Seen::default();
+        let early = seen.read(&source).unwrap();
+
+        app.refresh_sessions();
+        app.rename = Some("draft".into());
+        other
+            .rename_session(&made.id, "Newer in another window")
+            .unwrap();
+        let latest = seen.read(&source).unwrap();
+        app.observe_profile(latest);
+        app.observe_profile(early);
+        app.flush_profile();
+        let snapshot = app.sync.take_catalog(app.library.as_ref(), true).unwrap();
+        assert_eq!(
+            snapshot.session(&made.id).unwrap().title,
+            "Newer in another window"
+        );
+        assert!(seen.read(&source).is_none());
+    });
+}
+
+#[test]
 fn a_chat_made_in_another_window_shows_up_here() {
     if !crate::interaction_tests::in_isolated_profile() {
         return;
