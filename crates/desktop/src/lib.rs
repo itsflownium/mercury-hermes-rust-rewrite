@@ -15,7 +15,6 @@ mod chat_scroll;
 mod changes;
 mod subscriptions;
 mod sync;
-mod hud_native;
 mod files;
 mod project_folder;
 mod imports;
@@ -314,7 +313,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     HANDOFF_PRIMARY.store(handoff_guard.is_some(), std::sync::atomic::Ordering::Relaxed);
     if owns_recovery(handoff_guard.is_some(), secondary_session().is_some()) {
-        recovery::diagnostics::install(&root);
+        recovery::diagnostics::install(&root, updates::current());
     }
     #[cfg(target_os = "macos")]
     let _macos_url_handler = macos_uri::install();
@@ -2262,7 +2261,7 @@ impl Mercury {
                 #[cfg(target_os = "macos")]
                 if let Some(id) = self.hud.window {
                     let probe = Task::perform(async { tokio::time::sleep(std::time::Duration::from_millis(1500)).await; }, |_| Message::HudTestInput);
-                    if self.composer.text().trim().is_empty() { return Task::batch([iced::window::run(id, |w| hud_native::synthesize(w, 300.0, 52.0, "hi")).discard(), probe]); }
+                    if self.composer.text().trim().is_empty() { return Task::batch([iced::window::run(id, |w| hud::synthesize(w, 300.0, 52.0, "hi")).discard(), probe]); }
                     eprintln!("HUDINPUT composer={:?}", self.composer.text());
                 }
             }

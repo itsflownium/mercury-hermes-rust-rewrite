@@ -25,7 +25,7 @@ mod mac {
     };
     use std::ffi::c_void;
 
-    fn ns_window(view: *mut c_void) -> Option<Retained<NSWindow>> {
+    pub(super) fn ns_window(view: *mut c_void) -> Option<Retained<NSWindow>> {
         MainThreadMarker::new()?;
         // SAFETY: window::run lends a live AppKit NSView on the main thread.
         // Only the retained window escapes this borrow.
@@ -180,43 +180,43 @@ pub(super) fn cursor_inside(window: &dyn window::Window) -> Option<bool> {
     }
 }
 /// Whether this platform can fade and pass clicks through (Linux keeps a solid band).
-pub(super) const FADES: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+pub(crate) const FADES: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 /// ui-test: post a real click at (x, y) (top-left window points) and then `text` as key presses
 /// into the window through NSApplication's event queue, exactly as the window server would.
 #[cfg(all(feature = "ui-test", target_os = "macos"))]
-pub(super) fn synthesize(window: &dyn window::Window, x: f64, y: f64, text: &str) {
-    use objc2::{msg_send, runtime::{AnyClass, AnyObject}};
-    #[repr(C)] #[derive(Clone, Copy)] struct P { x: f64, y: f64 }
-    unsafe impl objc2::Encode for P { const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]); }
-    let Some(RawWindowHandle::AppKit(h)) = raw(window) else { return };
-    unsafe {
-        let view = h.ns_view.as_ptr() as *mut AnyObject;
-        let win: *mut AnyObject = msg_send![view, window];
-        let Some(win) = win.as_ref() else { return };
-        let number: isize = msg_send![win, windowNumber];
-        let content: *mut AnyObject = msg_send![win, contentView];
-        #[repr(C)] #[derive(Clone, Copy)] struct S { w: f64, h: f64 }
-        #[repr(C)] #[derive(Clone, Copy)] struct R { o: P, s: S }
-        unsafe impl objc2::Encode for S { const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]); }
-        unsafe impl objc2::Encode for R { const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGRect", &[P::ENCODING, S::ENCODING]); }
-        let frame: R = msg_send![content, frame];
-        let at = P { x, y: frame.s.h - y };
-        let event = AnyClass::get(c"NSEvent").unwrap();
-        let app_class = AnyClass::get(c"NSApplication").unwrap();
-        let app: *mut AnyObject = msg_send![app_class, sharedApplication];
-        let null: *mut AnyObject = std::ptr::null_mut();
-        for kind in [1usize, 2usize] { // leftMouseDown, leftMouseUp
-            let e: *mut AnyObject = msg_send![event, mouseEventWithType: kind, location: at, modifierFlags: 0usize, timestamp: 0.0f64, windowNumber: number, context: null, eventNumber: 0isize, clickCount: 1isize, pressure: 1.0f32];
-            let _: () = msg_send![app, postEvent: e, atStart: false];
+pub(crate) fn synthesize(window: &dyn window::Window, x: f64, y: f64, text: &str) {
+    use objc2::MainThreadOnly;
+    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
+    use objc2_foundation::{NSPoint, NSString};
+
+    let Some(RawWindowHandle::AppKit(handle)) = raw(window) else {
+        return;
+    };
+    let Some(window) = mac::ns_window(handle.ns_view.as_ptr()) else {
+        return;
+    };
+    let Some(content) = window.contentView() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(window.mtm());
+    let location = NSPoint::new(x, content.frame().size.height - y);
+    let flags = NSEventModifierFlags::empty();
+    let number = window.windowNumber();
+    for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+        if let Some(event) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, location, flags, 0.0, number, None, 0, 1, 1.0,
+        ) {
+            app.postEvent_atStart(&event, false);
         }
-        let ns_string = AnyClass::get(c"NSString").unwrap();
-        for ch in text.chars() {
-            let s = std::ffi::CString::new(ch.to_string()).unwrap();
-            let chars: *mut AnyObject = msg_send![ns_string, stringWithUTF8String: s.as_ptr()];
-            for kind in [10usize, 11usize] { // keyDown, keyUp
-                let e: *mut AnyObject = msg_send![event, keyEventWithType: kind, location: at, modifierFlags: 0usize, timestamp: 0.0f64, windowNumber: number, context: null, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: 4u16];
-                let _: () = msg_send![app, postEvent: e, atStart: false];
+    }
+    for ch in text.chars() {
+        let chars = NSString::from_str(&ch.to_string());
+        for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+            if let Some(event) = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                kind, location, flags, 0.0, number, None, &chars, &chars, false, 4,
+            ) {
+                app.postEvent_atStart(&event, false);
             }
         }
     }

@@ -200,7 +200,7 @@ impl Mercury {
         if self.overlays.pet == Some(window) { return super::overlays::pet_view(self); }
         if self.overlays.wake == Some(window) { return super::overlays::wake_view(self); }
         // The HUD paints its own (translucent) band over the native frost.
-        if self.hud.window == Some(window) && super::hud_native::FADES { return self.hud_view(); }
+        if self.hud.window == Some(window) && super::hud::FADES { return self.hud_view(); }
         let p = palette(self.dark);
         let page = if self.quick_entry.window == Some(window) { super::quick_entry::view(self) }
             else if self.hud.window == Some(window) { self.hud_view() } else { self.view() };
@@ -1071,7 +1071,7 @@ impl Mercury {
         for approval in &self.approvals { band = band.push(container(self.approval_view(approval)).padding([0, 10])); }
         if !self.history.turns.is_empty() || self.running { band = band.push(container(self.transcript(true)).height(Fill)); }
         // Over the native frost the band is a uniform tint, not a slab (Electron's glass rule).
-        let tint = if super::hud_native::FADES { Color { a: 0.78, ..p.background } } else { p.background };
+        let tint = if super::hud::FADES { Color { a: 0.78, ..p.background } } else { p.background };
         let band = container(band.padding(iced::Padding { bottom: 8.0, ..Default::default() })).width(Fill).height(Fill)
             .style(move |_| panel(tint, 12.0, Some(p.border)));
         // The composer's pickers live in this window while the HUD is up (the app window is hidden).

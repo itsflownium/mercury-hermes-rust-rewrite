@@ -5,7 +5,10 @@
 //! Like Electron's band, it fades out when idle (no typing, no running turn, the
 //! cursor elsewhere) and then lets clicks fall through to the apps beneath;
 //! bringing the cursor back over it, or a reply arriving, brings it back.
-use super::hud_native;
+mod native;
+pub(super) use native::FADES;
+#[cfg(all(feature = "ui-test", target_os = "macos"))]
+pub(super) use native::synthesize;
 use iced::{Point, Size, Task, window};
 use std::time::{Duration, Instant};
 
@@ -93,7 +96,7 @@ impl State {
 
     pub fn subscription(&self, busy: bool) -> iced::Subscription<Action> {
         use iced::Subscription;
-        let Some(id) = self.window.filter(|_| self.on && hud_native::FADES) else {
+        let Some(id) = self.window.filter(|_| self.on && native::FADES) else {
             return Subscription::none();
         };
         let events =
@@ -126,7 +129,7 @@ impl State {
         let mut tasks = vec![];
         if alpha != self.alpha {
             self.alpha = alpha;
-            tasks.push(window::run(id, move |w| hud_native::alpha(w, alpha)).discard());
+            tasks.push(window::run(id, move |w| native::alpha(w, alpha)).discard());
         }
         if pass != self.passthrough {
             self.passthrough = pass;
@@ -186,7 +189,7 @@ impl State {
                 self.passthrough = false;
                 self.touch();
                 Task::batch([
-                    window::run(id, hud_native::frost).discard(),
+                    window::run(id, native::frost).discard(),
                     window::gain_focus(id),
                     iced::widget::operation::focus(super::COMPOSER_ID),
                 ])
@@ -204,7 +207,7 @@ impl State {
                 self.display(id, busy)
             }
             Action::Tick(id) if self.window == Some(id) => {
-                window::run(id, hud_native::cursor_inside)
+                window::run(id, native::cursor_inside)
                     .map(move |inside| wrap(Action::Cursor(id, inside)))
             }
             Action::Cursor(id, inside) if self.window == Some(id) => {

@@ -1,6 +1,5 @@
-//! Only fixed fields reach the report or clipboard. Panic payloads, thread names,
+//! Only fixed fields reach the report. Panic payloads, thread names,
 //! paths, connection settings, and logs may all contain private data.
-use crate::updates;
 use serde::Serialize;
 use std::{
     env::consts::{ARCH, OS},
@@ -36,9 +35,8 @@ fn basename(path: &str) -> Option<&str> {
 
 /// Called once by the primary executable, outside the Iced event loop. Even a
 /// caught panic runs this hook, so leave the running and recovery records alone.
-pub(crate) fn install(root: &Path) {
+pub(crate) fn install(root: &Path, version: String) {
     let root = root.to_owned();
-    let version = updates::current();
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         let site = info.location();
@@ -99,7 +97,7 @@ mod tests {
             panic::set_hook(Box::new(move |_| {
                 seen.fetch_add(1, Ordering::SeqCst);
             }));
-            install(home.path());
+            install(home.path(), "0.4.0-main.5".to_owned());
             let caught = panic::catch_unwind(|| panic!("private input canary"));
             panic::set_hook(previous);
             assert!(caught.is_err());
@@ -110,7 +108,7 @@ mod tests {
             assert!(!raw.contains("private input") && !raw.contains("untrusted"));
             assert!(!raw.contains(['/', '\\']));
             let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-            assert_eq!(value["version"], updates::current());
+            assert_eq!(value["version"], "0.4.0-main.5");
             assert_eq!(value["source"], "diagnostics.rs");
             assert!(value["line"].as_u64().is_some_and(|n| n > 0));
             assert_eq!(value["pid"], std::process::id());
