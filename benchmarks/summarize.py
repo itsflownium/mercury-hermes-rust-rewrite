@@ -9,23 +9,54 @@ import re
 import statistics
 
 
+def sample(path, *, allow_handle=False):
+    stages = {}
+    process = {}
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        marker = re.fullmatch(r"mercury-startup ([a-z_]+) ([0-9]+)", line)
+        if marker:
+            stages.setdefault(marker[1], int(marker[2]) / 1000)
+        idle = re.fullmatch(r"mercury-process ([0-9]+) ([0-9]+) ([0-9]+)", line)
+        if idle:
+            resident, cpu, wall = map(int, idle.groups())
+            if process or not resident or not wall:
+                raise SystemExit(f"{path} contains an invalid process sample")
+            process = {"rss_mib": resident / 1024**2, "idle_cpu_percent": cpu * 100 / wall}
+    if "first_redraw" not in stages and not (allow_handle and "main_window_handle" in stages):
+        raise SystemExit(f"{path} has no first redraw marker")
+    return stages, process
+
+
 def startup(paths):
     """Each trace is a separate launch. Keep missing stages visible in the denominator."""
     samples = collections.defaultdict(list)
     for path in paths:
-        stages = {}
-        for line in path.read_text(encoding="utf-8-sig").splitlines():
-            marker = re.fullmatch(r"mercury-startup ([a-z_]+) ([0-9]+)", line)
-            if marker:
-                stages.setdefault(marker[1], int(marker[2]) / 1000)
-        if "first_redraw" not in stages:
-            raise SystemExit(f"{path} has no first redraw marker")
+        stages, process = sample(path)
         for name, elapsed in stages.items():
-            samples[name].append(elapsed)
-    for name, values in sorted(samples.items()):
+            samples[(name, "_ms")].append(elapsed)
+        for name, value in process.items():
+            samples[(name, "")].append(value)
+    for (name, suffix), values in sorted(samples.items()):
         p95 = sorted(values)[math.ceil(0.95 * len(values)) - 1]
         print(f"{name} runs={len(values)}/{len(paths)} "
-              f"median_ms={statistics.median(values):.2f} p95_ms={p95:.2f}")
+              f"median{suffix}={statistics.median(values):.2f} p95{suffix}={p95:.2f}")
+
+
+def smoke(path):
+    """Give a single packaged launch its own summary, without population statistics."""
+    stages, process = sample(path, allow_handle=True)
+    if not process:
+        raise SystemExit(f"{path} has no process sample")
+    if "first_redraw" not in stages:
+        print("**Only the Windows handle was observed.** First redraw timing is missing.")
+    print("### Packaged launch (one run)")
+    print()
+    print("| Main process | Measurement |")
+    print("| --- | ---: |")
+    for name, value in sorted(stages.items()):
+        print(f"| {name} | {value:.2f} ms |")
+    print(f"| Resident memory | {process['rss_mib']:.1f} MiB |")
+    print(f"| Idle CPU | {process['idle_cpu_percent']:.2f}% of one core |")
 
 
 def historical():
@@ -43,9 +74,13 @@ def historical():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--startup", nargs="+", type=pathlib.Path, help="one trace file per launch")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--smoke", type=pathlib.Path, help="one package smoke trace")
+    mode.add_argument("--startup", nargs="+", type=pathlib.Path, help="one trace file per launch")
     args = parser.parse_args()
-    if args.startup:
+    if args.smoke:
+        smoke(args.smoke)
+    elif args.startup:
         startup(args.startup)
     else:
         historical()

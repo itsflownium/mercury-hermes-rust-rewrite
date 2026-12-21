@@ -17,6 +17,7 @@ for _ in $(seq 1 60); do
         sleep 8
         kill -0 $app || { cat "$work/log"; exit 1; }
         grep -E '^mercury-startup [a-z_]+ [0-9]+$' "$work/log" > "${picture%.png}.startup" || true
+        python3 -B "$(dirname "$0")/../benchmarks/sample_process.py" "$app" >> "${picture%.png}.startup"
         import -window root "$picture"
         colors=$(identify -format '%k' "$picture")
         echo "window $window, $colors colors"

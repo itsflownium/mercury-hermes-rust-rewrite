@@ -26,5 +26,6 @@ trap 'kill $pid 2>/dev/null || true' EXIT
 if ! swift "$(dirname "$0")/smoke-macos.swift" "$pid"; then cat "$work/log"; exit 1; fi
 kill -0 $pid
 grep -E '^mercury-startup [a-z_]+ [0-9]+$' "$work/log" > "${picture%.png}.startup" || true
+python3 -B "$(dirname "$0")/../benchmarks/sample_process.py" "$pid" >> "${picture%.png}.startup"
 # Runners may not allow screen capture; the window list is the check.
 screencapture -x "$picture" 2>/dev/null || true

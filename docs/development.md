@@ -18,6 +18,10 @@ Run `python3 benchmarks/summarize.py --startup first.startup second.startup` wit
 
 `first_redraw` is the first main-window redraw request. `composer_focused` verifies focus after the window opens. Onboarding may produce `composer_unfocused`. Check actual visibility and typing separately before publishing a comparison. The `voices` marker can arrive later. No launch trace is sent to a server by the desktop.
 
+The smoke scripts also sample the launched process for five seconds after the initial window check. The `mercury-process` row records resident bytes at the end, CPU microseconds used and elapsed microseconds. CPU is a percentage of one logical core, so a multithreaded sample can exceed 100%. Child processes and the separate gateway are excluded. Resident memory and the historical macOS physical footprint use different accounting.
+
+Use `python3 benchmarks/summarize.py --smoke dist/smoke-linux.startup` for the same single-run summary as CI, substituting the relevant trace. Use `--startup` for comparisons. The summary warns if Windows observed only a handle. The comparison requires a redraw marker for every launch.
+
 ## Publish a group of tested ports
 
 The [port publisher](../.github/workflows/mercury-port-publish.yml) runs on demand on protected `main`. It is disabled until a maintainer sets the repository variable `MERCURY_PORT_BROKER_ID` to the numeric **bot user ID** of the approved GitHub App. Removing that variable blocks new jobs. Keep the App restricted to this repository with Actions write access. Keep its key outside the porting and build environments.

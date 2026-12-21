@@ -29,10 +29,19 @@ try {
     $observed = [long]($timer.Elapsed.TotalMilliseconds * 1000)
     Write-Host "Time to main window handle in microseconds $observed"
     Start-Sleep -Seconds 8
+    $app.Refresh()
+    $cpuStart = $app.TotalProcessorTime.Ticks
+    $sample = [System.Diagnostics.Stopwatch]::StartNew()
+    Start-Sleep -Seconds 5
+    $app.Refresh()
+    $cpu = [long](($app.TotalProcessorTime.Ticks - $cpuStart) / 10)
+    $elapsed = [long]($sample.Elapsed.Ticks / 10)
+    $resident = $app.WorkingSet64
+    if ($cpu -lt 0 -or $elapsed -le 0 -or $resident -le 0) { throw "Invalid idle sample" }
     $metrics = [System.IO.Path]::ChangeExtension($Picture, ".startup")
     @("mercury-startup main_window_handle $observed") + @(
         Get-Content -LiteralPath $log | Where-Object { $_ -cmatch '^mercury-startup [a-z_]+ [0-9]+$' }
-    ) | Set-Content -LiteralPath $metrics -Encoding utf8
+    ) + @("mercury-process $resident $cpu $elapsed") | Set-Content -LiteralPath $metrics -Encoding utf8
     $app.Refresh()
     if ($app.HasExited) { throw "Mercury exited after showing its window ($($app.ExitCode))" }
     if (!$app.Responding) { throw "The window does not respond" }
