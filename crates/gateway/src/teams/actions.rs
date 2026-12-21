@@ -129,8 +129,8 @@ fn gateway_operation(method: &str) -> Result<Operation, ClassificationError> {
         "commands.catalog" => on(Profile, &["discover_commands"]),
         "cron.chat" => on(Routine, &["view_routines", "view_session"]),
         "cron.trigger" => on(Routine, &["run_routine"]),
-        "delegation.cancel" | "delegation.list" | "peer.result" | "peer.submit"
-        | "room.handoff" => on(UnscopedProfile, &[]),
+        "a2a.forward" | "delegation.cancel" | "delegation.list" | "peer.cancel" | "peer.result"
+        | "peer.submit" | "room.handoff" => on(UnscopedProfile, &[]),
         "file.attach" => on(Session, &["attach_files"]),
         "gateway.ping" | "ping" => on(Public, &[]),
         "memory.provider.set" => on(Profile, &["set_memory_provider"]),

@@ -1198,12 +1198,14 @@ mod tests {
     fn all_advertised_rpc_methods_are_explicitly_classified() {
         let methods: std::collections::BTreeSet<_> = crate::static_methods().collect();
         assert_eq!(methods.len(), crate::static_methods().count());
-        assert_eq!(methods.len(), 267 + crate::governed_memory::METHODS.len());
+        assert_eq!(methods.len(), 268 + crate::governed_memory::METHODS.len());
         // These take the separate Teams policy path before normal RPC dispatch.
         assert_eq!(METHODS, &[
             "teams.status", "teams.initialize", "teams.policy", "teams.pending",
             "teams.apply", "teams.audit",
         ]);
+        assert!(methods.contains("peer.cancel"));
+        assert!(methods.contains("pdf.attach"));
         assert!(!member_profile_read("profiles.configure"));
         assert!(member_profile_read("subagent.roster"));
         for method in ["subagent.list", "subagent.tail", "subagent.steer", "subagent.interrupt", "pdf.attach"] {
