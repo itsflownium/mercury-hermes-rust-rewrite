@@ -1,19 +1,19 @@
 use super::*;
 use reqwest::{RequestBuilder, StatusCode};
 
-fn get(client: &reqwest::Client, g: &RunningGateway, path: &str) -> RequestBuilder {
+pub(super) fn get(client: &reqwest::Client, g: &RunningGateway, path: &str) -> RequestBuilder {
     client
         .get(format!("{}{path}", g.http_url()))
         .bearer_auth(g.token())
 }
 
-fn post(client: &reqwest::Client, g: &RunningGateway, path: &str) -> RequestBuilder {
+pub(super) fn post(client: &reqwest::Client, g: &RunningGateway, path: &str) -> RequestBuilder {
     client
         .post(format!("{}{path}", g.http_url()))
         .bearer_auth(g.token())
 }
 
-async fn send(request: RequestBuilder, expected: StatusCode) -> Value {
+pub(super) async fn send(request: RequestBuilder, expected: StatusCode) -> Value {
     let response = request.send().await.unwrap();
     let code = response.status();
     let body = response.text().await.unwrap();
@@ -35,7 +35,7 @@ fn route(run: &Value) -> String {
     format!("/v1/runs/{}", run["run_id"].as_str().unwrap())
 }
 
-async fn wait(client: &reqwest::Client, g: &RunningGateway, path: &str, want: &str) -> Value {
+pub(super) async fn wait(client: &reqwest::Client, g: &RunningGateway, path: &str, want: &str) -> Value {
     timeout(Duration::from_secs(15), async {
         loop {
             let value = send(get(client, g, path), StatusCode::OK).await;

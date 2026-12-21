@@ -6,6 +6,14 @@ use mercury_library::{Library, memory_plugin::MemoryPlugin};
 use reliquary_governance::{PolicyCatalog, ProfileId, ScopeId, VerifiedIdentity};
 use std::path::Path;
 
+/// An optional protocol adapter. Core authenticates each mounted request
+/// and supplies a scoped `RunClient` after validating the profile.
+#[derive(Clone, Copy)]
+pub struct RunAdapter {
+    pub routes: fn() -> axum::Router,
+    pub capabilities: fn() -> serde_json::Value,
+}
+
 /// A stock plugin owns the queue and its state transitions. The gateway
 /// alone creates sessions, selects routes, admits turns and reads receipts.
 #[derive(Clone, Copy)]

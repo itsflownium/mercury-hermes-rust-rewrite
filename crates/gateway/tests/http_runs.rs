@@ -22,6 +22,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+#[cfg(feature = "openai-api")]
+#[path = "http_runs/openai.rs"]
+mod openai;
 #[path = "http_runs/public.rs"]
 mod public;
 
@@ -56,7 +59,31 @@ impl Provider {
                         .header(header::CONTENT_TYPE, "application/json")
                         .body(Body::from(json!({"error":{"message":"fixture refusal"}}).to_string())).unwrap();
                 }
-                let body = if last["role"]=="tool" && last["content"].as_str().is_some_and(|s|s.contains("choice-blue")){
+                let body = if last["content"].as_str().is_some_and(|text| text.starts_with("sdk text")) {
+                    let first = json!({"choices":[{"index":0,"delta":{"content":"Hello from "},"finish_reason":null}]});
+                    let second = json!({"choices":[{"index":0,"delta":{"content":"Mercury."},"finish_reason":"stop"}]});
+                    if last["content"] == "sdk text slowly" {
+                        let frames = futures_util::stream::unfold(0, move |step| {
+                            let first = first.clone();
+                            let second = second.clone();
+                            async move {
+                                let part = match step {
+                                    0 => format!("data: {first}\n\n"),
+                                    1 => {
+                                        sleep(Duration::from_millis(450)).await;
+                                        format!("data: {second}\n\ndata: [DONE]\n\n")
+                                    }
+                                    _ => return None,
+                                };
+                                Some((Ok::<_,std::convert::Infallible>(part),step+1))
+                            }
+                        });
+                        return Response::builder()
+                            .header(header::CONTENT_TYPE, "text/event-stream")
+                            .body(Body::from_stream(frames)).unwrap();
+                    }
+                    format!("data: {first}\n\ndata: {second}\n\ndata: [DONE]\n\n")
+                } else if last["role"]=="tool" && last["content"].as_str().is_some_and(|s|s.contains("choice-blue")){
                     format!("data: {}\n\ndata: [DONE]\n\n",json!({"choices":[{"index":0,"delta":{"content":"Blue confirmed."},"finish_reason":"stop"}]}))
                 }else if last["content"].as_str()==Some("ask my choice"){
                     let call=json!({"index":0,"id":"choose","function":{"name":"clarify","arguments":json!({"question":"Which colour?"}).to_string()}});
@@ -103,8 +130,13 @@ impl Provider {
                     body.push_str("data: [DONE]\n\n");
                     body
                 } else {
+                    let command = match last["content"].as_str() {
+                        Some("tool write marker") if cfg!(windows) => r#"echo http-run-fixture >> sdk-executions.txt && powershell.exe -NoProfile -Command "Start-Sleep -Seconds 1" && echo http-run-fixture"#,
+                        Some("tool write marker") => "echo http-run-fixture >> sdk-executions.txt && sleep 1 && echo http-run-fixture",
+                        _ => "echo http-run-fixture",
+                    };
                     let call = json!({"index":0,"id":"http_run_echo","function":{
-                        "name":"terminal","arguments":json!({"command":"echo http-run-fixture"}).to_string()
+                        "name":"terminal","arguments":json!({"command":command}).to_string()
                     }});
                     format!(
                         "data: {}\n\ndata: [DONE]\n\n",

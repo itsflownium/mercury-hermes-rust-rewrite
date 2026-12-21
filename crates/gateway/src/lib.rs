@@ -8,6 +8,7 @@ pub mod messaging;
 pub mod owner;
 pub mod replay;
 pub mod stock_plugins;
+pub use http_runs::{RunClient, RunTicket};
 mod memory_capture;
 mod memory_move;
 mod profile_memory;
@@ -264,6 +265,7 @@ pub struct GatewayConfig {
     pub stock_adapters: Vec<messaging::StockAdapter>,
     pub teams_plugin: Option<stock_plugins::TeamsPlugin>,
     pub worker_plugin: Option<stock_plugins::WorkerPlugin>,
+    pub run_adapter: Option<stock_plugins::RunAdapter>,
     pub optimization_plugin: Option<OptimizationPlugin>,
     pub messaging_audio: Option<Arc<dyn messaging::AudioService>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -294,6 +296,7 @@ impl GatewayConfig {
             stock_adapters: Vec::new(),
             teams_plugin: None,
             worker_plugin: None,
+            run_adapter: None,
             optimization_plugin: None,
             messaging_audio: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -642,6 +645,7 @@ impl Gateway {
             provider,
             optimization_plugin: config.optimization_plugin,
             worker_plugin: config.worker_plugin,
+            run_adapter: config.run_adapter,
             token: config.token,
             address,
             listen: bound,
@@ -795,7 +799,7 @@ fn profile_router(shared: Arc<Shared>) -> Router {
             .route("/api/sessions", get(rest::sessions))
             .route("/api/sessions/{session_id}/messages", get(rest::history))
             .route("/api/sessions/{session_id}/messages/{message_id}", get(rest::history))
-            .merge(http_runs::routes())
+            .merge(http_runs::routes(&shared))
             .route("/api/ws", get(upgrade))
             .route("/api/webapp/socket-ticket", post(terminal::ticket))
             .route("/api/host-terminal", get(terminal::upgrade))
@@ -870,6 +874,7 @@ pub use mercury_engine::prompt_cache::OptimizationPlugin;
 struct Shared {
     optimization_plugin: Option<OptimizationPlugin>,
     worker_plugin: Option<stock_plugins::WorkerPlugin>,
+    run_adapter: Option<stock_plugins::RunAdapter>,
     authority_epoch: u64,
     hosted_rooms: bool,
     profile_id: String,

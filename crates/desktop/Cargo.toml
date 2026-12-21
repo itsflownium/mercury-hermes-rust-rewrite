@@ -10,8 +10,9 @@ path = "src/main.rs"
 
 [features]
 warlock = ["mercury-gateway/warlock", "mercury-engine/warlock"]
-default = ["reliquary", "onboarding-guide"]
+default = ["reliquary", "onboarding-guide", "openai-api"]
 onboarding-guide = ["dep:mercury-onboarding-plugin"]
+openai-api = ["mercury-gateway/openai-api"]
 pdf-pages = ["dep:mercury-document-plugin"]
 reliquary = ["mercury-gateway/reliquary", "dep:mercury-reliquary-plugin"]
 embedded-herdr = ["mercury-engine/embedded-herdr"]

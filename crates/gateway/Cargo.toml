@@ -15,13 +15,15 @@ harness = false
 acp = ["dep:mercury-acp-plugin"]
 signal-delivery = ["dep:mercury-signal-plugin"]
 warlock = ["mercury-gateway-core/warlock"]
-default = ["reliquary", "optimization", "kanban-github"]
+default = ["reliquary", "optimization", "kanban-github", "openai-api"]
+openai-api = ["dep:mercury-openai-plugin"]
 kanban-github = ["mercury-kanban-plugin/github-checks"]
 optimization = ["dep:mercury-optimization-plugin"]
 reliquary = ["mercury-gateway-core/reliquary", "dep:mercury-reliquary-plugin"]
 timeline = ["dep:mercury-timeline-plugin", "dep:mercury-engine", "dep:serde_json"]
 
 [dependencies]
+mercury-openai-plugin = { path = "../plugins/openai", optional = true }
 mercury-acp-plugin = { path = "../plugins/acp", optional = true }
 mercury-optimization-plugin = { path = "../plugins/optimization", optional = true }
 anyhow.workspace = true

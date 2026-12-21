@@ -7,6 +7,8 @@ use axum::extract::{
 };
 use axum::http::request::Parts;
 
+mod adapter;
+pub use adapter::{RunClient, RunTicket};
 mod discovery;
 mod events;
 mod jobs;
@@ -15,8 +17,9 @@ mod public;
 
 const MAX_BODY: usize = 1024 * 1024;
 
-pub(super) fn routes() -> Router<Arc<Shared>> {
+pub(super) fn routes(shared: &Arc<Shared>) -> Router<Arc<Shared>> {
     Router::new()
+        .merge(adapter::routes(shared))
         .merge(discovery::routes())
         .merge(public::routes())
         .merge(jobs::routes())

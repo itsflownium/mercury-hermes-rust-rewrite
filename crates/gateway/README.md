@@ -254,6 +254,36 @@ These routes use the same mounted gateway, authentication, admission ledger and 
 3. Poll `GET /v1/runs/{run_id}` for the receipt, pending controls, output and error. To stream, use `GET /v1/runs/{run_id}/events` or append `/events` to the native run URL. Each server-sent event has a type, JSON data and an opaque ID. Save the ID after processing the event and reconnect with that value in `Last-Event-ID` or the `cursor` query parameter. A cursor belongs to one run. A replay gap produces `run.snapshot` with the active messages and pending controls. Tool arguments and result text in that snapshot use the same credential redaction and 500-character previews as live tool events. Call IDs, ordinary assistant text and pending controls remain available. Replace the local view before continuing. A settled run ends with the same receipt as polling, even after owner restart. Reconnecting with the final ID returns HTTP 204.
 4. Send `POST /v1/runs/{run_id}/approval` with the offered prompt ID as `request_id`, its `execution_generation` and `choice` of `once` or `deny`. Send `POST /v1/runs/{run_id}/clarify` with the current `request_id`, generation and `answer`. On HTTP 409 refresh the controls before acting. Use `POST /v1/runs/{run_id}/stop` or append `/stop` to the native run URL to cancel only that admission. Poll until settled. A stopped active turn can finish as interrupted. A cancelled queued turn never starts.
 
+#### Optional OpenAI text API
+
+The stock desktop and gateway include the `openai-api` feature. Its inbound routes start disabled. To enable them for one profile, save this JSON in `openai-api.json` at that profile's library root and restart its gateway.
+
+```json
+{"enabled":true}
+```
+
+A missing, invalid, oversized or symbolic-link file leaves the routes unmounted. Remove the file or set `enabled` to false and restart to disable them. Neither setting changes outbound providers or native runs. `GET /v1/capabilities` includes `run_adapter` only when the routes are mounted.
+
+Use the gateway's existing full-profile bearer credential and its HTTP address with `/v1` appended. Only give this credential to a trusted client. It grants access to the profile's native API as well. The listener, profile checks, input limit and approval policy are shared with HTTP runs.
+
+| Request | Behavior |
+| --- | --- |
+| `GET /v1/models` | Lists the selected model and `mercury`, an alias for the profile or existing session selection. |
+| `POST /v1/chat/completions` | Send `model` and text `messages` ending with a user message. `stream: true` returns chat chunks, a stop reason on success and `[DONE]`. |
+| `POST /v1/responses` | Send text `input` or text messages with optional `instructions` and `model`. Choose `stream: true` for events or `background: true` to poll. |
+| `GET /v1/responses/{id}` | Returns the saved result or current state within the same API scope. |
+| `POST /v1/responses/{id}/cancel` | Stops that admission. A terminal native interruption or queued cancellation maps to `cancelled`. Uncertain effects and parked runs map to `failed` and need native reconciliation. |
+
+Each request creates one persistent user turn. The gateway treats supplied history and instructions as client context. They cannot change profile policy. For a new session, choose the configured model. For an existing API session, use its selected model and pass the returned `X-Mercury-Session-Id` header or `session_id` body field with only the next user message. Responses also accepts `previous_response_id` for the last completed response in that session. Choose one continuation method.
+
+Mercury manages tools on the server. Chat reports tool metadata under `mercury.tools`. A completed Response includes the assistant message and paired function-call and output records. Arguments are replaced by `{}` and outputs report only the approval decision and redaction. Never execute these calls again. Client-defined tools, sampling overrides, media, multiple choices and non-persistent requests are unsupported and return an error.
+
+When approval or clarification is needed, the `mercury.pending` field identifies the control. Inspect the command or question and answer it through the [native run API](#public-api-sessions-and-live-runs) using `mercury.run_id` or the `X-Mercury-Run-Id` header. Streams remain open. Non-streaming Responses returns `in_progress` and Chat returns HTTP 409 with `action_required`. The adapter never approves a tool.
+
+A disconnect leaves the owner running. Send a fresh `Idempotency-Key` per logical turn. Reuse the same key and input to reconnect or obtain a completed JSON result. You may change between JSON and streaming. A changed input, protocol, session, predecessor or model conflicts with a bound key. A new stream replays from the start of the response, so replace any partially displayed response.
+
+To verify with the official Python client, point `MERCURY_OPENAI_PYTHON` at an isolated interpreter with `openai==3.74.1` installed. Run `cargo test --locked -p mercury-gateway --test http_runs openai::official_sdk -- --ignored`. The test starts a temporary owner and deterministic loopback model. It uses no external provider or production credentials.
+
 #### Discovery and scheduled jobs
 
 `GET /v1/capabilities`, `GET /v1/skills` and `GET /v1/toolsets` report the connected profile's capabilities, enabled skill metadata and toolset settings. Capabilities include `approval_mode` and `tool_policy_enforceable` (true only in manual approval mode, when every tool can reach the approval boundary). Workspace-specific skill files stay outside the profile list.

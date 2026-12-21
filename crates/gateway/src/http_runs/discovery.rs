@@ -24,11 +24,14 @@ async fn capabilities(
     .await
     .unwrap_or_else(|_| "unknown".into());
     let tool_policy_enforceable = approval_mode == "manual";
-    let value = json!({"profile_id":shared.profile_id,"runs":true,"sessions":true,
+    let mut value = json!({"profile_id":shared.profile_id,"runs":true,"sessions":true,
         "run_events":true,"resume_header":"Last-Event-ID","run_stop":true,
         "run_approval":true,"run_clarify":true,"approval_mode":approval_mode,
         "tool_policy_enforceable":tool_policy_enforceable,"skills":true,"toolsets":true,
         "jobs":jobs,"job_control_requires_private_ticket":local});
+    if let Some(adapter) = shared.run_adapter {
+        value["run_adapter"] = (adapter.capabilities)();
+    }
     Ok(result(Ok(value), StatusCode::OK, &access))
 }
 

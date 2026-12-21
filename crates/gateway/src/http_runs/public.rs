@@ -56,7 +56,7 @@ async fn reopen(
     Ok(result(response, StatusCode::OK, &access))
 }
 
-async fn start(
+pub(super) async fn start(
     shared: &Arc<Shared>,
     access: &auth::Access,
     locks: &keys::Locks,
@@ -71,7 +71,7 @@ async fn start(
         return admit(shared, access, &run_projection::request_id(), input).await;
     };
     let reservation = locks
-        .reserve(shared, &key, keys::digest(&json!(input)))
+        .reserve(shared, &key, keys::digest(&input.fingerprint()))
         .await?;
     if let Some(id) = &reservation.run_id {
         return Ok((Run::lookup(shared, access, id).await?, true));

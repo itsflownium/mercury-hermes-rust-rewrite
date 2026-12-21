@@ -58,14 +58,7 @@ impl Shared {
         snapshot["messages"] = json!([]);
         snapshot["model"] = json!(receipt.model);
         if view.running && view.current_admission.as_deref() == Some(admission_id) {
-            let approvals =
-                live_tool_approvals(&view.approvals).map(|(_, approval)| &approval.payload);
-            let clarifications = view
-                .clarifications
-                .values()
-                .filter(|prompt| prompt.live())
-                .map(|prompt| &prompt.payload);
-            snapshot["open_requests"] = json!(approvals.chain(clarifications).collect::<Vec<_>>());
+            snapshot["open_requests"] = json!(open_requests(&view).collect::<Vec<_>>());
             if snapshot["snapshot_required"] == true
                 && let Some(index) = receipt.turn_index
                 && index < view.history.turns.len()
@@ -118,6 +111,16 @@ impl Shared {
         json!({"count":events.len(),"events":events,"latest_seq":view.sequence,"last_sequence":view.sequence,
             "truncated":truncated,"snapshot_required":truncated,"epoch":self.epoch,"replay_epoch":view.replay_epoch,"open_requests":[]})
     }
+}
+
+fn open_requests(view: &View) -> impl Iterator<Item = &Value> {
+    let approvals = live_tool_approvals(&view.approvals).map(|(_, approval)| &approval.payload);
+    let clarifications = view
+        .clarifications
+        .values()
+        .filter(|prompt| prompt.live())
+        .map(|prompt| &prompt.payload);
+    approvals.chain(clarifications)
 }
 
 fn run_event(event: &Value, admission_id: &str) -> bool {
@@ -216,6 +219,174 @@ pub(super) struct RunInput {
     pub(super) session_id: Option<String>,
     #[serde(default)]
     queued: bool,
+    #[serde(skip)]
+    adapter: Option<AdapterTarget>,
+}
+
+#[derive(Serialize)]
+struct AdapterTarget {
+    protocol: &'static str,
+    model: Option<String>,
+    after: Option<String>,
+}
+
+impl RunInput {
+    pub(super) fn for_adapter(
+        protocol: &'static str,
+        input: String,
+        model: Option<String>,
+        session_id: Option<String>,
+        previous: Option<Run>,
+    ) -> Result<Self, RpcError> {
+        if previous.is_some() && session_id.is_some() {
+            return Err(RpcError::invalid("Choose one session or preceding run"));
+        }
+        let session_id = session_id.or_else(|| previous.as_ref().map(|run| run.session.clone()));
+        let target = AdapterTarget {
+            protocol,
+            model,
+            after: previous.map(|run| run.admission),
+        };
+        Ok(Self {
+            input,
+            session_id,
+            queued: false,
+            adapter: Some(target),
+        })
+    }
+
+    pub(super) fn fingerprint(&self) -> Value {
+        match &self.adapter {
+            Some(target) => json!([target, self]),
+            None => json!(self),
+        }
+    }
+}
+
+impl AdapterTarget {
+    fn check_model(&self, current: &str) -> Result<(), RpcError> {
+        if self.model.as_deref().is_some_and(|model| model != current) {
+            return Err(RpcError::new(
+                4004,
+                "model_not_found",
+                "Use the model selected for this session",
+            ));
+        }
+        Ok(())
+    }
+
+    /// A concurrent provider or turn change must fail the same native
+    /// revision fence that desktop uses. No per-request provider mutation.
+    fn fence(
+        &self,
+        shared: &Shared,
+        session: &LiveSession,
+        params: &mut Value,
+    ) -> Result<(), RpcError> {
+        let config = lock(&session.config);
+        let view = lock(&session.view);
+        self.check_model(&config.model)?;
+        if let Some(after) = &self.after
+            && !view.authority.receipts.back().is_some_and(|last| {
+                last.id == *after
+                    && last.status == "terminal"
+                    && last.outcome.as_deref() == Some("complete")
+            })
+        {
+            return Err(RpcError::new(
+                4001,
+                "stale_predecessor",
+                "Continue from the last completed run in this session",
+            ));
+        }
+        params["expected_instance_id"] = json!(shared.instance_id);
+        params["expected_revision"] = json!(view.revision);
+        params["expected_generation"] = json!(view.generation);
+        Ok(())
+    }
+}
+
+impl Run {
+    pub(super) async fn check_adapter(
+        &self,
+        shared: &Shared,
+        protocol: &str,
+    ) -> Result<(), RpcError> {
+        let session = shared.session(&self.session).await?;
+        let view = lock(&session.view);
+        let prefix = format!("api-run:adapter:{protocol}:");
+        if view.authority.receipts.iter().any(|receipt| {
+            receipt.id == self.admission
+                && receipt
+                    .input_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with(&prefix))
+        }) {
+            Ok(())
+        } else {
+            Err(unavailable())
+        }
+    }
+
+    // Read progress and terminal tool metadata under the same view lock.
+    // An adapter never needs the profile credentials, raw commands or results.
+    pub(super) async fn adapter_snapshot(
+        &self,
+        shared: &Shared,
+        after: u64,
+        epoch: Option<&str>,
+    ) -> RpcResult {
+        let session = shared.session(&self.session).await?;
+        let view = lock(&session.view);
+        let receipt = view
+            .authority
+            .receipts
+            .iter()
+            .find(|r| r.id == self.admission)
+            .ok_or_else(unavailable)?;
+        let active = view.running && view.current_admission.as_deref() == Some(&self.admission);
+        let pending = active.then(|| open_requests(&view).next()).flatten();
+        let gap = view.replay_requires_snapshot(after, epoch);
+        let mut delta = String::new();
+        if active && !gap {
+            for event in view.replay_after(after) {
+                if event["admission_id"] == self.admission
+                    && event["type"] == "message.delta"
+                    && let Some(text) = event["payload"]["text"].as_str()
+                {
+                    delta.push_str(text);
+                }
+            }
+        }
+        let tools = if receipt.status == "terminal" {
+            completed_tools(&view, receipt)
+        } else {
+            Vec::new()
+        };
+        Ok(json!({
+            "receipt":{"status":receipt.status, "outcome":receipt.outcome,
+                "result":{"text":receipt.result.as_ref().and_then(|result|result["text"].as_str())}},
+            "model":receipt.model, "created":receipt.admitted_ns / 1_000_000_000,
+            "tools":tools, "open_requests":[pending], "delta":delta,
+            "epoch":view.replay_epoch,"sequence":view.sequence,"gap":gap
+        }))
+    }
+}
+
+fn completed_tools(view: &View, receipt: &Receipt) -> Vec<Value> {
+    receipt
+        .turn_index
+        .and_then(|index| view.history.turns.get(index))
+        .into_iter()
+        .flat_map(|turn| turn.entries.iter())
+        .filter_map(|entry| {
+            if let mercury_engine::Entry::Tool { name, approved, .. } = entry {
+                Some(json!({"name":name, "approved":approved}))
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 fn unavailable() -> RpcError {
@@ -335,18 +506,31 @@ pub(super) async fn admit(
 ) -> Result<(Run, bool), RpcError> {
     let id = match input.session_id {
         Some(id) => id,
-        None => open_api_session(shared, access, key, None).await?,
+        None => {
+            if let Some(target) = &input.adapter {
+                let owner = shared.clone();
+                let model = tokio::task::spawn_blocking(move || owner.profile_model().config.model)
+                    .await.map_err(RpcError::internal)?;
+                target.check_model(&model)?;
+            }
+            open_api_session(shared, access, key, None).await?
+        }
     };
     let session = session_for(shared, access, &id).await?;
-    let submission = format!("api-run:{key}");
+    let submission = match &input.adapter {
+        Some(target) => format!("api-run:adapter:{}:{key}", target.protocol),
+        None => format!("api-run:{key}"),
+    };
     let replayed = shared.submission_receipt(&session, &submission).is_some();
-    let receipt = shared
-        .submit_http(
-            &json!({"session_id":id,"submission_id":submission,
-        "text":input.input,"queued":input.queued}),
-            access.verified_identity().cloned(),
-        )
-        .await?;
+    let mut params = json!({"session_id":id,"submission_id":submission,
+        "text":input.input,"queued":input.queued});
+    if let Some(target) = input.adapter && !replayed {
+        target.fence(shared, &session, &mut params)?;
+    }
+    if access.inactive() {
+        return Err(RpcError::new(4403, "unauthenticated", "Access expired"));
+    }
+    let receipt = shared.submit_http(&params, access.verified_identity().cloned()).await?;
     let admission = required_string(&receipt, "admission_id")?.to_owned();
     Ok((
         Run {

@@ -36,6 +36,10 @@ fn configure_optimization(config: &mut GatewayConfig) {
 
 fn configure_stock_plugins(config: &mut GatewayConfig) {
     configure_optimization(config);
+    #[cfg(feature = "openai-api")]
+    if config.run_adapter.is_none() {
+        config.run_adapter = mercury_openai_plugin::for_profile(&config.library_root);
+    }
     config.stock_adapters.extend_from_slice(STOCK_MESSENGERS);
     config.worker_plugin = Some(mercury_kanban_plugin::PLUGIN);
     config.teams_plugin = Some(stock_plugins::TeamsPlugin {
