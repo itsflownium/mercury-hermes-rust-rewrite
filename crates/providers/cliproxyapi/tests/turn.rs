@@ -499,6 +499,22 @@ async fn first_turn_uses_the_public_wire_while_picker_waits_on_management() {
     use mercury_engine::{ProviderKind, cliproxyapi::CliproxyApiOptions, models};
     use std::time::Duration;
     use tokio::sync::Notify;
+
+    // Integration tests use the on-disk catalog. Give the picker an empty,
+    // writable profile so a cached entry or unavailable default directory
+    // cannot bypass the management request this test waits for.
+    const CHILD: &str = "TEST_COLD_CATALOG_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let profile = tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "first_turn_uses_the_public_wire_while_picker_waits_on_management"])
+            .env(CHILD, "1")
+            .env("MERCURY_DATA_DIR", profile.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
     mercury_cliproxyapi_plugin::register();
 
     let entered = Arc::new(Notify::new());
