@@ -63,7 +63,9 @@ impl Mercury {
                 "喚醒監聽已停止。{reason}"
             ));
             self.voice.error = State::save(|saved| saved.wake_word = false).err();
-            self.note(tr("Wake listening stopped. Check Voice & Audio and retry when ready."));
+            self.note(tr(
+                "Wake listening stopped. Check Voice & Audio and retry when ready.",
+            ));
         } else {
             self.voice.error = Some(reason);
         }

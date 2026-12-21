@@ -1,10 +1,12 @@
-use crate::i18n::tr;
 use super::*;
+use crate::i18n::tr;
 use serde_json::{Value, json};
 
 pub(super) mod approval_mode;
 pub(crate) mod submission;
-pub(crate) use self::submission::{Delivery, Origin, PendingSubmission, kept_target, retry_interrupt, retry_shape};
+pub(crate) use self::submission::{
+    Delivery, Origin, PendingSubmission, kept_target, retry_interrupt, retry_shape,
+};
 pub(super) mod listing;
 pub(super) mod machines;
 #[cfg(test)]
@@ -20,7 +22,10 @@ mod stock_transcript_tests;
 /// without the other never gets project-scoped listings.
 fn scope_flags(rows: &Value) -> (bool, bool) {
     let audience = rows["audience_available"].as_bool() == Some(true);
-    (audience, rows["project_scope_available"].as_bool() == Some(true) && audience)
+    (
+        audience,
+        rows["project_scope_available"].as_bool() == Some(true) && audience,
+    )
 }
 
 /// A draft belongs to a session that has nothing in it yet, and only to a local one: a remote chat
@@ -47,7 +52,10 @@ fn keep_open_row(
     let known = sessions.iter().find(|session| session.id == current.id);
     Some((
         known.cloned().unwrap_or_else(|| current.clone()),
-        sessions.iter().position(|session| session.id == current.id).unwrap_or(0),
+        sessions
+            .iter()
+            .position(|session| session.id == current.id)
+            .unwrap_or(0),
         workspaces.get(&current.id).cloned(),
     ))
 }
@@ -79,10 +87,16 @@ impl ChannelModel {
     /// A projection that names no model carries nothing a composer can show.
     fn parse(value: &Value) -> Option<Self> {
         Some(Self {
-            model: value["model"].as_str().filter(|model| !model.is_empty())?.to_owned(),
+            model: value["model"]
+                .as_str()
+                .filter(|model| !model.is_empty())?
+                .to_owned(),
             provider: value["provider"].as_str().unwrap_or_default().to_owned(),
             provider_kind: serde_json::from_value(value["provider_kind"].clone()).ok(),
-            group: value["group"].as_str().filter(|group| !group.is_empty()).map(str::to_owned),
+            group: value["group"]
+                .as_str()
+                .filter(|group| !group.is_empty())
+                .map(str::to_owned),
             source: value["source"].as_str().unwrap_or_default().to_owned(),
             available: value["available"].as_bool().unwrap_or(false),
             reason: value["reason"].as_str().map(str::to_owned),
@@ -136,7 +150,14 @@ pub(super) struct View {
     pub tasks: Vec<Task<Message>>,
     pending_plugin: Option<PendingPluginCommand>,
 }
-struct PendingPluginCommand { connection: Arc<remote::Connection>, name:String, args:String, epoch:u64, session_id:Option<String>, request_id:Option<String> }
+struct PendingPluginCommand {
+    connection: Arc<remote::Connection>,
+    name: String,
+    args: String,
+    epoch: u64,
+    session_id: Option<String>,
+    request_id: Option<String>,
+}
 pub(super) struct Queued {
     pub id: String,
     pub status: String,
@@ -162,15 +183,35 @@ impl View {
         self.approval = Default::default();
         self.goal.reset();
     }
-    pub fn is_remote(&self) -> bool { matches!(self.connection.as_ref().map(|c| &c.route), Some(remote::Route::Remote { .. })) }
-    pub fn route_key(&self) -> Option<String> { self.connection.as_ref()?.route.view_key() }
+    pub fn is_remote(&self) -> bool {
+        matches!(
+            self.connection.as_ref().map(|c| &c.route),
+            Some(remote::Route::Remote { .. })
+        )
+    }
+    pub fn route_key(&self) -> Option<String> {
+        self.connection.as_ref()?.route.view_key()
+    }
     /// The key an unsolicited, route-scoped gateway event carries. Without a connection there is
     /// no gateway to hear from; the local profile's key names its own list.
-    pub fn route_event_key(&self) -> String { self.connection.as_ref().map(|connection| connection.route.event_key()).unwrap_or_else(|| "local".into()) }
-    pub(super) fn connection(&self) -> Option<Arc<remote::Connection>> { self.connection.clone() }
+    pub fn route_event_key(&self) -> String {
+        self.connection
+            .as_ref()
+            .map(|connection| connection.route.event_key())
+            .unwrap_or_else(|| "local".into())
+    }
+    pub(super) fn connection(&self) -> Option<Arc<remote::Connection>> {
+        self.connection.clone()
+    }
     /// The session this window has attached; a surface outside this module addresses it by id.
-    pub(super) fn session_id(&self) -> Option<&str> { self.sid.as_deref() }
-    pub(super) fn connected(&self) -> bool { self.connection.as_ref().is_some_and(|connection|connection.is_open()) }
+    pub(super) fn session_id(&self) -> Option<&str> {
+        self.sid.as_deref()
+    }
+    pub(super) fn connected(&self) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|connection| connection.is_open())
+    }
     pub fn remote_not_ready(&self) -> bool {
         !self.ready && self.is_remote()
     }
@@ -183,7 +224,9 @@ impl View {
 #[cfg(test)]
 impl View {
     pub fn has_startup_provider(&self, provider: &Config) -> bool {
-        self.connection.as_ref().is_some_and(|connection| connection.has_startup_provider(provider))
+        self.connection
+            .as_ref()
+            .is_some_and(|connection| connection.has_startup_provider(provider))
     }
 }
 
@@ -196,105 +239,230 @@ fn queue_flag(running: bool, interrupt: Option<&str>) -> bool {
     running && interrupt.is_none()
 }
 
-
 impl Mercury {
     /// A Quick Entry retry sends its capture under the submission it was first sent with, even
     /// after opening the chat again cleared the pending one.
     pub(super) fn restore_capture_submission(&mut self, id: String, params: Value) {
-        self.chat.pending = Some(PendingSubmission { id, params, origin: Origin::QuickEntry });
+        self.chat.pending = Some(PendingSubmission {
+            id,
+            params,
+            origin: Origin::QuickEntry,
+        });
     }
 
     pub(super) fn disconnect_gateway(&mut self, route: &remote::Route) -> Result<(), String> {
-        if self.chat.connection.as_ref().is_some_and(|connection| &connection.route == route) {
+        if self
+            .chat
+            .connection
+            .as_ref()
+            .is_some_and(|connection| &connection.route == route)
+        {
             self.save_draft()?;
             self.voice.stop_all();
             self.bots.clear_remote();
-            self.chat = View::default(); self.run_id = self.run_id.wrapping_add(1);
-            self.current = None; self.session = None; self.sessions.clear(); self.tabs = tabs::State::default();
-            self.history = History::default(); self.composer = text_editor::Content::new();
-            self.draft_files = attachments::DraftFiles::default(); self.approvals.clear(); self.subagents.clear();
-            self.running = false; self.stopping = false; self.rebuild_markdown(); self.terminal.clear_context(); self.slash.invalidate();
+            self.chat = View::default();
+            self.run_id = self.run_id.wrapping_add(1);
+            self.current = None;
+            self.session = None;
+            self.sessions.clear();
+            self.tabs = tabs::State::default();
+            self.history = History::default();
+            self.composer = text_editor::Content::new();
+            self.draft_files = attachments::DraftFiles::default();
+            self.approvals.clear();
+            self.subagents.clear();
+            self.running = false;
+            self.stopping = false;
+            self.rebuild_markdown();
+            self.terminal.clear_context();
+            self.slash.invalidate();
         }
         self.machines.invalidate(route);
-        if let Some(connection) = self.gateway_pool.remove(route) { connection.close(); }
+        if let Some(connection) = self.gateway_pool.remove(route) {
+            connection.close();
+        }
         Ok(())
     }
     pub(super) fn discard_signed_out(&mut self, route: &remote::Route) {
-        if self.chat.connection.as_ref().is_some_and(|connection| &connection.route == route) {
+        if self
+            .chat
+            .connection
+            .as_ref()
+            .is_some_and(|connection| &connection.route == route)
+        {
             let _ = self.gateway_update(remote::Update::SignedOut);
         }
     }
     pub(super) fn select_gateway_scope(&mut self, scope: Option<String>) -> Task<Message> {
-        if (!self.chat.scopes_available && self.chat.roster_audience.is_none()) || (self.chat.scope == scope && self.chat.roster_audience.is_none()) { return Task::none(); }
-        if scope.as_ref().is_some_and(|id| !self.chat.remote_projects.iter().any(|(known, _)| known == id)) { return Task::none(); }
-        if self.running { self.note(tr("Wait for the current turn before changing scope.")); return Task::none(); }
-        if let Err(error) = self.save_draft() { self.error(error); return Task::none(); }
+        if (!self.chat.scopes_available && self.chat.roster_audience.is_none())
+            || (self.chat.scope == scope && self.chat.roster_audience.is_none())
+        {
+            return Task::none();
+        }
+        if scope.as_ref().is_some_and(|id| {
+            !self
+                .chat
+                .remote_projects
+                .iter()
+                .any(|(known, _)| known == id)
+        }) {
+            return Task::none();
+        }
+        if self.running {
+            self.note(tr("Wait for the current turn before changing scope."));
+            return Task::none();
+        }
+        if let Err(error) = self.save_draft() {
+            self.error(error);
+            return Task::none();
+        }
         self.voice.stop_all();
-        if let Some(detach) = self.chat.detach.take() { detach.cancel(); }
+        if let Some(detach) = self.chat.detach.take() {
+            detach.cancel();
+        }
         self.run_id = self.run_id.wrapping_add(1);
         self.bots.roster = false;
         self.chat.held = Default::default();
-        self.chat.scope = scope; self.chat.roster_audience = None; self.chat.sid = None; self.chat.mark_unready(); self.chat.draft_loaded = false;
-        self.chat.creating = false; self.chat.create_params = None; self.chat.pending = None; self.chat.pending_plugin = None;
-        self.chat.pending_queue.clear(); self.chat.submitting=false; self.chat.generation=0; self.chat.terminal_status=None; self.chat.pause=Default::default(); self.chat.quick_prompt=None;
-        self.current = None; self.session = None; self.sessions.clear(); self.tabs = tabs::State::default(); self.fresh_draft = false;
-        self.history = History::default(); self.composer = text_editor::Content::new();
-        self.draft_files = attachments::DraftFiles::default(); self.approvals.clear(); self.rebuild_markdown(); self.terminal.clear_context();
+        self.chat.scope = scope;
+        self.chat.roster_audience = None;
+        self.chat.sid = None;
+        self.chat.mark_unready();
+        self.chat.draft_loaded = false;
+        self.chat.creating = false;
+        self.chat.create_params = None;
+        self.chat.pending = None;
+        self.chat.pending_plugin = None;
+        self.chat.pending_queue.clear();
+        self.chat.submitting = false;
+        self.chat.generation = 0;
+        self.chat.terminal_status = None;
+        self.chat.pause = Default::default();
+        self.chat.quick_prompt = None;
+        self.current = None;
+        self.session = None;
+        self.sessions.clear();
+        self.tabs = tabs::State::default();
+        self.fresh_draft = false;
+        self.history = History::default();
+        self.composer = text_editor::Content::new();
+        self.draft_files = attachments::DraftFiles::default();
+        self.approvals.clear();
+        self.rebuild_markdown();
+        self.terminal.clear_context();
         self.slash.invalidate();
         self.list_gateway_chats();
         self.screen = Screen::Chat;
         Task::none()
     }
-    pub(super) fn gateway_policy(&mut self, route: remote::Route, withdrawn: bool) -> Task<Message> {
-        if !self.gateway_pool.contains_key(&route) { return Task::none(); }
-        let selected = self.chat.connection.as_ref().is_some_and(|connection| connection.route == route);
-        if !selected { self.machines.invalidate(&route); }
+    pub(super) fn gateway_policy(
+        &mut self,
+        route: remote::Route,
+        withdrawn: bool,
+    ) -> Task<Message> {
+        if !self.gateway_pool.contains_key(&route) {
+            return Task::none();
+        }
+        let selected = self
+            .chat
+            .connection
+            .as_ref()
+            .is_some_and(|connection| connection.route == route);
+        if !selected {
+            self.machines.invalidate(&route);
+        }
         if withdrawn {
-            if let (Some(library), remote::Route::Remote { origin, stock_base, binding, token, .. }) = (&self.library, &route) && token.is_empty() {
-                if let Err(error) = gateway_oauth::forget_withdrawn(library.root(), stock_base.as_deref().unwrap_or(origin), binding) { self.error(error); }
+            if let (
+                Some(library),
+                remote::Route::Remote {
+                    origin,
+                    stock_base,
+                    binding,
+                    token,
+                    ..
+                },
+            ) = (&self.library, &route)
+                && token.is_empty()
+            {
+                if let Err(error) = gateway_oauth::forget_withdrawn(
+                    library.root(),
+                    stock_base.as_deref().unwrap_or(origin),
+                    binding,
+                ) {
+                    self.error(error);
+                }
             }
-            if let Some(connection) = self.gateway_pool.remove(&route) { connection.close(); }
+            if let Some(connection) = self.gateway_pool.remove(&route) {
+                connection.close();
+            }
         }
         if selected {
-            return self.gateway_update(if withdrawn { remote::Update::AccessWithdrawn } else { remote::Update::PolicyChanged });
+            return self.gateway_update(if withdrawn {
+                remote::Update::AccessWithdrawn
+            } else {
+                remote::Update::PolicyChanged
+            });
         }
         if withdrawn && let (Some(library), Some(key)) = (&self.library, route.view_key()) {
             let path = remote::cache(&library.root().join("gateway-views"), &key);
-            if let Err(error) = std::fs::remove_dir_all(path) && error.kind() != std::io::ErrorKind::NotFound {
-                self.error(crate::tr_format!("Could not remove the revoked gateway cache: {error}", "无法删除已撤销访问权限的网关缓存：{error}", "無法刪除已撤銷存取權限的閘道快取：{error}"));
+            if let Err(error) = std::fs::remove_dir_all(path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                self.error(crate::tr_format!(
+                    "Could not remove the revoked gateway cache: {error}",
+                    "无法删除已撤销访问权限的网关缓存：{error}",
+                    "無法刪除已撤銷存取權限的閘道快取：{error}"
+                ));
             }
         }
         Task::none()
     }
-    pub(super) fn sync_selected_settings(&mut self, remote_changes: Option<serde_json::Map<String, Value>>) -> Task<Message> {
+    pub(super) fn sync_selected_settings(
+        &mut self,
+        remote_changes: Option<serde_json::Map<String, Value>>,
+    ) -> Task<Message> {
         self.chat.settings_explicit = true;
         let remote = self.chat.is_remote();
         if self.chat.submitting
-            || (remote && remote_changes.as_ref().is_none_or(serde_json::Map::is_empty))
+            || (remote
+                && remote_changes
+                    .as_ref()
+                    .is_none_or(serde_json::Map::is_empty))
             || (!remote && self.connections.config.mode != connections::Mode::Local)
         {
             return Task::none();
         }
-        let Some(sid) = self.chat.sid.clone() else { return Task::none(); };
+        let Some(sid) = self.chat.sid.clone() else {
+            return Task::none();
+        };
         let conn = match self.chat_connection() {
             Ok(conn) => conn,
-            Err(error) => { self.error(error); return Task::none(); }
+            Err(error) => {
+                self.error(error);
+                return Task::none();
+            }
         };
         self.chat.settings_revision = self.chat.settings_revision.wrapping_add(1);
         let revision = self.chat.settings_revision;
         if let Some(changes) = remote_changes.filter(|_| remote) {
             let epoch = self.run_id;
             self.note(tr("Applying chat settings…"));
-            return Task::perform(async move { conn.configure_remote_options(&sid, &changes).await },
-                move |result| Message::Gateway(epoch, remote::Update::Configured(revision, result)));
+            return Task::perform(
+                async move { conn.configure_remote_options(&sid, &changes).await },
+                move |result| Message::Gateway(epoch, remote::Update::Configured(revision, result)),
+            );
         }
         let selection = conn.select_settings();
         let provider = self.config.clone();
         let options = self.models.options.clone();
         let epoch = self.run_id;
         self.note(tr("Applying chat settings…"));
-        Task::perform(async move { conn.configure_session(&sid, &provider, &options, selection).await },
-            move |result| Message::Gateway(epoch, remote::Update::Configured(revision, result)))
+        Task::perform(
+            async move {
+                conn.configure_session(&sid, &provider, &options, selection)
+                    .await
+            },
+            move |result| Message::Gateway(epoch, remote::Update::Configured(revision, result)),
+        )
     }
     pub fn restore_gateway_chat(&mut self, existing: Option<SessionSummary>) {
         let conn = match self.chat_connection() {
@@ -312,14 +480,21 @@ impl Mercury {
             let root = library.root();
             let dir = remote::cache(&root.join("gateway-views"), &view_key);
             let selected = secondary_session().or_else(|| {
-                self.appearance.preferences.reopen_last_chat
-                    .then(|| std::fs::read_to_string(dir.join("last-general-session")).ok()).flatten()
+                self.appearance
+                    .preferences
+                    .reopen_last_chat
+                    .then(|| std::fs::read_to_string(dir.join("last-general-session")).ok())
+                    .flatten()
             });
             self.tabs = tabs::State::default();
             self.sessions.clear();
-            let scope = if secondary_session().is_some() { super::WindowScope::from_args(std::env::args()) } else { super::WindowScope::default() };
-            if let Some(mut summary) = selected
-                .and_then(|id| remote::remote_summary(root, &view_key, &json!({"id":id})))
+            let scope = if secondary_session().is_some() {
+                super::WindowScope::from_args(std::env::args())
+            } else {
+                super::WindowScope::default()
+            };
+            if let Some(mut summary) =
+                selected.and_then(|id| remote::remote_summary(root, &view_key, &json!({"id":id})))
             {
                 summary.project_id = scope.project;
                 summary.roster_audience = scope.roster;
@@ -363,7 +538,9 @@ impl Mercury {
         self.chat.held.applying = false;
         let detach = CancellationToken::new();
         self.chat.detach = Some(detach.clone());
-        self.chat.tasks.push(conn.watch(sid, self.run_id, detach, self.stream_mode.subscribe()));
+        self.chat
+            .tasks
+            .push(conn.watch(sid, self.run_id, detach, self.stream_mode.subscribe()));
         Task::none()
     }
     pub fn refresh_gateway_route(&mut self) {
@@ -375,7 +552,8 @@ impl Mercury {
             return;
         };
         let route = remote::Route::selected(&root, &self.connections);
-        if requested.is_none() && let Ok(route) = &route
+        if requested.is_none()
+            && let Ok(route) = &route
             && self
                 .chat
                 .connection
@@ -384,11 +562,15 @@ impl Mercury {
         {
             return;
         }
-        if requested.is_none() && let Err(e) = self.save_draft() {
+        if requested.is_none()
+            && let Err(e) = self.save_draft()
+        {
             self.error(e);
             return;
         }
-        if let Some(detach) = self.chat.detach.take() { detach.cancel(); }
+        if let Some(detach) = self.chat.detach.take() {
+            detach.cancel();
+        }
         self.machines = machines::List::default();
         self.bots.clear_remote();
         self.chat = View::default();
@@ -399,8 +581,10 @@ impl Mercury {
         self.voice.stop_all();
         self.current = None;
         self.session = None;
-        self.sessions.clear(); self.tabs = tabs::State::default();
-        self.composer = text_editor::Content::new(); self.draft_files = attachments::DraftFiles::default();
+        self.sessions.clear();
+        self.tabs = tabs::State::default();
+        self.composer = text_editor::Content::new();
+        self.draft_files = attachments::DraftFiles::default();
         self.approvals.clear();
         self.subagents.clear();
         self.running = false;
@@ -432,7 +616,10 @@ impl Mercury {
         }
     }
     pub fn quick_chat(&mut self, prompt: String, new: bool) -> Task<Message> {
-        if new && self.chat.roster_audience.is_some() { self.note(tr("Return to General or a project to create a new chat.")); return Task::none(); }
+        if new && self.chat.roster_audience.is_some() {
+            self.note(tr("Return to General or a project to create a new chat."));
+            return Task::none();
+        }
         if new || self.current.is_none() {
             self.create_chat();
         }
@@ -442,15 +629,30 @@ impl Mercury {
         }
         self.send_prompt(prompt, false)
     }
-    pub(super) fn pooled_gateway(&mut self, root: PathBuf, route: remote::Route) -> Arc<remote::Connection> {
-        if let remote::Route::Remote { origin, binding, tls_ca, tls_pin, .. } = &route {
+    pub(super) fn pooled_gateway(
+        &mut self,
+        root: PathBuf,
+        route: remote::Route,
+    ) -> Arc<remote::Connection> {
+        if let remote::Route::Remote {
+            origin,
+            binding,
+            tls_ca,
+            tls_pin,
+            ..
+        } = &route
+        {
             let stale: Vec<_> = self.gateway_pool.keys().filter(|key| {
                 key.auth_origin() == route.auth_origin() && **key != route && matches!(
                     key, remote::Route::Remote { profile: None, origin: old, binding: old_binding, tls_ca: old_ca, tls_pin: old_pin, .. }
                         if old == origin || old_binding != binding || old_ca != tls_ca || old_pin != tls_pin
                 )
             }).cloned().collect();
-            for key in stale { if let Some(connection) = self.gateway_pool.remove(&key) { connection.close(); } }
+            for key in stale {
+                if let Some(connection) = self.gateway_pool.remove(&key) {
+                    connection.close();
+                }
+            }
         }
         // A saved URL and even a binding can be identical in two profile
         // stores. Reuse requires the owner of the watch tasks to match too.
@@ -483,80 +685,197 @@ impl Mercury {
             detach.cancel();
         }
         let conn = self.pooled_gateway(root, route);
-        if self.chat.pending_plugin.as_ref().is_some_and(|pending|!Arc::ptr_eq(&pending.connection,&conn)){self.chat.pending_plugin=None;}
+        if self
+            .chat
+            .pending_plugin
+            .as_ref()
+            .is_some_and(|pending| !Arc::ptr_eq(&pending.connection, &conn))
+        {
+            self.chat.pending_plugin = None;
+        }
         self.chat.connection = Some(conn.clone());
         self.chat.mark_unready();
         self.chat.draft_loaded = false;
         Ok(conn)
     }
 
-    pub(super) fn run_plugin_command(&mut self,name:String,args:String)->Task<Message>{
-        let connection=match self.chat_connection(){Ok(conn)=>conn,Err(error)=>{self.error(error);return Task::none()}};
-        let epoch=self.run_id;
-        if let Some(session_id)=self.chat.sid.clone().filter(|_|self.chat.ready){
-            return dispatch_plugin_command(connection,session_id,epoch,name,args,None);
+    pub(super) fn run_plugin_command(&mut self, name: String, args: String) -> Task<Message> {
+        let connection = match self.chat_connection() {
+            Ok(conn) => conn,
+            Err(error) => {
+                self.error(error);
+                return Task::none();
+            }
+        };
+        let epoch = self.run_id;
+        if let Some(session_id) = self.chat.sid.clone().filter(|_| self.chat.ready) {
+            return dispatch_plugin_command(connection, session_id, epoch, name, args, None);
         }
-        let session_id=self.chat.sid.clone();
-        self.chat.pending_plugin=Some(PendingPluginCommand{connection,name,args,epoch,session_id:session_id.clone(),request_id:None});
-        if session_id.is_some(){Task::none()}else{self.update(Message::NewChat)}
+        let session_id = self.chat.sid.clone();
+        self.chat.pending_plugin = Some(PendingPluginCommand {
+            connection,
+            name,
+            args,
+            epoch,
+            session_id: session_id.clone(),
+            request_id: None,
+        });
+        if session_id.is_some() {
+            Task::none()
+        } else {
+            self.update(Message::NewChat)
+        }
     }
 
-    pub(super) fn run_skill_command(&mut self, name:String, args:String, from_composer:bool)->Task<Message>{
-        let connection=match self.chat_connection(){Ok(conn)=>conn,Err(error)=>{self.error(error);return Task::none()}};
+    pub(super) fn run_skill_command(
+        &mut self,
+        name: String,
+        args: String,
+        from_composer: bool,
+    ) -> Task<Message> {
+        let connection = match self.chat_connection() {
+            Ok(conn) => conn,
+            Err(error) => {
+                self.error(error);
+                return Task::none();
+            }
+        };
         if connection.route != remote::Route::Local {
-            self.error(tr("Skill drafts require a private local profile conversation."));
+            self.error(tr(
+                "Skill drafts require a private local profile conversation.",
+            ));
             return Task::none();
         }
         if self.chat.sid.is_none() && !self.chat.creating {
             self.create_chat();
-            if self.chat.sid.is_none() && !self.chat.creating { return Task::none(); }
+            if self.chat.sid.is_none() && !self.chat.creating {
+                return Task::none();
+            }
         }
-        let epoch=self.run_id;
-        let session_id=self.chat.sid.clone();
-        let command=format!("/{name} {args}").trim_end().to_owned();
-        let request_id=match self.slash.begin_skill_request(connection.clone(),session_id.clone(),command,from_composer){
-            Ok(id)=>id,
-            Err(error)=>{self.note(error);return Task::none()}
+        let epoch = self.run_id;
+        let session_id = self.chat.sid.clone();
+        let command = format!("/{name} {args}").trim_end().to_owned();
+        let request_id = match self.slash.begin_skill_request(
+            connection.clone(),
+            session_id.clone(),
+            command,
+            from_composer,
+        ) {
+            Ok(id) => id,
+            Err(error) => {
+                self.note(error);
+                return Task::none();
+            }
         };
-        if let Some(session_id)=session_id.as_ref().filter(|_|self.chat.ready){
-            return dispatch_plugin_command(connection,session_id.clone(),epoch,name,args,Some(request_id));
+        if let Some(session_id) = session_id.as_ref().filter(|_| self.chat.ready) {
+            return dispatch_plugin_command(
+                connection,
+                session_id.clone(),
+                epoch,
+                name,
+                args,
+                Some(request_id),
+            );
         }
-        self.chat.pending_plugin=Some(PendingPluginCommand{connection,name,args,epoch,session_id:session_id.clone(),request_id:Some(request_id)});
+        self.chat.pending_plugin = Some(PendingPluginCommand {
+            connection,
+            name,
+            args,
+            epoch,
+            session_id: session_id.clone(),
+            request_id: Some(request_id),
+        });
         Task::none()
     }
 
-    pub(super) fn plugin_target_is_current(&self,connection:&Arc<remote::Connection>,session_id:&str,epoch:u64)->bool{
-        epoch==self.run_id && self.chat.sid.as_deref()==Some(session_id) && self.chat.ready
-            && self.chat.connection.as_ref().is_some_and(|current|Arc::ptr_eq(current,connection))
+    pub(super) fn plugin_target_is_current(
+        &self,
+        connection: &Arc<remote::Connection>,
+        session_id: &str,
+        epoch: u64,
+    ) -> bool {
+        epoch == self.run_id
+            && self.chat.sid.as_deref() == Some(session_id)
+            && self.chat.ready
+            && self
+                .chat
+                .connection
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, connection))
     }
 
-    fn dispatch_pending_plugin(&mut self,session_id:&str)->Task<Message>{
-        let Some(pending)=self.chat.pending_plugin.take() else{return Task::none()};
-        if pending.epoch!=self.run_id || pending.session_id.as_deref()!=Some(session_id)
-            || self.chat.connection.as_ref().is_none_or(|conn|!Arc::ptr_eq(conn,&pending.connection)) { return Task::none(); }
-        if let Some(request_id)=pending.request_id.as_deref(){self.slash.attach_skill_request(request_id,session_id);}
-        dispatch_plugin_command(pending.connection,session_id.to_owned(),pending.epoch,pending.name,pending.args,pending.request_id)
+    fn dispatch_pending_plugin(&mut self, session_id: &str) -> Task<Message> {
+        let Some(pending) = self.chat.pending_plugin.take() else {
+            return Task::none();
+        };
+        if pending.epoch != self.run_id
+            || pending.session_id.as_deref() != Some(session_id)
+            || self
+                .chat
+                .connection
+                .as_ref()
+                .is_none_or(|conn| !Arc::ptr_eq(conn, &pending.connection))
+        {
+            return Task::none();
+        }
+        if let Some(request_id) = pending.request_id.as_deref() {
+            self.slash.attach_skill_request(request_id, session_id);
+        }
+        dispatch_plugin_command(
+            pending.connection,
+            session_id.to_owned(),
+            pending.epoch,
+            pending.name,
+            pending.args,
+            pending.request_id,
+        )
     }
     pub(super) fn open_inbox_chat(&mut self, conn: &remote::Connection, id: &str, page: &Value) {
-        let (Some(library), Some(key)) = (&self.library, conn.route.view_key()) else { return };
+        let (Some(library), Some(key)) = (&self.library, conn.route.view_key()) else {
+            return;
+        };
         let (audience, scopes) = scope_flags(page);
-        let Some(row) = page["sessions"].as_array().into_iter().flatten()
+        let Some(row) = page["sessions"]
+            .as_array()
+            .into_iter()
+            .flatten()
             .find(|row| remote::listed_session_id(row) == Some(id))
             .filter(|row| !audience || remote::in_project_scope(row, row["project_id"].as_str()))
-        else { self.error(tr("Routine chat unavailable")); return };
-        let Some(chat) = remote::remote_summary(library.root(), &key, row) else { return };
+        else {
+            self.error(tr("Routine chat unavailable"));
+            return;
+        };
+        let Some(chat) = remote::remote_summary(library.root(), &key, row) else {
+            return;
+        };
         self.chat.audience_available = audience;
         self.chat.scopes_available = scopes;
-        if scopes && let Some(id) = &chat.project_id
-            && !self.chat.remote_projects.iter().any(|(known, _)| known == id) {
-            self.chat.remote_projects.push((id.clone(), crate::tr_format!("Project {}", "项目 {}", "專案 {}", id.chars().take(8).collect::<String>())));
+        if scopes
+            && let Some(id) = &chat.project_id
+            && !self
+                .chat
+                .remote_projects
+                .iter()
+                .any(|(known, _)| known == id)
+        {
+            self.chat.remote_projects.push((
+                id.clone(),
+                crate::tr_format!(
+                    "Project {}",
+                    "项目 {}",
+                    "專案 {}",
+                    id.chars().take(8).collect::<String>()
+                ),
+            ));
         }
         let _ = self.select_gateway_scope(chat.project_id.clone());
         self.open_gateway_chat(chat);
     }
 
     pub fn find_chat(&self, id: &str) -> Option<SessionSummary> {
-        if let Some(remote::Route::Remote { .. }) = self.chat.connection.as_ref().map(|conn| &conn.route) {
+        if let Some(remote::Route::Remote { .. }) =
+            self.chat.connection.as_ref().map(|conn| &conn.route)
+        {
             return self.sessions.iter().find(|summary| summary.id == id).cloned().or_else(|| {
                 let library = self.library.as_ref()?;
                 let title = self.tabs.entries.iter().find(|tab| tab.id == id).map(|tab| tab.title.as_str()).unwrap_or("New chat");
@@ -570,8 +889,15 @@ impl Mercury {
             .or_else(|| self.library.as_ref()?.session(id).ok())
     }
     pub fn open_gateway_chat(&mut self, summary: SessionSummary) {
-        if self.draft_files.pending > 0 && self.current.as_ref().is_some_and(|current| current.id != summary.id) {
-            self.note(tr("Wait for the attachment to finish before opening another chat."));
+        if self.draft_files.pending > 0
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|current| current.id != summary.id)
+        {
+            self.note(tr(
+                "Wait for the attachment to finish before opening another chat.",
+            ));
             return;
         }
         let conn = match self.chat_connection() {
@@ -583,19 +909,31 @@ impl Mercury {
         };
         if let Some(view_key) = conn.route.view_key() {
             let Some(library) = &self.library else { return };
-            let expected = remote::remote_summary(library.root(), &view_key, &json!({"id":summary.id}));
-            if expected.as_ref().is_none_or(|item| item.directory != summary.directory) {
+            let expected =
+                remote::remote_summary(library.root(), &view_key, &json!({"id":summary.id}));
+            if expected
+                .as_ref()
+                .is_none_or(|item| item.directory != summary.directory)
+            {
                 self.error(tr("That chat belongs to another gateway or sign-in."));
                 return;
             }
-            if summary.roster_audience != self.chat.roster_audience || (self.chat.scopes_available && summary.project_id != self.chat.scope) {
+            if summary.roster_audience != self.chat.roster_audience
+                || (self.chat.scopes_available && summary.project_id != self.chat.scope)
+            {
                 self.error(tr("That chat belongs to another gateway scope."));
                 return;
             }
         }
-        if let Some(request_id) = self.chat.pending_plugin.take_if(|pending| {
-            pending.session_id.as_deref() != Some(summary.id.as_str()) || !Arc::ptr_eq(&pending.connection, &conn)
-        }).and_then(|pending| pending.request_id) {
+        if let Some(request_id) = self
+            .chat
+            .pending_plugin
+            .take_if(|pending| {
+                pending.session_id.as_deref() != Some(summary.id.as_str())
+                    || !Arc::ptr_eq(&pending.connection, &conn)
+            })
+            .and_then(|pending| pending.request_id)
+        {
             self.slash.fail_skill_request(&request_id);
         }
         if self.current.as_ref().is_some_and(|s| s.id == summary.id) && self.chat.ready {
@@ -607,7 +945,11 @@ impl Mercury {
             return;
         }
         if let Err(e) = std::fs::create_dir_all(&summary.directory) {
-            self.error(crate::tr_format!("Could not open the draft folder: {e}", "无法打开草稿文件夹：{e}", "無法開啟草稿資料夾：{e}"));
+            self.error(crate::tr_format!(
+                "Could not open the draft folder: {e}",
+                "无法打开草稿文件夹：{e}",
+                "無法開啟草稿資料夾：{e}"
+            ));
             return;
         }
         let sid = match &conn.route {
@@ -630,7 +972,9 @@ impl Mercury {
             detach.cancel();
         }
         self.run_id = self.run_id.wrapping_add(1);
-        if let Some(pending)=self.chat.pending_plugin.as_mut(){pending.epoch=self.run_id;}
+        if let Some(pending) = self.chat.pending_plugin.as_mut() {
+            pending.epoch = self.run_id;
+        }
         self.chat.mark_unready();
         self.chat.draft_loaded = false;
         self.chat.generation = 0;
@@ -658,9 +1002,17 @@ impl Mercury {
         self.chat_anchor = None;
         self.pending_scroll_restore = false;
         let remote = matches!(&conn.route, remote::Route::Remote { .. });
-        let draft = if remote { String::new() } else { std::fs::read_to_string(summary.directory.join("draft.txt")).unwrap_or_default() };
+        let draft = if remote {
+            String::new()
+        } else {
+            std::fs::read_to_string(summary.directory.join("draft.txt")).unwrap_or_default()
+        };
         self.composer = text_editor::Content::with_text(&draft);
-        self.draft_files = match if remote { Ok(attachments::DraftFiles::default()) } else { attachments::DraftFiles::load(&summary.directory) } {
+        self.draft_files = match if remote {
+            Ok(attachments::DraftFiles::default())
+        } else {
+            attachments::DraftFiles::load(&summary.directory)
+        } {
             Ok(files) => files,
             Err(e) => {
                 self.error(e);
@@ -675,8 +1027,14 @@ impl Mercury {
                     }
                 }
                 remote::Route::Remote { .. } => {
-                    let dir = remote::cache(&library.root().join("gateway-views"), &conn.route.view_key().expect("remote view key"));
-                    if self.chat.scope.is_none() && self.chat.roster_audience.is_none() && let Err(e) = std::fs::write(dir.join("last-general-session"), &sid) {
+                    let dir = remote::cache(
+                        &library.root().join("gateway-views"),
+                        &conn.route.view_key().expect("remote view key"),
+                    );
+                    if self.chat.scope.is_none()
+                        && self.chat.roster_audience.is_none()
+                        && let Err(e) = std::fs::write(dir.join("last-general-session"), &sid)
+                    {
                         self.error(e.to_string());
                     }
                 }
@@ -694,8 +1052,12 @@ impl Mercury {
         self.save_tabs();
         // An open Files pane follows the chat to its project instead of going blank.
         let files_open = self.right_pane == Some(RightPane::Files);
-        let files = self.files.reset(if files_open { self.workspace() } else { None });
-        if files_open { self.chat.tasks.push(files.map(Message::Files)); }
+        let files = self
+            .files
+            .reset(if files_open { self.workspace() } else { None });
+        if files_open {
+            self.chat.tasks.push(files.map(Message::Files));
+        }
         let _ = self.git.reset(None);
         self.sync_terminal_context();
         self.screen = Screen::Chat;
@@ -704,24 +1066,57 @@ impl Mercury {
         self.chat.sid = Some(sid.clone());
         self.chat.recovery = None;
         self.chat.workspace_label = None;
-        self.chat.tasks.push(self.inspect_workspace().map(listing::workspace));
-        self.chat.tasks.push(conn.watch(sid, self.run_id, detach, self.stream_mode.subscribe()));
+        self.chat
+            .tasks
+            .push(self.inspect_workspace().map(listing::workspace));
+        self.chat
+            .tasks
+            .push(conn.watch(sid, self.run_id, detach, self.stream_mode.subscribe()));
         self.list_gateway_chats();
     }
     pub(super) fn open_remote_roster(&mut self, summary: SessionSummary) {
-        if !self.chat.is_remote() || summary.roster_audience.is_none() { return; }
-        if self.running || self.draft_files.pending > 0 { self.note(tr("Wait for the current work before switching chats.")); return; }
-        if let Err(error) = self.save_draft() { self.error(error); return; }
-        if let Some(detach) = self.chat.detach.take() { detach.cancel(); }
+        if !self.chat.is_remote() || summary.roster_audience.is_none() {
+            return;
+        }
+        if self.running || self.draft_files.pending > 0 {
+            self.note(tr("Wait for the current work before switching chats."));
+            return;
+        }
+        if let Err(error) = self.save_draft() {
+            self.error(error);
+            return;
+        }
+        if let Some(detach) = self.chat.detach.take() {
+            detach.cancel();
+        }
         self.run_id = self.run_id.wrapping_add(1);
         self.chat.held = Default::default();
-        self.chat.scope = None; self.chat.roster_audience = summary.roster_audience.clone();
-        self.chat.sid = None; self.chat.mark_unready(); self.chat.draft_loaded = false;
-        self.chat.creating = false; self.chat.create_params = None; self.chat.pending = None; self.chat.pending_plugin = None;
-        self.chat.pending_queue.clear(); self.chat.submitting=false; self.chat.generation=0; self.chat.terminal_status=None; self.chat.pause=Default::default(); self.chat.quick_prompt=None;
-        self.current = None; self.session = None; self.tabs = tabs::State::default(); self.history = History::default();
-        self.composer = text_editor::Content::new(); self.draft_files = attachments::DraftFiles::default();
-        self.approvals.clear(); self.subagents.clear(); self.rebuild_markdown(); self.terminal.clear_context(); self.slash.invalidate();
+        self.chat.scope = None;
+        self.chat.roster_audience = summary.roster_audience.clone();
+        self.chat.sid = None;
+        self.chat.mark_unready();
+        self.chat.draft_loaded = false;
+        self.chat.creating = false;
+        self.chat.create_params = None;
+        self.chat.pending = None;
+        self.chat.pending_plugin = None;
+        self.chat.pending_queue.clear();
+        self.chat.submitting = false;
+        self.chat.generation = 0;
+        self.chat.terminal_status = None;
+        self.chat.pause = Default::default();
+        self.chat.quick_prompt = None;
+        self.current = None;
+        self.session = None;
+        self.tabs = tabs::State::default();
+        self.history = History::default();
+        self.composer = text_editor::Content::new();
+        self.draft_files = attachments::DraftFiles::default();
+        self.approvals.clear();
+        self.subagents.clear();
+        self.rebuild_markdown();
+        self.terminal.clear_context();
+        self.slash.invalidate();
         self.open_gateway_chat(summary);
     }
     pub(super) fn open_remote_roster_on_profile(&mut self, profile: &str, summary: SessionSummary) {
@@ -729,29 +1124,79 @@ impl Mercury {
             self.note(tr("Wait for the current work before switching chats."));
             return;
         }
-        if !self.connections.stock_profiles.iter().any(|candidate| candidate.name == profile) {
+        if !self
+            .connections
+            .stock_profiles
+            .iter()
+            .any(|candidate| candidate.name == profile)
+        {
             return;
         }
-        if let Err(error) = self.save_draft() { self.error(error); return; }
+        if let Err(error) = self.save_draft() {
+            self.error(error);
+            return;
+        }
         self.connections.select_agent(profile);
         self.route_to_chat(Some(summary));
     }
     pub(super) fn close_deleted_roster(&mut self) {
-        let directory=self.current.as_ref().map(|current|current.directory.clone());
-        if let Some(detach)=self.chat.detach.take(){detach.cancel();}
-        self.run_id=self.run_id.wrapping_add(1); self.bots.roster=false;
+        let directory = self
+            .current
+            .as_ref()
+            .map(|current| current.directory.clone());
+        if let Some(detach) = self.chat.detach.take() {
+            detach.cancel();
+        }
+        self.run_id = self.run_id.wrapping_add(1);
+        self.bots.roster = false;
         self.chat.held = Default::default();
-        self.chat.roster_audience=None; self.chat.scope=None; self.chat.sid=None; self.chat.mark_unready(); self.chat.draft_loaded=false;
-        self.chat.pending=None; self.chat.pending_plugin=None; self.chat.creating=false; self.chat.create_params=None;
-        self.chat.pending_queue.clear();self.chat.submitting=false;self.chat.generation=0;self.chat.terminal_status=None; self.chat.pause=Default::default();self.chat.quick_prompt=None;self.fresh_draft=false;
-        self.current=None;self.session=None;self.sessions.clear();self.tabs=tabs::State::default();self.history=History::default();
-        self.composer=text_editor::Content::new();self.draft_files=attachments::DraftFiles::default();self.approvals.clear();self.subagents.clear();
-        self.running=false;self.stopping=false;self.rebuild_markdown();self.terminal.clear_context();self.slash.invalidate();
-        if let Some(directory)=directory && let Err(error)=std::fs::remove_dir_all(directory) && error.kind()!=std::io::ErrorKind::NotFound {self.error(crate::tr_format!("Could not remove the deleted chat cache: {error}", "无法清除已删除聊天的缓存：{error}", "無法清除已刪除聊天的快取：{error}"));}
+        self.chat.roster_audience = None;
+        self.chat.scope = None;
+        self.chat.sid = None;
+        self.chat.mark_unready();
+        self.chat.draft_loaded = false;
+        self.chat.pending = None;
+        self.chat.pending_plugin = None;
+        self.chat.creating = false;
+        self.chat.create_params = None;
+        self.chat.pending_queue.clear();
+        self.chat.submitting = false;
+        self.chat.generation = 0;
+        self.chat.terminal_status = None;
+        self.chat.pause = Default::default();
+        self.chat.quick_prompt = None;
+        self.fresh_draft = false;
+        self.current = None;
+        self.session = None;
+        self.sessions.clear();
+        self.tabs = tabs::State::default();
+        self.history = History::default();
+        self.composer = text_editor::Content::new();
+        self.draft_files = attachments::DraftFiles::default();
+        self.approvals.clear();
+        self.subagents.clear();
+        self.running = false;
+        self.stopping = false;
+        self.rebuild_markdown();
+        self.terminal.clear_context();
+        self.slash.invalidate();
+        if let Some(directory) = directory
+            && let Err(error) = std::fs::remove_dir_all(directory)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            self.error(crate::tr_format!(
+                "Could not remove the deleted chat cache: {error}",
+                "无法清除已删除聊天的缓存：{error}",
+                "無法清除已刪除聊天的快取：{error}"
+            ));
+        }
         self.list_gateway_chats();
     }
     pub fn create_gateway_chat(&mut self) {
-        if self.chat.roster_audience.is_some() { self.note(tr("Return to General or a project to create a new chat.")); return; }
+        if self.chat.roster_audience.is_some() {
+            self.note(tr("Return to General or a project to create a new chat."));
+            return;
+        }
         if self.chat.creating {
             return;
         }
@@ -764,7 +1209,9 @@ impl Mercury {
         };
         let mut params = json!({"source":"gui","title":"New chat"});
         if conn.route != remote::Route::Local && self.chat.scopes_available {
-            if let Some(project_id) = &self.chat.scope { params["project_id"] = json!(project_id); }
+            if let Some(project_id) = &self.chat.scope {
+                params["project_id"] = json!(project_id);
+            }
         }
         if conn.route == remote::Route::Local {
             if let Some(project) = &self.project {
@@ -792,7 +1239,11 @@ impl Mercury {
         self.chat.tasks.push(Task::perform(
             async move {
                 let created = conn.request("session.create", params).await?;
-                let key = if conn.is_stock() { "stored_session_id" } else { "session_id" };
+                let key = if conn.is_stock() {
+                    "stored_session_id"
+                } else {
+                    "session_id"
+                };
                 created[key]
                     .as_str()
                     .map(str::to_owned)
@@ -828,18 +1279,30 @@ impl Mercury {
         let epoch = self.run_id;
         Ok(Task::perform(
             async move {
-                conn.request("catalog.session.set", json!({"session_id":id,"pinned":pinned})).await
+                conn.request(
+                    "catalog.session.set",
+                    json!({"session_id":id,"pinned":pinned}),
+                )
+                .await
             },
             move |result| Message::CatalogPinned(epoch, message_id, pinned, result),
         ))
     }
-    pub fn set_gateway_archive(&mut self, id: String, archived: bool) -> Result<Task<Message>, String> {
+    pub fn set_gateway_archive(
+        &mut self,
+        id: String,
+        archived: bool,
+    ) -> Result<Task<Message>, String> {
         let conn = self.chat_connection()?;
         let message_id = id.clone();
         let epoch = self.run_id;
         Ok(Task::perform(
             async move {
-                conn.request("catalog.session.set", json!({"session_id":id,"archived":archived})).await
+                conn.request(
+                    "catalog.session.set",
+                    json!({"session_id":id,"archived":archived}),
+                )
+                .await
             },
             move |result| Message::CatalogSessionChanged(epoch, message_id, archived, result),
         ))
@@ -897,9 +1360,21 @@ impl Mercury {
         self.submit_gateway_prompt(prompt, true)
     }
 
-    pub(super) fn submit_gateway_prompt(&mut self, prompt: String, from_composer: bool) -> Task<Message> {
-        let origin = if from_composer { Origin::Composer } else { Origin::QuickEntry };
-        let files = if from_composer { self.draft_files.files.clone() } else { Vec::new() };
+    pub(super) fn submit_gateway_prompt(
+        &mut self,
+        prompt: String,
+        from_composer: bool,
+    ) -> Task<Message> {
+        let origin = if from_composer {
+            Origin::Composer
+        } else {
+            Origin::QuickEntry
+        };
+        let files = if from_composer {
+            self.draft_files.files.clone()
+        } else {
+            Vec::new()
+        };
         self.submit_gateway_message(prompt, files, origin, None)
     }
 
@@ -912,13 +1387,22 @@ impl Mercury {
             return Task::none();
         }
         // A stock gateway has no interrupting admission: Send now is refused, never queued.
-        if self.chat.connection.as_ref().is_some_and(|conn| conn.is_stock()) {
-            self.note(tr("This reply cannot be interrupted. Wait for it to finish, or queue the message."));
+        if self
+            .chat
+            .connection
+            .as_ref()
+            .is_some_and(|conn| conn.is_stock())
+        {
+            self.note(tr(
+                "This reply cannot be interrupted. Wait for it to finish, or queue the message.",
+            ));
             return Task::none();
         }
         let target = self.chat.active_admission.clone().filter(|_| self.running);
         if self.running && target.is_none() {
-            self.note(tr("This reply cannot be interrupted. Wait for it to finish, or queue the message."));
+            self.note(tr(
+                "This reply cannot be interrupted. Wait for it to finish, or queue the message.",
+            ));
             return Task::none();
         }
         let files = self.draft_files.files.clone();
@@ -929,7 +1413,9 @@ impl Mercury {
     /// composer's draft and never consumes it: a resend is a second copy of an old turn, not a
     /// new one.
     pub(super) fn resend_turn(&mut self, turn: usize) -> Task<Message> {
-        let Some(saved) = self.history.turns.get(turn) else { return Task::none(); };
+        let Some(saved) = self.history.turns.get(turn) else {
+            return Task::none();
+        };
         let prompt = saved.prompt.clone();
         let files = saved.attachments.clone();
         if prompt.trim().is_empty() && files.is_empty() {
@@ -946,20 +1432,37 @@ impl Mercury {
     /// The first attached original this profile can no longer read, named for the user. A resend
     /// refuses instead of quietly becoming the text-only question.
     fn unavailable_originals(&self, files: &[mercury_engine::Attachment]) -> Option<String> {
-        if files.is_empty() { return None; }
-        let Some(directory) = self.current.as_ref().map(|current| current.directory.as_path()) else {
+        if files.is_empty() {
+            return None;
+        }
+        let Some(directory) = self
+            .current
+            .as_ref()
+            .map(|current| current.directory.as_path())
+        else {
             return Some(tr("Open the chat before resending a turn with attachments").to_owned());
         };
-        files.iter().find_map(|file| file.validate_snapshot(directory).err().map(|error| crate::tr_format!(
-            "Cannot resend {}: {error}. Attach it again from the composer.",
-            "无法重新发送 {}：{error}。请从输入框重新附加。",
-            "無法重新傳送 {}：{error}。請從輸入框重新附加。",
-            file.name)))
+        files.iter().find_map(|file| {
+            file.validate_snapshot(directory).err().map(|error| {
+                crate::tr_format!(
+                    "Cannot resend {}: {error}. Attach it again from the composer.",
+                    "无法重新发送 {}：{error}。请从输入框重新附加。",
+                    "無法重新傳送 {}：{error}。請從輸入框重新附加。",
+                    file.name
+                )
+            })
+        })
     }
 
     /// Submit `prompt` with exactly `files` on behalf of `origin`. A composer send reads the
     /// draft; a transcript resend hands over the old turn's own references.
-    pub(super) fn submit_gateway_message(&mut self, prompt: String, files: Vec<mercury_engine::Attachment>, origin: Origin, interrupt: Option<String>) -> Task<Message> {
+    pub(super) fn submit_gateway_message(
+        &mut self,
+        prompt: String,
+        files: Vec<mercury_engine::Attachment>,
+        origin: Origin,
+        interrupt: Option<String>,
+    ) -> Task<Message> {
         if self.chat.submitting {
             return Task::none();
         }
@@ -970,9 +1473,11 @@ impl Mercury {
             self.error(tr("Wait for the chat to connect before sending."));
             return Task::none();
         }
-        let (Some(conn), Some(sid), Some(current)) =
-            (self.chat.connection.clone(), self.chat.sid.as_ref(), self.current.as_ref())
-        else {
+        let (Some(conn), Some(sid), Some(current)) = (
+            self.chat.connection.clone(),
+            self.chat.sid.as_ref(),
+            self.current.as_ref(),
+        ) else {
             return Task::none();
         };
         let mut params = json!({"session_id":sid,"text":prompt});
@@ -981,15 +1486,24 @@ impl Mercury {
         }
         let local = conn.route == remote::Route::Local;
         if self.chat.held.applying {
-            self.note(tr("Wait for your new chat settings to apply before sending."));
+            self.note(tr(
+                "Wait for your new chat settings to apply before sending.",
+            ));
             return Task::none();
         }
         if self.running && self.chat.held.blocks_queue() {
-            self.note(tr("This reply keeps its model. Send when it finishes to use your new choice."));
+            self.note(tr(
+                "This reply keeps its model. Send when it finishes to use your new choice.",
+            ));
             return Task::none();
         }
-        let text_only_endpoint = if local && files.iter().any(|file| file.media_type.starts_with("image/")) {
-            self.models.selected_image_support(&self.config)
+        let text_only_endpoint = if local
+            && files
+                .iter()
+                .any(|file| file.media_type.starts_with("image/"))
+        {
+            self.models
+                .selected_image_support(&self.config)
                 .and_then(|(endpoint, supported)| (!supported).then_some(endpoint))
         } else {
             None
@@ -1006,25 +1520,41 @@ impl Mercury {
         }
         // An idle retry of an uncertain interrupt goes back out as that interrupt, naming its target.
         let interrupt = interrupt.or_else(|| {
-            retry_interrupt(self.chat.pending.as_ref(), &params, origin, self.running, conn.is_stock())
+            retry_interrupt(
+                self.chat.pending.as_ref(),
+                &params,
+                origin,
+                self.running,
+                conn.is_stock(),
+            )
         });
         // A retry keeps the turn its interrupted submission named: replaying that receipt must
         // never stop the turn which replaced it.
-        let interrupt = interrupt.map(|target| kept_target(self.chat.pending.as_ref(), &params, origin, &target));
+        let interrupt = interrupt
+            .map(|target| kept_target(self.chat.pending.as_ref(), &params, origin, &target));
         if let Some(target) = &interrupt {
             params["interrupt_admission_id"] = json!(target);
         }
         // The same draft switching how it is sent would reuse the uncertain submission's identity,
         // and the gateway would replay the original action instead of the new one. Keep the
         // original submission and its files: the user retries that action, or edits the prompt.
-        let retry = self.chat.pending.as_ref().filter(|pending| pending.same_submission(&params, origin));
+        let retry = self
+            .chat
+            .pending
+            .as_ref()
+            .filter(|pending| pending.same_submission(&params, origin));
         if retry.is_some_and(|pending| pending.interrupts() != interrupt.is_some()) {
             self.note(tr("Your last message is still being confirmed. Retry it, or edit it to send something new."));
             return Task::none();
         }
-        let id = retry.map(|pending| pending.id.clone())
+        let id = retry
+            .map(|pending| pending.id.clone())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        self.chat.pending = Some(PendingSubmission { id: id.clone(), params: params.clone(), origin });
+        self.chat.pending = Some(PendingSubmission {
+            id: id.clone(),
+            params: params.clone(),
+            origin,
+        });
         self.chat.submitting = true;
         let selection = conn.select_settings();
         let sid = sid.clone();
@@ -1039,9 +1569,13 @@ impl Mercury {
         }
         let directory = current.directory.clone();
         let hold = self.chat.pause.active().then(|| {
-            self.chat.pause.hold(self.chat.detach.clone().unwrap_or_default())
+            self.chat
+                .pause
+                .hold(self.chat.detach.clone().unwrap_or_default())
         });
-        if hold.is_some() { self.note(tr("Message held until the reply finishes continuing.")); }
+        if hold.is_some() {
+            self.note(tr("Message held until the reply finishes continuing."));
+        }
         let epoch = self.run_id;
         Task::perform(
             async move {
@@ -1094,17 +1628,30 @@ impl Mercury {
         )
     }
     fn append_streamed_text(&mut self, frames: &[Value]) {
-        let Some((turn, mut row)) = self.streaming_parts() else { return };
-        if !matches!(turn.entries.last(), Some(Entry::Assistant { calls, .. }) if calls.is_empty()) {
-            turn.entries.push(Entry::Assistant { continuation: None, text: String::new(), calls: vec![] });
-            if let Some(items) = row.as_deref_mut() { items.push(Some(markdown::Content::new())); }
+        let Some((turn, mut row)) = self.streaming_parts() else {
+            return;
+        };
+        if !matches!(turn.entries.last(), Some(Entry::Assistant { calls, .. }) if calls.is_empty())
+        {
+            turn.entries.push(Entry::Assistant {
+                continuation: None,
+                text: String::new(),
+                calls: vec![],
+            });
+            if let Some(items) = row.as_deref_mut() {
+                items.push(Some(markdown::Content::new()));
+            }
         }
-        let Some(Entry::Assistant { text, .. }) = turn.entries.last_mut() else { return };
+        let Some(Entry::Assistant { text, .. }) = turn.entries.last_mut() else {
+            return;
+        };
         let start = text.len();
         let mut offset = text.encode_utf16().count() as u64;
         for frame in frames {
             let payload = &frame["payload"];
-            if payload["offset"].as_u64().is_some_and(|n| n != offset) { continue; }
+            if payload["offset"].as_u64().is_some_and(|n| n != offset) {
+                continue;
+            }
             if let Some(delta) = payload["text"].as_str() {
                 text.push_str(delta);
                 offset += delta.encode_utf16().count() as u64;
@@ -1123,17 +1670,37 @@ impl Mercury {
     /// A reasoning chunk for the reply being streamed. It creates the reply's entry when the
     /// provider thinks before it writes, so the fold sits above the text that follows.
     fn append_streamed_thinking(&mut self, frame: &Value) {
-        let Some(delta) = frame["payload"]["text"].as_str().filter(|delta| !delta.is_empty()) else { return };
-        let Some(index) = self.history.turns.len().checked_sub(1) else { return };
-        let Some((turn, row)) = self.streaming_parts() else { return };
-        if !matches!(turn.entries.last(), Some(Entry::Assistant { calls, .. }) if calls.is_empty()) {
-            turn.entries.push(Entry::Assistant { continuation: None, text: String::new(), calls: vec![] });
+        let Some(delta) = frame["payload"]["text"]
+            .as_str()
+            .filter(|delta| !delta.is_empty())
+        else {
+            return;
+        };
+        let Some(index) = self.history.turns.len().checked_sub(1) else {
+            return;
+        };
+        let Some((turn, row)) = self.streaming_parts() else {
+            return;
+        };
+        if !matches!(turn.entries.last(), Some(Entry::Assistant { calls, .. }) if calls.is_empty())
+        {
+            turn.entries.push(Entry::Assistant {
+                continuation: None,
+                text: String::new(),
+                calls: vec![],
+            });
             // The text that follows streams into this slot: an empty slot, not an absent one, or the
             // reply never renders.
-            if let Some(items) = row { items.push(Some(markdown::Content::new())); }
+            if let Some(items) = row {
+                items.push(Some(markdown::Content::new()));
+            }
         }
         let entry = turn.entries.len() - 1;
-        self.chat.thinking.entry((index, entry)).or_default().push_str(delta);
+        self.chat
+            .thinking
+            .entry((index, entry))
+            .or_default()
+            .push_str(delta);
     }
 
     pub fn gateway_update(&mut self, update: remote::Update) -> Task<Message> {
@@ -1148,34 +1715,88 @@ impl Mercury {
                 let signed_out = matches!(update, Update::SignedOut);
                 let withdrawn = matches!(update, Update::AccessWithdrawn | Update::SignedOut);
                 self.voice.stop_all();
-                let draft_error = if withdrawn { None } else { self.save_draft().err() };
-                if withdrawn && let Some(route) = self.chat.connection.as_ref().map(|c| c.route.clone()) {
-                    if let Some(connection) = self.gateway_pool.remove(&route) { connection.close(); }
-                }
-                if withdrawn && let (Some(library), Some(key)) = (&self.library, self.chat.connection.as_ref().and_then(|c| c.route.view_key())) {
-                    let path = remote::cache(&library.root().join("gateway-views"), &key);
-                    if let Err(error) = std::fs::remove_dir_all(path) && error.kind() != std::io::ErrorKind::NotFound {
-                        self.error(crate::tr_format!("Could not remove the revoked gateway cache: {error}", "无法删除已撤销访问权限的网关缓存：{error}", "無法刪除已撤銷存取權限的閘道快取：{error}"));
+                let draft_error = if withdrawn {
+                    None
+                } else {
+                    self.save_draft().err()
+                };
+                if withdrawn
+                    && let Some(route) = self.chat.connection.as_ref().map(|c| c.route.clone())
+                {
+                    if let Some(connection) = self.gateway_pool.remove(&route) {
+                        connection.close();
                     }
                 }
-                if let Some(detach) = self.chat.detach.take() { detach.cancel(); }
+                if withdrawn
+                    && let (Some(library), Some(key)) = (
+                        &self.library,
+                        self.chat
+                            .connection
+                            .as_ref()
+                            .and_then(|c| c.route.view_key()),
+                    )
+                {
+                    let path = remote::cache(&library.root().join("gateway-views"), &key);
+                    if let Err(error) = std::fs::remove_dir_all(path)
+                        && error.kind() != std::io::ErrorKind::NotFound
+                    {
+                        self.error(crate::tr_format!(
+                            "Could not remove the revoked gateway cache: {error}",
+                            "无法删除已撤销访问权限的网关缓存：{error}",
+                            "無法刪除已撤銷存取權限的閘道快取：{error}"
+                        ));
+                    }
+                }
+                if let Some(detach) = self.chat.detach.take() {
+                    detach.cancel();
+                }
                 self.run_id = self.run_id.wrapping_add(1);
                 self.chat.held = Default::default();
-                self.chat.sid = None; self.chat.mark_unready(); self.chat.draft_loaded = false;
-                self.chat.creating = false; self.chat.create_params = None; self.chat.pending = None; self.chat.pending_plugin = None;
-                self.chat.pending_queue.clear(); self.chat.submitting=false; self.chat.generation=0; self.chat.terminal_status=None; self.chat.pause=Default::default(); self.chat.quick_prompt=None;
-                self.chat.scope = None; self.chat.roster_audience = None; self.chat.scopes_available = false; self.chat.audience_available = false; self.chat.remote_projects.clear();
-                self.current = None; self.session = None; self.sessions.clear(); self.tabs = tabs::State::default(); self.fresh_draft = false;
-                self.history = History::default(); self.composer = text_editor::Content::new(); self.archive_results = None;
-                self.draft_files = attachments::DraftFiles::default(); self.approvals.clear(); self.subagents.clear();
+                self.chat.sid = None;
+                self.chat.mark_unready();
+                self.chat.draft_loaded = false;
+                self.chat.creating = false;
+                self.chat.create_params = None;
+                self.chat.pending = None;
+                self.chat.pending_plugin = None;
+                self.chat.pending_queue.clear();
+                self.chat.submitting = false;
+                self.chat.generation = 0;
+                self.chat.terminal_status = None;
+                self.chat.pause = Default::default();
+                self.chat.quick_prompt = None;
+                self.chat.scope = None;
+                self.chat.roster_audience = None;
+                self.chat.scopes_available = false;
+                self.chat.audience_available = false;
+                self.chat.remote_projects.clear();
+                self.current = None;
+                self.session = None;
+                self.sessions.clear();
+                self.tabs = tabs::State::default();
+                self.fresh_draft = false;
+                self.history = History::default();
+                self.composer = text_editor::Content::new();
+                self.archive_results = None;
+                self.draft_files = attachments::DraftFiles::default();
+                self.approvals.clear();
+                self.subagents.clear();
                 self.terminal.clear_context();
                 self.slash.invalidate();
-                self.running = false; self.stopping = false; self.rebuild_markdown();
-                if signed_out { self.note(tr("Signed out of this gateway.")); }
-                else if withdrawn { self.error(tr("Gateway membership was withdrawn.")); }
-                else {
+                self.running = false;
+                self.stopping = false;
+                self.rebuild_markdown();
+                if signed_out {
+                    self.note(tr("Signed out of this gateway."));
+                } else if withdrawn {
+                    self.error(tr("Gateway membership was withdrawn."));
+                } else {
                     if let Some(error) = draft_error {
-                        self.error(crate::tr_format!("Gateway permissions changed. Could not save your draft: {error}", "网关权限已更改，无法保存草稿：{error}", "閘道權限已變更，無法儲存草稿：{error}"));
+                        self.error(crate::tr_format!(
+                            "Gateway permissions changed. Could not save your draft: {error}",
+                            "网关权限已更改，无法保存草稿：{error}",
+                            "閘道權限已變更，無法儲存草稿：{error}"
+                        ));
                     } else {
                         self.note(tr("Gateway permissions changed. Select an available chat."));
                     }
@@ -1188,14 +1809,20 @@ impl Mercury {
             },
             Update::HeldSettingsApplied(refresh) => {
                 self.chat.held.applying = false;
-                if refresh { return self.refresh_gateway_chat(); }
+                if refresh {
+                    return self.refresh_gateway_chat();
+                }
             }
             Update::Configured(revision, result) => {
-                if revision != self.chat.settings_revision { return Task::none(); }
+                if revision != self.chat.settings_revision {
+                    return Task::none();
+                }
                 match result {
                     Ok(snapshot) => {
                         if self.chat.is_remote()
-                            && let Ok(options) = serde_json::from_value(snapshot["info"]["generation_options"].clone())
+                            && let Ok(options) = serde_json::from_value(
+                                snapshot["info"]["generation_options"].clone(),
+                            )
                         {
                             self.chat.remote_options = options;
                         }
@@ -1208,26 +1835,46 @@ impl Mercury {
                 self.chat.creating = false;
                 match result {
                     Err(e) => {
-                        if let Some(request_id) = self.chat.pending_plugin
+                        if let Some(request_id) = self
+                            .chat
+                            .pending_plugin
                             .take_if(|pending| pending.epoch == self.run_id)
                             .and_then(|pending| pending.request_id)
                         {
                             self.slash.fail_skill_request(&request_id);
                         }
                         self.error(e)
-                    },
+                    }
                     Ok(id) => {
-                        if let Some(pending)=self.chat.pending_plugin.as_mut(){
-                            if pending.epoch==self.run_id && self.chat.connection.as_ref().is_some_and(|conn|Arc::ptr_eq(conn,&pending.connection)) {pending.session_id=Some(id.clone());}
-                            else {self.chat.pending_plugin=None;}
+                        if let Some(pending) = self.chat.pending_plugin.as_mut() {
+                            if pending.epoch == self.run_id
+                                && self
+                                    .chat
+                                    .connection
+                                    .as_ref()
+                                    .is_some_and(|conn| Arc::ptr_eq(conn, &pending.connection))
+                            {
+                                pending.session_id = Some(id.clone());
+                            } else {
+                                self.chat.pending_plugin = None;
+                            }
                         }
                         let Some(library) = &self.library else {
                             return Task::none();
                         };
                         let summary = match self.chat.connection.as_ref().map(|c| &c.route) {
-                            Some(remote::Route::Remote { .. }) => {
-                                remote::remote_summary(library.root(), &self.chat.connection.as_ref().unwrap().route.view_key().unwrap(), &json!({"id":id, "project_id":self.chat.scope}))
-                            }
+                            Some(remote::Route::Remote { .. }) => remote::remote_summary(
+                                library.root(),
+                                &self
+                                    .chat
+                                    .connection
+                                    .as_ref()
+                                    .unwrap()
+                                    .route
+                                    .view_key()
+                                    .unwrap(),
+                                &json!({"id":id, "project_id":self.chat.scope}),
+                            ),
                             _ => library.session(&id).ok(),
                         };
                         if let Some(summary) = summary {
@@ -1243,13 +1890,18 @@ impl Mercury {
             Update::Listed(result) => {
                 let Ok(rows) = result else {
                     if let Err(e) = result {
-                        if e.contains("TLS_CERT_REQUIRED:") || !self.chat.is_remote() || self.chat.connected() {
+                        if e.contains("TLS_CERT_REQUIRED:")
+                            || !self.chat.is_remote()
+                            || self.chat.connected()
+                        {
                             self.error(e);
                         }
                     }
                     return Task::none();
                 };
-                if self.chat.is_remote() && !self.chat.connected() { return Task::none(); }
+                if self.chat.is_remote() && !self.chat.connected() {
+                    return Task::none();
+                }
                 let Some(library) = &self.library else {
                     return Task::none();
                 };
@@ -1257,40 +1909,86 @@ impl Mercury {
                     let (audience_available, scopes_available) = scope_flags(&rows);
                     self.chat.audience_available = audience_available;
                     self.chat.scopes_available = scopes_available;
-                    let stock = self.chat.connection.as_ref().is_some_and(|conn| conn.is_stock());
+                    let stock = self
+                        .chat
+                        .connection
+                        .as_ref()
+                        .is_some_and(|conn| conn.is_stock());
                     // A stored listing is a resume inventory: it leaves out the session this
                     // connection has open (measured on a live agent: 104 rows, 103 after resuming
                     // one). Keep the open chat's own row, its position and its folder, or the page
                     // that follows a click deletes the only way back to the chat on screen.
-                    let kept = keep_open_row(self.current.as_ref(), &self.sessions, &self.chat.remote_workspaces);
+                    let kept = keep_open_row(
+                        self.current.as_ref(),
+                        &self.sessions,
+                        &self.chat.remote_workspaces,
+                    );
                     let search = self.search.trim().to_lowercase();
                     let sessions: Vec<_> = rows["sessions"]
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .filter(|row| !self.chat.audience_available || remote::in_project_scope(row,None)
-                            || row["project_id"].as_str().is_some_and(|id| remote::in_project_scope(row,Some(id))))
+                        .filter(|row| {
+                            !self.chat.audience_available
+                                || remote::in_project_scope(row, None)
+                                || row["project_id"]
+                                    .as_str()
+                                    .is_some_and(|id| remote::in_project_scope(row, Some(id)))
+                        })
                         .filter(|row| match (stock, search.as_str()) {
-                            (true, query) if !query.is_empty() => [row["title"].as_str(), row["preview"].as_str()]
-                                .into_iter().flatten().any(|text| text.to_lowercase().contains(query)),
+                            (true, query) if !query.is_empty() => {
+                                [row["title"].as_str(), row["preview"].as_str()]
+                                    .into_iter()
+                                    .flatten()
+                                    .any(|text| text.to_lowercase().contains(query))
+                            }
                             _ => true,
                         })
                         .filter_map(|row| remote::remote_summary(library.root(), &view_key, row))
                         .collect();
                     self.chat.remote_workspaces = match stock {
-                        true => rows["sessions"].as_array().into_iter().flatten()
-                            .filter_map(|row| Some((remote::listed_session_id(row)?.to_owned(),
-                                [row["workspace"].as_str(), row["cwd"].as_str()].into_iter()
-                                    .flatten().find(|path| has_workspace(path))?.to_owned())))
+                        true => rows["sessions"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|row| {
+                                Some((
+                                    remote::listed_session_id(row)?.to_owned(),
+                                    [row["workspace"].as_str(), row["cwd"].as_str()]
+                                        .into_iter()
+                                        .flatten()
+                                        .find(|path| has_workspace(path))?
+                                        .to_owned(),
+                                ))
+                            })
                             .collect(),
                         false => Default::default(),
                     };
                     if self.chat.scopes_available {
                         for id in sessions.iter().filter_map(|s| s.project_id.as_ref()) {
-                            if !self.chat.remote_projects.iter().any(|(known, _)| known == id) { self.chat.remote_projects.push((id.clone(), crate::tr_format!("Project {}", "项目 {}", "專案 {}", id.chars().take(8).collect::<String>()))); }
+                            if !self
+                                .chat
+                                .remote_projects
+                                .iter()
+                                .any(|(known, _)| known == id)
+                            {
+                                self.chat.remote_projects.push((
+                                    id.clone(),
+                                    crate::tr_format!(
+                                        "Project {}",
+                                        "项目 {}",
+                                        "專案 {}",
+                                        id.chars().take(8).collect::<String>()
+                                    ),
+                                ));
+                            }
                         }
-                        self.sessions = remote::scoped_sessions(sessions, self.chat.scope.as_deref());
-                    } else { self.chat.scope = None; self.sessions = sessions; }
+                        self.sessions =
+                            remote::scoped_sessions(sessions, self.chat.scope.as_deref());
+                    } else {
+                        self.chat.scope = None;
+                        self.sessions = sessions;
+                    }
                     if stock {
                         self.sessions.retain(|session| match self.archive_filter {
                             ArchiveFilter::Active => !session.archived,
@@ -1314,7 +2012,9 @@ impl Mercury {
                             if self.chat.remote_workspaces.get(&row.id).is_none()
                                 && let Some(workspace) = workspace
                             {
-                                self.chat.remote_workspaces.insert(row.id.clone(), workspace);
+                                self.chat
+                                    .remote_workspaces
+                                    .insert(row.id.clone(), workspace);
                             }
                         }
                     }
@@ -1323,9 +2023,16 @@ impl Mercury {
                     if self.current.is_none() && self.chat.roster_audience.is_none() {
                         self.create_gateway_chat();
                     }
-                    if self.chat.ready && let Some(current) = &self.current
-                        && let Some(summary) = self.sessions.iter().find(|summary| summary.id == current.id).cloned() {
-                        self.tabs.activate(&summary, self.fresh_draft); self.current = Some(summary);
+                    if self.chat.ready
+                        && let Some(current) = &self.current
+                        && let Some(summary) = self
+                            .sessions
+                            .iter()
+                            .find(|summary| summary.id == current.id)
+                            .cloned()
+                    {
+                        self.tabs.activate(&summary, self.fresh_draft);
+                        self.current = Some(summary);
                     }
                 }
             }
@@ -1338,45 +2045,86 @@ impl Mercury {
                 if let Ok(rows) = result {
                     for row in rows["projects"].as_array().into_iter().flatten() {
                         if let (Some(id), Some(name)) = (row["id"].as_str(), row["name"].as_str()) {
-                            if let Some(project) = self.chat.remote_projects.iter_mut().find(|(known, _)| known == id) { project.1 = name.into(); }
-                            else { self.chat.remote_projects.push((id.into(), name.into())); }
+                            if let Some(project) = self
+                                .chat
+                                .remote_projects
+                                .iter_mut()
+                                .find(|(known, _)| known == id)
+                            {
+                                project.1 = name.into();
+                            } else {
+                                self.chat.remote_projects.push((id.into(), name.into()));
+                            }
                         }
                     }
                 }
             }
-            Update::Snapshot { fields: snapshot, history } => {
+            Update::Snapshot {
+                fields: snapshot,
+                history,
+            } => {
                 let was_running = self.running;
                 let was_ready = self.chat.ready;
-                if matches!(self.chat.connection.as_ref().map(|c| &c.route), Some(remote::Route::Remote { .. })) {
-                    if !remote::snapshot_in_scope(&snapshot,self.chat.scope.as_deref(),self.chat.roster_audience.as_ref(),self.chat.audience_available) {
+                if matches!(
+                    self.chat.connection.as_ref().map(|c| &c.route),
+                    Some(remote::Route::Remote { .. })
+                ) {
+                    if !remote::snapshot_in_scope(
+                        &snapshot,
+                        self.chat.scope.as_deref(),
+                        self.chat.roster_audience.as_ref(),
+                        self.chat.audience_available,
+                    ) {
                         return self.gateway_update(Update::PolicyChanged);
                     }
                 }
                 if let Some(tasks) = snapshot["delegations"].as_array() {
-                    self.subagents = tasks.iter().filter_map(|task| {
-                        serde_json::from_value::<mercury_engine::subagents::Progress>(task.clone()).ok()
-                    }).collect();
+                    self.subagents = tasks
+                        .iter()
+                        .filter_map(|task| {
+                            serde_json::from_value::<mercury_engine::subagents::Progress>(
+                                task.clone(),
+                            )
+                            .ok()
+                        })
+                        .collect();
                 }
                 if self.chat.is_remote() {
-                    self.chat.remote_model = snapshot["info"]["model"].as_str()
-                        .filter(|model| !model.is_empty()).map(str::to_owned);
-                    self.chat.remote_provider_kind = serde_json::from_value(snapshot["info"]["provider_kind"].clone()).ok();
-                    self.chat.remote_options = serde_json::from_value(snapshot["info"]["generation_options"].clone()).unwrap_or_default();
-                    self.chat.remote_channel = ChannelModel::parse(&snapshot["info"]["channel_model"]);
+                    self.chat.remote_model = snapshot["info"]["model"]
+                        .as_str()
+                        .filter(|model| !model.is_empty())
+                        .map(str::to_owned);
+                    self.chat.remote_provider_kind =
+                        serde_json::from_value(snapshot["info"]["provider_kind"].clone()).ok();
+                    self.chat.remote_options =
+                        serde_json::from_value(snapshot["info"]["generation_options"].clone())
+                            .unwrap_or_default();
+                    self.chat.remote_channel =
+                        ChannelModel::parse(&snapshot["info"]["channel_model"]);
                 }
                 let mut keep_typed = false;
-                if !self.chat.draft_loaded && matches!(self.chat.connection.as_ref().map(|c| &c.route), Some(remote::Route::Remote { .. })) {
+                if !self.chat.draft_loaded
+                    && matches!(
+                        self.chat.connection.as_ref().map(|c| &c.route),
+                        Some(remote::Route::Remote { .. })
+                    )
+                {
                     // Text typed while the chat was connecting is newer than the saved draft, and
                     // autosave skipped it, so it stays and is saved now.
                     let typed = !self.composer.text().trim().is_empty();
-                    if let Some(current) = &self.current && !typed {
-                        let draft = std::fs::read_to_string(current.directory.join("draft.txt")).unwrap_or_default();
+                    if let Some(current) = &self.current
+                        && !typed
+                    {
+                        let draft = std::fs::read_to_string(current.directory.join("draft.txt"))
+                            .unwrap_or_default();
                         self.composer = text_editor::Content::with_text(&draft);
                         self.advance_draft_epoch();
                     }
                     if let Some(current) = &self.current {
                         // Keep in-flight work if we kept the user's new text.
-                        self.draft_files.files = attachments::DraftFiles::load(&current.directory).unwrap_or_default().files;
+                        self.draft_files.files = attachments::DraftFiles::load(&current.directory)
+                            .unwrap_or_default()
+                            .files;
                     }
                     self.chat.draft_loaded = true;
                     keep_typed = typed;
@@ -1389,14 +2137,23 @@ impl Mercury {
                         return Task::none();
                     }
                 };
-                self.chat.approval.snapshot(self.chat.sid.as_deref(), &snapshot);
+                self.chat
+                    .approval
+                    .snapshot(self.chat.sid.as_deref(), &snapshot);
                 self.chat.ready = true;
-                if keep_typed && let Err(error) = self.save_draft() { self.error(error); }
-                if !was_ready { self.list_gateway_chats(); }
-                if !was_ready && self.bots.roster && self.chat.is_remote() {
-                    let task=super::bots::update_remote(self,super::bots::Action::RemoteRefresh); self.chat.tasks.push(task);
+                if keep_typed && let Err(error) = self.save_draft() {
+                    self.error(error);
                 }
-                if !was_running { self.sync_terminal_context(); }
+                if !was_ready {
+                    self.list_gateway_chats();
+                }
+                if !was_ready && self.bots.roster && self.chat.is_remote() {
+                    let task = super::bots::update_remote(self, super::bots::Action::RemoteRefresh);
+                    self.chat.tasks.push(task);
+                }
+                if !was_running {
+                    self.sync_terminal_context();
+                }
                 self.chat.generation = snapshot["execution_generation"]
                     .as_u64()
                     .or(snapshot["info"]["execution_generation"].as_u64())
@@ -1428,7 +2185,8 @@ impl Mercury {
                     && active["turn_index"].as_u64() == Some(history.turns.len() as u64)
                     && let Some(prompt) = active["text"].as_str()
                 {
-                    history.turns.push(mercury_engine::Turn { message_times: vec![],
+                    history.turns.push(mercury_engine::Turn {
+                        message_times: vec![],
                         prompt: prompt.into(),
                         model: active["model"].as_str().unwrap_or_default().into(),
                         context: String::new(),
@@ -1457,14 +2215,27 @@ impl Mercury {
                     }
                 }
                 self.accept_snapshot(history);
-                let plugin= self.chat.sid.clone().map(|sid|self.dispatch_pending_plugin(&sid)).unwrap_or_else(Task::none);
+                let plugin = self
+                    .chat
+                    .sid
+                    .clone()
+                    .map(|sid| self.dispatch_pending_plugin(&sid))
+                    .unwrap_or_else(Task::none);
                 if was_running && !self.running && let Some(sid) = self.chat.sid.clone()
                     && self.history.turns.last().is_some_and(|turn| turn.status == mercury_engine::Status::Complete
                         && turn.entries.iter().any(|entry| matches!(entry, Entry::Assistant { text, .. } if !text.trim().is_empty()))) {
                     super::starter::note_finished(self, &sid);
                 }
-                let reply = if was_running && !self.running { self.read_finished_reply() } else { Task::none() };
-                let scroll = if self.follow_stream { self.schedule_chat_scroll_restore() } else { Task::none() };
+                let reply = if was_running && !self.running {
+                    self.read_finished_reply()
+                } else {
+                    Task::none()
+                };
+                let scroll = if self.follow_stream {
+                    self.schedule_chat_scroll_restore()
+                } else {
+                    Task::none()
+                };
                 followup = Task::batch([plugin, super::slash::refresh(self), reply, scroll]);
                 // A resume re-anchors the goal row, but only a read tells what the owner holds now.
                 followup = Task::batch([followup, self.refresh_goal()]);
@@ -1491,7 +2262,11 @@ impl Mercury {
                         })
                     })
                     .collect();
-                self.fresh_draft = still_draft(self.fresh_draft, self.history.turns.is_empty(), self.running);
+                self.fresh_draft = still_draft(
+                    self.fresh_draft,
+                    self.history.turns.is_empty(),
+                    self.running,
+                );
                 self.refresh_archived_availability();
                 if let Some(prompt) = self.chat.quick_prompt.take() {
                     return self.send_prompt(prompt, false);
@@ -1507,9 +2282,18 @@ impl Mercury {
                         if generation >= self.chat.generation
                             && let Some(status) = remote::terminal_status(p)
                         {
-                            if self.chat.terminal_status.as_ref().is_none_or(|(cached, _)| generation >= *cached) {
+                            if self
+                                .chat
+                                .terminal_status
+                                .as_ref()
+                                .is_none_or(|(cached, _)| generation >= *cached)
+                            {
                                 self.chat.terminal_status = Some((generation, status.clone()));
-                                self.chat.pause.completed(status == mercury_engine::Status::Interrupted && p["paused"] == true, frame["execution_generation"].as_u64());
+                                self.chat.pause.completed(
+                                    status == mercury_engine::Status::Interrupted
+                                        && p["paused"] == true,
+                                    frame["execution_generation"].as_u64(),
+                                );
                             }
                             if generation != self.chat.generation {
                                 return Task::none();
@@ -1524,9 +2308,11 @@ impl Mercury {
                         // A goal turn may have parked, paused or achieved the goal.
                         followup = Task::batch([followup, self.refresh_goal()]);
                     }
-                    "message.error" | "error" => {
-                        self.error(p["message"].as_str().unwrap_or(tr("Gateway request failed")))
-                    }
+                    "message.error" | "error" => self.error(
+                        p["message"]
+                            .as_str()
+                            .unwrap_or(tr("Gateway request failed")),
+                    ),
                     "message.warning" => {
                         if let Some(message) = p["message"].as_str() {
                             self.note(message);
@@ -1536,15 +2322,18 @@ impl Mercury {
                     // entry, and the reply that follows restarts its offsets in a new assistant entry.
                     "message.correction" => {
                         if let Some((turn, row)) = self.streaming_parts() {
-                            turn.entries.push(Entry::User { text: p["text"].as_str().unwrap_or_default().into() });
+                            turn.entries.push(Entry::User {
+                                text: p["text"].as_str().unwrap_or_default().into(),
+                            });
                             if let Some(items) = row {
                                 items.push(None);
                             }
                         }
                     }
                     "message.delta" => self.append_streamed_text(std::slice::from_ref(&frame)),
-                    "reasoning.delta" | "reasoning.available" | "thinking.delta" =>
-                        self.append_streamed_thinking(&frame),
+                    "reasoning.delta" | "reasoning.available" | "thinking.delta" => {
+                        self.append_streamed_thinking(&frame)
+                    }
                     "session.usage" => self.statusbar.usage_reported(&p["usage"]),
                     "memory.recall" => {
                         if let Ok(status) = serde_json::from_value(p.clone()) {
@@ -1570,12 +2359,23 @@ impl Mercury {
             }
             Update::Offline(e) => {
                 crate::accounts::sign_in::gateway_down(self);
-                if matches!(self.chat.connection.as_ref().map(|c| &c.route), Some(remote::Route::Remote { .. })) {
-                    if self.chat.ready { let _ = self.save_draft(); }
+                if matches!(
+                    self.chat.connection.as_ref().map(|c| &c.route),
+                    Some(remote::Route::Remote { .. })
+                ) {
+                    if self.chat.ready {
+                        let _ = self.save_draft();
+                    }
                     self.bots.clear_remote();
-                    self.history = History::default(); self.rebuild_markdown(); self.chat.thinking.clear();
-                    self.approvals.clear(); self.subagents.clear(); self.sessions.clear();
-                    self.chat.pending_queue.clear(); self.chat.pending_plugin=None; self.chat.quick_prompt=None;
+                    self.history = History::default();
+                    self.rebuild_markdown();
+                    self.chat.thinking.clear();
+                    self.approvals.clear();
+                    self.subagents.clear();
+                    self.sessions.clear();
+                    self.chat.pending_queue.clear();
+                    self.chat.pending_plugin = None;
+                    self.chat.quick_prompt = None;
                     if !self.chat.pause.active() {
                         // The gateway replays an admission by its submission identity, so an
                         // uncertain send keeps that identity across the reconnect: the restored
@@ -1583,32 +2383,43 @@ impl Mercury {
                         // refused as a mode switch.
                         self.chat.submitting = false;
                     }
-                    self.composer = text_editor::Content::new(); self.draft_files = attachments::DraftFiles::default();
+                    self.composer = text_editor::Content::new();
+                    self.draft_files = attachments::DraftFiles::default();
                     self.advance_draft_epoch();
                     self.tabs = tabs::State::default();
                     self.terminal.clear_context();
-                    if let Some(current) = &mut self.current { current.title = "New chat".into(); }
+                    if let Some(current) = &mut self.current {
+                        current.title = "New chat".into();
+                    }
                     self.chat.draft_loaded = false;
                 }
                 self.chat.mark_unready();
                 self.error(e);
             }
-            Update::Renamed(result) => {
-                match result {
-                    Ok(title) => {
-                        if let Some(current) = &mut self.current { current.title = title.clone(); }
-                        for summary in &mut self.sessions {
-                            if self.current.as_ref().is_some_and(|current| current.id == summary.id) {
-                                summary.title = title.clone();
-                            }
-                        }
-                        self.rename = None;
-                        self.refresh_sessions();
-                        self.note(tr("Chat renamed"));
+            Update::Renamed(result) => match result {
+                Ok(title) => {
+                    if let Some(current) = &mut self.current {
+                        current.title = title.clone();
                     }
-                    Err(error) => self.error(crate::tr_format!("Could not rename chat: {error}", "无法重命名聊天：{error}", "無法重新命名聊天：{error}")),
+                    for summary in &mut self.sessions {
+                        if self
+                            .current
+                            .as_ref()
+                            .is_some_and(|current| current.id == summary.id)
+                        {
+                            summary.title = title.clone();
+                        }
+                    }
+                    self.rename = None;
+                    self.refresh_sessions();
+                    self.note(tr("Chat renamed"));
                 }
-            }
+                Err(error) => self.error(crate::tr_format!(
+                    "Could not rename chat: {error}",
+                    "无法重命名聊天：{error}",
+                    "無法重新命名聊天：{error}"
+                )),
+            },
             Update::Controlled(result) => {
                 if let Err(e) = result {
                     self.stopping = false;
@@ -1617,14 +2428,28 @@ impl Mercury {
             }
             Update::Submitted(id, result) => {
                 self.chat.submitting = false;
-                let capture = self.chat.pending.as_ref().filter(|pending| pending.id == id && pending.origin == Origin::QuickEntry)
-                    .and_then(|pending| Some((pending.params["text"].as_str()?.to_owned(), pending.id.clone(), pending.params.clone())));
+                let capture = self
+                    .chat
+                    .pending
+                    .as_ref()
+                    .filter(|pending| pending.id == id && pending.origin == Origin::QuickEntry)
+                    .and_then(|pending| {
+                        Some((
+                            pending.params["text"].as_str()?.to_owned(),
+                            pending.id.clone(),
+                            pending.params.clone(),
+                        ))
+                    });
                 if let Err(e) = result {
                     // Quick Entry closed when it sent; offer the capture there again.
                     if let Some((prompt, id, params)) = capture {
                         self.quick_entry.keep_for_retry(quick_entry::Retry {
                             prompt,
-                            route: self.chat.connection.as_ref().map(|connection| connection.route.clone()),
+                            route: self
+                                .chat
+                                .connection
+                                .as_ref()
+                                .map(|connection| connection.route.clone()),
                             session: self.current.as_ref().map(|current| current.id.clone()),
                             submission: Some((id, params)),
                         });
@@ -1632,11 +2457,14 @@ impl Mercury {
                     self.error(e);
                     return Task::none();
                 }
-                if capture.is_some() { self.quick_entry.delivered(); }
+                if capture.is_some() {
+                    self.quick_entry.delivered();
+                }
                 if let Some(pending) = self.chat.pending.take()
                     && pending.id == id
                 {
-                    let same_files = pending.params
+                    let same_files = pending
+                        .params
                         .get("attachments")
                         .cloned()
                         .unwrap_or_else(|| json!([]))
@@ -1665,19 +2493,40 @@ impl Mercury {
     }
 }
 
-fn dispatch_plugin_command(connection:Arc<remote::Connection>,session_id:String,epoch:u64,name:String,args:String,request_id:Option<String>)->Task<Message>{
-    let target=connection.clone();let target_session=session_id.clone();
-    let response_id=request_id.clone();
-    Task::perform(async move{
-        let mut params=json!({"session_id":session_id,"command":format!("/{name} {args}").trim_end()});
-        if let Some(request_id)=request_id {params["request_id"]=json!(request_id);}
-        connection.request("slash.exec",params).await
-    }, move |result|Message::Slash(match response_id {
-        Some(request_id)=>super::slash::Action::SkillFinished(target,target_session,epoch,request_id,result),
-        None=>super::slash::Action::PluginFinished(target,target_session,epoch,result),
-    }))
+fn dispatch_plugin_command(
+    connection: Arc<remote::Connection>,
+    session_id: String,
+    epoch: u64,
+    name: String,
+    args: String,
+    request_id: Option<String>,
+) -> Task<Message> {
+    let target = connection.clone();
+    let target_session = session_id.clone();
+    let response_id = request_id.clone();
+    Task::perform(
+        async move {
+            let mut params =
+                json!({"session_id":session_id,"command":format!("/{name} {args}").trim_end()});
+            if let Some(request_id) = request_id {
+                params["request_id"] = json!(request_id);
+            }
+            connection.request("slash.exec", params).await
+        },
+        move |result| {
+            Message::Slash(match response_id {
+                Some(request_id) => super::slash::Action::SkillFinished(
+                    target,
+                    target_session,
+                    epoch,
+                    request_id,
+                    result,
+                ),
+                None => super::slash::Action::PluginFinished(target, target_session, epoch, result),
+            })
+        },
+    )
 }
-
 
 #[cfg(test)]
 mod transcript_resend_tests;
@@ -1691,26 +2540,47 @@ mod interrupt_send_tests;
 #[cfg(test)]
 #[test]
 fn project_scopes_need_the_audience_surface() {
-    let flags = |audience: bool, projects: bool| scope_flags(&json!({
-        "audience_available": audience, "project_scope_available": projects
-    }));
+    let flags = |audience: bool, projects: bool| {
+        scope_flags(&json!({
+            "audience_available": audience, "project_scope_available": projects
+        }))
+    };
     assert_eq!(flags(true, true), (true, true));
     assert_eq!(flags(true, false), (true, false));
-    assert_eq!(flags(false, true), (false, false), "projects ride the audience surface");
+    assert_eq!(
+        flags(false, true),
+        (false, false),
+        "projects ride the audience surface"
+    );
     assert_eq!(flags(false, false), (false, false));
 }
 
 #[cfg(test)]
 #[test]
 fn a_draft_belongs_to_an_empty_local_session_only() {
-    assert!(draft_after_open(true, false), "an empty local session is a draft");
-    assert!(!draft_after_open(true, true), "a remote chat exists on the backend, so it is no draft");
-    assert!(!draft_after_open(false, false), "a chat with turns is no draft");
+    assert!(
+        draft_after_open(true, false),
+        "an empty local session is a draft"
+    );
+    assert!(
+        !draft_after_open(true, true),
+        "a remote chat exists on the backend, so it is no draft"
+    );
+    assert!(
+        !draft_after_open(false, false),
+        "a chat with turns is no draft"
+    );
 
-    assert!(still_draft(true, true, false), "nothing said yet, nothing running");
+    assert!(
+        still_draft(true, true, false),
+        "nothing said yet, nothing running"
+    );
     assert!(!still_draft(false, true, false), "it was not a draft");
     assert!(!still_draft(true, false, false), "it has turns now");
-    assert!(!still_draft(true, true, true), "a running turn is not a draft");
+    assert!(
+        !still_draft(true, true, true),
+        "a running turn is not a draft"
+    );
 }
 
 #[cfg(test)]
@@ -1726,13 +2596,17 @@ mod thinking_tests;
 
 /// The admission carries the images staged for it; a message with none carries no key at all.
 fn set_staged_attachments(params: &mut Value, staged: Vec<Value>) {
-    if staged.is_empty() { return; }
+    if staged.is_empty() {
+        return;
+    }
     params["attachments"] = Value::Array(staged);
 }
 
 /// The path a canonical gateway reports for a staged image, which the admission hands back.
 fn staged_image_path(upload: &Value) -> Result<&str, String> {
-    upload["path"].as_str().filter(|path| !path.is_empty())
+    upload["path"]
+        .as_str()
+        .filter(|path| !path.is_empty())
         .ok_or_else(|| tr("The gateway returned no staged image path").to_owned())
 }
 
@@ -1751,7 +2625,9 @@ fn canonical_upload(media_type: &str) -> Option<&'static str> {
 /// `ref_text` names the staged file when it sends one; a gateway that only acknowledges the upload
 /// still gets the mention, built from the file's own name, so the prompt never loses the attachment.
 fn append_polled_attachment(params: &mut Value, upload: &Value, name: &str) {
-    let reference = upload["ref_text"].as_str().filter(|reference| !reference.is_empty())
+    let reference = upload["ref_text"]
+        .as_str()
+        .filter(|reference| !reference.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| format!("@file:{name}"));
     let text = params["text"].as_str().unwrap_or_default();
@@ -1772,24 +2648,38 @@ mod kept_row_tests {
     #[test]
     fn a_listing_that_omits_the_open_chat_keeps_its_row_place_and_folder() {
         let root = tempfile::tempdir().unwrap();
-        let rows = vec![summary(root.path(), "a"), summary(root.path(), "b"), summary(root.path(), "open")];
+        let rows = vec![
+            summary(root.path(), "a"),
+            summary(root.path(), "b"),
+            summary(root.path(), "open"),
+        ];
         let mut workspaces = std::collections::HashMap::new();
         workspaces.insert("open".to_owned(), "/srv/data".to_owned());
         let open = summary(root.path(), "open");
         let (row, index, workspace) = keep_open_row(Some(&open), &rows, &workspaces).unwrap();
-        assert_eq!((row.id.as_str(), index, workspace.as_deref()), ("open", 2, Some("/srv/data")),
-            "the row comes back where it was, in the folder it was in");
+        assert_eq!(
+            (row.id.as_str(), index, workspace.as_deref()),
+            ("open", 2, Some("/srv/data")),
+            "the row comes back where it was, in the folder it was in"
+        );
 
         let page = vec![summary(root.path(), "a"), summary(root.path(), "b")];
         let (row, index, workspace) = keep_open_row(Some(&open), &page, &workspaces).unwrap();
         assert_eq!((row.id.as_str(), index), ("open", 0));
         assert_eq!(workspace.as_deref(), Some("/srv/data"));
 
-        assert!(keep_open_row(None, &rows, &workspaces).is_none(), "no open chat, nothing to keep");
+        assert!(
+            keep_open_row(None, &rows, &workspaces).is_none(),
+            "no open chat, nothing to keep"
+        );
         let mut roster = summary(root.path(), "group");
-        roster.roster_audience = Some(mercury_library::RosterAudience::Group { group_id: "g1".into() });
-        assert!(keep_open_row(Some(&roster), &rows, &workspaces).is_none(),
-            "a roster chat belongs to its roster list, not the general one");
+        roster.roster_audience = Some(mercury_library::RosterAudience::Group {
+            group_id: "g1".into(),
+        });
+        assert!(
+            keep_open_row(Some(&roster), &rows, &workspaces).is_none(),
+            "a roster chat belongs to its roster list, not the general one"
+        );
     }
 }
 
@@ -1850,7 +2740,11 @@ impl Mercury {
                     .connection
                     .request("session.control.read", json!({"session_id": request.sid}))
                     .await;
-                Reply { request, op: Op::Read, result }
+                Reply {
+                    request,
+                    op: Op::Read,
+                    result,
+                }
             },
             |reply| Message::Goal(Action::Finished(reply)),
         )
@@ -1860,15 +2754,14 @@ impl Mercury {
     /// sent revision is the one the gateway rechecks before it clears anything.
     pub(crate) fn dismiss_goal(&mut self) -> Task<Message> {
         let now = now_ms();
-        let (Some(connection), Some(sid)) =
-            (self.chat.connection.clone(), self.chat.sid.clone())
+        let (Some(connection), Some(sid)) = (self.chat.connection.clone(), self.chat.sid.clone())
         else {
             return Task::none();
         };
-        let Some(revision) = self
-            .chat
-            .goal
-            .dismissal(&sid, self.run_id, now, self.running, self.chat.ready)
+        let Some(revision) =
+            self.chat
+                .goal
+                .dismissal(&sid, self.run_id, now, self.running, self.chat.ready)
         else {
             return Task::none();
         };
@@ -1888,7 +2781,11 @@ impl Mercury {
                     "args": {"revision": request.revision},
                 });
                 let result = request.connection.request("session.control", params).await;
-                Reply { request, op: Op::Clear, result }
+                Reply {
+                    request,
+                    op: Op::Clear,
+                    result,
+                }
             },
             |reply| Message::Goal(Action::Finished(reply)),
         )
@@ -1911,7 +2808,11 @@ impl Mercury {
     }
 
     pub(crate) fn finish_goal(&mut self, reply: Reply) -> Task<Message> {
-        let Reply { request, op, result } = reply;
+        let Reply {
+            request,
+            op,
+            result,
+        } = reply;
         match op {
             Op::Read => {
                 if !self
@@ -1928,10 +2829,11 @@ impl Mercury {
                     return Task::none();
                 }
                 match result {
-                    Ok(value) => self
-                        .chat
-                        .goal
-                        .learn(&value, &request.sid, request.epoch, now_ms()),
+                    Ok(value) => {
+                        self.chat
+                            .goal
+                            .learn(&value, &request.sid, request.epoch, now_ms())
+                    }
                     Err(error) => self.chat.goal.failed(error),
                 }
             }
@@ -1954,7 +2856,11 @@ impl Mercury {
                         self.chat
                             .goal
                             .learn(&value, &request.sid, request.epoch, now_ms());
-                        self.note(crate::tr_format!("Goal dismissed", "目标已关闭", "目標已關閉"));
+                        self.note(crate::tr_format!(
+                            "Goal dismissed",
+                            "目标已关闭",
+                            "目標已關閉"
+                        ));
                     }
                     Err(error) => {
                         // Withhold the action until a read answers again.

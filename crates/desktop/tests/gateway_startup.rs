@@ -4,7 +4,10 @@ use std::process::Command;
 fn help_and_version_are_available_without_initializing_a_profile() {
     for flag in ["--help", "--version"] {
         let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-            .arg(flag).env("MERCURY_DATA_DIR", "").output().unwrap();
+            .arg(flag)
+            .env("MERCURY_DATA_DIR", "")
+            .output()
+            .unwrap();
         assert!(output.status.success());
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(text.starts_with(concat!("Mercury ", env!("CARGO_PKG_VERSION"))));

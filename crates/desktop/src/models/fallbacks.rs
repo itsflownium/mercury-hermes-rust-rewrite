@@ -1,11 +1,11 @@
-use crate::i18n::tr;
 use super::{Action as ModelAction, Mercury, Message};
 use crate::appearance::text;
-use mercury_engine::{ProviderKind, cliproxyapi::Wire, fallback::FallbackProvider};
+use crate::i18n::tr;
 use iced::{
     Element, Fill,
     widget::{button, column, pick_list, row, text_input, toggler},
 };
+use mercury_engine::{ProviderKind, cliproxyapi::Wire, fallback::FallbackProvider};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -310,7 +310,14 @@ fn delegation_fallback_edits_are_bound_to_the_opened_profile() {
         registry.delete_profile("work").unwrap();
         registry.create_profile("work").unwrap();
         update(&mut app, Action::Inherit(true));
-        assert!(app.models.fallback.error.as_deref().unwrap().contains("created again"));
+        assert!(
+            app.models
+                .fallback
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("created again")
+        );
         assert!(!home.join("agent-settings.json").exists());
     });
 }

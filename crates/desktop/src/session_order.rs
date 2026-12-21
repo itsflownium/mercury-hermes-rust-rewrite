@@ -43,8 +43,13 @@ impl SessionOrder {
         match self {
             // The library already lists sessions most recently active first.
             Self::Updated => {}
-            Self::Created => sessions.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| a.id.cmp(&b.id))),
-            Self::Title => sessions.sort_by_cached_key(|summary| (summary.title.to_lowercase(), summary.id.clone())),
+            Self::Created => sessions.sort_by(|a, b| {
+                b.created_at
+                    .cmp(&a.created_at)
+                    .then_with(|| a.id.cmp(&b.id))
+            }),
+            Self::Title => sessions
+                .sort_by_cached_key(|summary| (summary.title.to_lowercase(), summary.id.clone())),
         }
     }
 }
@@ -76,6 +81,9 @@ mod tests {
         assert_eq!(order(SessionOrder::Created), ["b", "a"]);
         assert_eq!(order(SessionOrder::Title), ["b", "a"]);
         assert_eq!(SessionOrder::Title.time(&old), None);
-        assert_eq!(SessionOrder::Created.time(&old), Some("2026-11-01T00:00:00Z"));
+        assert_eq!(
+            SessionOrder::Created.time(&old),
+            Some("2026-11-01T00:00:00Z")
+        );
     }
 }

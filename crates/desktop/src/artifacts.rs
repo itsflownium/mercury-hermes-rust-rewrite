@@ -11,8 +11,6 @@ mod portal;
 use crate::appearance::text;
 use base64::Engine;
 use chrono::{Local, TimeZone};
-use mercury_engine::History;
-use mercury_library::{Library, SessionSummary};
 use iced::{
     Alignment, Border, Color, Element, Fill, Font, Length, Padding, Task,
     widget::{
@@ -20,8 +18,10 @@ use iced::{
         text_input, tooltip,
     },
 };
-use model::{Artifact, Index, Kind};
+use mercury_engine::History;
+use mercury_library::{Library, SessionSummary};
 pub(super) use model::Filter;
+use model::{Artifact, Index, Kind};
 #[cfg(test)]
 pub(super) use portal::Msg as PortalMsg;
 use std::{
@@ -68,7 +68,10 @@ impl fmt::Debug for Message {
             Self::Previewed(..) => "ArtifactPreviewed",
             Self::OpenSession(_) => "OpenArtifactSession",
             Self::Copy(_) => "CopyArtifactLocation",
-            Self::ClosePreview => "CloseArtifactPreview", Self::OpenInBrowser => "OpenArtifactInBrowser", Self::OpenOffered(_) => "OpenOfferedLink", Self::Portal(_) => "LibraryPage",
+            Self::ClosePreview => "CloseArtifactPreview",
+            Self::OpenInBrowser => "OpenArtifactInBrowser",
+            Self::OpenOffered(_) => "OpenOfferedLink",
+            Self::Portal(_) => "LibraryPage",
         })
     }
 }
@@ -122,7 +125,12 @@ pub(super) struct Artifacts {
 
 impl Artifacts {
     /// The Library's item count once a check has read it.
-    pub(super) fn count(&self) -> Option<usize> { self.index.as_ref().filter(|_| !self.refreshing).map(|index| index.artifacts.len()) }
+    pub(super) fn count(&self) -> Option<usize> {
+        self.index
+            .as_ref()
+            .filter(|_| !self.refreshing)
+            .map(|index| index.artifacts.len())
+    }
     pub(super) fn refresh(
         &mut self,
         library: Option<Library>,
@@ -132,7 +140,8 @@ impl Artifacts {
             return Task::none();
         }
         let Some(library) = library else {
-            self.error = Some(tr("Artifacts failed to load: chat library is unavailable.").to_owned());
+            self.error =
+                Some(tr("Artifacts failed to load: chat library is unavailable.").to_owned());
             return Task::none();
         };
         self.refreshing = true;
@@ -177,16 +186,29 @@ impl Artifacts {
                         self.portal.checked = Some(Local::now());
                         // Test-only (ui-test builds): open the first HTML artifact to verify the native preview.
                         #[cfg(feature = "ui-test")]
-                        let first_html = std::env::var_os("MERCURY_OPEN_ARTIFACT").and_then(|_| index.artifacts.iter()
-                            .find(|a| a.value.to_ascii_lowercase().ends_with(".html")).map(|a| a.id.clone()));
+                        let first_html = std::env::var_os("MERCURY_OPEN_ARTIFACT").and_then(|_| {
+                            index
+                                .artifacts
+                                .iter()
+                                .find(|a| a.value.to_ascii_lowercase().ends_with(".html"))
+                                .map(|a| a.id.clone())
+                        });
                         self.index = Some(index);
                         if let Some(id) = self.preview_id.clone() {
                             return self.update(Message::Open(id), library, live);
                         }
                         #[cfg(feature = "ui-test")]
-                        if let Some(id) = first_html { return self.update(Message::Open(id), library, live); }
+                        if let Some(id) = first_html {
+                            return self.update(Message::Open(id), library, live);
+                        }
                     }
-                    Err(error) => self.error = Some(crate::tr_format!("Artifacts failed to load: {error}", "无法加载产物：{error}", "無法載入成果：{error}")),
+                    Err(error) => {
+                        self.error = Some(crate::tr_format!(
+                            "Artifacts failed to load: {error}",
+                            "无法加载产物：{error}",
+                            "無法載入成果：{error}"
+                        ))
+                    }
                 }
             }
             Message::Search(query) => {
@@ -245,7 +267,11 @@ impl Artifacts {
                     Ok(preview) => self.preview = Some(preview),
                     Err(error) => {
                         self.preview_id = None;
-                        self.error = Some(crate::tr_format!("Open failed: {error}", "无法打开：{error}", "無法開啟：{error}"));
+                        self.error = Some(crate::tr_format!(
+                            "Open failed: {error}",
+                            "无法打开：{error}",
+                            "無法開啟：{error}"
+                        ));
                     }
                 }
             }
@@ -266,7 +292,11 @@ impl Artifacts {
                 }
             }
             Message::ClosePreview => self.close_preview(),
-            Message::OpenInBrowser => if let Some(path) = self.html_preview() { return (Task::none(), Some(Effect::OpenFile(path))); },
+            Message::OpenInBrowser => {
+                if let Some(path) = self.html_preview() {
+                    return (Task::none(), Some(Effect::OpenFile(path)));
+                }
+            }
             Message::OpenOffered(url) => return (Task::none(), Some(Effect::OpenLink(url))),
             Message::Portal(message) => return portal::update(self, message),
             _ => {}
@@ -290,28 +320,72 @@ impl Artifacts {
 
     #[cfg(debug_assertions)]
     pub(super) fn trace(&self) -> String {
-        format!("id={:?} kind={}", self.preview_id, match self.preview.as_deref() { Some(Preview::Html { .. }) => "html", Some(Preview::Text { .. }) => "text", Some(Preview::Image { .. }) => "image", Some(Preview::Binary { .. }) => "binary", None => "none" })
+        format!(
+            "id={:?} kind={}",
+            self.preview_id,
+            match self.preview.as_deref() {
+                Some(Preview::Html { .. }) => "html",
+                Some(Preview::Text { .. }) => "text",
+                Some(Preview::Image { .. }) => "image",
+                Some(Preview::Binary { .. }) => "binary",
+                None => "none",
+            }
+        )
     }
-    pub(super) fn preview_generation(&self) -> u64 { self.preview_generation }
+    pub(super) fn preview_generation(&self) -> u64 {
+        self.preview_generation
+    }
 
     // The redesign's Library page (portal.rs).
-    pub(super) fn portal_sync(&mut self) -> Task<Message> { portal::sync(self) }
+    pub(super) fn portal_sync(&mut self) -> Task<Message> {
+        portal::sync(self)
+    }
     #[cfg(test)]
-    pub(super) fn portal_settle(&mut self) { portal::settle(self) }
+    pub(super) fn portal_settle(&mut self) {
+        portal::settle(self)
+    }
     #[cfg(test)]
-    pub(super) fn first_image(&self) -> Option<String> { self.index.as_ref()?.artifacts.iter().find(|item| item.kind == Kind::Image).map(|item| item.id.clone()) }
-    pub(super) fn portal_key(&self, event: &iced::keyboard::Event) -> Option<Message> { portal::key(self, event) }
-    pub(super) fn portal_summary(&self) -> String { portal::summary(self) }
-    pub(super) fn portal_panel(&self, dark: bool) -> Element<'_, Message> { portal::panel(self, dark) }
-    pub(super) fn portal_search(dark: bool) -> Element<'static, Message> { portal::panel_search(dark) }
-    pub(super) fn portal_stage(&self, dark: bool) -> Element<'_, Message> { portal::stage(self, dark) }
-    pub(super) fn portal_lightbox(&self) -> Option<Element<'_, Message>> { portal::lightbox(self) }
+    pub(super) fn first_image(&self) -> Option<String> {
+        self.index
+            .as_ref()?
+            .artifacts
+            .iter()
+            .find(|item| item.kind == Kind::Image)
+            .map(|item| item.id.clone())
+    }
+    pub(super) fn portal_key(&self, event: &iced::keyboard::Event) -> Option<Message> {
+        portal::key(self, event)
+    }
+    pub(super) fn portal_summary(&self) -> String {
+        portal::summary(self)
+    }
+    pub(super) fn portal_panel(&self, dark: bool) -> Element<'_, Message> {
+        portal::panel(self, dark)
+    }
+    pub(super) fn portal_search(dark: bool) -> Element<'static, Message> {
+        portal::panel_search(dark)
+    }
+    pub(super) fn portal_stage(&self, dark: bool) -> Element<'_, Message> {
+        portal::stage(self, dark)
+    }
+    pub(super) fn portal_lightbox(&self) -> Option<Element<'_, Message>> {
+        portal::lightbox(self)
+    }
 
     /// The HTML file the preview pane is showing, if any.
     pub(super) fn html_preview(&self) -> Option<std::path::PathBuf> {
-        match self.preview.as_deref() { Some(Preview::Html { path, .. }) if self.preview_id.is_some() => Some(path.clone()), _ => None }
+        match self.preview.as_deref() {
+            Some(Preview::Html { path, .. }) if self.preview_id.is_some() => Some(path.clone()),
+            _ => None,
+        }
     }
-    pub(super) fn view(&self, dark: bool, portal: bool, running: bool, offered: Option<String>) -> Element<'_, Message> {
+    pub(super) fn view(
+        &self,
+        dark: bool,
+        portal: bool,
+        running: bool,
+        offered: Option<String>,
+    ) -> Element<'_, Message> {
         responsive(move |size| {
             self.page(
                 dark,
@@ -324,7 +398,14 @@ impl Artifacts {
         .into()
     }
 
-    fn page(&self, dark: bool, portal: bool, running: bool, columns: usize, offered: Option<String>) -> Element<'_, Message> {
+    fn page(
+        &self,
+        dark: bool,
+        portal: bool,
+        running: bool,
+        columns: usize,
+        offered: Option<String>,
+    ) -> Element<'_, Message> {
         let p = super::ui::palette(dark);
         let all = self
             .index
@@ -415,31 +496,60 @@ impl Artifacts {
         let header: Element<'_, Message> = if portal {
             // The portal page: PageTabs with each filter's count, refresh at the row's end, then
             // the boxed search field (the Capabilities layout).
-            let counted = Filter::ALL.iter().map(|filter| {
-                let count = self.index.is_some().then(|| all.iter().filter(|artifact| filter.accepts(artifact.kind)).count().to_string());
-                (filter.label(), Some(count.unwrap_or_else(|| "–".into())), Some(Message::Filter(*filter)), *filter == self.filter)
-            }).collect();
-            let mut header = column![row![container(super::portal_shell::page_tabs(counted, dark)).width(Fill), refresh].spacing(12).align_y(Alignment::Center)].spacing(16);
+            let counted = Filter::ALL
+                .iter()
+                .map(|filter| {
+                    let count = self.index.is_some().then(|| {
+                        all.iter()
+                            .filter(|artifact| filter.accepts(artifact.kind))
+                            .count()
+                            .to_string()
+                    });
+                    (
+                        filter.label(),
+                        Some(count.unwrap_or_else(|| "–".into())),
+                        Some(Message::Filter(*filter)),
+                        *filter == self.filter,
+                    )
+                })
+                .collect();
+            let mut header = column![
+                row![
+                    container(super::portal_shell::page_tabs(counted, dark)).width(Fill),
+                    refresh
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center)
+            ]
+            .spacing(16);
             if !all.is_empty() {
-                header = header.push(container(search).padding([8, 12]).width(Fill)
-                    .style(move |_| super::ui::panel(p.ink(0.04), 6.0, Some(p.ink(0.08)))));
+                header = header.push(
+                    container(search)
+                        .padding([8, 12])
+                        .width(Fill)
+                        .style(move |_| super::ui::panel(p.ink(0.04), 6.0, Some(p.ink(0.08)))),
+                );
             }
             header.into()
         } else {
-            container(row![
-                container(search).width(Length::FillPortion(1)),
-                tabs,
-                container(refresh)
-                    .width(Length::FillPortion(1))
-                    .align_right(Fill)
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center)).padding(Padding {
+            container(
+                row![
+                    container(search).width(Length::FillPortion(1)),
+                    tabs,
+                    container(refresh)
+                        .width(Length::FillPortion(1))
+                        .align_right(Fill)
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding {
                 top: 8.0,
                 right: 12.0,
                 bottom: 8.0,
-                left: 12.0
-            }).into()
+                left: 12.0,
+            })
+            .into()
         };
         let mut page = column![header].height(Fill);
         if let Some(error) = &self.error {
@@ -758,13 +868,29 @@ impl Artifacts {
                 text(&artifact.label).size(15).font(semibold()),
                 Space::new().width(Fill),
             ]
-            .push(if html { Element::from(button(row![text(tr("Open in browser")).size(12), super::ui::icon("link-external", 11, p.muted)].spacing(5).align_y(Alignment::Center))
-                .on_press(Message::OpenInBrowser).padding([4, 8]).style(button::text)) } else { Space::new().into() })
+            .push(if html {
+                Element::from(
+                    button(
+                        row![
+                            text(tr("Open in browser")).size(12),
+                            super::ui::icon("link-external", 11, p.muted)
+                        ]
+                        .spacing(5)
+                        .align_y(Alignment::Center),
+                    )
+                    .on_press(Message::OpenInBrowser)
+                    .padding([4, 8])
+                    .style(button::text),
+                )
+            } else {
+                Space::new().into()
+            })
             .push(
                 button(super::ui::icon("close", 16, p.muted))
                     .on_press(Message::ClosePreview)
                     .padding(5)
-                    .style(button::text))
+                    .style(button::text)
+            )
             .align_y(Alignment::Center),
             text(short(&artifact.value, 180)).size(12).color(p.muted)
         ]
@@ -792,7 +918,11 @@ impl Artifacts {
             }) => column![
                 scrollable(text(body).size(13).font(Font::MONOSPACE)).height(Fill),
                 text(if *truncated {
-                    crate::tr_format!("Preview limited to 96 KiB · {bytes} bytes", "预览仅显示前 96 KiB · 共 {bytes} 字节", "預覽僅顯示前 96 KiB · 共 {bytes} 位元組")
+                    crate::tr_format!(
+                        "Preview limited to 96 KiB · {bytes} bytes",
+                        "预览仅显示前 96 KiB · 共 {bytes} 字节",
+                        "預覽僅顯示前 96 KiB · 共 {bytes} 位元組"
+                    )
                 } else {
                     crate::tr_format!("{bytes} bytes", "{bytes} 字节", "{bytes} 位元組")
                 })
@@ -807,19 +937,48 @@ impl Artifacts {
                 // pane carries the palette background so nothing flashes white.
                 let mut body = column![].spacing(8).height(Fill);
                 if let Some(link) = offered {
-                    body = body.push(row![text(tr("This page wants to open")).size(12).color(p.muted),
-                        text(short(&link, 80)).size(12), Space::new().width(Fill),
-                        button(text(tr("Open in browser")).size(12)).padding([4, 10]).on_press(Message::OpenOffered(link.clone()))].spacing(6).align_y(Alignment::Center));
+                    body = body.push(
+                        row![
+                            text(tr("This page wants to open")).size(12).color(p.muted),
+                            text(short(&link, 80)).size(12),
+                            Space::new().width(Fill),
+                            button(text(tr("Open in browser")).size(12))
+                                .padding([4, 10])
+                                .on_press(Message::OpenOffered(link.clone()))
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    );
                 }
-                body.push(container(Space::new().width(Fill).height(Fill)).id(super::webview::PANE).width(Fill).height(Fill)
-                    .style(move |_| container::Style { background: Some(p.background.into()), ..Default::default() }))
-                    .push(text(crate::tr_format!("HTML · {bytes} bytes · scripts run sandboxed to this file's folder", "HTML · {bytes} 字节 · 脚本在仅限此文件夹的沙盒中运行", "HTML · {bytes} 位元組 · 指令碼在僅限此資料夾的沙盒中執行")).size(11).color(p.muted))
-                    .into()
+                body.push(
+                    container(Space::new().width(Fill).height(Fill))
+                        .id(super::webview::PANE)
+                        .width(Fill)
+                        .height(Fill)
+                        .style(move |_| container::Style {
+                            background: Some(p.background.into()),
+                            ..Default::default()
+                        }),
+                )
+                .push(
+                    text(crate::tr_format!(
+                        "HTML · {bytes} bytes · scripts run sandboxed to this file's folder",
+                        "HTML · {bytes} 字节 · 脚本在仅限此文件夹的沙盒中运行",
+                        "HTML · {bytes} 位元組 · 指令碼在僅限此資料夾的沙盒中執行"
+                    ))
+                    .size(11)
+                    .color(p.muted),
+                )
+                .into()
             }
             Some(Preview::Binary { bytes }) => container(
-                text(crate::tr_format!("Binary file · {bytes} bytes", "二进制文件 · {bytes} 字节", "二進位檔案 · {bytes} 位元組"))
-                    .size(13)
-                    .color(p.muted),
+                text(crate::tr_format!(
+                    "Binary file · {bytes} bytes",
+                    "二进制文件 · {bytes} 字节",
+                    "二進位檔案 · {bytes} 位元組"
+                ))
+                .size(13)
+                .color(p.muted),
             )
             .center_x(Fill)
             .center_y(Fill)
@@ -894,7 +1053,9 @@ fn pagination(
     let mut controls = row![
         Space::new().width(Fill),
         text(crate::tr_format!(
-            "{}-{} of {} {}", "第 {}–{} 项，共 {} {}", "第 {}–{} 項，共 {} {}",
+            "{}-{} of {} {}",
+            "第 {}–{} 项，共 {} {}",
+            "第 {}–{} 項，共 {} {}",
             (page - 1) * size + 1,
             (page * size).min(total),
             total,
@@ -950,7 +1111,10 @@ fn pagination_items(page: usize, count: usize) -> Vec<Option<usize>> {
     result
 }
 fn short(value: &str, limit: usize) -> String {
-    crate::ui::short(&value.split_whitespace().collect::<Vec<_>>().join(" "), limit)
+    crate::ui::short(
+        &value.split_whitespace().collect::<Vec<_>>().join(" "),
+        limit,
+    )
 }
 fn semibold() -> Font {
     Font {
@@ -973,7 +1137,10 @@ fn preview(artifact: &Artifact) -> Result<Preview, String> {
         if artifact.value.len() > 24 * 1024 * 1024 {
             return Err(tr("Image exceeds the 16 MiB preview limit").into());
         }
-        let (header, payload) = artifact.value.split_once(',').ok_or(tr("Invalid image data"))?;
+        let (header, payload) = artifact
+            .value
+            .split_once(',')
+            .ok_or(tr("Invalid image data"))?;
         if !header.ends_with(";base64") {
             return Err(tr("Unsupported inline image encoding").into());
         }
@@ -988,7 +1155,11 @@ fn preview(artifact: &Artifact) -> Result<Preview, String> {
             return Err(tr("Only regular files can be previewed").into());
         }
         size = metadata.len();
-        if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm")) {
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
+        {
             let path = path.canonicalize().map_err(|error| error.to_string())?;
             return Ok(Preview::Html { path, bytes: size });
         }

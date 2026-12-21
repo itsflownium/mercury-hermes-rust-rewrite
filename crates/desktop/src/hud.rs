@@ -6,10 +6,10 @@
 //! cursor elsewhere) and then lets clicks fall through to the apps beneath;
 //! bringing the cursor back over it, or a reply arriving, brings it back.
 mod native;
+use iced::{Point, Size, Task, window};
 pub(super) use native::FADES;
 #[cfg(all(feature = "ui-test", target_os = "macos"))]
 pub(super) use native::synthesize;
-use iced::{Point, Size, Task, window};
 use std::time::{Duration, Instant};
 
 pub(super) const WIDTH: f32 = 680.0;
@@ -206,10 +206,8 @@ impl State {
                 self.touch();
                 self.display(id, busy)
             }
-            Action::Tick(id) if self.window == Some(id) => {
-                window::run(id, native::cursor_inside)
-                    .map(move |inside| wrap(Action::Cursor(id, inside)))
-            }
+            Action::Tick(id) if self.window == Some(id) => window::run(id, native::cursor_inside)
+                .map(move |inside| wrap(Action::Cursor(id, inside))),
             Action::Cursor(id, inside) if self.window == Some(id) => {
                 if inside == Some(true) {
                     self.touch();

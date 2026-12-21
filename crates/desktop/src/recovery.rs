@@ -31,7 +31,9 @@ fn read(root: &Path, name: &str) -> Option<Record> {
 fn write(root: &Path, name: &str, record: &impl Serialize) -> std::io::Result<()> {
     let file = tempfile::NamedTempFile::new_in(root)?;
     serde_json::to_writer(file.as_file(), record).map_err(std::io::Error::other)?;
-    file.persist(root.join(name)).map(|_| ()).map_err(|error| error.error)
+    file.persist(root.join(name))
+        .map(|_| ())
+        .map_err(|error| error.error)
 }
 
 /// Record that this primary launch is running, and return the notice a previous run left.
@@ -47,7 +49,10 @@ pub(super) fn begin(root: &Path) -> Option<Record> {
             let _ = write(root, PENDING, &previous);
         }
     }
-    let running = Record { pid: std::process::id(), started: chrono::Utc::now().to_rfc3339() };
+    let running = Record {
+        pid: std::process::id(),
+        started: chrono::Utc::now().to_rfc3339(),
+    };
     let _ = write(root, RUNNING, &running);
     read(root, PENDING)
 }
@@ -81,7 +86,10 @@ mod tests {
     }
 
     fn record(pid: u32, started: &str) -> Record {
-        Record { pid, started: started.to_owned() }
+        Record {
+            pid,
+            started: started.to_owned(),
+        }
     }
 
     #[test]
@@ -92,7 +100,11 @@ mod tests {
         assert_eq!(running.pid, std::process::id());
         assert!(!running.started.is_empty());
         finished(dir.path());
-        assert_eq!(begin(dir.path()), None, "a deliberate exit is a normal startup");
+        assert_eq!(
+            begin(dir.path()),
+            None,
+            "a deliberate exit is a normal startup"
+        );
         finished(dir.path());
     }
 
@@ -105,7 +117,10 @@ mod tests {
         assert_eq!(notice, abandoned);
         assert_eq!(read(dir.path(), PENDING).as_ref(), Some(&notice));
         noticed(dir.path());
-        assert!(!dir.path().join(PENDING).exists(), "a shown notice is consumed");
+        assert!(
+            !dir.path().join(PENDING).exists(),
+            "a shown notice is consumed"
+        );
         finished(dir.path());
         assert_eq!(begin(dir.path()), None);
         finished(dir.path());
@@ -118,7 +133,11 @@ mod tests {
         write(dir.path(), RUNNING, &original).unwrap();
         assert_eq!(begin(dir.path()), Some(original.clone()));
         // Killed before the window could show it: the next launch still owes that notice.
-        assert_eq!(begin(dir.path()), Some(original), "a newer crash never replaces an unshown notice");
+        assert_eq!(
+            begin(dir.path()),
+            Some(original),
+            "a newer crash never replaces an unshown notice"
+        );
         assert_eq!(read(dir.path(), RUNNING).unwrap().pid, std::process::id());
     }
 
@@ -167,6 +186,9 @@ mod tests {
         let text = notice(Path::new("/srv/profile"));
         assert!(text.contains("/srv/profile"), "{text}");
         assert!(text.contains("diagnostics"), "{text}");
-        assert!(!text.contains("restored"), "restoration is not claimed before it finishes: {text}");
+        assert!(
+            !text.contains("restored"),
+            "restoration is not claimed before it finishes: {text}"
+        );
     }
 }

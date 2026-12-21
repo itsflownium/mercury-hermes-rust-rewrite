@@ -1,7 +1,7 @@
 //! Installed operating-system speech services. No shell interprets message text:
 //! the fixed native-service invocation receives UTF-8 content through stdin.
-use crate::i18n::tr;
 use super::{Voice, discovery};
+use crate::i18n::tr;
 use std::{
     cell::RefCell,
     io::Write,
@@ -165,20 +165,15 @@ impl Output {
         let (command, input) = {
             let script = r#"$ErrorActionPreference='Stop'; [Console]::InputEncoding=[System.Text.UTF8Encoding]::new(); Add-Type -AssemblyName System.Speech; $p=([Console]::In.ReadToEnd() | ConvertFrom-Json); $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; try { if ($p.voice.Length -gt 0) { $s.SelectVoice($p.voice) }; $s.Rate=[int]$p.rate; $s.Speak([string]$p.text) } finally { $s.Dispose() }"#;
             let rate = ((speed.log2() * 5.0).round() as i32).clamp(-10, 10);
-            let input = serde_json::to_vec(
-                &serde_json::json!({"text":text,"voice":voice_id,"rate":rate}),
-            )
-            .map_err(|e| e.to_string())?;
+            let input =
+                serde_json::to_vec(&serde_json::json!({"text":text,"voice":voice_id,"rate":rate}))
+                    .map_err(|e| e.to_string())?;
             (powershell(path, script), input)
         };
         #[cfg(target_os = "linux")]
         let (command, input) = {
             let mut command = Command::new(path);
-            command.args([
-                "--stdin",
-                "-s",
-                &(175.0 * speed).round().to_string(),
-            ]);
+            command.args(["--stdin", "-s", &(175.0 * speed).round().to_string()]);
             if !voice_id.is_empty() {
                 command.arg("-v").arg(voice_id);
             }
@@ -214,7 +209,13 @@ impl Output {
             .stdout(stdout)
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| crate::tr_format!("Could not start system speech: {e}", "无法启动系统语音。{e}", "無法啟動系統語音。{e}"))?;
+            .map_err(|e| {
+                crate::tr_format!(
+                    "Could not start system speech: {e}",
+                    "无法启动系统语音。{e}",
+                    "無法啟動系統語音。{e}"
+                )
+            })?;
         #[cfg(target_os = "linux")]
         if let Some(device) = routed {
             match super::devices::speaker::Route::start(device, child.stdout.take()) {
@@ -264,7 +265,11 @@ impl Output {
                     let _ = child.kill();
                     let _ = child.wait();
                 }
-                Err(crate::tr_format!("Could not read system speech state: {error}", "无法读取系统语音状态。{error}", "無法讀取系統語音狀態。{error}"))
+                Err(crate::tr_format!(
+                    "Could not read system speech state: {error}",
+                    "无法读取系统语音状态。{error}",
+                    "無法讀取系統語音狀態。{error}"
+                ))
             }
         }
     }
@@ -328,7 +333,11 @@ mod tests {
         if program().is_some() {
             assert_eq!(installed[0].to_string(), "系统语音");
             assert!(installed[0].id.is_empty() && installed[0].locale.is_empty());
-            assert!(installed.iter().any(|v| !v.id.is_empty() && !v.locale.is_empty()));
+            assert!(
+                installed
+                    .iter()
+                    .any(|v| !v.id.is_empty() && !v.locale.is_empty())
+            );
         } else {
             assert!(installed.is_empty());
         }
@@ -355,9 +364,17 @@ mod tests {
     fn windows_receives_the_selected_voice_and_chinese_text_in_json() {
         for (speed, rate) in [(0.5, -5), (2.0, 5)] {
             let (command, input) = Output::speech_request(
-                Some("powershell.exe".into()), "早安，水星！", "中文語音", speed,
-            ).unwrap();
-            assert!(command.get_args().all(|arg| !arg.to_string_lossy().contains("水星")));
+                Some("powershell.exe".into()),
+                "早安，水星！",
+                "中文語音",
+                speed,
+            )
+            .unwrap();
+            assert!(
+                command
+                    .get_args()
+                    .all(|arg| !arg.to_string_lossy().contains("水星"))
+            );
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&input).unwrap(),
                 serde_json::json!({"text":"早安，水星！", "voice":"中文語音", "rate":rate})
@@ -370,7 +387,10 @@ mod tests {
     fn speech_status_tracks_a_live_child_until_stopped() {
         let output = Output::new();
         assert!(!output.speaking().unwrap());
-        let child = Command::new("/bin/cat").stdin(Stdio::piped()).spawn().unwrap();
+        let child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
         output.child.replace(Some(child));
         assert!(output.speaking().unwrap());
         output.stop();

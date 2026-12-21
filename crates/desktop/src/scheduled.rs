@@ -2,12 +2,7 @@
 //! The in-app ticker serves this native profile while Mercury is open. External
 //! delivery, blueprints, scripts and monitor jobs remain outside this port.
 use crate::{appearance::text, i18n::tr, remote::inbox as remote_inbox, ui};
-pub(super) use remote_inbox::Action as RemoteAction;
 use chrono::Utc;
-use mercury_engine::{
-    Config,
-    cron::{self, Draft, InboxItem, Job, Run, Store},
-};
 use iced::widget::text as text_widget;
 use iced::{
     Alignment, Border, Color, Element, Fill, Subscription, Task, Theme,
@@ -16,6 +11,11 @@ use iced::{
         text_input,
     },
 };
+use mercury_engine::{
+    Config,
+    cron::{self, Draft, InboxItem, Job, Run, Store},
+};
+pub(super) use remote_inbox::Action as RemoteAction;
 use std::{collections::BTreeMap, fmt, path::PathBuf, time::Duration};
 
 #[derive(Clone, Debug)]
@@ -63,7 +63,10 @@ pub enum Action {
     Stop(String),
     ShowRun(String),
     /// Inbox page: open/close, open an item, follow its run, load the next page.
-    InboxView(bool), InboxSelect(String), InboxRun(String, String), InboxMore,
+    InboxView(bool),
+    InboxSelect(String),
+    InboxRun(String, String),
+    InboxMore,
     Opened(u64, Result<Store, String>),
     Loaded(u64, Result<Data, String>),
     Saved(u64, Result<Job, String>),
@@ -83,9 +86,14 @@ impl TriggerResult {
         if reply["status"] == "completed"
             && let Some(id) = reply["run_id"].as_str().filter(|id| !id.is_empty())
         {
-            return Ok(Self::Completed { run_id: id.to_owned() });
+            return Ok(Self::Completed {
+                run_id: id.to_owned(),
+            });
         }
-        Err(reply["error"].as_str().unwrap_or(tr("Scheduled run could not start")).to_owned())
+        Err(reply["error"]
+            .as_str()
+            .unwrap_or(tr("Scheduled run could not start"))
+            .to_owned())
     }
 }
 #[derive(Clone, Debug)]
@@ -210,7 +218,12 @@ pub struct Scheduled {
     /// The profile Inbox window: results delivered here (newest first), unread and total counts,
     /// the offset of the first result the window does not cover, how many results it should cover
     /// (one page more per request), and whether the Inbox shows in place of Routines.
-    inbox: Vec<InboxItem>, inbox_unread: usize, inbox_total: usize, inbox_next: Option<usize>, inbox_wanted: usize, inbox_open: bool,
+    inbox: Vec<InboxItem>,
+    inbox_unread: usize,
+    inbox_total: usize,
+    inbox_next: Option<usize>,
+    inbox_wanted: usize,
+    inbox_open: bool,
     /// The Inbox item whose output is open, by item id.
     inbox_selected: Option<String>,
 }
@@ -237,7 +250,12 @@ impl Scheduled {
             templates: false,
             template: None,
             template_query: String::new(),
-            inbox: vec![], inbox_unread: 0, inbox_total: 0, inbox_next: None, inbox_wanted: cron::INBOX_LIST_LIMIT, inbox_open: false,
+            inbox: vec![],
+            inbox_unread: 0,
+            inbox_total: 0,
+            inbox_next: None,
+            inbox_wanted: cron::INBOX_LIST_LIMIT,
+            inbox_open: false,
             inbox_selected: None,
             remote: Default::default(),
         }
@@ -254,8 +272,13 @@ impl Scheduled {
         self.jobs.clear();
         self.runs.clear();
         self.selected = None;
-        self.inbox.clear(); self.inbox_unread = 0; self.inbox_total = 0; self.inbox_next = None;
-        self.inbox_wanted = cron::INBOX_LIST_LIMIT; self.inbox_selected = None; self.inbox_open = false;
+        self.inbox.clear();
+        self.inbox_unread = 0;
+        self.inbox_total = 0;
+        self.inbox_next = None;
+        self.inbox_wanted = cron::INBOX_LIST_LIMIT;
+        self.inbox_selected = None;
+        self.inbox_open = false;
         self.editor = None;
         self.error = None;
         self.busy = false;
@@ -293,12 +316,22 @@ impl Scheduled {
             draft.provider = None;
         }
         let id = editor.id.clone();
-        if paused && id.is_none() && editor.draft_key.take_if(|key| cron::draft_key_expired(key, Utc::now())).is_some() {
+        if paused
+            && id.is_none()
+            && editor
+                .draft_key
+                .take_if(|key| cron::draft_key_expired(key, Utc::now()))
+                .is_some()
+        {
             self.error = Some(cron::DraftExpired.to_string());
             return Task::none();
         }
-        let draft_key = (paused && id.is_none())
-            .then(|| editor.draft_key.get_or_insert_with(|| uuid::Uuid::now_v7().to_string()).clone());
+        let draft_key = (paused && id.is_none()).then(|| {
+            editor
+                .draft_key
+                .get_or_insert_with(|| uuid::Uuid::now_v7().to_string())
+                .clone()
+        });
         draft.paused |= draft_key.is_some();
         let profile = self.profile.clone();
         let scope = self.scope;
@@ -328,7 +361,12 @@ impl Scheduled {
     pub fn clear_trigger_identity(&self, job: &str, request: &str) -> Result<(), String> {
         self.pending_trigger(job, Some(request)).map(|_| ())
     }
-    pub fn acknowledge_trigger(&mut self, job: &str, request: &str, result: Result<TriggerResult, String>) -> Result<TriggerResult, String> {
+    pub fn acknowledge_trigger(
+        &mut self,
+        job: &str,
+        request: &str,
+        result: Result<TriggerResult, String>,
+    ) -> Result<TriggerResult, String> {
         let result = result?;
         self.clear_trigger_identity(job, request)?;
         if let TriggerResult::Completed { run_id } = &result {
@@ -343,9 +381,19 @@ impl Scheduled {
     }
     fn pending_trigger(&self, job: &str, clear: Option<&str>) -> Result<String, String> {
         use fs2::FileExt;
-        let root = self.profile.as_ref().ok_or(tr("No active profile"))?.join("cron");
+        let root = self
+            .profile
+            .as_ref()
+            .ok_or(tr("No active profile"))?
+            .join("cron");
         std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(root.join(".manual-requests.lock")).map_err(|e| e.to_string())?;
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join(".manual-requests.lock"))
+            .map_err(|e| e.to_string())?;
         lock.lock_exclusive().map_err(|e| e.to_string())?;
         let path = root.join("manual-requests.json");
         let mut requests: BTreeMap<String, String> = match std::fs::read(&path) {
@@ -354,9 +402,16 @@ impl Scheduled {
             Err(error) => return Err(error.to_string()),
         };
         let id = if let Some(request) = clear {
-            if requests.get(job).is_some_and(|id| id == request) { requests.remove(job); }
+            if requests.get(job).is_some_and(|id| id == request) {
+                requests.remove(job);
+            }
             request.to_owned()
-        } else { requests.entry(job.to_owned()).or_insert_with(|| uuid::Uuid::new_v4().to_string()).clone() };
+        } else {
+            requests
+                .entry(job.to_owned())
+                .or_insert_with(|| uuid::Uuid::new_v4().to_string())
+                .clone()
+        };
         let mut temp = tempfile::NamedTempFile::new_in(&root).map_err(|e| e.to_string())?;
         serde_json::to_writer_pretty(&mut temp, &requests).map_err(|e| e.to_string())?;
         temp.as_file().sync_all().map_err(|e| e.to_string())?;
@@ -366,7 +421,14 @@ impl Scheduled {
     pub fn subscription(&self) -> Subscription<Action> {
         if self.store.is_some() {
             let ticks = iced::time::every(Duration::from_secs(15)).map(|_| Action::Tick);
-            if self.live.is_empty() { ticks } else { Subscription::batch([ticks, iced::time::every(Duration::from_secs(1)).map(|_| Action::Redraw)]) }
+            if self.live.is_empty() {
+                ticks
+            } else {
+                Subscription::batch([
+                    ticks,
+                    iced::time::every(Duration::from_secs(1)).map(|_| Action::Redraw),
+                ])
+            }
         } else {
             Subscription::none()
         }
@@ -388,19 +450,36 @@ impl Scheduled {
                         .filter(|id| jobs.iter().any(|job| job.id == *id))
                         .or_else(|| jobs.first().map(|job| job.id.clone()));
                     let history = store.all_runs().map_err(|error| format!("{error:#}"))?;
-                    let live = history.iter().filter(|run| run.status.live()).cloned().collect();
+                    let live = history
+                        .iter()
+                        .filter(|run| run.status.live())
+                        .cloned()
+                        .collect();
                     let mut runs: BTreeMap<String, Vec<Run>> = BTreeMap::new();
                     for run in history {
                         runs.entry(run.job_id.clone()).or_default().push(run);
                     }
-                    let (mut inbox, mut inbox_unread, mut inbox_total, mut offset) = (Vec::new(), 0, 0, Some(0));
+                    let (mut inbox, mut inbox_unread, mut inbox_total, mut offset) =
+                        (Vec::new(), 0, 0, Some(0));
                     while let Some(at) = offset {
-                        let page = store.inbox_page(cron::INBOX_LIST_LIMIT, at).map_err(|error| format!("{error:#}"))?;
-                        (inbox_unread, inbox_total) = (page.unread_count, page.total_count); inbox.extend(page.items);
+                        let page = store
+                            .inbox_page(cron::INBOX_LIST_LIMIT, at)
+                            .map_err(|error| format!("{error:#}"))?;
+                        (inbox_unread, inbox_total) = (page.unread_count, page.total_count);
+                        inbox.extend(page.items);
                         offset = page.next_offset.filter(|_| inbox.len() < wanted);
                     }
                     let inbox_next = (inbox.len() < inbox_total).then_some(inbox.len());
-                    Ok(Data { jobs, runs, live, selected, inbox, inbox_unread, inbox_total, inbox_next })
+                    Ok(Data {
+                        jobs,
+                        runs,
+                        live,
+                        selected,
+                        inbox,
+                        inbox_unread,
+                        inbox_total,
+                        inbox_next,
+                    })
                 })
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()))
@@ -428,7 +507,9 @@ impl Scheduled {
         )
     }
     pub fn update(&mut self, action: Action, config: Config) -> Task<Action> {
-        if let Some(task) = self.inbox_action(&action) { return task; }
+        if let Some(task) = self.inbox_action(&action) {
+            return task;
+        }
         match action {
             Action::Refresh => return self.reload(),
             Action::Opened(scope, result) if scope == self.scope => {
@@ -464,19 +545,42 @@ impl Scheduled {
                 self.shown_run = None;
                 return self.reload();
             }
-            Action::New => { self.inbox_open = false; self.templates = true; self.template = None; self.error = None; }
+            Action::New => {
+                self.inbox_open = false;
+                self.templates = true;
+                self.template = None;
+                self.error = None;
+            }
             Action::TemplateSearch(query) => self.template_query = query,
-            Action::TemplatesClose => { self.templates = false; self.template = None; self.template_query.clear(); }
-            Action::TemplatePick(i) => if let Some(t) = super::routines::TEMPLATES.get(i) { self.template = Some((i, super::routines::defaults(t))); },
-            Action::TemplateSlot(name, value) => if let Some((_, values)) = &mut self.template { values.insert(name, value); },
+            Action::TemplatesClose => {
+                self.templates = false;
+                self.template = None;
+                self.template_query.clear();
+            }
+            Action::TemplatePick(i) => {
+                if let Some(t) = super::routines::TEMPLATES.get(i) {
+                    self.template = Some((i, super::routines::defaults(t)));
+                }
+            }
+            Action::TemplateSlot(name, value) => {
+                if let Some((_, values)) = &mut self.template {
+                    values.insert(name, value);
+                }
+            }
             Action::TemplateUse => {
-                let Some((i, values)) = self.template.clone() else { return Task::none() };
-                let Some(t) = super::routines::TEMPLATES.get(i) else { return Task::none() };
+                let Some((i, values)) = self.template.clone() else {
+                    return Task::none();
+                };
+                let Some(t) = super::routines::TEMPLATES.get(i) else {
+                    return Task::none();
+                };
                 match super::routines::fill(t, &values) {
                     Ok((name, schedule, prompt)) => {
                         let _ = self.update(Action::Scratch, config.clone());
                         if let Some(editor) = &mut self.editor {
-                            editor.draft.name = tr(&name).to_owned(); editor.draft.schedule = schedule.clone(); editor.draft.prompt = prompt.clone();
+                            editor.draft.name = tr(&name).to_owned();
+                            editor.draft.schedule = schedule.clone();
+                            editor.draft.prompt = prompt.clone();
                             editor.draft.required_skills.clone_from(&t.required_skills);
                             editor.prompt = text_editor::Content::with_text(&prompt);
                             editor.frequency = Frequency::for_expression(&schedule);
@@ -486,7 +590,8 @@ impl Scheduled {
                 }
             }
             Action::Scratch => {
-                self.templates = false; self.template = None;
+                self.templates = false;
+                self.template = None;
                 let mut draft = Draft {
                     workdir: self.workspace.clone(),
                     ..Draft::default()
@@ -615,8 +720,10 @@ impl Scheduled {
             }
             Action::ActivateLocal(id, revision) => {
                 return self.mutate(move |store| {
-                    store.activate_import_locally(&id, revision, Utc::now())
-                        .map(|_| ()).map_err(|error| format!("{error:#}"))
+                    store
+                        .activate_import_locally(&id, revision, Utc::now())
+                        .map(|_| ())
+                        .map_err(|error| format!("{error:#}"))
                 });
             }
             Action::Delete(id) => self.delete = Some(id),
@@ -636,7 +743,10 @@ impl Scheduled {
                 }
             }
             Action::Tick => return self.reload(),
-            Action::Trigger(_) | Action::Triggered(..) | Action::OpenedRoutine(_) | Action::OpenRunChat(_) => return Task::none(),
+            Action::Trigger(_)
+            | Action::Triggered(..)
+            | Action::OpenedRoutine(_)
+            | Action::OpenRunChat(_) => return Task::none(),
             Action::Stop(id) => {
                 if let Some(store) = self.store.clone() {
                     return self
@@ -655,11 +765,25 @@ impl Scheduled {
         Task::none()
     }
     /// Every job, for the sidebar's Cron jobs section.
-    pub fn jobs(&self) -> &[Job] { &self.jobs }
+    pub fn jobs(&self) -> &[Job] {
+        &self.jobs
+    }
     /// Seconds the job has been running, if a run of it is active.
-    pub fn running_for(&self, job: &str) -> Option<u64> { self.live.iter().filter(|run| run.job_id == job).map(running_seconds).max() }
+    pub fn running_for(&self, job: &str) -> Option<u64> {
+        self.live
+            .iter()
+            .filter(|run| run.job_id == job)
+            .map(running_seconds)
+            .max()
+    }
     /// The job's newest live run: seconds running. Its chat shows what it has written.
-    pub fn live(&self, job: &str) -> Option<u64> { self.live.iter().filter(|run| run.job_id == job).map(running_seconds).min() }
+    pub fn live(&self, job: &str) -> Option<u64> {
+        self.live
+            .iter()
+            .filter(|run| run.job_id == job)
+            .map(running_seconds)
+            .min()
+    }
     fn runs_for(&self, job: &str) -> &[Run] {
         self.runs.get(job).map(Vec::as_slice).unwrap_or_default()
     }
@@ -667,15 +791,28 @@ impl Scheduled {
     pub fn recent_runs(&self, job: &str, limit: usize) -> Vec<(String, String)> {
         let mut runs: Vec<&Run> = self.runs_for(job).iter().collect();
         runs.sort_by(|a, b| b.claimed_at.cmp(&a.claimed_at));
-        runs.into_iter().take(limit).map(|r| (r.id.clone(), r.started_at.clone().unwrap_or_else(|| r.claimed_at.clone()))).collect()
+        runs.into_iter()
+            .take(limit)
+            .map(|r| {
+                (
+                    r.id.clone(),
+                    r.started_at.clone().unwrap_or_else(|| r.claimed_at.clone()),
+                )
+            })
+            .collect()
     }
-
 
     /// Routines › New: the curated templates (cron/blueprint_catalog.py), then their blanks.
     fn templates_view(&self) -> Element<'_, Action> {
         use super::routines::TEMPLATES;
-        if let Some((i, values)) = &self.template && let Some(t) = TEMPLATES.get(*i) {
-            let mut form = column![text(tr(&t.title)).size(15).font(semibold()), text(tr(&t.description)).size(12).style(muted)].spacing(10);
+        if let Some((i, values)) = &self.template
+            && let Some(t) = TEMPLATES.get(*i)
+        {
+            let mut form = column![
+                text(tr(&t.title)).size(15).font(semibold()),
+                text(tr(&t.description)).size(12).style(muted)
+            ]
+            .spacing(10);
             for skill in &t.required_skills {
                 form = form.push(text(crate::tr_format!(
                     "Install and enable {skill} in Skills for this profile. Installing a skill grants no account access.",
@@ -686,52 +823,166 @@ impl Scheduled {
             for slot in t.slots.iter().filter(|s| s.name != "deliver") {
                 let value = values.get(&slot.name).cloned().unwrap_or_default();
                 let name = slot.name.clone();
-                let control: Element<'_, Action> = if slot.kind == "enum" && !slot.options.is_empty() {
-                    pick_list(slot.options.iter().cloned().map(Choice).collect::<Vec<_>>(), Some(Choice(value)), move |v| Action::TemplateSlot(name.clone(), v.0)).text_size(12).padding([5, 8]).into()
-                } else if slot.kind == "weekdays" {
-                    pick_list(["everyday", "weekdays", "weekends", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].map(|day| Choice(day.into())).to_vec(), Some(Choice(value)), move |v| Action::TemplateSlot(name.clone(), v.0)).text_size(12).padding([5, 8]).into()
-                } else {
-                    text_input(tr(&slot.default), &value).on_input(move |v| Action::TemplateSlot(name.clone(), v)).size(12).padding([6, 8]).width(if slot.kind == "time" { 90.0 } else { 360.0 }).into()
-                };
-                let mut label = column![text(tr(&slot.label)).size(12)].spacing(2).width(220);
-                if !slot.help.is_empty() { label = label.push(text(tr(&slot.help)).size(10).style(muted)); }
+                let control: Element<'_, Action> =
+                    if slot.kind == "enum" && !slot.options.is_empty() {
+                        pick_list(
+                            slot.options.iter().cloned().map(Choice).collect::<Vec<_>>(),
+                            Some(Choice(value)),
+                            move |v| Action::TemplateSlot(name.clone(), v.0),
+                        )
+                        .text_size(12)
+                        .padding([5, 8])
+                        .into()
+                    } else if slot.kind == "weekdays" {
+                        pick_list(
+                            [
+                                "everyday",
+                                "weekdays",
+                                "weekends",
+                                "monday",
+                                "tuesday",
+                                "wednesday",
+                                "thursday",
+                                "friday",
+                                "saturday",
+                                "sunday",
+                            ]
+                            .map(|day| Choice(day.into()))
+                            .to_vec(),
+                            Some(Choice(value)),
+                            move |v| Action::TemplateSlot(name.clone(), v.0),
+                        )
+                        .text_size(12)
+                        .padding([5, 8])
+                        .into()
+                    } else {
+                        text_input(tr(&slot.default), &value)
+                            .on_input(move |v| Action::TemplateSlot(name.clone(), v))
+                            .size(12)
+                            .padding([6, 8])
+                            .width(if slot.kind == "time" { 90.0 } else { 360.0 })
+                            .into()
+                    };
+                let mut label = column![text(tr(&slot.label)).size(12)]
+                    .spacing(2)
+                    .width(220);
+                if !slot.help.is_empty() {
+                    label = label.push(text(tr(&slot.help)).size(10).style(muted));
+                }
                 form = form.push(row![label, control].spacing(14).align_y(Alignment::Center));
             }
-            form = form.push(row![button(text(tr("Back")).size(12)).on_press(Action::New).style(quiet), Space::new().width(Fill),
-                button(text(tr("Continue")).size(12)).on_press(Action::TemplateUse).padding([6, 14])].spacing(8));
-            return scrollable(container(form).padding(16).max_width(680)).height(Fill).into();
+            form = form.push(
+                row![
+                    button(text(tr("Back")).size(12))
+                        .on_press(Action::New)
+                        .style(quiet),
+                    Space::new().width(Fill),
+                    button(text(tr("Continue")).size(12))
+                        .on_press(Action::TemplateUse)
+                        .padding([6, 14])
+                ]
+                .spacing(8),
+            );
+            return scrollable(container(form).padding(16).max_width(680))
+                .height(Fill)
+                .into();
         }
-        let mut col = column![row![text(tr("Start from a template")).size(15).font(semibold()), Space::new().width(Fill),
-            button(text(tr("Start from scratch")).size(12).style(strong)).on_press(Action::Scratch).style(quiet), button(text(tr("Cancel")).size(12).style(strong)).on_press(Action::TemplatesClose).style(quiet)].spacing(8).align_y(Alignment::Center)].spacing(10);
-        col = col.push(text_input(tr("Search templates"), &self.template_query).on_input(Action::TemplateSearch).size(12).padding([7, 10]));
+        let mut col = column![
+            row![
+                text(tr("Start from a template")).size(15).font(semibold()),
+                Space::new().width(Fill),
+                button(text(tr("Start from scratch")).size(12).style(strong))
+                    .on_press(Action::Scratch)
+                    .style(quiet),
+                button(text(tr("Cancel")).size(12).style(strong))
+                    .on_press(Action::TemplatesClose)
+                    .style(quiet)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+        ]
+        .spacing(10);
+        col = col.push(
+            text_input(tr("Search templates"), &self.template_query)
+                .on_input(Action::TemplateSearch)
+                .size(12)
+                .padding([7, 10]),
+        );
         let groups = super::routines::groups(&TEMPLATES, &self.template_query);
-        if groups.is_empty() { col = col.push(text(tr("No template matches.")).size(12).style(muted)); }
+        if groups.is_empty() {
+            col = col.push(text(tr("No template matches.")).size(12).style(muted));
+        }
         for (category, items) in groups {
-            col = col.push(text(super::routines::category_label(&category).to_uppercase()).size(10).font(semibold()).style(muted));
+            col = col.push(
+                text(super::routines::category_label(&category).to_uppercase())
+                    .size(10)
+                    .font(semibold())
+                    .style(muted),
+            );
             for chunk in items.chunks(2) {
                 let mut line = row![].spacing(10);
                 for &i in chunk {
                     let t = &TEMPLATES[i];
-                line = line.push(button(column![text(tr(&t.title)).size(13).font(semibold()).style(strong), text(tr(&t.description)).size(11).style(muted)].spacing(4))
-                        .width(Fill).padding(12).on_press(Action::TemplatePick(i)).style(move |theme, status| list_row(theme, status, false)));
+                    line = line.push(
+                        button(
+                            column![
+                                text(tr(&t.title)).size(13).font(semibold()).style(strong),
+                                text(tr(&t.description)).size(11).style(muted)
+                            ]
+                            .spacing(4),
+                        )
+                        .width(Fill)
+                        .padding(12)
+                        .on_press(Action::TemplatePick(i))
+                        .style(move |theme, status| list_row(theme, status, false)),
+                    );
                 }
-                if chunk.len() == 1 { line = line.push(Space::new().width(Fill)); }
+                if chunk.len() == 1 {
+                    line = line.push(Space::new().width(Fill));
+                }
                 col = col.push(line);
             }
         }
         // Keep the header's actions and the cards clear of the scrollbar.
-        scrollable(container(col).padding(iced::Padding { right: 14.0, ..iced::Padding::ZERO })).height(Fill).into()
+        scrollable(container(col).padding(iced::Padding {
+            right: 14.0,
+            ..iced::Padding::ZERO
+        }))
+        .height(Fill)
+        .into()
     }
 
     /// Inbox interactions stay out of `update`'s match: each answers the task its store write or
     /// page change needs, and `None` hands the action back to the routines page.
     fn inbox_action(&mut self, action: &Action) -> Option<Task<Action>> {
         match action {
-            Action::InboxView(open) => { self.inbox_open = *open; if !*open { self.inbox_selected = None; } Some(Task::none()) }
-            Action::InboxMore => { self.inbox_wanted = self.inbox_wanted.saturating_add(cron::INBOX_LIST_LIMIT); Some(self.reload()) }
-            Action::InboxSelect(id) => { self.inbox_open = true; self.inbox_selected = Some(id.clone()); let id = id.clone();
-                Some(self.mutate(move |store| store.set_inbox_read(&id, true, Utc::now()).map(|_| ()).map_err(|error| format!("{error:#}")))) }
-            Action::InboxRun(job, run) if self.delete.is_none() && self.editor.is_none() && self.jobs.iter().any(|known| known.id == *job) => {
+            Action::InboxView(open) => {
+                self.inbox_open = *open;
+                if !*open {
+                    self.inbox_selected = None;
+                }
+                Some(Task::none())
+            }
+            Action::InboxMore => {
+                self.inbox_wanted = self.inbox_wanted.saturating_add(cron::INBOX_LIST_LIMIT);
+                Some(self.reload())
+            }
+            Action::InboxSelect(id) => {
+                self.inbox_open = true;
+                self.inbox_selected = Some(id.clone());
+                let id = id.clone();
+                Some(self.mutate(move |store| {
+                    store
+                        .set_inbox_read(&id, true, Utc::now())
+                        .map(|_| ())
+                        .map_err(|error| format!("{error:#}"))
+                }))
+            }
+            Action::InboxRun(job, run)
+                if self.delete.is_none()
+                    && self.editor.is_none()
+                    && self.jobs.iter().any(|known| known.id == *job) =>
+            {
                 self.inbox_open = false;
                 self.inbox_selected = None;
                 self.templates = false;
@@ -747,41 +998,149 @@ impl Scheduled {
 
     /// Drop a selected Inbox item that a reload no longer carries (read elsewhere or pruned).
     fn retain_inbox_selection(&mut self) {
-        if let Some(id) = &self.inbox_selected && !self.inbox.iter().any(|item| item.id == *id) { self.inbox_selected = None; }
+        if let Some(id) = &self.inbox_selected
+            && !self.inbox.iter().any(|item| item.id == *id)
+        {
+            self.inbox_selected = None;
+        }
     }
 
     /// The Inbox tab's count: unread items only, so a read result does not keep a badge.
-    fn unread_badge(&self) -> Option<String> { (self.inbox_unread > 0).then(|| self.inbox_unread.to_string()) }
+    fn unread_badge(&self) -> Option<String> {
+        (self.inbox_unread > 0).then(|| self.inbox_unread.to_string())
+    }
 
     /// The open Inbox item's output with the chats and run it belongs to, or the page's empty state.
     fn inbox_stage_body(&self, dark: bool) -> Element<'_, Action> {
         use super::portal_shell::roles;
-        let Some(item) = self.inbox_selected.as_deref().and_then(|id| self.inbox.iter().find(|item| item.id == id)) else {
-            let (title, description) = if self.loading && self.inbox.is_empty() { (tr("Loading Inbox..."), "") }
-                else if self.inbox.is_empty() { (tr("No results yet"), tr("Routines that deliver to the profile Inbox keep their results here.")) }
-                else { (tr("Pick a result"), tr("Its output and the routine that produced it open here.")) };
-            let mut empty = column![text(title).size(18).font(ui::medium()).color(roles::ink(dark, 0.92))].spacing(8).align_x(Alignment::Center).max_width(380);
-            if !description.is_empty() { empty = empty.push(text(description).size(13).color(roles::ink(dark, 0.55)).align_x(iced::alignment::Horizontal::Center)); }
-            return container(empty).center_x(Fill).center_y(Fill).height(Fill).into(); };
+        let Some(item) = self
+            .inbox_selected
+            .as_deref()
+            .and_then(|id| self.inbox.iter().find(|item| item.id == id))
+        else {
+            let (title, description) = if self.loading && self.inbox.is_empty() {
+                (tr("Loading Inbox..."), "")
+            } else if self.inbox.is_empty() {
+                (
+                    tr("No results yet"),
+                    tr("Routines that deliver to the profile Inbox keep their results here."),
+                )
+            } else {
+                (
+                    tr("Pick a result"),
+                    tr("Its output and the routine that produced it open here."),
+                )
+            };
+            let mut empty = column![
+                text(title)
+                    .size(18)
+                    .font(ui::medium())
+                    .color(roles::ink(dark, 0.92))
+            ]
+            .spacing(8)
+            .align_x(Alignment::Center)
+            .max_width(380);
+            if !description.is_empty() {
+                empty = empty.push(
+                    text(description)
+                        .size(13)
+                        .color(roles::ink(dark, 0.55))
+                        .align_x(iced::alignment::Horizontal::Center),
+                );
+            }
+            return container(empty)
+                .center_x(Fill)
+                .center_y(Fill)
+                .height(Fill)
+                .into();
+        };
         let mut actions = row![].spacing(8);
-        if let Some(result) = &item.session_id { actions = actions.push(portal_text_button("\u{eab6}", tr("Open result chat"), Some(Action::OpenRunChat(result.clone())), true, dark)); }
-        if let Some(source) = &item.routine_session_id { actions = actions.push(portal_text_button("\u{eab6}", tr("Routine chat"), Some(Action::OpenRunChat(source.clone())), false, dark)); }
-        if self.delete.is_none() && self.editor.is_none() && self.jobs.iter().any(|known| known.id == item.job_id) { actions = actions.push(portal_text_button("\u{eaf2}", tr("Show run"), Some(Action::InboxRun(item.job_id.clone(), item.run_id.clone())), false, dark)); }
-        let head = row![text(short(&item.job_name, 60)).size(22).font(ui::medium()).color(roles::ink(dark, 1.0)),
-            text(format!("{} · {}", tr("Delivered"), item.delivered_at)).size(12).color(roles::ink(dark, 0.55))].spacing(10);
-        scrollable(column![head, actions, text(tr("RESULT")).size(10).font(super::portal_shell::mono()).color(roles::ink(dark, 0.45)), text(&item.output).size(13).color(roles::ink(dark, 0.85))].spacing(10)).height(Fill).into()
+        if let Some(result) = &item.session_id {
+            actions = actions.push(portal_text_button(
+                "\u{eab6}",
+                tr("Open result chat"),
+                Some(Action::OpenRunChat(result.clone())),
+                true,
+                dark,
+            ));
+        }
+        if let Some(source) = &item.routine_session_id {
+            actions = actions.push(portal_text_button(
+                "\u{eab6}",
+                tr("Routine chat"),
+                Some(Action::OpenRunChat(source.clone())),
+                false,
+                dark,
+            ));
+        }
+        if self.delete.is_none()
+            && self.editor.is_none()
+            && self.jobs.iter().any(|known| known.id == item.job_id)
+        {
+            actions = actions.push(portal_text_button(
+                "\u{eaf2}",
+                tr("Show run"),
+                Some(Action::InboxRun(item.job_id.clone(), item.run_id.clone())),
+                false,
+                dark,
+            ));
+        }
+        let head = row![
+            text(short(&item.job_name, 60))
+                .size(22)
+                .font(ui::medium())
+                .color(roles::ink(dark, 1.0)),
+            text(format!("{} · {}", tr("Delivered"), item.delivered_at))
+                .size(12)
+                .color(roles::ink(dark, 0.55))
+        ]
+        .spacing(10);
+        scrollable(
+            column![
+                head,
+                actions,
+                text(tr("RESULT"))
+                    .size(10)
+                    .font(super::portal_shell::mono())
+                    .color(roles::ink(dark, 0.45)),
+                text(&item.output).size(13).color(roles::ink(dark, 0.85))
+            ]
+            .spacing(10),
+        )
+        .height(Fill)
+        .into()
     }
 
     /// One Inbox row: its unread dot, the routine's name, when it was delivered and its preview.
     fn inbox_row<'a>(item: &'a InboxItem, selected: bool, dark: bool) -> Element<'a, Action> {
         use super::portal_shell::roles;
         let ink = super::routines::inbox_row_ink(selected, dark);
-        let dot = container(Space::new().width(7).height(7)).style(move |_| ui::panel(super::routines::inbox_dot(item.unread, dark), 4.0, None));
-        let name = text(short(&item.job_name, 32)).size(13).color(ink).font(inbox_name_font(item.unread)).width(Fill);
-        let when = text(short(&item.delivered_at, 16)).size(10).font(super::portal_shell::mono()).color(roles::ink(dark, 0.45));
-        let preview = text(short(&item.preview, 46)).size(11).color(roles::ink(dark, 0.5));
-        button(column![row![dot, name, when].spacing(10).align_y(Alignment::Center), preview].spacing(3)).padding([6, 10]).width(Fill)
-            .on_press(Action::InboxSelect(item.id.clone())).style(move |_, status| super::routines::inbox_row_style(dark, status, selected)).into()
+        let dot = container(Space::new().width(7).height(7))
+            .style(move |_| ui::panel(super::routines::inbox_dot(item.unread, dark), 4.0, None));
+        let name = text(short(&item.job_name, 32))
+            .size(13)
+            .color(ink)
+            .font(inbox_name_font(item.unread))
+            .width(Fill);
+        let when = text(short(&item.delivered_at, 16))
+            .size(10)
+            .font(super::portal_shell::mono())
+            .color(roles::ink(dark, 0.45));
+        let preview = text(short(&item.preview, 46))
+            .size(11)
+            .color(roles::ink(dark, 0.5));
+        button(
+            column![
+                row![dot, name, when].spacing(10).align_y(Alignment::Center),
+                preview
+            ]
+            .spacing(3),
+        )
+        .padding([6, 10])
+        .width(Fill)
+        .on_press(Action::InboxSelect(item.id.clone()))
+        .style(move |_, status| super::routines::inbox_row_style(dark, status, selected))
+        .into()
     }
 
     pub fn view(&self) -> Element<'_, Action> {
@@ -791,17 +1150,25 @@ impl Scheduled {
                 text(format!(
                     "{} {}",
                     self.jobs.len(),
-                    if self.jobs.len() == 1 { "routine" } else { "routines" }
+                    if self.jobs.len() == 1 {
+                        "routine"
+                    } else {
+                        "routines"
+                    }
                 ))
                 .size(12)
                 .style(muted)
             ]
             .spacing(3)
             .width(Fill),
-            button(text("\u{eb37}").font(iced::Font::with_name("codicon")).size(15))
-                .on_press_maybe((!self.loading).then_some(Action::Refresh))
-                .padding([3, 6])
-                .style(quiet),
+            button(
+                text("\u{eb37}")
+                    .font(iced::Font::with_name("codicon"))
+                    .size(15)
+            )
+            .on_press_maybe((!self.loading).then_some(Action::Refresh))
+            .padding([3, 6])
+            .style(quiet),
             button(text("×").size(19))
                 .on_press(Action::Close)
                 .padding([1, 5])
@@ -837,7 +1204,15 @@ impl Scheduled {
             for (job, group, chip) in shown {
                 if last_group != Some(group) {
                     last_group = Some(group);
-                    list = list.push(container(text(group.label()).size(9).font(semibold()).style(muted)).padding(iced::Padding { top: 8.0, right: 0.0, bottom: 2.0, left: 6.0 }));
+                    list = list.push(
+                        container(text(group.label()).size(9).font(semibold()).style(muted))
+                            .padding(iced::Padding {
+                                top: 8.0,
+                                right: 0.0,
+                                bottom: 2.0,
+                                left: 6.0,
+                            }),
+                    );
                 }
                 visible += 1;
                 let selected = self.selected.as_ref() == Some(&job.id);
@@ -852,9 +1227,27 @@ impl Scheduled {
                                 .style(move |theme: &Theme| text_widget::Style {
                                     color: Some(state_color(theme, &state))
                                 }),
-                            column![text(title).size(12), row![text(meta).size(10).style(muted), Space::new().width(Fill), text(tr(chip)).size(9).style(move |theme: &Theme| text_widget::Style {
-                                    color: Some(match chip { "Failed" | "Overdue" => theme.palette().danger, "Paused" => theme.palette().warning, "Running" | "On" => theme.palette().primary, _ => Color { a: 0.5, ..theme.palette().text } }) })]]
-                                .spacing(3)
+                            column![
+                                text(title).size(12),
+                                row![
+                                    text(meta).size(10).style(muted),
+                                    Space::new().width(Fill),
+                                    text(tr(chip)).size(9).style(move |theme: &Theme| {
+                                        text_widget::Style {
+                                            color: Some(match chip {
+                                                "Failed" | "Overdue" => theme.palette().danger,
+                                                "Paused" => theme.palette().warning,
+                                                "Running" | "On" => theme.palette().primary,
+                                                _ => Color {
+                                                    a: 0.5,
+                                                    ..theme.palette().text
+                                                },
+                                            }),
+                                        }
+                                    })
+                                ]
+                            ]
+                            .spacing(3)
                         ]
                         .spacing(7)
                         .align_y(Alignment::Center),
@@ -918,9 +1311,19 @@ impl Scheduled {
     fn grouped(&self) -> Vec<(&Job, super::routines::Group, &'static str)> {
         let query = self.search.to_lowercase();
         let now = Utc::now();
-        let mut shown: Vec<_> = self.jobs.iter()
-            .filter(|job| query.is_empty() || job.title().to_lowercase().contains(&query) || job.prompt.to_lowercase().contains(&query))
-            .map(|job| { let (group, chip) = super::routines::classify(job, self.running_for(&job.id).is_some(), now); (job, group, chip) })
+        let mut shown: Vec<_> = self
+            .jobs
+            .iter()
+            .filter(|job| {
+                query.is_empty()
+                    || job.title().to_lowercase().contains(&query)
+                    || job.prompt.to_lowercase().contains(&query)
+            })
+            .map(|job| {
+                let (group, chip) =
+                    super::routines::classify(job, self.running_for(&job.id).is_some(), now);
+                (job, group, chip)
+            })
             .collect();
         shown.sort_by_key(|(_, group, _)| *group);
         shown
@@ -933,52 +1336,148 @@ impl Scheduled {
         if self.inbox_open {
             let mut list = column![].spacing(2);
             for item in &self.inbox {
-                list = list.push(Self::inbox_row(item, super::routines::inbox_row_selected(self.inbox_selected.as_deref(), &item.id), dark));
+                list = list.push(Self::inbox_row(
+                    item,
+                    super::routines::inbox_row_selected(self.inbox_selected.as_deref(), &item.id),
+                    dark,
+                ));
             }
             if self.inbox.is_empty() {
-                list = list.push(container(text(tr("No Inbox results yet")).size(13).color(roles::ink(dark, 0.5))).padding([8, 10]));
+                list = list.push(
+                    container(
+                        text(tr("No Inbox results yet"))
+                            .size(13)
+                            .color(roles::ink(dark, 0.5)),
+                    )
+                    .padding([8, 10]),
+                );
             }
-            if self.inbox_next.is_some() { list = list.push(button(text(tr("Load older results")).size(12)).padding([6, 10]).width(Fill).on_press(Action::InboxMore)
-                .style(move |_, _| super::routines::inbox_more_style(dark))); }
+            if self.inbox_next.is_some() {
+                list = list.push(
+                    button(text(tr("Load older results")).size(12))
+                        .padding([6, 10])
+                        .width(Fill)
+                        .on_press(Action::InboxMore)
+                        .style(move |_, _| super::routines::inbox_more_style(dark)),
+                );
+            }
             return list.into();
         }
         let mut list = column![].spacing(2);
         if self.jobs.len() >= PORTAL_SEARCH_FROM {
-            list = list.push(container(text_input(tr("Search routines"), &self.search).on_input(Action::Search).size(13).padding([8, 10])
-                .style(move |theme, status| { let mut style = text_input::default(theme, status); style.background = roles::ink(dark, 0.04).into();
-                    style.border = Border { radius: 3.0.into(), color: roles::ink(dark, 0.08), width: 1.0 }; style })).padding(iced::Padding { bottom: 10.0, ..iced::Padding::ZERO }));
+            list = list.push(
+                container(
+                    text_input(tr("Search routines"), &self.search)
+                        .on_input(Action::Search)
+                        .size(13)
+                        .padding([8, 10])
+                        .style(move |theme, status| {
+                            let mut style = text_input::default(theme, status);
+                            style.background = roles::ink(dark, 0.04).into();
+                            style.border = Border {
+                                radius: 3.0.into(),
+                                color: roles::ink(dark, 0.08),
+                                width: 1.0,
+                            };
+                            style
+                        }),
+                )
+                .padding(iced::Padding {
+                    bottom: 10.0,
+                    ..iced::Padding::ZERO
+                }),
+            );
         }
         if self.loading && self.jobs.is_empty() {
             for width in [160.0, 120.0, 150.0, 100.0] {
-                list = list.push(container(container(Space::new().width(width).height(12)).style(move |_| ui::panel(roles::ink(dark, 0.06), 3.0, None))).padding([12, 10]));
+                list = list.push(
+                    container(
+                        container(Space::new().width(width).height(12))
+                            .style(move |_| ui::panel(roles::ink(dark, 0.06), 3.0, None)),
+                    )
+                    .padding([12, 10]),
+                );
             }
             return list.into();
         }
         let shown = self.grouped();
         if shown.is_empty() && !self.search.is_empty() {
-            list = list.push(container(text(tr("No routines match this search")).size(13).color(roles::ink(dark, 0.5))).padding([8, 10]));
+            list = list.push(
+                container(
+                    text(tr("No routines match this search"))
+                        .size(13)
+                        .color(roles::ink(dark, 0.5)),
+                )
+                .padding([8, 10]),
+            );
         }
         let mut last = None;
         for (job, group, chip) in &shown {
             if last != Some(*group) {
                 last = Some(*group);
                 let count = shown.iter().filter(|(_, other, _)| other == group).count();
-                list = list.push(container(text(caption(&format!("{} · {count}", group.label()))).size(10).font(mono()).color(roles::ink(dark, 0.45)))
-                    .padding(iced::Padding { top: if list_is_first(*group, &shown) { 0.0 } else { 14.0 }, right: 10.0, bottom: 6.0, left: 10.0 }));
+                list = list.push(
+                    container(
+                        text(caption(&format!("{} · {count}", group.label())))
+                            .size(10)
+                            .font(mono())
+                            .color(roles::ink(dark, 0.45)),
+                    )
+                    .padding(iced::Padding {
+                        top: if list_is_first(*group, &shown) {
+                            0.0
+                        } else {
+                            14.0
+                        },
+                        right: 10.0,
+                        bottom: 6.0,
+                        left: 10.0,
+                    }),
+                );
             }
             let selected = self.selected.as_ref() == Some(&job.id);
             let chip_ink = tone(chip, dark);
-            let dot = container(Space::new().width(7).height(7)).style(move |_| ui::panel(chip_ink, 4.0, None));
-            let ink = if selected { roles::ink(dark, 1.0) } else { roles::ink(dark, 0.78) };
+            let dot = container(Space::new().width(7).height(7))
+                .style(move |_| ui::panel(chip_ink, 4.0, None));
+            let ink = if selected {
+                roles::ink(dark, 1.0)
+            } else {
+                roles::ink(dark, 0.78)
+            };
             let title = text(short(job.title(), 30)).size(13).color(ink).width(Fill);
-            let title = if selected { title.font(ui::medium()) } else { title };
-            list = list.push(button(container(row![dot, title,
-                    text(tr(chip)).size(11).font(mono()).color(chip_ink)].spacing(10).align_y(Alignment::Center)).center_y(Fill))
-                .height(40).padding([0, 10]).width(Fill)
+            let title = if selected {
+                title.font(ui::medium())
+            } else {
+                title
+            };
+            list = list.push(
+                button(
+                    container(
+                        row![
+                            dot,
+                            title,
+                            text(tr(chip)).size(11).font(mono()).color(chip_ink)
+                        ]
+                        .spacing(10)
+                        .align_y(Alignment::Center),
+                    )
+                    .center_y(Fill),
+                )
+                .height(40)
+                .padding([0, 10])
+                .width(Fill)
                 .on_press(Action::Select(job.id.clone()))
                 .style(move |_, status| button::Style {
-                    background: (selected || matches!(status, button::Status::Hovered)).then(|| roles::ink(dark, if selected { 0.05 } else { 0.03 }).into()),
-                    text_color: ink, border: Border { radius: 3.0.into(), ..Default::default() }, ..Default::default() }));
+                    background: (selected || matches!(status, button::Status::Hovered))
+                        .then(|| roles::ink(dark, if selected { 0.05 } else { 0.03 }).into()),
+                    text_color: ink,
+                    border: Border {
+                        radius: 3.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+            );
         }
         list.into()
     }
@@ -992,59 +1491,176 @@ impl Scheduled {
     }
 
     /// Whether the panel can start a routine right now (its start row's action).
-    pub fn can_create(&self) -> bool { self.store.is_some() && !self.busy }
+    pub fn can_create(&self) -> bool {
+        self.store.is_some() && !self.busy
+    }
 
     /// The stage beside the panel (routines-page.tsx): the page header, then the open routine, an
     /// editor or the empty state.
     pub fn portal_stage(&self, dark: bool) -> Element<'_, Action> {
         use super::portal_shell::roles;
-        let selected = self.jobs.iter().find(|job| !self.inbox_open && self.selected.as_ref() == Some(&job.id));
+        let selected = self
+            .jobs
+            .iter()
+            .find(|job| !self.inbox_open && self.selected.as_ref() == Some(&job.id));
         let header = match selected {
-            Some(job) if self.editor.is_none() && !self.templates => self.portal_detail_header(job, dark),
+            Some(job) if self.editor.is_none() && !self.templates => {
+                self.portal_detail_header(job, dark)
+            }
             _ => {
-                let count = if self.inbox_open { self.inbox_total } else { self.jobs.len() };
-                let description = if self.inbox_open {
-                    crate::tr_format!("{count} {} · Results delivered to the profile Inbox", "{count} {} · 推送到此个人资料收件箱的结果", "{count} {} · 傳送到此設定檔收件匣的結果", if count == 1 { tr("result") } else { tr("results") })
+                let count = if self.inbox_open {
+                    self.inbox_total
                 } else {
-                    crate::tr_format!("{count} {} · Runs while the profile gateway is active; unattended approvals are denied", "{count} {} · 个人资料的网关运行时生效，无人处理的审批请求将被拒绝", "{count} {} · 設定檔的閘道執行時生效，無人處理的核准請求將被拒絕", if count == 1 { tr("routine") } else { tr("routines") })
+                    self.jobs.len()
                 };
-                super::portal_shell::page_header(if self.inbox_open { tr("Inbox") } else { tr("Routines") }, Some(description),
-                    Some(portal_icon_button("\u{eb37}", (!self.loading).then_some(Action::Refresh), dark)), dark)
+                let description = if self.inbox_open {
+                    crate::tr_format!(
+                        "{count} {} · Results delivered to the profile Inbox",
+                        "{count} {} · 推送到此个人资料收件箱的结果",
+                        "{count} {} · 傳送到此設定檔收件匣的結果",
+                        if count == 1 {
+                            tr("result")
+                        } else {
+                            tr("results")
+                        }
+                    )
+                } else {
+                    crate::tr_format!(
+                        "{count} {} · Runs while the profile gateway is active; unattended approvals are denied",
+                        "{count} {} · 个人资料的网关运行时生效，无人处理的审批请求将被拒绝",
+                        "{count} {} · 設定檔的閘道執行時生效，無人處理的核准請求將被拒絕",
+                        if count == 1 {
+                            tr("routine")
+                        } else {
+                            tr("routines")
+                        }
+                    )
+                };
+                super::portal_shell::page_header(
+                    if self.inbox_open {
+                        tr("Inbox")
+                    } else {
+                        tr("Routines")
+                    },
+                    Some(description),
+                    Some(portal_icon_button(
+                        "\u{eb37}",
+                        (!self.loading).then_some(Action::Refresh),
+                        dark,
+                    )),
+                    dark,
+                )
             }
         };
         let mut stage = column![header].spacing(0).height(Fill);
         if let Some(error) = &self.error {
-            stage = stage.push(container(text(error).size(13).color(roles::danger(dark))).padding(iced::Padding { bottom: 16.0, ..iced::Padding::ZERO }));
+            stage = stage.push(
+                container(text(error).size(13).color(roles::danger(dark))).padding(iced::Padding {
+                    bottom: 16.0,
+                    ..iced::Padding::ZERO
+                }),
+            );
         }
-        stage = stage.push(container(super::portal_shell::page_tabs(vec![
-            (tr("Routines"), Some(self.jobs.len().to_string()), Some(Action::InboxView(false)), !self.inbox_open),
-            (tr("Inbox"), self.unread_badge(), Some(Action::InboxView(true)), self.inbox_open),
-        ], dark)).padding(super::routines::inbox_tabs_padding()));
+        stage = stage.push(
+            container(super::portal_shell::page_tabs(
+                vec![
+                    (
+                        tr("Routines"),
+                        Some(self.jobs.len().to_string()),
+                        Some(Action::InboxView(false)),
+                        !self.inbox_open,
+                    ),
+                    (
+                        tr("Inbox"),
+                        self.unread_badge(),
+                        Some(Action::InboxView(true)),
+                        self.inbox_open,
+                    ),
+                ],
+                dark,
+            ))
+            .padding(super::routines::inbox_tabs_padding()),
+        );
         let body = if self.inbox_open {
             self.inbox_stage_body(dark)
         } else {
             match (self.overlay_body(), selected) {
-            (Some(body), _) => body,
-            (None, Some(job)) => scrollable(self.detail(job, true)).height(Fill).into(),
-            (None, None) => {
-                let (title, description, start) = match (self.loading, self.jobs.is_empty()) {
-                    (true, _) => (tr("Loading routines..."), "", false),
-                    (false, true) => (tr("No routines yet"), tr("Let an agent do something on its own at the times you choose, and send you the results."), true),
-                    (false, false) => (tr("Pick a routine"), tr("Its schedule, prompt and runs open here."), false),
-                };
-                let mut empty = column![text(title).size(18).font(ui::medium()).color(roles::ink(dark, 0.92))].spacing(8).align_x(Alignment::Center).max_width(380);
-                if !description.is_empty() {
-                    empty = empty.push(text(description).size(13).color(roles::ink(dark, 0.55)).align_x(iced::alignment::Horizontal::Center));
+                (Some(body), _) => body,
+                (None, Some(job)) => scrollable(self.detail(job, true)).height(Fill).into(),
+                (None, None) => {
+                    let (title, description, start) = match (self.loading, self.jobs.is_empty()) {
+                        (true, _) => (tr("Loading routines..."), "", false),
+                        (false, true) => (
+                            tr("No routines yet"),
+                            tr(
+                                "Let an agent do something on its own at the times you choose, and send you the results.",
+                            ),
+                            true,
+                        ),
+                        (false, false) => (
+                            tr("Pick a routine"),
+                            tr("Its schedule, prompt and runs open here."),
+                            false,
+                        ),
+                    };
+                    let mut empty = column![
+                        text(title)
+                            .size(18)
+                            .font(ui::medium())
+                            .color(roles::ink(dark, 0.92))
+                    ]
+                    .spacing(8)
+                    .align_x(Alignment::Center)
+                    .max_width(380);
+                    if !description.is_empty() {
+                        empty = empty.push(
+                            text(description)
+                                .size(13)
+                                .color(roles::ink(dark, 0.55))
+                                .align_x(iced::alignment::Horizontal::Center),
+                        );
+                    }
+                    if start {
+                        empty = empty.push(Space::new().height(10)).push(
+                            button(
+                                row![
+                                    text("\u{ea60}")
+                                        .font(iced::Font::with_name("codicon"))
+                                        .size(14),
+                                    text(tr("New routine")).size(13).font(ui::medium())
+                                ]
+                                .spacing(8)
+                                .align_y(Alignment::Center),
+                            )
+                            .padding([9, 14])
+                            .on_press_maybe(self.can_create().then_some(Action::New))
+                            .style(move |_, status| button::Style {
+                                background: Some(
+                                    roles::ink(
+                                        dark,
+                                        if matches!(status, button::Status::Hovered) {
+                                            0.10
+                                        } else {
+                                            0.07
+                                        },
+                                    )
+                                    .into(),
+                                ),
+                                text_color: roles::ink(dark, 1.0),
+                                border: Border {
+                                    radius: 3.0.into(),
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            }),
+                        );
+                    }
+                    container(empty)
+                        .center_x(Fill)
+                        .center_y(Fill)
+                        .height(Fill)
+                        .into()
                 }
-                if start {
-                    empty = empty.push(Space::new().height(10))
-                        .push(button(row![text("\u{ea60}").font(iced::Font::with_name("codicon")).size(14), text(tr("New routine")).size(13).font(ui::medium())].spacing(8).align_y(Alignment::Center))
-                            .padding([9, 14]).on_press_maybe(self.can_create().then_some(Action::New))
-                            .style(move |_, status| button::Style { background: Some(roles::ink(dark, if matches!(status, button::Status::Hovered) { 0.10 } else { 0.07 }).into()),
-                                text_color: roles::ink(dark, 1.0), border: Border { radius: 3.0.into(), ..Default::default() }, ..Default::default() }));
-                }
-                container(empty).center_x(Fill).center_y(Fill).height(Fill).into()
-            }
             }
         };
         stage.push(body).into()
@@ -1054,45 +1670,145 @@ impl Scheduled {
     /// chip, then Run now (Stop while a run is live), Pause or Resume, Edit and Delete.
     fn portal_detail_header<'a>(&'a self, job: &'a Job, dark: bool) -> Element<'a, Action> {
         use super::portal_shell::{caption, mono, roles};
-        let (_, chip) = super::routines::classify(job, self.running_for(&job.id).is_some(), Utc::now());
+        let (_, chip) =
+            super::routines::classify(job, self.running_for(&job.id).is_some(), Utc::now());
         let tone = tone(chip, dark);
-        let chip = container(text(caption(tr(chip))).size(10).font(mono()).color(tone)).padding([3, 8])
+        let chip = container(text(caption(tr(chip))).size(10).font(mono()).color(tone))
+            .padding([3, 8])
             .style(move |_| ui::panel(roles::over(dark, tone, 0.14), 3.0, None));
-        let title = row![text(short(job.title(), 48)).size(40).font(crate::appearance::DISPLAY_FONT).line_height(1.1), chip].spacing(14).align_y(Alignment::Center);
+        let title = row![
+            text(short(job.title(), 48))
+                .size(40)
+                .font(crate::appearance::DISPLAY_FONT)
+                .line_height(1.1),
+            chip
+        ]
+        .spacing(14)
+        .align_y(Alignment::Center);
         let live = self.runs_for(&job.id).iter().find(|run| run.status.live());
         let run: Element<'_, Action> = match live {
-            Some(run) => portal_text_button("\u{ead7}", tr("Stop"), Some(Action::Stop(run.id.clone())), false, dark),
-            None if job.import_review_pending() => portal_text_button("\u{eb2c}", tr("Activate locally"),
-                (!self.busy).then(|| Action::ActivateLocal(job.id.clone(), job.definition_revision)), true, dark),
-            None => portal_text_button("\u{eb2c}", if job.enabled { tr("Run now") } else { tr("Run routine") }, (!self.busy).then(|| Action::Trigger(job.id.clone())), true, dark),
+            Some(run) => portal_text_button(
+                "\u{ead7}",
+                tr("Stop"),
+                Some(Action::Stop(run.id.clone())),
+                false,
+                dark,
+            ),
+            None if job.import_review_pending() => portal_text_button(
+                "\u{eb2c}",
+                tr("Activate locally"),
+                (!self.busy)
+                    .then(|| Action::ActivateLocal(job.id.clone(), job.definition_revision)),
+                true,
+                dark,
+            ),
+            None => portal_text_button(
+                "\u{eb2c}",
+                if job.enabled {
+                    tr("Run now")
+                } else {
+                    tr("Run routine")
+                },
+                (!self.busy).then(|| Action::Trigger(job.id.clone())),
+                true,
+                dark,
+            ),
         };
-        let toggle = if job.enabled { Action::Pause(job.id.clone()) } else { Action::Resume(job.id.clone()) };
+        let toggle = if job.enabled {
+            Action::Pause(job.id.clone())
+        } else {
+            Action::Resume(job.id.clone())
+        };
         let mut actions = row![run].spacing(8).align_y(Alignment::Center);
         if !job.import_review_pending() {
-            actions = actions.push(portal_icon_button(if job.enabled { "\u{ead1}" } else { "\u{eb2c}" }, (!self.busy).then_some(toggle), dark));
+            actions = actions.push(portal_icon_button(
+                if job.enabled { "\u{ead1}" } else { "\u{eb2c}" },
+                (!self.busy).then_some(toggle),
+                dark,
+            ));
         }
         let actions = actions
-            .push(portal_icon_button("\u{ea73}", (!self.busy).then(|| Action::Edit(job.id.clone())), dark))
-            .push(portal_icon_button("\u{ea81}", (!self.busy).then(|| Action::Delete(job.id.clone())), dark));
-        let crumb = row![text(tr("Routines")).size(13).color(roles::ink(dark, 0.5)), text("\u{eab6}").font(iced::Font::with_name("codicon")).size(12).color(roles::ink(dark, 0.4)),
-            text(super::profiles::current_name()).size(13).color(roles::ink(dark, 0.75))].spacing(6).align_y(Alignment::Center);
-        column![crumb, container(row![container(title).width(Fill), actions].spacing(16).align_y(Alignment::Center))
-            .padding(iced::Padding { top: 12.0, bottom: 28.0, ..iced::Padding::ZERO })].into()
+            .push(portal_icon_button(
+                "\u{ea73}",
+                (!self.busy).then(|| Action::Edit(job.id.clone())),
+                dark,
+            ))
+            .push(portal_icon_button(
+                "\u{ea81}",
+                (!self.busy).then(|| Action::Delete(job.id.clone())),
+                dark,
+            ));
+        let crumb = row![
+            text(tr("Routines")).size(13).color(roles::ink(dark, 0.5)),
+            text("\u{eab6}")
+                .font(iced::Font::with_name("codicon"))
+                .size(12)
+                .color(roles::ink(dark, 0.4)),
+            text(super::profiles::current_name())
+                .size(13)
+                .color(roles::ink(dark, 0.75))
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        column![
+            crumb,
+            container(
+                row![container(title).width(Fill), actions]
+                    .spacing(16)
+                    .align_y(Alignment::Center)
+            )
+            .padding(iced::Padding {
+                top: 12.0,
+                bottom: 28.0,
+                ..iced::Padding::ZERO
+            })
+        ]
+        .into()
     }
 
     /// The editor, the template picker or the delete confirmation while one is open: each takes
     /// the detail area in both shells.
     fn overlay_body(&self) -> Option<Element<'_, Action>> {
-        if self.templates && self.editor.is_none() { return Some(self.templates_view()); }
-        if let Some(editor) = &self.editor { return Some(self.editor_view(editor)); }
+        if self.templates && self.editor.is_none() {
+            return Some(self.templates_view());
+        }
+        if let Some(editor) = &self.editor {
+            return Some(self.editor_view(editor));
+        }
         let id = self.delete.as_ref()?;
-        let name = self.jobs.iter().find(|job| job.id == *id).map_or(id.as_str(), |job| job.title());
-        Some(container(column![
-            text(tr("Delete routine?")).size(15).font(semibold()),
-            text(crate::tr_format!("This will remove {name} permanently. It will stop firing immediately.", "{name} 将被永久移除并立即停止触发。", "{name} 將被永久移除並立即停止觸發。")).size(12),
-            row![button(text(tr("Cancel")).size(12)).on_press(Action::DeleteCancel).style(quiet),
-                button(text(tr("Delete")).size(12)).on_press(Action::DeleteConfirm).style(button::danger)].spacing(8),
-        ].spacing(14)).padding(20).center_x(Fill).center_y(Fill).height(Fill).into())
+        let name = self
+            .jobs
+            .iter()
+            .find(|job| job.id == *id)
+            .map_or(id.as_str(), |job| job.title());
+        Some(
+            container(
+                column![
+                    text(tr("Delete routine?")).size(15).font(semibold()),
+                    text(crate::tr_format!(
+                        "This will remove {name} permanently. It will stop firing immediately.",
+                        "{name} 将被永久移除并立即停止触发。",
+                        "{name} 將被永久移除並立即停止觸發。"
+                    ))
+                    .size(12),
+                    row![
+                        button(text(tr("Cancel")).size(12))
+                            .on_press(Action::DeleteCancel)
+                            .style(quiet),
+                        button(text(tr("Delete")).size(12))
+                            .on_press(Action::DeleteConfirm)
+                            .style(button::danger)
+                    ]
+                    .spacing(8),
+                ]
+                .spacing(14),
+            )
+            .padding(20)
+            .center_x(Fill)
+            .center_y(Fill)
+            .height(Fill)
+            .into(),
+        )
     }
 
     /// The open routine. In the portal its title, status and actions ride the page header
@@ -1101,15 +1817,24 @@ impl Scheduled {
         let runs = self.runs_for(&job.id);
         let live = runs.iter().find(|run| run.status.live());
         let mut actions = row![
-            button(text(if job.import_review_pending() { tr("Activate locally") } else if job.enabled { tr("Pause") } else { tr("Resume") }).size(12))
-                .on_press_maybe((!self.busy).then(|| if job.import_review_pending() {
-                    Action::ActivateLocal(job.id.clone(), job.definition_revision)
+            button(
+                text(if job.import_review_pending() {
+                    tr("Activate locally")
                 } else if job.enabled {
-                    Action::Pause(job.id.clone())
+                    tr("Pause")
                 } else {
-                    Action::Resume(job.id.clone())
-                }))
-                .style(quiet),
+                    tr("Resume")
+                })
+                .size(12)
+            )
+            .on_press_maybe((!self.busy).then(|| if job.import_review_pending() {
+                Action::ActivateLocal(job.id.clone(), job.definition_revision)
+            } else if job.enabled {
+                Action::Pause(job.id.clone())
+            } else {
+                Action::Resume(job.id.clone())
+            }))
+            .style(quiet),
             button(text(tr("Edit cron")).size(12))
                 .on_press_maybe((!self.busy).then(|| Action::Edit(job.id.clone())))
                 .style(quiet),
@@ -1152,15 +1877,19 @@ impl Scheduled {
         };
         let mut detail = column![].spacing(12);
         if !portal {
-            detail = detail.push(row![
-                text(job.title()).size(16).font(semibold()).width(Fill),
-                text(&job.state)
-                    .size(11)
-                    .style(move |theme: &Theme| text_widget::Style {
-                        color: Some(state_color(theme, &job.state))
-                    })
-            ]
-            .spacing(8)).push(actions);
+            detail = detail
+                .push(
+                    row![
+                        text(job.title()).size(16).font(semibold()).width(Fill),
+                        text(&job.state)
+                            .size(11)
+                            .style(move |theme: &Theme| text_widget::Style {
+                                color: Some(state_color(theme, &job.state))
+                            })
+                    ]
+                    .spacing(8),
+                )
+                .push(actions);
         }
         if job.import_review_pending() {
             detail = detail.push(text(crate::tr_format!(
@@ -1177,25 +1906,35 @@ impl Scheduled {
             meta(tr("Timezone"), job.timezone()),
             meta(
                 tr("Model"),
-                job.model.as_deref().unwrap_or(tr("Default (global model)"))
+                job.model.as_deref().unwrap_or(tr("Default (global model)")),
             ),
             text(tr("PROMPT")).size(10).style(muted).into(),
             text(&job.prompt).size(13).into(),
             text(tr("RUN HISTORY")).size(10).style(muted).into(),
         ]);
         if let Some(error) = &job.last_error {
-            detail = detail.push(text(crate::tr_format!("Last run failed: {error}", "上次运行失败。{error}", "上次執行失敗。{error}")).size(12).style(
-                |theme: &Theme| text_widget::Style {
+            detail = detail.push(
+                text(crate::tr_format!(
+                    "Last run failed: {error}",
+                    "上次运行失败。{error}",
+                    "上次執行失敗。{error}"
+                ))
+                .size(12)
+                .style(|theme: &Theme| text_widget::Style {
                     color: Some(theme.palette().danger),
-                },
-            ));
+                }),
+            );
         }
         if runs.is_empty() {
             detail = detail.push(text(tr("No runs yet")).size(12).style(muted));
         }
         for run in runs {
             if let Some(id) = &run.gateway_session {
-                detail = detail.push(button(text(tr("Open run chat")).size(11)).on_press(Action::OpenRunChat(id.clone())).style(quiet));
+                detail = detail.push(
+                    button(text(tr("Open run chat")).size(11))
+                        .on_press(Action::OpenRunChat(id.clone()))
+                        .style(quiet),
+                );
             }
             detail = detail.push(
                 button(
@@ -1239,7 +1978,10 @@ impl Scheduled {
         let local = delivery_label("local");
         let inbox = delivery_label("inbox");
         let mut destinations = vec![local, inbox];
-        if let Some(job) = self.jobs.iter().find(|job| editor.id.as_ref() == Some(&job.id))
+        if let Some(job) = self
+            .jobs
+            .iter()
+            .find(|job| editor.id.as_ref() == Some(&job.id))
             && job.deliver.starts_with("channel:")
         {
             destinations.push(job.deliver.as_str());
@@ -1259,9 +2001,11 @@ impl Scheduled {
                         .padding(8),
                 )
                 .push(
-                    text(tr("Cron expression, or phrases like every hour or weekdays at 9am."))
-                        .size(11)
-                        .style(muted),
+                    text(tr(
+                        "Cron expression, or phrases like every hour or weekdays at 9am.",
+                    ))
+                    .size(11)
+                    .style(muted),
                 );
         }
         fields = fields
@@ -1342,8 +2086,13 @@ impl Scheduled {
 }
 /// Seconds since a live run started, or since it was claimed if it has not started yet.
 fn running_seconds(run: &Run) -> u64 {
-    run.started_at.as_deref().unwrap_or(&run.claimed_at).parse::<chrono::DateTime<Utc>>()
-        .map_or(0, |at| u64::try_from(Utc::now().signed_duration_since(at).num_seconds()).unwrap_or(0))
+    run.started_at
+        .as_deref()
+        .unwrap_or(&run.claimed_at)
+        .parse::<chrono::DateTime<Utc>>()
+        .map_or(0, |at| {
+            u64::try_from(Utc::now().signed_duration_since(at).num_seconds()).unwrap_or(0)
+        })
 }
 fn semibold() -> iced::Font {
     iced::Font {
@@ -1425,19 +2174,32 @@ fn meta<'a>(label: &'a str, value: &'a str) -> Element<'a, Action> {
 }
 
 fn delivery_label(deliver: &str) -> &str {
-    match deliver { "" | "local" => tr("This desktop"), "inbox" => tr("Profile Inbox"), route => route }
+    match deliver {
+        "" | "local" => tr("This desktop"),
+        "inbox" => tr("Profile Inbox"),
+        route => route,
+    }
 }
 
 /// The delivery route a picker label names: the two fixed choices by their label, a channel as is.
 fn delivery_target<'a>(label: &'a str, local: &str, inbox: &str) -> &'a str {
-    if label == local { "local" } else if label == inbox { "inbox" } else { label }
+    if label == local {
+        "local"
+    } else if label == inbox {
+        "inbox"
+    } else {
+        label
+    }
 }
 
 /// An unread Inbox row names its routine in the medium weight; a read one uses the regular face.
 fn inbox_name_font(unread: bool) -> iced::Font {
-    if unread { ui::medium() } else { iced::Font::default() }
+    if unread {
+        ui::medium()
+    } else {
+        iced::Font::default()
+    }
 }
-
 
 #[cfg(test)]
 mod import_controls;
@@ -1445,26 +2207,46 @@ mod import_controls;
 #[cfg(test)]
 mod trigger_tests {
     use super::*;
-    use mercury_engine::cron::Outcome;
     use iced::futures::StreamExt;
+    use mercury_engine::cron::Outcome;
     use serde_json::json;
 
     fn config() -> Config {
-        Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None, base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new() }
+        Config {
+            kind: Default::default(),
+            commandcode_env_zdr: None,
+            cliproxyapi: None,
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model: "fixture".into(),
+            api_key: String::new(),
+        }
     }
 
     #[test]
     fn chinese_template_choices_keep_schedule_ids_when_opening_the_editor() {
         use crate::i18n::{Language, activate};
-        let i = crate::routines::TEMPLATES.iter().position(|t| t.key == "custom-reminder").unwrap();
+        let i = crate::routines::TEMPLATES
+            .iter()
+            .position(|t| t.key == "custom-reminder")
+            .unwrap();
         activate(Some(Language::Traditional));
         let mut scheduled = Scheduled::new();
         let _ = scheduled.update(Action::TemplatePick(i), config());
-        let labels = crate::interaction_tests::element_texts(scheduled.templates_view().map(crate::Message::Scheduled));
-        assert!(labels.iter().any(|s| s == "本機時間，24 小時制，例如 08:00"));
+        let labels = crate::interaction_tests::element_texts(
+            scheduled.templates_view().map(crate::Message::Scheduled),
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|s| s == "本機時間，24 小時制，例如 08:00")
+        );
         let days = Choice("weekdays".into());
         assert_eq!(days.to_string(), "工作日");
-        for (key, value) in [("recurrence", days.0), ("time", "09:00".into()), ("what", "Review 週報".into())] {
+        for (key, value) in [
+            ("recurrence", days.0),
+            ("time", "09:00".into()),
+            ("what", "Review 週報".into()),
+        ] {
             let _ = scheduled.update(Action::TemplateSlot(key.into(), value), config());
         }
         let _ = scheduled.update(Action::TemplateUse, config());
@@ -1480,15 +2262,22 @@ mod trigger_tests {
         let task = scheduled.update(action, config());
         let mut actions = iced_runtime::task::into_stream(task).unwrap();
         while let Some(action) = actions.next().await {
-            if let iced_runtime::Action::Output(action) = action { let _ = scheduled.update(action, config()); }
+            if let iced_runtime::Action::Output(action) = action {
+                let _ = scheduled.update(action, config());
+            }
         }
     }
 
-    async fn apply_task(scheduled: &mut Scheduled, start: impl FnOnce(&mut Scheduled) -> Task<Action>) {
+    async fn apply_task(
+        scheduled: &mut Scheduled,
+        start: impl FnOnce(&mut Scheduled) -> Task<Action>,
+    ) {
         let task = start(scheduled);
         let mut actions = iced_runtime::task::into_stream(task).unwrap();
         while let Some(action) = actions.next().await {
-            if let iced_runtime::Action::Output(action) = action { let _ = scheduled.update(action, config()); }
+            if let iced_runtime::Action::Output(action) = action {
+                let _ = scheduled.update(action, config());
+            }
         }
     }
 
@@ -1500,10 +2289,18 @@ mod trigger_tests {
     async fn activating_an_import_uses_the_reviewed_revision_and_local_profile_model() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open_gateway(directory.path()).unwrap();
-        let job = store.stage_import(Draft {
-            prompt: "Summarize".into(), model: Some("old".into()), provider: Some("prior".into()),
-            schedule: "every 30m".into(), ..Draft::default()
-        }, Utc::now()).unwrap();
+        let job = store
+            .stage_import(
+                Draft {
+                    prompt: "Summarize".into(),
+                    model: Some("old".into()),
+                    provider: Some("prior".into()),
+                    schedule: "every 30m".into(),
+                    ..Draft::default()
+                },
+                Utc::now(),
+            )
+            .unwrap();
         let mut scheduled = Scheduled::new();
         scheduled.profile = Some(directory.path().to_owned());
         scheduled.store = Some(Store::open_view(directory.path()).unwrap());
@@ -1523,32 +2320,96 @@ mod trigger_tests {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open_gateway(directory.path()).unwrap();
         let now = cron::instant("2026-12-01T09:00:00Z").unwrap();
-        let first = store.create(Draft { prompt: "First routine".into(), ..Draft::default() }, now).unwrap();
-        let second = store.create(Draft { prompt: "Second routine".into(), ..Draft::default() }, now).unwrap();
-        let first_run = store.claim_gateway_now(&first.id, "first-run", now).unwrap();
-        store.finish(&first_run, Outcome::Completed { output: "first result".into() }, now).unwrap();
-        let second_run = store.claim_gateway_now(&second.id, "second-run", now).unwrap();
-        store.finish(&second_run, Outcome::Completed { output: "second result".into() }, now).unwrap();
+        let first = store
+            .create(
+                Draft {
+                    prompt: "First routine".into(),
+                    ..Draft::default()
+                },
+                now,
+            )
+            .unwrap();
+        let second = store
+            .create(
+                Draft {
+                    prompt: "Second routine".into(),
+                    ..Draft::default()
+                },
+                now,
+            )
+            .unwrap();
+        let first_run = store
+            .claim_gateway_now(&first.id, "first-run", now)
+            .unwrap();
+        store
+            .finish(
+                &first_run,
+                Outcome::Completed {
+                    output: "first result".into(),
+                },
+                now,
+            )
+            .unwrap();
+        let second_run = store
+            .claim_gateway_now(&second.id, "second-run", now)
+            .unwrap();
+        store
+            .finish(
+                &second_run,
+                Outcome::Completed {
+                    output: "second result".into(),
+                },
+                now,
+            )
+            .unwrap();
 
         let mut scheduled = Scheduled::new();
         scheduled.store = Some(Store::open_view(directory.path()).unwrap());
         apply(&mut scheduled, Action::Select(first.id.clone())).await;
         assert_eq!(scheduled.selected.as_deref(), Some(first.id.as_str()));
-        assert_eq!(scheduled.recent_runs(&first.id, 5), vec![(first_run.run.id.clone(), cron::stamp(now))]);
-        assert_eq!(scheduled.recent_runs(&second.id, 5), vec![(second_run.run.id.clone(), cron::stamp(now))]);
+        assert_eq!(
+            scheduled.recent_runs(&first.id, 5),
+            vec![(first_run.run.id.clone(), cron::stamp(now))]
+        );
+        assert_eq!(
+            scheduled.recent_runs(&second.id, 5),
+            vec![(second_run.run.id.clone(), cron::stamp(now))]
+        );
         assert_eq!(scheduled.runs_for(&first.id).len(), 1);
         assert_eq!(scheduled.runs_for(&second.id).len(), 1);
 
         let later = now + chrono::Duration::minutes(1);
-        let latest = store.claim_gateway_now(&second.id, "second-again", later).unwrap();
-        store.finish(&latest, Outcome::Completed { output: "new result".into() }, later).unwrap();
+        let latest = store
+            .claim_gateway_now(&second.id, "second-again", later)
+            .unwrap();
+        store
+            .finish(
+                &latest,
+                Outcome::Completed {
+                    output: "new result".into(),
+                },
+                later,
+            )
+            .unwrap();
         apply(&mut scheduled, Action::Tick).await;
         assert_eq!(scheduled.selected.as_deref(), Some(first.id.as_str()));
-        assert_eq!(scheduled.recent_runs(&second.id, 1), vec![(latest.run.id.clone(), cron::stamp(later))]);
-        assert_eq!(scheduled.recent_runs(&second.id, 5), vec![(latest.run.id, cron::stamp(later)), (second_run.run.id, cron::stamp(now))]);
+        assert_eq!(
+            scheduled.recent_runs(&second.id, 1),
+            vec![(latest.run.id.clone(), cron::stamp(later))]
+        );
+        assert_eq!(
+            scheduled.recent_runs(&second.id, 5),
+            vec![
+                (latest.run.id, cron::stamp(later)),
+                (second_run.run.id, cron::stamp(now))
+            ]
+        );
 
         apply(&mut scheduled, Action::Select(second.id.clone())).await;
-        assert_eq!(scheduled.recent_runs(&first.id, 5), vec![(first_run.run.id, cron::stamp(now))]);
+        assert_eq!(
+            scheduled.recent_runs(&first.id, 5),
+            vec![(first_run.run.id, cron::stamp(now))]
+        );
         assert_eq!(scheduled.runs_for(&first.id).len(), 1);
         assert_eq!(scheduled.runs_for(&second.id).len(), 2);
     }
@@ -1563,17 +2424,25 @@ mod trigger_tests {
         let mut scheduled = Scheduled::new();
         scheduled.store = Some(Store::open_view(root).unwrap());
         scheduled.profile = Some(root.to_owned());
-        let i = crate::routines::TEMPLATES.iter().position(|t| t.key == "morning-brief").unwrap();
+        let i = crate::routines::TEMPLATES
+            .iter()
+            .position(|t| t.key == "morning-brief")
+            .unwrap();
         let _ = scheduled.update(Action::New, config());
         let _ = scheduled.update(Action::TemplatePick(i), config());
         let _ = scheduled.update(Action::TemplateUse, config());
         let prompt = scheduled.editor.as_ref().unwrap().prompt.text();
         assert!(prompt.contains(WORKSPACE_ID));
         assert!(!prompt.contains("references/daily-brief.md"));
-        skill_catalog::install(other.path(), WORKSPACE_ID).await.unwrap();
+        skill_catalog::install(other.path(), WORKSPACE_ID)
+            .await
+            .unwrap();
         let [current, previous] = skill_catalog::workspace_ids();
         assert_ne!(current, previous);
-        assert_eq!(scheduled.editor.as_ref().unwrap().draft.required_skills, [current]);
+        assert_eq!(
+            scheduled.editor.as_ref().unwrap().draft.required_skills,
+            [current]
+        );
         for expected in ["Install ", "disabled"] {
             for id in [current, previous] {
                 scheduled.editor.as_mut().unwrap().draft.required_skills = vec![id.to_owned()];
@@ -1586,7 +2455,8 @@ mod trigger_tests {
             }
             if expected == "Install " {
                 // An older profile keeps the document under its original catalog key.
-                let saved = serde_json::json!({"installed":{(previous):"Legacy briefing instructions"}});
+                let saved =
+                    serde_json::json!({"installed":{(previous):"Legacy briefing instructions"}});
                 std::fs::write(root.join("desktop-skills.json"), saved.to_string()).unwrap();
                 skill_catalog::enable(root, WORKSPACE_ID, false).unwrap();
             }
@@ -1629,43 +2499,89 @@ mod trigger_tests {
         // A save that fails keeps the editor, its text and its draft key.
         apply(&mut scheduled, Action::SavePaused).await;
         assert!(scheduled.error.is_some(), "an empty prompt is refused");
-        let key = scheduled.editor.as_ref().unwrap().draft_key.clone().expect("the first attempt names the draft");
+        let key = scheduled
+            .editor
+            .as_ref()
+            .unwrap()
+            .draft_key
+            .clone()
+            .expect("the first attempt names the draft");
         assert!(store.jobs().unwrap().is_empty());
-        scheduled.editor.as_mut().unwrap().prompt = text_editor::Content::with_text("Summarize the inbox");
+        scheduled.editor.as_mut().unwrap().prompt =
+            text_editor::Content::with_text("Summarize the inbox");
         scheduled.editor.as_mut().unwrap().draft.schedule = "* * * * *".into();
 
         // The reply to the first save is lost: the editor is still open when the user saves again.
         let lost = scheduled.update(Action::SavePaused, config());
         let mut replies = iced_runtime::task::into_stream(lost).unwrap();
-        let Some(iced_runtime::Action::Output(Action::Saved(_, Ok(first)))) = replies.next().await else {
+        let Some(iced_runtime::Action::Output(Action::Saved(_, Ok(first)))) = replies.next().await
+        else {
             panic!("the first save commits");
         };
         scheduled.busy = false;
-        assert_eq!(scheduled.editor.as_ref().unwrap().draft_key.as_deref(), Some(key.as_str()));
+        assert_eq!(
+            scheduled.editor.as_ref().unwrap().draft_key.as_deref(),
+            Some(key.as_str())
+        );
         apply(&mut scheduled, Action::SavePaused).await;
         assert!(scheduled.error.is_none(), "{:?}", scheduled.error);
         assert!(scheduled.editor.is_none());
         assert_eq!(scheduled.selected.as_deref(), Some(first.id.as_str()));
 
         let jobs = store.jobs().unwrap();
-        assert_eq!(jobs.len(), 1, "the retry returned the routine the first attempt saved");
-        assert_eq!((jobs[0].enabled, jobs[0].state.as_str(), jobs[0].next_run_at.as_deref()), (false, "paused", None));
-        assert!(store.claim_due(Utc::now() + chrono::Duration::minutes(5)).unwrap().is_empty(), "it waits for Resume");
+        assert_eq!(
+            jobs.len(),
+            1,
+            "the retry returned the routine the first attempt saved"
+        );
+        assert_eq!(
+            (
+                jobs[0].enabled,
+                jobs[0].state.as_str(),
+                jobs[0].next_run_at.as_deref()
+            ),
+            (false, "paused", None)
+        );
+        assert!(
+            store
+                .claim_due(Utc::now() + chrono::Duration::minutes(5))
+                .unwrap()
+                .is_empty(),
+            "it waits for Resume"
+        );
 
         // Create still schedules, and an existing routine has no paused save.
         let _ = scheduled.update(Action::Scratch, config());
-        scheduled.editor.as_mut().unwrap().prompt = text_editor::Content::with_text("Check the build");
+        scheduled.editor.as_mut().unwrap().prompt =
+            text_editor::Content::with_text("Check the build");
         scheduled.editor.as_mut().unwrap().model = " routine-model ".into();
         apply(&mut scheduled, Action::Save).await;
-        let created = store.jobs().unwrap().into_iter().find(|job| job.prompt == "Check the build").unwrap();
+        let created = store
+            .jobs()
+            .unwrap()
+            .into_iter()
+            .find(|job| job.prompt == "Check the build")
+            .unwrap();
         assert!(created.enabled && created.next_run_at.is_some());
-        assert_eq!(created.model.as_deref(), Some("routine-model"), "a typed model is saved trimmed");
+        assert_eq!(
+            created.model.as_deref(),
+            Some("routine-model"),
+            "a typed model is saved trimmed"
+        );
         assert_eq!(jobs[0].model, None, "an empty model field saves none");
         scheduled.jobs = store.jobs().unwrap();
         let _ = scheduled.update(Action::Edit(created.id.clone()), config());
         apply(&mut scheduled, Action::SavePaused).await;
-        let edited = store.jobs().unwrap().into_iter().find(|job| job.id == created.id).unwrap();
-        assert!(edited.enabled, "saving an existing routine keeps it scheduled");
+        let edited = store
+            .jobs()
+            .unwrap()
+            .into_iter()
+            .find(|job| job.id == created.id)
+            .unwrap();
+        assert!(
+            edited.enabled,
+            "saving an existing routine keeps it scheduled"
+        );
         assert_eq!(store.jobs().unwrap().len(), 2);
 
         // A draft held for more than a day says so once, and the next save starts a new one.
@@ -1673,19 +2589,43 @@ mod trigger_tests {
         let editor = scheduled.editor.as_mut().unwrap();
         editor.prompt = text_editor::Content::with_text("Read the news");
         let made = (Utc::now() - chrono::Duration::hours(25)).timestamp_millis();
-        editor.draft_key = Some(format!("{:08x}-{:04x}-7a52-8a0e-9c1d3f2a6b7c", made >> 16, made & 0xffff));
+        editor.draft_key = Some(format!(
+            "{:08x}-{:04x}-7a52-8a0e-9c1d3f2a6b7c",
+            made >> 16,
+            made & 0xffff
+        ));
         let _ = scheduled.update(Action::SavePaused, config());
-        assert!(scheduled.error.as_deref().is_some_and(|error| error.contains("waited too long")), "{:?}", scheduled.error);
+        assert!(
+            scheduled
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("waited too long")),
+            "{:?}",
+            scheduled.error
+        );
         assert!(scheduled.editor.as_ref().unwrap().draft_key.is_none());
         assert_eq!(store.jobs().unwrap().len(), 2);
         apply(&mut scheduled, Action::SavePaused).await;
         assert!(scheduled.error.is_none(), "{:?}", scheduled.error);
-        assert_eq!(store.jobs().unwrap().iter().filter(|job| job.prompt == "Read the news" && !job.enabled).count(), 1);
+        assert_eq!(
+            store
+                .jobs()
+                .unwrap()
+                .iter()
+                .filter(|job| job.prompt == "Read the news" && !job.enabled)
+                .count(),
+            1
+        );
 
         // The missed-run choice is part of the draft that is saved.
         let _ = scheduled.update(Action::Scratch, config());
         let choice = |scheduled: &Scheduled| scheduled.editor.as_ref().unwrap().draft.catch_up;
-        for (picked, saved) in [(CatchUp::Run, Some(true)), (CatchUp::Skip, Some(false)), (CatchUp::Default, None), (CatchUp::Skip, Some(false))] {
+        for (picked, saved) in [
+            (CatchUp::Run, Some(true)),
+            (CatchUp::Skip, Some(false)),
+            (CatchUp::Default, None),
+            (CatchUp::Skip, Some(false)),
+        ] {
             let _ = scheduled.update(Action::CatchUp(picked), config());
             assert_eq!(choice(&scheduled), saved);
         }
@@ -1696,10 +2636,19 @@ mod trigger_tests {
         scheduled.busy = true;
         for save in [Action::Save, Action::SavePaused] {
             let ignored = scheduled.update(save, config());
-            assert!(iced_runtime::task::into_stream(ignored).is_none(), "a busy screen starts no save");
+            assert!(
+                iced_runtime::task::into_stream(ignored).is_none(),
+                "a busy screen starts no save"
+            );
         }
         assert!(scheduled.editor.as_ref().unwrap().draft_key.is_none());
-        assert!(store.jobs().unwrap().iter().all(|job| job.prompt != "Sent twice"));
+        assert!(
+            store
+                .jobs()
+                .unwrap()
+                .iter()
+                .all(|job| job.prompt != "Sent twice")
+        );
     }
 
     #[tokio::test]
@@ -1709,22 +2658,46 @@ mod trigger_tests {
         scheduled.profile = Some(first.path().to_owned());
         scheduled.store = Some(Store::open_view(first.path()).unwrap());
         let _ = scheduled.update(Action::Scratch, config());
-        scheduled.editor.as_mut().unwrap().prompt = text_editor::Content::with_text("Summarize the inbox");
+        scheduled.editor.as_mut().unwrap().prompt =
+            text_editor::Content::with_text("Summarize the inbox");
         let saving = scheduled.update(Action::SavePaused, config());
 
         // The user switches profile and starts another routine before the save answers.
-        apply_task(&mut scheduled, |scheduled| scheduled.reset(Some(second.path().to_owned()), None)).await;
+        apply_task(&mut scheduled, |scheduled| {
+            scheduled.reset(Some(second.path().to_owned()), None)
+        })
+        .await;
         let _ = scheduled.update(Action::Scratch, config());
-        scheduled.editor.as_mut().unwrap().prompt = text_editor::Content::with_text("Second profile draft");
+        scheduled.editor.as_mut().unwrap().prompt =
+            text_editor::Content::with_text("Second profile draft");
 
         let mut replies = iced_runtime::task::into_stream(saving).unwrap();
         while let Some(reply) = replies.next().await {
-            if let iced_runtime::Action::Output(action) = reply { let _ = scheduled.update(action, config()); }
+            if let iced_runtime::Action::Output(action) = reply {
+                let _ = scheduled.update(action, config());
+            }
         }
-        assert_eq!(scheduled.editor.as_ref().unwrap().prompt.text(), "Second profile draft", "the late reply leaves the new editor open");
+        assert_eq!(
+            scheduled.editor.as_ref().unwrap().prompt.text(),
+            "Second profile draft",
+            "the late reply leaves the new editor open"
+        );
         assert!(scheduled.selected.is_none() && !scheduled.busy);
-        assert_eq!(Store::open_gateway(first.path()).unwrap().jobs().unwrap().len(), 1);
-        assert!(Store::open_gateway(second.path()).unwrap().jobs().unwrap().is_empty());
+        assert_eq!(
+            Store::open_gateway(first.path())
+                .unwrap()
+                .jobs()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            Store::open_gateway(second.path())
+                .unwrap()
+                .jobs()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -1732,9 +2705,16 @@ mod trigger_tests {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open_gateway(directory.path()).unwrap();
         let channel = format!("channel:route-{}", "a".repeat(64));
-        let job = store.create(Draft {
-            prompt: "Summarize".into(), deliver: channel.clone(), ..Draft::default()
-        }, Utc::now()).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "Summarize".into(),
+                    deliver: channel.clone(),
+                    ..Draft::default()
+                },
+                Utc::now(),
+            )
+            .unwrap();
         let mut scheduled = Scheduled::new();
         scheduled.store = Some(Store::open_view(directory.path()).unwrap());
         scheduled.jobs = vec![job.clone()];
@@ -1755,18 +2735,52 @@ mod trigger_tests {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open_gateway(directory.path()).unwrap();
         let now = Utc::now();
-        let job = store.create(Draft { name: "Long check".into(), script: "check.py".into(), no_agent: true, ..Draft::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    name: "Long check".into(),
+                    script: "check.py".into(),
+                    no_agent: true,
+                    ..Draft::default()
+                },
+                now,
+            )
+            .unwrap();
         let mut scheduled = Scheduled::new();
         scheduled.profile = Some(directory.path().to_owned());
         scheduled.store = Some(Store::open_view(directory.path()).unwrap());
         refresh(&mut scheduled).await;
         assert_eq!(scheduled.running_for(&job.id), None);
-        let claim = store.claim_gateway_now(&job.id, "request", now - chrono::Duration::seconds(90)).unwrap();
+        let claim = store
+            .claim_gateway_now(&job.id, "request", now - chrono::Duration::seconds(90))
+            .unwrap();
         refresh(&mut scheduled).await;
-        assert!(scheduled.running_for(&job.id).is_some_and(|secs| secs >= 90), "{:?}", scheduled.running_for(&job.id));
+        assert!(
+            scheduled
+                .running_for(&job.id)
+                .is_some_and(|secs| secs >= 90),
+            "{:?}",
+            scheduled.running_for(&job.id)
+        );
         assert!(scheduled.live(&job.id).is_some());
-        assert_eq!(super::super::routines::classify(&scheduled.jobs[0], scheduled.running_for(&job.id).is_some(), now).1, "Running");
-        store.finish(&claim, Outcome::Completed { output: "done".into() }, now).unwrap();
+        assert_eq!(
+            super::super::routines::classify(
+                &scheduled.jobs[0],
+                scheduled.running_for(&job.id).is_some(),
+                now
+            )
+            .1,
+            "Running"
+        );
+        store
+            .finish(
+                &claim,
+                Outcome::Completed {
+                    output: "done".into(),
+                },
+                now,
+            )
+            .unwrap();
         refresh(&mut scheduled).await;
         assert_eq!(scheduled.running_for(&job.id), None);
         assert_eq!(scheduled.live(&job.id), None);
@@ -1777,24 +2791,62 @@ mod trigger_tests {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open_gateway(directory.path()).unwrap();
         let now = Utc::now();
-        let job = store.create(Draft { name: "Script check".into(), script: "check.py".into(), no_agent: true, ..Draft::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    name: "Script check".into(),
+                    script: "check.py".into(),
+                    no_agent: true,
+                    ..Draft::default()
+                },
+                now,
+            )
+            .unwrap();
         let mut scheduled = Scheduled::new();
         scheduled.profile = Some(directory.path().to_owned());
         scheduled.store = Some(Store::open_view(directory.path()).unwrap());
         let request = scheduled.trigger_identity(&job.id).unwrap();
         let claim = store.claim_gateway_now(&job.id, &request, now).unwrap();
-        store.finish(&claim, Outcome::Completed { output: "disk ok".into() }, now).unwrap();
-        let result = TriggerResult::from_reply(&json!({"run_id":claim.run.id,"session_id":null,"status":"completed","error":null})).unwrap();
-        assert_eq!(scheduled.acknowledge_trigger(&job.id, &request, Ok(result)).unwrap(), TriggerResult::Completed { run_id: claim.run.id.clone() });
-        assert_ne!(scheduled.trigger_identity(&job.id).unwrap(), request, "another click must start a new run");
+        store
+            .finish(
+                &claim,
+                Outcome::Completed {
+                    output: "disk ok".into(),
+                },
+                now,
+            )
+            .unwrap();
+        let result = TriggerResult::from_reply(
+            &json!({"run_id":claim.run.id,"session_id":null,"status":"completed","error":null}),
+        )
+        .unwrap();
+        assert_eq!(
+            scheduled
+                .acknowledge_trigger(&job.id, &request, Ok(result))
+                .unwrap(),
+            TriggerResult::Completed {
+                run_id: claim.run.id.clone()
+            }
+        );
+        assert_ne!(
+            scheduled.trigger_identity(&job.id).unwrap(),
+            request,
+            "another click must start a new run"
+        );
         let task = scheduled.update(Action::Refresh, config());
         let mut actions = iced_runtime::task::into_stream(task).unwrap();
         while let Some(action) = actions.next().await {
-            if let iced_runtime::Action::Output(action) = action { let _ = scheduled.update(action, config()); }
+            if let iced_runtime::Action::Output(action) = action {
+                let _ = scheduled.update(action, config());
+            }
         }
         assert_eq!(scheduled.selected.as_deref(), Some(job.id.as_str()));
         assert_eq!(scheduled.shown_run.as_deref(), Some(claim.run.id.as_str()));
-        let shown = scheduled.runs_for(&job.id).iter().find(|run| Some(run.id.as_str()) == scheduled.shown_run.as_deref()).unwrap();
+        let shown = scheduled
+            .runs_for(&job.id)
+            .iter()
+            .find(|run| Some(run.id.as_str()) == scheduled.shown_run.as_deref())
+            .unwrap();
         assert_eq!(shown.output, "disk ok");
         assert!(shown.gateway_session.is_none());
     }
@@ -1805,16 +2857,35 @@ mod trigger_tests {
         let mut scheduled = Scheduled::new();
         scheduled.profile = Some(directory.path().to_owned());
         let request = scheduled.trigger_identity("job").unwrap();
-        let failed = TriggerResult::from_reply(&json!({"run_id":"failed-run","session_id":null,"status":"failed","error":"script failed"}));
-        assert_eq!(scheduled.acknowledge_trigger("job", &request, failed), Err("script failed".into()));
+        let failed = TriggerResult::from_reply(
+            &json!({"run_id":"failed-run","session_id":null,"status":"failed","error":"script failed"}),
+        );
+        assert_eq!(
+            scheduled.acknowledge_trigger("job", &request, failed),
+            Err("script failed".into())
+        );
         assert_eq!(scheduled.trigger_identity("job").unwrap(), request);
-        assert!(scheduled.acknowledge_trigger("job", &request, Err("connection lost".into())).is_err());
+        assert!(
+            scheduled
+                .acknowledge_trigger("job", &request, Err("connection lost".into()))
+                .is_err()
+        );
         assert_eq!(scheduled.trigger_identity("job").unwrap(), request);
-        let chat = TriggerResult::from_reply(&json!({"run_id":"chat-run","session_id":"run-chat","status":"running"})).unwrap();
-        assert_eq!(scheduled.acknowledge_trigger("job", &request, Ok(chat)).unwrap(), TriggerResult::Chat("run-chat".into()));
+        let chat = TriggerResult::from_reply(
+            &json!({"run_id":"chat-run","session_id":"run-chat","status":"running"}),
+        )
+        .unwrap();
+        assert_eq!(
+            scheduled
+                .acknowledge_trigger("job", &request, Ok(chat))
+                .unwrap(),
+            TriggerResult::Chat("run-chat".into())
+        );
         assert_ne!(scheduled.trigger_identity("job").unwrap(), request);
         assert!(scheduled.shown_run.is_none());
-        assert!(TriggerResult::from_reply(&json!({"session_id":null,"status":"completed"})).is_err());
+        assert!(
+            TriggerResult::from_reply(&json!({"session_id":null,"status":"completed"})).is_err()
+        );
     }
 
     fn inbox_scheduled(root: &std::path::Path) -> Scheduled {
@@ -1829,77 +2900,232 @@ mod trigger_tests {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open_gateway(directory.path()).unwrap();
         let now = Utc::now();
-        let job = store.create(Draft { name: "Morning brief".into(), prompt: "summarize".into(), deliver: "inbox".into(), paused: true, ..Draft::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    name: "Morning brief".into(),
+                    prompt: "summarize".into(),
+                    deliver: "inbox".into(),
+                    paused: true,
+                    ..Draft::default()
+                },
+                now,
+            )
+            .unwrap();
         let claim = store.claim_gateway_now(&job.id, "inbox-run", now).unwrap();
-        store.bind_gateway_session(&claim.run.id, "run-chat").unwrap(); store.bind_gateway_routine(&claim.run.id, "routine-chat").unwrap();
-        store.begin(&claim, now).unwrap(); store.finish_gateway_inbox(&claim, "the brief".into(), now).unwrap();
+        store
+            .bind_gateway_session(&claim.run.id, "run-chat")
+            .unwrap();
+        store
+            .bind_gateway_routine(&claim.run.id, "routine-chat")
+            .unwrap();
+        store.begin(&claim, now).unwrap();
+        store
+            .finish_gateway_inbox(&claim, "the brief".into(), now)
+            .unwrap();
         let item = store.inbox_items(10).unwrap().0.remove(0);
-        let texts = |element: Element<'_, Action>| crate::interaction_tests::element_texts(element.map(crate::Message::Scheduled));
+        let texts = |element: Element<'_, Action>| {
+            crate::interaction_tests::element_texts(element.map(crate::Message::Scheduled))
+        };
         let mut scheduled = inbox_scheduled(directory.path());
         refresh(&mut scheduled).await;
-        assert!(scheduled.inbox.len() == 1 && scheduled.inbox_unread == 1 && scheduled.unread_badge().as_deref() == Some("1") && !scheduled.inbox_open);
+        assert!(
+            scheduled.inbox.len() == 1
+                && scheduled.inbox_unread == 1
+                && scheduled.unread_badge().as_deref() == Some("1")
+                && !scheduled.inbox_open
+        );
         let _ = scheduled.update(Action::InboxView(true), config());
         let rows = texts(scheduled.portal_list(true));
-        assert!(scheduled.inbox_open && rows.iter().any(|l| l == "Morning brief") && rows.iter().any(|l| l == "the brief"), "{rows:?}");
-        assert!(texts(scheduled.portal_stage(true)).iter().any(|l| l == "Pick a result"));
-        apply(&mut scheduled, Action::InboxSelect(item.id.clone())).await; refresh(&mut scheduled).await;
-        assert!(scheduled.inbox_open && scheduled.inbox_selected.as_deref() == Some(item.id.as_str()) && scheduled.inbox_unread == 0 && !store.inbox_items(10).unwrap().0[0].unread);
+        assert!(
+            scheduled.inbox_open
+                && rows.iter().any(|l| l == "Morning brief")
+                && rows.iter().any(|l| l == "the brief"),
+            "{rows:?}"
+        );
+        assert!(
+            texts(scheduled.portal_stage(true))
+                .iter()
+                .any(|l| l == "Pick a result")
+        );
+        apply(&mut scheduled, Action::InboxSelect(item.id.clone())).await;
+        refresh(&mut scheduled).await;
+        assert!(
+            scheduled.inbox_open
+                && scheduled.inbox_selected.as_deref() == Some(item.id.as_str())
+                && scheduled.inbox_unread == 0
+                && !store.inbox_items(10).unwrap().0[0].unread
+        );
         let detail = texts(scheduled.inbox_stage_body(true));
-        for expected in ["Morning brief", "the brief", "Open result chat", "Routine chat", "Show run"] { assert!(detail.iter().any(|l| l == expected), "{expected}: {detail:?}"); }
+        for expected in [
+            "Morning brief",
+            "the brief",
+            "Open result chat",
+            "Routine chat",
+            "Show run",
+        ] {
+            assert!(
+                detail.iter().any(|l| l == expected),
+                "{expected}: {detail:?}"
+            );
+        }
         let _ = scheduled.update(Action::InboxRun("missing".into(), "run".into()), config());
-        assert!(scheduled.inbox_open, "an unknown routine leaves the Inbox open");
-        scheduled.templates = true; scheduled.template = Some((0, BTreeMap::new())); scheduled.template_query = "stale".into();
-        apply(&mut scheduled, Action::InboxRun(job.id.clone(), claim.run.id.clone())).await;
-        assert!(!scheduled.inbox_open && scheduled.selected.as_deref() == Some(job.id.as_str()) && scheduled.shown_run.as_deref() == Some(claim.run.id.as_str()));
-        assert!(!scheduled.templates && scheduled.template.is_none() && scheduled.template_query.is_empty(), "following a run drops a stale template overlay");
-        let _ = scheduled.update(Action::InboxView(true), config()); apply(&mut scheduled, Action::InboxSelect(item.id.clone())).await;
+        assert!(
+            scheduled.inbox_open,
+            "an unknown routine leaves the Inbox open"
+        );
+        scheduled.templates = true;
+        scheduled.template = Some((0, BTreeMap::new()));
+        scheduled.template_query = "stale".into();
+        apply(
+            &mut scheduled,
+            Action::InboxRun(job.id.clone(), claim.run.id.clone()),
+        )
+        .await;
+        assert!(
+            !scheduled.inbox_open
+                && scheduled.selected.as_deref() == Some(job.id.as_str())
+                && scheduled.shown_run.as_deref() == Some(claim.run.id.as_str())
+        );
+        assert!(
+            !scheduled.templates
+                && scheduled.template.is_none()
+                && scheduled.template_query.is_empty(),
+            "following a run drops a stale template overlay"
+        );
+        let _ = scheduled.update(Action::InboxView(true), config());
+        apply(&mut scheduled, Action::InboxSelect(item.id.clone())).await;
         let _ = scheduled.update(Action::InboxView(false), config());
-        assert!(!scheduled.inbox_open && scheduled.inbox_selected.is_none(), "closing the page drops the open item");
-        store.set_inbox_read(&item.id, true, now).unwrap(); scheduled.inbox_selected = Some("gone".into()); refresh(&mut scheduled).await;
+        assert!(
+            !scheduled.inbox_open && scheduled.inbox_selected.is_none(),
+            "closing the page drops the open item"
+        );
+        store.set_inbox_read(&item.id, true, now).unwrap();
+        scheduled.inbox_selected = Some("gone".into());
+        refresh(&mut scheduled).await;
         assert!(scheduled.inbox_selected.is_none() && scheduled.unread_badge().is_none());
 
         // The page says what it is showing: an empty Inbox, the loaded state, its header and the New-routine tab switch.
         let blank = tempfile::tempdir().unwrap();
         let mut empty = inbox_scheduled(blank.path());
-        refresh(&mut empty).await; let _ = empty.update(Action::InboxView(true), config());
+        refresh(&mut empty).await;
+        let _ = empty.update(Action::InboxView(true), config());
         let none = texts(empty.inbox_stage_body(true));
-        assert!(none.iter().any(|l| l == "No results yet") && none.iter().any(|l| l.contains("deliver to the profile Inbox")), "{none:?}");
-        scheduled.inbox_selected = None; scheduled.loading = true;
-        assert!(texts(scheduled.inbox_stage_body(true)).iter().any(|l| l == "Pick a result"), "a loaded page does not read as loading");
-        scheduled.loading = false; scheduled.selected = Some(job.id.clone());
+        assert!(
+            none.iter().any(|l| l == "No results yet")
+                && none
+                    .iter()
+                    .any(|l| l.contains("deliver to the profile Inbox")),
+            "{none:?}"
+        );
+        scheduled.inbox_selected = None;
+        scheduled.loading = true;
+        assert!(
+            texts(scheduled.inbox_stage_body(true))
+                .iter()
+                .any(|l| l == "Pick a result"),
+            "a loaded page does not read as loading"
+        );
+        scheduled.loading = false;
+        scheduled.selected = Some(job.id.clone());
         let _ = scheduled.update(Action::InboxView(true), config());
         let stage = texts(scheduled.portal_stage(true));
-        assert_eq!(stage.iter().filter(|l| *l == "Inbox").count(), 2, "the Inbox header and its tab name it: {stage:?}");
-        assert!(stage.iter().any(|l| l.contains("1 result ·")), "the heading counts Inbox results: {stage:?}");
+        assert_eq!(
+            stage.iter().filter(|l| *l == "Inbox").count(),
+            2,
+            "the Inbox header and its tab name it: {stage:?}"
+        );
+        assert!(
+            stage.iter().any(|l| l.contains("1 result ·")),
+            "the heading counts Inbox results: {stage:?}"
+        );
         let _ = scheduled.update(Action::New, config());
-        assert!(!scheduled.inbox_open && scheduled.templates, "New routine leaves the Inbox for the template picker");
+        assert!(
+            !scheduled.inbox_open && scheduled.templates,
+            "New routine leaves the Inbox for the template picker"
+        );
         let _ = scheduled.update(Action::TemplatesClose, config());
         let closed = texts(scheduled.portal_stage(true));
-        assert!(closed.iter().any(|l| l == "Morning brief"), "a selected routine keeps its detail header: {closed:?}");
+        assert!(
+            closed.iter().any(|l| l == "Morning brief"),
+            "a selected routine keeps its detail header: {closed:?}"
+        );
 
         // Another routine's delete confirmation or unsaved edit owns the stage: following a result must not replace it.
-        let evening = store.create(Draft { name: "Evening digest".into(), prompt: "digest".into(), paused: true, ..Draft::default() }, now).unwrap();
+        let evening = store
+            .create(
+                Draft {
+                    name: "Evening digest".into(),
+                    prompt: "digest".into(),
+                    paused: true,
+                    ..Draft::default()
+                },
+                now,
+            )
+            .unwrap();
         refresh(&mut scheduled).await;
         scheduled.selected = Some(evening.id.clone());
         let _ = scheduled.update(Action::Delete(evening.id.clone()), config());
-        let _ = scheduled.update(Action::InboxView(true), config()); apply(&mut scheduled, Action::InboxSelect(item.id.clone())).await;
-        assert!(!texts(scheduled.inbox_stage_body(true)).iter().any(|l| l == "Show run"), "follow is withheld while a delete confirmation is open");
-        let _ = scheduled.update(Action::InboxRun(job.id.clone(), claim.run.id.clone()), config());
-        assert!(scheduled.inbox_open && scheduled.delete.as_deref() == Some(evening.id.as_str()), "a delete confirmation blocks following a run");
+        let _ = scheduled.update(Action::InboxView(true), config());
+        apply(&mut scheduled, Action::InboxSelect(item.id.clone())).await;
+        assert!(
+            !texts(scheduled.inbox_stage_body(true))
+                .iter()
+                .any(|l| l == "Show run"),
+            "follow is withheld while a delete confirmation is open"
+        );
+        let _ = scheduled.update(
+            Action::InboxRun(job.id.clone(), claim.run.id.clone()),
+            config(),
+        );
+        assert!(
+            scheduled.inbox_open && scheduled.delete.as_deref() == Some(evening.id.as_str()),
+            "a delete confirmation blocks following a run"
+        );
         let _ = scheduled.update(Action::DeleteCancel, config());
-        apply(&mut scheduled, Action::InboxRun(job.id.clone(), claim.run.id.clone())).await;
+        apply(
+            &mut scheduled,
+            Action::InboxRun(job.id.clone(), claim.run.id.clone()),
+        )
+        .await;
         let shown = texts(scheduled.portal_stage(true));
-        assert!(shown.iter().any(|l| l == "Morning brief") && !shown.iter().any(|l| l == "Delete routine?"), "the detail matches the header after the confirmation closes: {shown:?}");
-        let _ = scheduled.update(Action::InboxView(true), config()); apply(&mut scheduled, Action::InboxSelect(item.id.clone())).await;
+        assert!(
+            shown.iter().any(|l| l == "Morning brief")
+                && !shown.iter().any(|l| l == "Delete routine?"),
+            "the detail matches the header after the confirmation closes: {shown:?}"
+        );
+        let _ = scheduled.update(Action::InboxView(true), config());
+        apply(&mut scheduled, Action::InboxSelect(item.id.clone())).await;
         let _ = scheduled.update(Action::Edit(evening.id.clone()), config());
-        scheduled.editor.as_mut().unwrap().prompt = text_editor::Content::with_text("unsaved evening edit");
-        let _ = scheduled.update(Action::InboxRun(job.id.clone(), claim.run.id.clone()), config());
-        assert!(scheduled.inbox_open && scheduled.editor.as_ref().unwrap().prompt.text() == "unsaved evening edit", "an open editor blocks following a run and keeps its draft");
-        assert!(!texts(scheduled.inbox_stage_body(true)).iter().any(|l| l == "Show run"), "follow is withheld while an edit is open");
+        scheduled.editor.as_mut().unwrap().prompt =
+            text_editor::Content::with_text("unsaved evening edit");
+        let _ = scheduled.update(
+            Action::InboxRun(job.id.clone(), claim.run.id.clone()),
+            config(),
+        );
+        assert!(
+            scheduled.inbox_open
+                && scheduled.editor.as_ref().unwrap().prompt.text() == "unsaved evening edit",
+            "an open editor blocks following a run and keeps its draft"
+        );
+        assert!(
+            !texts(scheduled.inbox_stage_body(true))
+                .iter()
+                .any(|l| l == "Show run"),
+            "follow is withheld while an edit is open"
+        );
         let _ = scheduled.update(Action::EditorClose, config());
-        apply(&mut scheduled, Action::InboxRun(job.id.clone(), claim.run.id.clone())).await;
+        apply(
+            &mut scheduled,
+            Action::InboxRun(job.id.clone(), claim.run.id.clone()),
+        )
+        .await;
         let shown = texts(scheduled.portal_stage(true));
-        assert!(shown.iter().any(|l| l == "Morning brief") && !shown.iter().any(|l| l.contains("Evening digest")), "the detail follows the result once the editor closes: {shown:?}");
+        assert!(
+            shown.iter().any(|l| l == "Morning brief")
+                && !shown.iter().any(|l| l.contains("Evening digest")),
+            "the detail follows the result once the editor closes: {shown:?}"
+        );
     }
 
     #[tokio::test]
@@ -1907,34 +3133,117 @@ mod trigger_tests {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open_gateway(directory.path()).unwrap();
         let now = Utc::now();
-        let job = store.create(Draft { name: "Digest".into(), prompt: "summarize".into(), deliver: "inbox".into(), paused: true, ..Draft::default() }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    name: "Digest".into(),
+                    prompt: "summarize".into(),
+                    deliver: "inbox".into(),
+                    paused: true,
+                    ..Draft::default()
+                },
+                now,
+            )
+            .unwrap();
         for i in 0..51i64 {
             let at = now + chrono::Duration::seconds(i);
-            let claim = store.claim_gateway_now(&job.id, &format!("digest-{i:02}"), at).unwrap();
-            store.begin(&claim, at).unwrap(); store.finish_gateway_inbox(&claim, format!("output {i:02}"), at).unwrap();
+            let claim = store
+                .claim_gateway_now(&job.id, &format!("digest-{i:02}"), at)
+                .unwrap();
+            store.begin(&claim, at).unwrap();
+            store
+                .finish_gateway_inbox(&claim, format!("output {i:02}"), at)
+                .unwrap();
         }
-        let texts = |element: Element<'_, Action>| crate::interaction_tests::element_texts(element.map(crate::Message::Scheduled));
+        let texts = |element: Element<'_, Action>| {
+            crate::interaction_tests::element_texts(element.map(crate::Message::Scheduled))
+        };
         let mut scheduled = inbox_scheduled(directory.path());
         refresh(&mut scheduled).await;
-        assert_eq!((scheduled.inbox.len(), scheduled.inbox_total, scheduled.inbox_next), (50, 51, Some(50)), "the first page names the next one");
-        for item in store.inbox_items(51).unwrap().0.iter().take(50) { store.set_inbox_read(&item.id, true, now).unwrap(); }
+        assert_eq!(
+            (
+                scheduled.inbox.len(),
+                scheduled.inbox_total,
+                scheduled.inbox_next
+            ),
+            (50, 51, Some(50)),
+            "the first page names the next one"
+        );
+        for item in store.inbox_items(51).unwrap().0.iter().take(50) {
+            store.set_inbox_read(&item.id, true, now).unwrap();
+        }
         refresh(&mut scheduled).await;
-        assert_eq!((scheduled.inbox.len(), scheduled.inbox_unread, scheduled.unread_badge().as_deref()), (50, 1, Some("1")), "the unread result sits beyond the first page");
+        assert_eq!(
+            (
+                scheduled.inbox.len(),
+                scheduled.inbox_unread,
+                scheduled.unread_badge().as_deref()
+            ),
+            (50, 1, Some("1")),
+            "the unread result sits beyond the first page"
+        );
         let _ = scheduled.update(Action::InboxView(true), config());
-        assert!(texts(scheduled.portal_list(true)).iter().any(|l| l == "Load older results"));
-        apply(&mut scheduled, Action::InboxMore).await; refresh(&mut scheduled).await;
-        assert_eq!((scheduled.inbox.len(), scheduled.inbox_total, scheduled.inbox_next), (51, 51, None), "the older page arrives");
-        assert!(!texts(scheduled.portal_list(true)).iter().any(|l| l == "Load older results"));
+        assert!(
+            texts(scheduled.portal_list(true))
+                .iter()
+                .any(|l| l == "Load older results")
+        );
+        apply(&mut scheduled, Action::InboxMore).await;
+        refresh(&mut scheduled).await;
+        assert_eq!(
+            (
+                scheduled.inbox.len(),
+                scheduled.inbox_total,
+                scheduled.inbox_next
+            ),
+            (51, 51, None),
+            "the older page arrives"
+        );
+        assert!(
+            !texts(scheduled.portal_list(true))
+                .iter()
+                .any(|l| l == "Load older results")
+        );
         let oldest = scheduled.inbox.last().unwrap().clone();
-        assert!(oldest.output == "output 00" && oldest.unread, "the oldest result is the one that was hidden");
-        assert!(texts(scheduled.portal_stage(true)).iter().any(|l| l.contains("51 results ·")), "the heading counts Inbox results, not routines");
-        apply(&mut scheduled, Action::InboxSelect(oldest.id.clone())).await; refresh(&mut scheduled).await;
-        assert!(scheduled.inbox_selected.as_deref() == Some(oldest.id.as_str()) && scheduled.inbox_unread == 0);
-        assert!(!store.inbox_items(60).unwrap().0.iter().find(|i| i.id == oldest.id).unwrap().unread, "reading the older result persists");
-        assert!(texts(scheduled.inbox_stage_body(true)).iter().any(|l| l == "output 00"), "the older result stays open after refreshing");
-        assert_eq!(scheduled.inbox.len(), 51, "a refresh keeps the loaded window");
+        assert!(
+            oldest.output == "output 00" && oldest.unread,
+            "the oldest result is the one that was hidden"
+        );
+        assert!(
+            texts(scheduled.portal_stage(true))
+                .iter()
+                .any(|l| l.contains("51 results ·")),
+            "the heading counts Inbox results, not routines"
+        );
+        apply(&mut scheduled, Action::InboxSelect(oldest.id.clone())).await;
+        refresh(&mut scheduled).await;
+        assert!(
+            scheduled.inbox_selected.as_deref() == Some(oldest.id.as_str())
+                && scheduled.inbox_unread == 0
+        );
+        assert!(
+            !store
+                .inbox_items(60)
+                .unwrap()
+                .0
+                .iter()
+                .find(|i| i.id == oldest.id)
+                .unwrap()
+                .unread,
+            "reading the older result persists"
+        );
+        assert!(
+            texts(scheduled.inbox_stage_body(true))
+                .iter()
+                .any(|l| l == "output 00"),
+            "the older result stays open after refreshing"
+        );
+        assert_eq!(
+            scheduled.inbox.len(),
+            51,
+            "a refresh keeps the loaded window"
+        );
     }
-
 }
 
 #[cfg(test)]
@@ -1945,9 +3254,18 @@ mod delivery_tests {
         assert_eq!(delivery_label("local"), "This desktop");
         assert_eq!(delivery_label("inbox"), "Profile Inbox");
         assert_eq!(delivery_label("channel:work"), "channel:work");
-        assert_eq!(delivery_target("This desktop", "This desktop", "Profile Inbox"), "local");
-        assert_eq!(delivery_target("Profile Inbox", "This desktop", "Profile Inbox"), "inbox");
-        assert_eq!(delivery_target("channel:work", "This desktop", "Profile Inbox"), "channel:work");
+        assert_eq!(
+            delivery_target("This desktop", "This desktop", "Profile Inbox"),
+            "local"
+        );
+        assert_eq!(
+            delivery_target("Profile Inbox", "This desktop", "Profile Inbox"),
+            "inbox"
+        );
+        assert_eq!(
+            delivery_target("channel:work", "This desktop", "Profile Inbox"),
+            "channel:work"
+        );
         assert_ne!(inbox_name_font(true), iced::Font::default());
         assert_eq!(inbox_name_font(false), iced::Font::default());
     }
@@ -1957,7 +3275,10 @@ mod delivery_tests {
 const PORTAL_SEARCH_FROM: usize = 9;
 
 /// Whether `group` is the first group the panel lists (it needs no space above its caption).
-fn list_is_first(group: super::routines::Group, shown: &[(&Job, super::routines::Group, &'static str)]) -> bool {
+fn list_is_first(
+    group: super::routines::Group,
+    shown: &[(&Job, super::routines::Group, &'static str)],
+) -> bool {
     shown.first().is_some_and(|(_, first, _)| *first == group)
 }
 
@@ -1975,24 +3296,95 @@ fn tone(chip: &str, dark: bool) -> Color {
 }
 
 /// A 32px secondary icon button (the redesign's size="icon" variant="secondary").
-fn portal_icon_button<'a>(glyph: &'static str, action: Option<Action>, dark: bool) -> Element<'a, Action> {
+fn portal_icon_button<'a>(
+    glyph: &'static str,
+    action: Option<Action>,
+    dark: bool,
+) -> Element<'a, Action> {
     use super::portal_shell::roles;
-    button(container(text(glyph).font(iced::Font::with_name("codicon")).size(15).color(roles::ink(dark, 0.7))).center_x(32).center_y(32))
-        .width(32).height(32).padding(0).on_press_maybe(action)
-        .style(move |_, status| button::Style { background: Some(roles::ink(dark, if matches!(status, button::Status::Hovered) { 0.10 } else { 0.05 }).into()),
-            border: Border { radius: 3.0.into(), ..Default::default() }, ..Default::default() }).into()
+    button(
+        container(
+            text(glyph)
+                .font(iced::Font::with_name("codicon"))
+                .size(15)
+                .color(roles::ink(dark, 0.7)),
+        )
+        .center_x(32)
+        .center_y(32),
+    )
+    .width(32)
+    .height(32)
+    .padding(0)
+    .on_press_maybe(action)
+    .style(move |_, status| button::Style {
+        background: Some(
+            roles::ink(
+                dark,
+                if matches!(status, button::Status::Hovered) {
+                    0.10
+                } else {
+                    0.05
+                },
+            )
+            .into(),
+        ),
+        border: Border {
+            radius: 3.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .into()
 }
 
 /// A labelled header button; `primary` takes the brand fill, as Run now does.
-fn portal_text_button<'a>(glyph: &'static str, label: &'a str, action: Option<Action>, primary: bool, dark: bool) -> Element<'a, Action> {
+fn portal_text_button<'a>(
+    glyph: &'static str,
+    label: &'a str,
+    action: Option<Action>,
+    primary: bool,
+    dark: bool,
+) -> Element<'a, Action> {
     use super::portal_shell::roles;
     let fill = super::shell_art::accent().fill();
-    button(container(row![text(glyph).font(iced::Font::with_name("codicon")).size(14), text(label).size(13).font(ui::medium())].spacing(8).align_y(Alignment::Center)).center_y(Fill))
-        .height(32).padding([0, 12]).on_press_maybe(action)
-        .style(move |_, status| {
-            let hovered = matches!(status, button::Status::Hovered);
-            let background = if primary { if hovered { roles::over(dark, fill, 0.85) } else { fill } } else { roles::ink(dark, if hovered { 0.10 } else { 0.05 }) };
-            button::Style { background: Some(background.into()), text_color: if primary { Color::WHITE } else { roles::ink(dark, 1.0) },
-                border: Border { radius: 3.0.into(), ..Default::default() }, ..Default::default() }
-        }).into()
+    button(
+        container(
+            row![
+                text(glyph).font(iced::Font::with_name("codicon")).size(14),
+                text(label).size(13).font(ui::medium())
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .center_y(Fill),
+    )
+    .height(32)
+    .padding([0, 12])
+    .on_press_maybe(action)
+    .style(move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered);
+        let background = if primary {
+            if hovered {
+                roles::over(dark, fill, 0.85)
+            } else {
+                fill
+            }
+        } else {
+            roles::ink(dark, if hovered { 0.10 } else { 0.05 })
+        };
+        button::Style {
+            background: Some(background.into()),
+            text_color: if primary {
+                Color::WHITE
+            } else {
+                roles::ink(dark, 1.0)
+            },
+            border: Border {
+                radius: 3.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    })
+    .into()
 }

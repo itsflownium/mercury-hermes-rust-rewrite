@@ -3,8 +3,16 @@ use super::*;
 fn attempt(profile: &str, generation: u64) -> Attempt {
     let (codes, _codes_in) = async_channel::bounded(1);
     Attempt {
-        profile: PathBuf::from(profile), provider: "claude-code", generation, phase: Phase::Running,
-        url: None, code: String::new(), error: None, notice: None, cancel: CancellationToken::new(), codes,
+        profile: PathBuf::from(profile),
+        provider: "claude-code",
+        generation,
+        phase: Phase::Running,
+        url: None,
+        code: String::new(),
+        error: None,
+        notice: None,
+        cancel: CancellationToken::new(),
+        codes,
     }
 }
 
@@ -12,8 +20,14 @@ fn attempt(profile: &str, generation: u64) -> Attempt {
 fn an_attempt_answers_only_for_its_own_profile_and_generation() {
     let attempt = attempt("/srv/one", 7);
     assert!(attempt.owns(Path::new("/srv/one"), 7));
-    assert!(!attempt.owns(Path::new("/srv/two"), 7), "another profile never inherits an attempt");
-    assert!(!attempt.owns(Path::new("/srv/one"), 8), "a late reply from an older attempt is dropped");
+    assert!(
+        !attempt.owns(Path::new("/srv/two"), 7),
+        "another profile never inherits an attempt"
+    );
+    assert!(
+        !attempt.owns(Path::new("/srv/one"), 8),
+        "a late reply from an older attempt is dropped"
+    );
     assert!(!attempt.owns(Path::new("/srv/one"), 0));
 }
 
@@ -23,7 +37,10 @@ fn a_new_attempt_stops_the_one_it_replaces() {
     let (first, cancel, _) = replace(&mut state, PathBuf::from("/srv/one"), "claude-code");
     assert!(!cancel.is_cancelled());
     let (second, _, _) = replace(&mut state, PathBuf::from("/srv/one"), "claude-code");
-    assert!(cancel.is_cancelled(), "the CLI of the replaced attempt is stopped");
+    assert!(
+        cancel.is_cancelled(),
+        "the CLI of the replaced attempt is stopped"
+    );
     assert!(second > first, "each attempt takes a new owner token");
     assert_eq!(state.attempt.as_ref().unwrap().generation, second);
 }
@@ -44,8 +61,17 @@ fn a_replaced_attempt_gets_no_more_codes() {
     let mut state = State::default();
     let (_, _, old_codes) = replace(&mut state, PathBuf::from("/srv/one"), "claude-code");
     let (_, _, new_codes) = replace(&mut state, PathBuf::from("/srv/one"), "claude-code");
-    state.attempt.as_mut().unwrap().codes.try_send("ABCD".into()).unwrap();
-    assert!(old_codes.try_recv().is_err(), "the replaced attempt's channel is closed");
+    state
+        .attempt
+        .as_mut()
+        .unwrap()
+        .codes
+        .try_send("ABCD".into())
+        .unwrap();
+    assert!(
+        old_codes.try_recv().is_err(),
+        "the replaced attempt's channel is closed"
+    );
     assert_eq!(new_codes.try_recv().unwrap(), "ABCD");
 }
 
@@ -58,7 +84,10 @@ fn late_messages_and_a_remote_viewer_cannot_inherit_an_attempt() {
         let provider = accounts::provider(id).unwrap();
         let (old, _, _) = replace(&mut app.accounts, root.clone(), id);
         let (run, cancel, codes) = replace(&mut app.accounts, root.clone(), id);
-        let done = Progress::Done(Outcome::SignedIn(accounts::Status { logged_in: true, source: "CLI sign-in".into() }));
+        let done = Progress::Done(Outcome::SignedIn(accounts::Status {
+            logged_in: true,
+            source: "CLI sign-in".into(),
+        }));
         let _ = super::super::update(&mut app, Action::Progress(old, done.clone()));
         checked(&mut app, old, root.clone(), id, true, None);
         assert!(!status(&app, provider).logged_in);
@@ -119,7 +148,10 @@ fn the_account_card_only_reports_the_current_profile_and_attempt() {
         assert_eq!(app.accounts.attempt.as_ref().unwrap().phase, Phase::Failed);
         assert!(!status(&app, provider).logged_in);
         let (run, _, _) = replace(&mut app.accounts, root.clone(), id);
-        let result = Outcome::SignedIn(accounts::Status { logged_in: true, source: "CLI sign-in".into() });
+        let result = Outcome::SignedIn(accounts::Status {
+            logged_in: true,
+            source: "CLI sign-in".into(),
+        });
         let _ = progress(&mut app, run, Progress::Done(result));
         assert!(app.accounts.attempt.is_none());
         assert!(status(&app, provider).logged_in);
@@ -141,11 +173,25 @@ fn sign_in_card_distinguishes_provider_login_from_terminal_and_retry() {
         let provider = accounts::provider(id).unwrap();
         app.accounts.show_all = true;
         let labels = element_texts(super::super::view(&app));
-        assert!(labels.iter().any(|line| line == tr(provider.description)), "{labels:?}");
-        assert!(labels.iter().any(|line| line.contains("qwen") && line.contains("terminal")));
-        assert!(labels.iter().all(|line| !line.contains(provider.cli_command)));
+        assert!(
+            labels.iter().any(|line| line == tr(provider.description)),
+            "{labels:?}"
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|line| line.contains("qwen") && line.contains("terminal"))
+        );
+        assert!(
+            labels
+                .iter()
+                .all(|line| !line.contains(provider.cli_command))
+        );
         let click = |app: &Mercury| click_label(super::super::view(app), tr(provider.name));
-        assert!(matches!(click(&app).as_slice(), [Message::Account(Action::External("claude-code"))]));
+        assert!(matches!(
+            click(&app).as_slice(),
+            [Message::Account(Action::External("claude-code"))]
+        ));
         app.accounts.signing_out = true;
         assert!(click(&app).is_empty());
         app.accounts.signing_out = false;
@@ -159,9 +205,19 @@ fn sign_in_card_distinguishes_provider_login_from_terminal_and_retry() {
         app.accounts.starting = None;
         let _ = super::super::update(&mut app, Action::External(id));
         let run = app.accounts.run;
-        assert_eq!(refresh(&mut app, None).units(), 0, "do not refresh over a pending login");
+        assert_eq!(
+            refresh(&mut app, None).units(),
+            0,
+            "do not refresh over a pending login"
+        );
         let _ = progress(&mut app, run, Progress::Started);
-        let _ = progress(&mut app, run, Progress::Event(accounts::Event { url: "https://claude.ai/oauth/authorize".into() }));
+        let _ = progress(
+            &mut app,
+            run,
+            Progress::Event(accounts::Event {
+                url: "https://claude.ai/oauth/authorize".into(),
+            }),
+        );
         let labels = element_texts(super::super::view(&app));
         for label in ["Open sign-in page", "Submit code", "Cancel sign-in"] {
             assert!(labels.iter().any(|line| line == tr(label)), "{labels:?}");
@@ -169,8 +225,16 @@ fn sign_in_card_distinguishes_provider_login_from_terminal_and_retry() {
         assert!(!labels.iter().any(|line| line == tr("Try again")));
         let _ = progress(&mut app, run, Progress::Done(Outcome::Failed(Some(37))));
         let labels = element_texts(super::super::view(&app));
-        assert!(labels.iter().any(|line| line.contains(tr(provider.name)) && line.contains("37")));
-        assert!(labels.iter().all(|line| line != tr("Submit code") && line != tr("Open sign-in page")));
+        assert!(
+            labels
+                .iter()
+                .any(|line| line.contains(tr(provider.name)) && line.contains("37"))
+        );
+        assert!(
+            labels
+                .iter()
+                .all(|line| line != tr("Submit code") && line != tr("Open sign-in page"))
+        );
         let retry = click_label(super::super::view(&app), tr("Try again"));
         assert!(matches!(retry.as_slice(), [Message::Account(Action::Retry(n))] if *n == run));
         let _ = super::super::update(&mut app, Action::Retry(run));
@@ -199,10 +263,17 @@ fn sign_out_checks_the_account_and_preserves_an_unconfirmed_status() {
         let _ = super::super::update(&mut app, Action::Disconnect(id));
         let run = app.accounts.run;
         assert!(run > old && app.accounts.signing_out);
-        assert_eq!(refresh(&mut app, None).units(), 0, "do not refresh over a pending logout");
+        assert_eq!(
+            refresh(&mut app, None).units(),
+            0,
+            "do not refresh over a pending logout"
+        );
         let _ = super::super::update(&mut app, Action::Start("openai-codex"));
         assert!(app.accounts.starting.is_none());
-        let _ = super::super::update(&mut app, Action::Checked(run, root.clone(), id, true, Some(true)));
+        let _ = super::super::update(
+            &mut app,
+            Action::Checked(run, root.clone(), id, true, Some(true)),
+        );
         assert!(!app.accounts.signing_out && status(&app, provider).logged_in);
         assert_ne!(refresh(&mut app, None).units(), 0);
         assert!(app.accounts.error.is_some());

@@ -17,14 +17,19 @@ fn artifact(path: &str, base: PathBuf, kind: Kind) -> Artifact {
 #[test]
 fn automatic_navigation_waits_for_an_html_preview() {
     use crate::{Mercury, Screen, interaction_tests::in_profile_with};
-    if !in_profile_with(&[("MERCURY_OPEN_ARTIFACT", "1")]) { return; }
+    if !in_profile_with(&[("MERCURY_OPEN_ARTIFACT", "1")]) {
+        return;
+    }
     let (mut app, _boot) = Mercury::new();
     app.screen = Screen::Chat;
     let refresh = || crate::Message::Artifacts(Message::Search(String::new()));
     let _ = app.update(refresh());
     assert_eq!(app.screen, Screen::Chat);
     app.artifacts.preview_id = Some("fixture".into());
-    app.artifacts.preview = Some(Arc::new(Preview::Html { path: "report.html".into(), bytes: 10 }));
+    app.artifacts.preview = Some(Arc::new(Preview::Html {
+        path: "report.html".into(),
+        bytes: 10,
+    }));
     let _ = app.update(refresh());
     assert_eq!(app.screen, Screen::Artifacts);
 }
@@ -61,9 +66,17 @@ fn the_preview_refuses_a_sensitive_file_before_reading_it() {
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(temp.path().join(".env"), "API_KEY=fixture").unwrap();
     std::fs::write(temp.path().join("page.html"), "<p>fixture</p>").unwrap();
-    let error = preview(&artifact("./.env", temp.path().into(), Kind::File)).err().unwrap();
-    assert_eq!(error, ".env files are blocked because they commonly contain secrets.");
-    assert!(matches!(preview(&artifact("./page.html", temp.path().into(), Kind::File)).unwrap(), Preview::Html { .. }));
+    let error = preview(&artifact("./.env", temp.path().into(), Kind::File))
+        .err()
+        .unwrap();
+    assert_eq!(
+        error,
+        ".env files are blocked because they commonly contain secrets."
+    );
+    assert!(matches!(
+        preview(&artifact("./page.html", temp.path().into(), Kind::File)).unwrap(),
+        Preview::Html { .. }
+    ));
 }
 
 #[test]

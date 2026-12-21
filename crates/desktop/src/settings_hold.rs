@@ -20,11 +20,17 @@ pub(super) struct Held {
 }
 
 impl Held {
-    pub(super) fn option(&self, key: &str) -> Option<&Value> { self.changes.get(key) }
+    pub(super) fn option(&self, key: &str) -> Option<&Value> {
+        self.changes.get(key)
+    }
 
-    pub(super) fn blocks_queue(&self) -> bool { self.applying || !self.is_empty() }
+    pub(super) fn blocks_queue(&self) -> bool {
+        self.applying || !self.is_empty()
+    }
 
-    fn is_empty(&self) -> bool { self.changes.is_empty() && !self.provider && !self.local }
+    fn is_empty(&self) -> bool {
+        self.changes.is_empty() && !self.provider && !self.local
+    }
 }
 
 impl Mercury {
@@ -44,7 +50,10 @@ impl Mercury {
 
     /// Keep a remote gateway's provider push until the running turn ends.
     pub(super) fn hold_provider_push(&mut self) {
-        if !matches!(self.connections.config.mode, connections::Mode::Remote | connections::Mode::Ssh) {
+        if !matches!(
+            self.connections.config.mode,
+            connections::Mode::Remote | connections::Mode::Ssh
+        ) {
             return;
         }
         self.chat.held.provider = true;
@@ -56,19 +65,35 @@ impl Mercury {
         if self.running || self.chat.submitting || self.chat.held.applying {
             return Task::none();
         }
-        let Held { changes, provider, .. } = std::mem::take(&mut self.chat.held);
-        if !provider && changes.is_empty() { return Task::none(); }
+        let Held {
+            changes, provider, ..
+        } = std::mem::take(&mut self.chat.held);
+        if !provider && changes.is_empty() {
+            return Task::none();
+        }
 
         self.chat.held.applying = true;
         let epoch = self.run_id;
         let push = if provider {
-            self.push_provider_to_remote().map(move |message| match message {
-                Message::Models(models::Action::ProviderPushed(result)) => Message::Gateway(epoch, remote::Update::HeldProviderPushed(result)),
-                message => message,
-            })
-        } else { Task::none() };
-        let settings = if changes.is_empty() { Task::none() } else { self.sync_selected_settings(Some(changes)) };
-        push.chain(settings).chain(Task::done(Message::Gateway(epoch, remote::Update::HeldSettingsApplied(provider))))
+            self.push_provider_to_remote()
+                .map(move |message| match message {
+                    Message::Models(models::Action::ProviderPushed(result)) => {
+                        Message::Gateway(epoch, remote::Update::HeldProviderPushed(result))
+                    }
+                    message => message,
+                })
+        } else {
+            Task::none()
+        };
+        let settings = if changes.is_empty() {
+            Task::none()
+        } else {
+            self.sync_selected_settings(Some(changes))
+        };
+        push.chain(settings).chain(Task::done(Message::Gateway(
+            epoch,
+            remote::Update::HeldSettingsApplied(provider),
+        )))
     }
 }
 

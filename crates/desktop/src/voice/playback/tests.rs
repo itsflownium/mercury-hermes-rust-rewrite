@@ -16,7 +16,13 @@ struct OutputLog {
 #[derive(Clone, Default)]
 struct Fake(Rc<RefCell<OutputLog>>);
 impl Sink for Fake {
-    fn play(&self, body: &str, voice_id: &str, speed: f32, output: &devices::Choice) -> Result<(), String> {
+    fn play(
+        &self,
+        body: &str,
+        voice_id: &str,
+        speed: f32,
+        output: &devices::Choice,
+    ) -> Result<(), String> {
         let mut log = self.0.borrow_mut();
         if log.failed {
             return Err("Speaker unavailable".into());
@@ -403,14 +409,27 @@ fn a_voice_conversation_starts_only_when_a_speech_output_exists() {
         let (mut app, fake) = fixture();
         app.voice.voices.clear();
         app.voice.dictation_check = || panic!("missing output must stop before recording");
-        let reason = app.voice.speech_unavailable().expect("no installed voice is a reason");
+        let reason = app
+            .voice
+            .speech_unavailable()
+            .expect("no installed voice is a reason");
         app.voice.conversation = true;
         let _ = app.voice_update(Action::Conversation(true));
-        assert!(!app.voice.conversation, "a conversation that cannot speak has no next step");
-        assert!(!app.voice.recording, "the microphone is not opened for a conversation that cannot speak");
+        assert!(
+            !app.voice.conversation,
+            "a conversation that cannot speak has no next step"
+        );
+        assert!(
+            !app.voice.recording,
+            "the microphone is not opened for a conversation that cannot speak"
+        );
         assert_eq!(app.voice.error.as_deref(), Some(reason));
 
-        app.voice.voices.push(Voice { id: "test".into(), name: "Test".into(), locale: String::new() });
+        app.voice.voices.push(Voice {
+            id: "test".into(),
+            name: "Test".into(),
+            locale: String::new(),
+        });
         app.voice.error = None;
         assert!(app.voice.begin_conversation());
         assert!(app.voice.conversation && app.voice.error.is_none());
@@ -431,17 +450,28 @@ fn a_spoken_conversation_speaks_and_resumes_once_with_automatic_reading_off() {
         assert!(app.voice.conversation && app.voice.recording);
         let _ = app.voice_update(Action::CancelRecord);
         let _ = app.read_finished_reply();
-        assert_eq!(fake.0.borrow().messages, ["Completed reply"], "a conversation speaks even when automatic reading is off");
+        assert_eq!(
+            fake.0.borrow().messages,
+            ["Completed reply"],
+            "a conversation speaks even when automatic reading is off"
+        );
         let epoch = app.voice.speech_epoch;
         fake.0.borrow_mut().playing = true;
         let _ = app.voice_update(Action::PollSpeech(epoch));
         assert!(app.voice.speaking.is_some() && !app.voice.recording);
         fake.0.borrow_mut().playing = false;
         let _ = app.voice_update(Action::PollSpeech(epoch));
-        assert!(app.voice.recording, "a finished reply reopens the microphone once");
+        assert!(
+            app.voice.recording,
+            "a finished reply reopens the microphone once"
+        );
         let polls = fake.0.borrow().polls;
         let _ = app.voice_update(Action::PollSpeech(epoch));
-        assert_eq!(fake.0.borrow().polls, polls, "the same poll cannot listen twice");
+        assert_eq!(
+            fake.0.borrow().polls,
+            polls,
+            "the same poll cannot listen twice"
+        );
         let _ = app.voice_update(Action::CancelRecord);
     });
 }
@@ -460,7 +490,10 @@ fn a_stale_playback_poll_cannot_listen_after_the_conversation_stops() {
         let polls = fake.0.borrow().polls;
         fake.0.borrow_mut().playing = false;
         let _ = app.voice_update(Action::PollSpeech(epoch));
-        assert!(!app.voice.recording, "a poll from the stopped utterance must not listen again");
+        assert!(
+            !app.voice.recording,
+            "a poll from the stopped utterance must not listen again"
+        );
         assert_eq!(fake.0.borrow().polls, polls);
     });
 }
@@ -472,9 +505,15 @@ fn a_missing_speech_output_never_falls_back_to_another_voice() {
         app.voice.voices.clear();
         app.voice.conversation = true;
         let _ = app.read_reply("reply".into(), "answer".into());
-        assert!(!app.voice.conversation, "a reply that cannot be spoken ends the conversation");
+        assert!(
+            !app.voice.conversation,
+            "a reply that cannot be spoken ends the conversation"
+        );
         assert!(app.voice.speaking.is_none());
-        assert!(fake.0.borrow().messages.is_empty(), "no other speech path is tried");
+        assert!(
+            fake.0.borrow().messages.is_empty(),
+            "no other speech path is tried"
+        );
         assert!(app.voice.error.is_some());
     });
 }
@@ -493,11 +532,21 @@ fn a_conversation_that_lost_its_speech_output_ends_with_a_reason() {
 
         app.voice.error = None;
         app.voice.end_unspoken_conversation();
-        assert!(app.voice.error.is_none(), "an idle voice state is untouched");
-        app.voice.voices.push(Voice { id: "test".into(), name: "Test".into(), locale: String::new() });
+        assert!(
+            app.voice.error.is_none(),
+            "an idle voice state is untouched"
+        );
+        app.voice.voices.push(Voice {
+            id: "test".into(),
+            name: "Test".into(),
+            locale: String::new(),
+        });
         app.voice.conversation = true;
         app.voice.end_unspoken_conversation();
-        assert!(app.voice.conversation && app.voice.error.is_none(), "a conversation that can speak stays on");
+        assert!(
+            app.voice.conversation && app.voice.error.is_none(),
+            "a conversation that can speak stays on"
+        );
     });
 }
 
@@ -509,7 +558,11 @@ fn waiting() -> (Mercury, Fake) {
 }
 
 fn installed_voice(id: &str) -> Voice {
-    Voice { id: id.into(), name: id.into(), locale: "en-US".into() }
+    Voice {
+        id: id.into(),
+        name: id.into(),
+        locale: "en-US".into(),
+    }
 }
 
 #[test]
@@ -518,7 +571,11 @@ fn main_redraw_starts_one_lookup_and_early_speech_uses_the_latest_selection() {
         let (mut app, fake) = waiting();
         let main = app.webview.window.unwrap();
         assert_eq!(app.voice.first_redraw().units(), 1);
-        assert_eq!(app.voice_update(Action::FirstFrame(iced::window::Id::unique())).units(), 0);
+        assert_eq!(
+            app.voice_update(Action::FirstFrame(iced::window::Id::unique()))
+                .units(),
+            0
+        );
         assert!(app.voice.discovery == Discovery::Waiting);
         assert!(app.voice.speech_unavailable().is_none());
         assert_eq!(app.voice_update(Action::FirstFrame(main)).units(), 1);
@@ -530,7 +587,10 @@ fn main_redraw_starts_one_lookup_and_early_speech_uses_the_latest_selection() {
         assert!(fake.0.borrow().messages.is_empty());
         let chosen = installed_voice("chosen");
         let _ = app.voice_update(Action::SelectVoice(chosen.clone()));
-        let _ = app.voice_update(Action::Discovered(Ok(vec![installed_voice("other"), chosen.clone()])));
+        let _ = app.voice_update(Action::Discovered(Ok(vec![
+            installed_voice("other"),
+            chosen.clone(),
+        ])));
         assert_eq!(app.voice.selected_voice, Some(chosen));
         assert_eq!(fake.0.borrow().messages, ["Read this"]);
         assert_eq!(fake.0.borrow().speech, Some(("chosen".into(), 1.0)));
@@ -645,7 +705,8 @@ fn the_agent_voice_panel_starts_and_retries_discovery_once() {
     isolated_ui_test(|| {
         let (mut app, fake) = waiting();
         let _ = profiles::update(&mut app, Profile::Select(profiles::current_name()));
-        let open = |app: &mut Mercury| profiles::update(app, Profile::Settings(Some(Section::Voice)));
+        let open =
+            |app: &mut Mercury| profiles::update(app, Profile::Settings(Some(Section::Voice)));
         assert_eq!(open(&mut app).units(), 1);
         assert_eq!(open(&mut app).units(), 0);
         let _ = app.voice_update(Action::Discovered(Err(discovery::Failure::Unavailable)));
@@ -658,7 +719,10 @@ fn the_agent_voice_panel_starts_and_retries_discovery_once() {
 #[test]
 fn a_failed_scan_preserves_the_saved_voice_and_retry_cannot_replay_a_stale_request() {
     isolated_ui_test(|| {
-        for failure in [discovery::Failure::TimedOut, discovery::Failure::Unavailable] {
+        for failure in [
+            discovery::Failure::TimedOut,
+            discovery::Failure::Unavailable,
+        ] {
             let (mut app, fake) = waiting();
             app.voice.preferences.voice_id = "saved".into();
             app.voice.conversation = true;
@@ -685,7 +749,11 @@ fn early_read_aloud_during_dictation_does_not_depend_on_a_redraw() {
     isolated_ui_test(|| {
         let (mut app, fake) = waiting();
         app.voice.finishing = true;
-        assert_eq!(app.voice_update(Action::Speak("m".into(), "After input".into())).units(), 1);
+        assert_eq!(
+            app.voice_update(Action::Speak("m".into(), "After input".into()))
+                .units(),
+            1
+        );
         assert_eq!(app.voice.discovery, Discovery::Loading);
         let _ = app.voice_update(Action::Discovered(Ok(vec![installed_voice("test")])));
         assert!(fake.0.borrow().messages.is_empty());

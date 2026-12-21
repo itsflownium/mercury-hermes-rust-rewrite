@@ -7,9 +7,9 @@
 //! the machine's OS family and architecture, the app version, and a single `hermes.client.active`
 //! counter for the day. No chats, files, prompts, models or names. The answer and the ID are kept
 //! in this agent's data folder, so each agent answers for itself as upstream's profile-scoped one does.
-use crate::i18n::tr;
 use super::{Mercury, Message, Session};
 use crate::appearance::{DISPLAY_FONT, text};
+use crate::i18n::tr;
 use crate::portal_shell::roles;
 use crate::ui::medium;
 use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
@@ -22,11 +22,15 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub(super) const ENDPOINT: &str = "https://telemetry.nousresearch.com/v1/telemetry";
-const DOCS: &str = "https://hermes-agent.nousresearch.com/docs/developer-guide/relay-shared-metrics";
+const DOCS: &str =
+    "https://hermes-agent.nousresearch.com/docs/developer-guide/relay-shared-metrics";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Answer { Shared, Declined }
+pub(super) enum Answer {
+    Shared,
+    Declined,
+}
 
 #[derive(Clone, Debug)]
 pub(super) enum Action {
@@ -64,7 +68,11 @@ pub(super) struct State {
     sending: bool,
 }
 
-pub(super) fn path() -> Option<PathBuf> { Session::default_dir().ok().map(|dir| dir.join("usage-stats.json")) }
+pub(super) fn path() -> Option<PathBuf> {
+    Session::default_dir()
+        .ok()
+        .map(|dir| dir.join("usage-stats.json"))
+}
 
 fn read_saved(path: &Path) -> Result<Saved, String> {
     match std::fs::read(path) {
@@ -74,7 +82,10 @@ fn read_saved(path: &Path) -> Result<Saved, String> {
     }
 }
 
-pub(super) fn change_saved<T>(path: &Path, change: impl FnOnce(&mut Saved) -> T) -> Result<(Saved, T), String> {
+pub(super) fn change_saved<T>(
+    path: &Path,
+    change: impl FnOnce(&mut Saved) -> T,
+) -> Result<(Saved, T), String> {
     let folder = path.parent().ok_or(tr("No settings folder was found."))?;
     std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
     let _lock = super::credential_files::lock(path)?;
@@ -96,15 +107,24 @@ pub(super) fn shared(path: &Path) -> bool {
 /// The install ID both packages carry: one random value per profile data folder, never a new one.
 pub(super) fn install_id(path: &Path) -> Result<String, String> {
     let (saved, ()) = change_saved(path, |saved| {
-        saved.install_id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
+        saved
+            .install_id
+            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
     })?;
-    saved.install_id.ok_or_else(|| tr("No install ID was saved.").to_owned())
+    saved
+        .install_id
+        .ok_or_else(|| tr("No install ID was saved.").to_owned())
 }
 
 impl State {
     pub fn load() -> Self {
-        let saved = path().and_then(|path| read_saved(&path).ok()).unwrap_or_default();
-        Self { saved, ..Self::default() }
+        let saved = path()
+            .and_then(|path| read_saved(&path).ok())
+            .unwrap_or_default();
+        Self {
+            saved,
+            ..Self::default()
+        }
     }
     fn change<T>(&mut self, change: impl FnOnce(&mut Saved) -> T) -> Result<T, String> {
         let path = path().ok_or(tr("No settings folder was found."))?;
@@ -112,16 +132,22 @@ impl State {
         self.saved = saved;
         Ok(result)
     }
-    pub(super) fn sharing(&self) -> bool { self.saved.answer == Some(Answer::Shared) }
+    pub(super) fn sharing(&self) -> bool {
+        self.saved.answer == Some(Answer::Shared)
+    }
     pub(super) fn refresh_consent(&mut self) {
-        let Some(saved) = path().and_then(|file| read_saved(&file).ok()) else { return };
+        let Some(saved) = path().and_then(|file| read_saved(&file).ok()) else {
+            return;
+        };
         if saved.answer != self.saved.answer {
             self.dialog = false;
         }
         self.saved = saved;
     }
     /// The tray offers the question until it has an answer.
-    pub(super) fn unanswered(&self) -> bool { self.saved.answer.is_none() }
+    pub(super) fn unanswered(&self) -> bool {
+        self.saved.answer.is_none()
+    }
 }
 
 fn clear_package(saved: &mut Saved) {
@@ -138,17 +164,24 @@ fn set_answer(saved: &mut Saved, answer: Answer) {
 
 fn pending_package(saved: &mut Saved, now: DateTime<Utc>) -> Option<(String, Value)> {
     let today = now.date_naive();
-    if saved.answer != Some(Answer::Shared) || saved.last_sent.as_deref() == Some(today.to_string().as_str()) {
+    if saved.answer != Some(Answer::Shared)
+        || saved.last_sent.as_deref() == Some(today.to_string().as_str())
+    {
         return None;
     }
-    let previous = saved.package_time.and_then(|seconds| DateTime::from_timestamp(seconds, 0))
+    let previous = saved
+        .package_time
+        .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
         .filter(|time| time.date_naive() == today)
         .zip(saved.package_id.as_ref());
-    let (time, id) = previous.map(|(time, id)| (time, id.clone()))
+    let (time, id) = previous
+        .map(|(time, id)| (time, id.clone()))
         .unwrap_or_else(|| (now, uuid::Uuid::new_v4().to_string()));
     saved.package_time = Some(time.timestamp());
     saved.package_id = Some(id.clone());
-    let install_id = saved.install_id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
+    let install_id = saved
+        .install_id
+        .get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
     let body = package(install_id, &id, time);
     Some((id, body))
 }
@@ -162,12 +195,23 @@ fn mark_sent(saved: &mut Saved, id: &str, day: NaiveDate) {
 
 /// The architecture `std::env::consts::ARCH` names, as the shared-metrics resource spells it.
 fn architecture(arch: &str) -> &'static str {
-    match arch { "aarch64" => "arm64", "x86_64" => "x86_64", "x86" => "x86", "arm" => "arm", _ => "unknown" }
+    match arch {
+        "aarch64" => "arm64",
+        "x86_64" => "x86_64",
+        "x86" => "x86",
+        "arm" => "arm",
+        _ => "unknown",
+    }
 }
 
 /// The OS `std::env::consts::OS` names, as the shared-metrics resource spells it.
 fn os_family(os: &str) -> &'static str {
-    match os { "macos" => "macos", "linux" => "linux", "windows" => "windows", _ => "unknown" }
+    match os {
+        "macos" => "macos",
+        "linux" => "linux",
+        "windows" => "windows",
+        _ => "unknown",
+    }
 }
 
 /// The client resource both shared-metrics packages carry; no field identifies the machine.
@@ -194,9 +238,19 @@ pub(super) fn package(install_id: &str, package_id: &str, now: DateTime<Utc>) ->
 
 /// Post one package. Any 2xx is an acceptance; the caller decides what a failure leaves pending.
 pub(super) async fn send(url: &str, body: &Value) -> Result<(), String> {
-    let response = reqwest::Client::new().post(url).header("User-Agent", "hermes-agent-shared-metrics/1").json(body)
-        .timeout(std::time::Duration::from_secs(20)).send().await.map_err(|e| e.to_string())?;
-    if response.status().is_success() { Ok(()) } else { Err(format!("HTTP {}", response.status())) }
+    let response = reqwest::Client::new()
+        .post(url)
+        .header("User-Agent", "hermes-agent-shared-metrics/1")
+        .json(body)
+        .timeout(std::time::Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("HTTP {}", response.status()))
+    }
 }
 
 async fn post(path: &Path, id: &str, body: Value, url: &str) -> Result<(), String> {
@@ -210,9 +264,16 @@ async fn post(path: &Path, id: &str, body: Value, url: &str) -> Result<(), Strin
 pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
     let state = &mut app.usage_stats;
     match action {
-        Action::Review => { state.dialog = true; app.tray.open = false; }
+        Action::Review => {
+            state.dialog = true;
+            app.tray.open = false;
+        }
         Action::Close => state.dialog = false,
-        Action::OpenDocs => if let Err(error) = super::open_url(DOCS) { app.error(error); },
+        Action::OpenDocs => {
+            if let Err(error) = super::open_url(DOCS) {
+                app.error(error);
+            }
+        }
         Action::Answer(answer) => {
             if let Err(error) = state.change(|saved| set_answer(saved, answer)) {
                 app.error(error);
@@ -223,18 +284,32 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
             app.usage_frames.reload();
             return update(app, Action::Due);
         }
-        Action::Toggle(on) => return update(app, Action::Answer(if on { Answer::Shared } else { Answer::Declined })),
+        Action::Toggle(on) => {
+            return update(
+                app,
+                Action::Answer(if on { Answer::Shared } else { Answer::Declined }),
+            );
+        }
         Action::Due => {
-            if state.sending || cfg!(test) { return Task::none(); }
+            if state.sending || cfg!(test) {
+                return Task::none();
+            }
             let now = Utc::now();
             let today = now.date_naive();
-            let Some(path) = path() else { return Task::none(); };
-            let Ok(Some((id, body))) = state.change(|saved| pending_package(saved, now)) else { return Task::none(); };
+            let Some(path) = path() else {
+                return Task::none();
+            };
+            let Ok(Some((id, body))) = state.change(|saved| pending_package(saved, now)) else {
+                return Task::none();
+            };
             state.sending = true;
-            return Task::perform(async move {
-                let result = post(&path, &id, body, ENDPOINT).await;
-                (id, result)
-            }, move |(id, result)| Message::UsageStats(Action::Sent(id, today, result)));
+            return Task::perform(
+                async move {
+                    let result = post(&path, &id, body, ENDPOINT).await;
+                    (id, result)
+                },
+                move |(id, result)| Message::UsageStats(Action::Sent(id, today, result)),
+            );
         }
         Action::Sent(id, day, result) => {
             state.sending = false;
@@ -248,19 +323,64 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
 
 /// "Help improve Mercury": what is shared, then Share stats / Not now.
 pub(super) fn dialog(app: &Mercury) -> Option<Element<'_, Message>> {
-    if !app.usage_stats.dialog { return None; }
+    if !app.usage_stats.dialog {
+        return None;
+    }
     let dark = app.dark;
     let act = Message::UsageStats;
     let brand = crate::shell_art::accent().fill();
     let line = |words: &'static str| text(words).size(14).color(roles::ink(dark, 0.72));
-    let share = button(text(tr("Share stats")).size(14).font(medium())).padding([10, 18]).on_press(act(Action::Answer(Answer::Shared)))
+    let share = button(text(tr("Share stats")).size(14).font(medium()))
+        .padding([10, 18])
+        .on_press(act(Action::Answer(Answer::Shared)))
         .style(move |_, status| button::Style {
-            background: Some(if matches!(status, button::Status::Hovered) { crate::appearance::srgb_mix(brand, Color::WHITE, 0.12) } else { brand }.into()),
-            text_color: Color::WHITE, border: Border { radius: 6.0.into(), ..Default::default() }, ..Default::default() });
-    let quiet = |label: &'static str, message: Message| button(text(label).size(14).font(medium())).padding([10, 18]).on_press(message)
-        .style(move |_, status| button::Style { background: Some(roles::ink(dark, if matches!(status, button::Status::Hovered) { 0.1 } else { 0.06 }).into()),
-            text_color: roles::ink(dark, 0.95), border: Border { radius: 6.0.into(), ..Default::default() }, ..Default::default() });
-    let link = button(text(tr("See what’s shared")).size(14).color(if dark { crate::appearance::srgb_mix(brand, Color::WHITE, 0.45) } else { brand })).padding(0).on_press(act(Action::OpenDocs)).style(|_, _| button::Style::default());
+            background: Some(
+                if matches!(status, button::Status::Hovered) {
+                    crate::appearance::srgb_mix(brand, Color::WHITE, 0.12)
+                } else {
+                    brand
+                }
+                .into(),
+            ),
+            text_color: Color::WHITE,
+            border: Border {
+                radius: 6.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    let quiet = |label: &'static str, message: Message| {
+        button(text(label).size(14).font(medium()))
+            .padding([10, 18])
+            .on_press(message)
+            .style(move |_, status| button::Style {
+                background: Some(
+                    roles::ink(
+                        dark,
+                        if matches!(status, button::Status::Hovered) {
+                            0.1
+                        } else {
+                            0.06
+                        },
+                    )
+                    .into(),
+                ),
+                text_color: roles::ink(dark, 0.95),
+                border: Border {
+                    radius: 6.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+    };
+    let link = button(text(tr("See what’s shared")).size(14).color(if dark {
+        crate::appearance::srgb_mix(brand, Color::WHITE, 0.45)
+    } else {
+        brand
+    }))
+    .padding(0)
+    .on_press(act(Action::OpenDocs))
+    .style(|_, _| button::Style::default());
     let body = column![
         text(tr("Help improve Mercury")).size(28).font(DISPLAY_FONT),
         line(tr("Share usage stats so we can find bugs and see what works. Your chats and files are never shared.")),
@@ -268,11 +388,42 @@ pub(super) fn dialog(app: &Mercury) -> Option<Element<'_, Message>> {
         link,
         row![Space::new().width(Fill), quiet(tr("No thanks"), act(Action::Answer(Answer::Declined))), quiet(tr("Not now"), act(Action::Close)), share].spacing(8).align_y(Alignment::Center),
     ].spacing(14);
-    let panel = container(body).padding(28).max_width(460).style(move |_| container::Style {
-        background: Some(roles::sidebar(dark).into()), border: Border { radius: 8.0.into(), width: 1.0, color: roles::ink(dark, 0.1) }, ..Default::default() });
-    let scrim = mouse_area(container(Space::new().width(Fill).height(Fill)).width(Fill).height(Fill)
-        .style(|_| container::Style { background: Some(Color { a: 0.45, ..Color::BLACK }.into()), ..Default::default() })).on_press(act(Action::Close));
-    Some(stack![scrim, container(mouse_area(panel).on_press(Message::Tray(super::tray::Action::Hold))).center(Fill)].into())
+    let panel = container(body)
+        .padding(28)
+        .max_width(460)
+        .style(move |_| container::Style {
+            background: Some(roles::sidebar(dark).into()),
+            border: Border {
+                radius: 8.0.into(),
+                width: 1.0,
+                color: roles::ink(dark, 0.1),
+            },
+            ..Default::default()
+        });
+    let scrim = mouse_area(
+        container(Space::new().width(Fill).height(Fill))
+            .width(Fill)
+            .height(Fill)
+            .style(|_| container::Style {
+                background: Some(
+                    Color {
+                        a: 0.45,
+                        ..Color::BLACK
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            }),
+    )
+    .on_press(act(Action::Close));
+    Some(
+        stack![
+            scrim,
+            container(mouse_area(panel).on_press(Message::Tray(super::tray::Action::Hold)))
+                .center(Fill)
+        ]
+        .into(),
+    )
 }
 
 #[cfg(test)]
@@ -286,12 +437,16 @@ mod tests {
             let file = path().unwrap();
             app.usage_stats.dialog = true;
             change_saved(&file, |saved| set_answer(saved, Answer::Shared)).unwrap();
-            let _ = app.update(Message::Notification(crate::notifications::Action::Focus(true)));
+            let _ = app.update(Message::Notification(crate::notifications::Action::Focus(
+                true,
+            )));
             assert!(app.usage_stats.sharing());
             assert!(!app.usage_stats.unanswered());
             assert!(!app.usage_stats.dialog);
             change_saved(&file, |saved| set_answer(saved, Answer::Declined)).unwrap();
-            let _ = app.update(Message::Notification(crate::notifications::Action::Focus(true)));
+            let _ = app.update(Message::Notification(crate::notifications::Action::Focus(
+                true,
+            )));
             assert!(!app.usage_stats.sharing());
             assert!(!app.usage_stats.unanswered());
         });
@@ -301,13 +456,23 @@ mod tests {
     fn a_days_package_carries_only_the_install_the_machine_and_that_it_was_used() {
         let id = uuid::Uuid::new_v4().to_string();
         let package = package(&id, &uuid::Uuid::new_v4().to_string(), Utc::now());
-        if let Ok(path) = std::env::var("MERCURY_USAGE_PACKAGE_OUT") { std::fs::write(path, package.to_string()).unwrap(); }
+        if let Ok(path) = std::env::var("MERCURY_USAGE_PACKAGE_OUT") {
+            std::fs::write(path, package.to_string()).unwrap();
+        }
         assert_eq!(package["schema_version"], "hermes.shared_metrics.v3");
         assert_eq!(package["install_id"], id.as_str());
         let keys: Vec<&String> = package.as_object().unwrap().keys().collect();
         assert_eq!(keys.len(), 8, "{keys:?}");
-        assert_eq!(package["metrics"], json!([{ "name": "hermes.client.active", "type": "counter", "dimensions": {}, "value": 1 }]));
-        assert!(package["resource"]["hermes_version"].as_str().unwrap().starts_with("rust-"));
+        assert_eq!(
+            package["metrics"],
+            json!([{ "name": "hermes.client.active", "type": "counter", "dimensions": {}, "value": 1 }])
+        );
+        assert!(
+            package["resource"]["hermes_version"]
+                .as_str()
+                .unwrap()
+                .starts_with("rust-")
+        );
     }
 
     #[test]
@@ -317,10 +482,12 @@ mod tests {
         change_saved(&path, |saved| {
             saved.answer = Some(Answer::Shared);
             saved.package_id = Some("previous-package".into());
-        }).unwrap();
+        })
+        .unwrap();
         change_saved(&path, |saved| set_answer(saved, Answer::Declined)).unwrap();
         let today = Utc::now().date_naive();
-        let (saved, ()) = change_saved(&path, |saved| mark_sent(saved, "previous-package", today)).unwrap();
+        let (saved, ()) =
+            change_saved(&path, |saved| mark_sent(saved, "previous-package", today)).unwrap();
         assert_eq!(saved.answer, Some(Answer::Declined));
         assert!(saved.last_sent.is_none());
         assert!(saved.package_id.is_none());
@@ -330,9 +497,15 @@ mod tests {
     fn retries_keep_their_package_on_the_same_day_and_rotate_at_midnight() {
         let before_midnight = "2026-12-02T23:45:00Z".parse::<DateTime<Utc>>().unwrap();
         let after_midnight = before_midnight + Duration::minutes(30);
-        let mut saved = Saved { answer: Some(Answer::Shared), ..Default::default() };
+        let mut saved = Saved {
+            answer: Some(Answer::Shared),
+            ..Default::default()
+        };
         let (first_id, first_body) = pending_package(&mut saved, before_midnight).unwrap();
-        assert_eq!(pending_package(&mut saved, before_midnight + Duration::minutes(5)), Some((first_id.clone(), first_body)));
+        assert_eq!(
+            pending_package(&mut saved, before_midnight + Duration::minutes(5)),
+            Some((first_id.clone(), first_body))
+        );
 
         let (new_id, new_body) = pending_package(&mut saved, after_midnight).unwrap();
         assert_ne!(first_id, new_id);
@@ -360,7 +533,11 @@ mod tests {
         assert_eq!(block["os_family"], os_family(std::env::consts::OS));
         assert_eq!(block["install_method"], "unknown");
         let keys: Vec<&String> = block.as_object().unwrap().keys().collect();
-        assert_eq!(keys.len(), 4, "the block carries the four resource fields only: {keys:?}");
+        assert_eq!(
+            keys.len(),
+            4,
+            "the block carries the four resource fields only: {keys:?}"
+        );
     }
 
     #[test]
@@ -370,7 +547,11 @@ mod tests {
         let first = install_id(&first_path).unwrap();
         assert_eq!(first.len(), 36, "{first}");
         assert!(uuid::Uuid::parse_str(&first).is_ok(), "{first}");
-        assert_eq!(install_id(&first_path).unwrap(), first, "the same profile keeps its install ID");
+        assert_eq!(
+            install_id(&first_path).unwrap(),
+            first,
+            "the same profile keeps its install ID"
+        );
         let second_dir = tempfile::tempdir().unwrap();
         let second = install_id(&second_dir.path().join("usage-stats.json")).unwrap();
         assert_ne!(second, first, "another profile gets its own install ID");
@@ -383,9 +564,19 @@ mod tests {
         change_saved(&path, |saved| {
             saved.answer = Some(Answer::Declined);
             saved.package_id = Some("pending-package".into());
-        }).unwrap();
+        })
+        .unwrap();
         let body = package("install", "pending-package", Utc::now());
-        let result = post(&path, "pending-package", body, "http://127.0.0.1:9/v1/telemetry").await;
-        assert!(result.is_err(), "an opt-out that landed mid-flight cancels the send: {result:?}");
+        let result = post(
+            &path,
+            "pending-package",
+            body,
+            "http://127.0.0.1:9/v1/telemetry",
+        )
+        .await;
+        assert!(
+            result.is_err(),
+            "an opt-out that landed mid-flight cancels the send: {result:?}"
+        );
     }
 }

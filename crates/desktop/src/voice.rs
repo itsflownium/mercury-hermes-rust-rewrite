@@ -1,8 +1,8 @@
 //! Native Voice & Audio: intentional on-device dictation and installed system speech.
 //! No recognition authorization, audio engine, or microphone is opened at startup.
-use crate::i18n::tr;
 use super::{Mercury, Message, Session, ui};
 use crate::appearance::text;
+use crate::i18n::tr;
 use iced::{
     Alignment, Element, Fill, Task,
     widget::{Space, button, checkbox, column, container, pick_list, row, scrollable, text_input},
@@ -12,12 +12,12 @@ use std::time::Duration;
 #[cfg(not(target_os = "macos"))]
 mod system;
 // Built on every platform so its conversion tests run everywhere.
+mod devices;
+mod discovery;
+mod playback;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod recorder;
 mod wake;
-mod playback;
-mod devices;
-mod discovery;
 use discovery::Discovery;
 use playback::{Origin, PendingSpeech};
 #[cfg(test)]
@@ -99,7 +99,11 @@ pub(super) struct Voice {
 }
 impl std::fmt::Display for Voice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(if self.id.is_empty() { tr("System voice") } else { &self.name })
+        f.write_str(if self.id.is_empty() {
+            tr("System voice")
+        } else {
+            &self.name
+        })
     }
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -123,10 +127,16 @@ pub(super) struct Preferences {
 }
 const WAKE_PHRASE: &str = "Hey Mercury";
 const CHINESE_WAKE_PHRASE: &str = "你好水星";
-fn default_wake_phrase() -> String { WAKE_PHRASE.into() }
+fn default_wake_phrase() -> String {
+    WAKE_PHRASE.into()
+}
 fn read_wake_phrase<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
     let phrase = String::deserialize(input)?;
-    Ok(if phrase == "Hey Hermes" { default_wake_phrase() } else { phrase })
+    Ok(if phrase == "Hey Hermes" {
+        default_wake_phrase()
+    } else {
+        phrase
+    })
 }
 fn default_speed() -> f32 {
     1.0
@@ -144,7 +154,6 @@ impl Default for Preferences {
         }
     }
 }
-
 
 // System speech voices carry regional tags. eSpeak also uses cmn for Mandarin.
 fn mandarin_locale(locale: &str) -> Option<&'static str> {
@@ -169,15 +178,24 @@ impl Preferences {
         if !self.voice_id.is_empty() {
             return &self.voice_id;
         }
-        let Some(target) = mandarin_locale(self.speech_locale()) else { return "" };
-        installed.iter()
-            .filter_map(|voice| mandarin_locale(&voice.locale).map(|locale| (locale != target, voice)))
+        let Some(target) = mandarin_locale(self.speech_locale()) else {
+            return "";
+        };
+        installed
+            .iter()
+            .filter_map(|voice| {
+                mandarin_locale(&voice.locale).map(|locale| (locale != target, voice))
+            })
             .min_by_key(|(fallback, voice)| (*fallback, !voice.locale.eq_ignore_ascii_case(target)))
             .map_or("", |(_, voice)| voice.id.as_str())
     }
 
     fn default_phrase(&self) -> &'static str {
-        if mandarin_locale(self.speech_locale()).is_some() { CHINESE_WAKE_PHRASE } else { WAKE_PHRASE }
+        if mandarin_locale(self.speech_locale()).is_some() {
+            CHINESE_WAKE_PHRASE
+        } else {
+            WAKE_PHRASE
+        }
     }
 
     fn automatic_wake_phrase(&self) -> bool {
@@ -328,7 +346,9 @@ impl State {
         }
         #[cfg(not(target_os = "macos"))]
         if !state.preferences.automatic_wake_phrase() {
-            state.wake_phrase_draft.clone_from(&state.preferences.wake_phrase);
+            state
+                .wake_phrase_draft
+                .clone_from(&state.preferences.wake_phrase);
         }
         state.discovery = Discovery::Waiting;
         state
@@ -382,7 +402,10 @@ impl State {
         self.conversation = false;
     }
     pub fn dictation_unavailable(&self) -> Option<&'static str> {
-        self.devices.input().err().or_else(|| (self.dictation_check)())
+        self.devices
+            .input()
+            .err()
+            .or_else(|| (self.dictation_check)())
     }
 
     pub fn speech_unavailable(&self) -> Option<&'static str> {
@@ -397,15 +420,15 @@ impl State {
         }
         #[cfg(target_os = "windows")]
         {
-            Some(
-                tr("No installed Windows System.Speech voice is available. Install a Windows speech voice and restart Mercury."),
-            )
+            Some(tr(
+                "No installed Windows System.Speech voice is available. Install a Windows speech voice and restart Mercury.",
+            ))
         }
         #[cfg(target_os = "linux")]
         {
-            Some(
-                tr("Speech output requires eSpeak NG or eSpeak. Install one using your system package manager, then restart Mercury."),
-            )
+            Some(tr(
+                "Speech output requires eSpeak NG or eSpeak. Install one using your system package manager, then restart Mercury.",
+            ))
         }
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         {
@@ -495,18 +518,30 @@ impl Mercury {
     fn start_local_recording(&mut self, mode: recorder::Mode, epoch: u64) {
         let device = match self.voice.devices.input() {
             Ok(device) => device.clone(),
-            Err(reason) => { self.input_failed(reason.into()); return; }
+            Err(reason) => {
+                self.input_failed(reason.into());
+                return;
+            }
         };
         let data = match Session::default_dir() {
             Ok(data) => data,
-            Err(error) => { self.voice.error = Some(error.to_string()); return; }
+            Err(error) => {
+                self.voice.error = Some(error.to_string());
+                return;
+            }
         };
         if !mercury_engine::transcribe::installed(&data) {
             self.note(tr("Local speech recognition downloads its model the first time (about 77 MiB). No audio is uploaded."));
         }
         self.voice.error = None;
         self.voice.input = Some(recorder::Recording::start(
-            data, self.voice.speech.clone(), self.voice.preferences.speech_locale().to_owned(), mode, epoch, self.voice.sender.clone(), self.voice.microphone,
+            data,
+            self.voice.speech.clone(),
+            self.voice.preferences.speech_locale().to_owned(),
+            mode,
+            epoch,
+            self.voice.sender.clone(),
+            self.voice.microphone,
             device,
         ));
         self.voice.recording = mode != recorder::Mode::Wake;
@@ -516,15 +551,26 @@ impl Mercury {
     fn voice_update_rest(&mut self, action: Action) -> Task<Message> {
         #[cfg(target_os = "macos")]
         if let Action::Signal(epoch, Signal::Transcript(_, _)) = &action {
-            let selected = self.voice.input.as_ref().map(mac::Recording::on_selected_device);
-            if devices::routing::lost_input(*epoch, self.voice.epoch, self.voice.recording, selected) {
+            let selected = self
+                .voice
+                .input
+                .as_ref()
+                .map(mac::Recording::on_selected_device);
+            if devices::routing::lost_input(
+                *epoch,
+                self.voice.epoch,
+                self.voice.recording,
+                selected,
+            ) {
                 self.input_failed("The selected microphone disconnected.".into());
                 return Task::none();
             }
         }
         match action {
             Action::Wake(on) => return self.set_wake(on),
-            Action::CancelRecord | Action::StopRecord if self.voice.wake_listening => return self.set_wake(false),
+            Action::CancelRecord | Action::StopRecord if self.voice.wake_listening => {
+                return self.set_wake(false);
+            }
             #[cfg(not(target_os = "macos"))]
             Action::WakePhrase(value) => {
                 if value.len() <= 128 {
@@ -532,7 +578,10 @@ impl Mercury {
                 }
             }
             Action::WakeArm => {
-                if self.voice.wake_is_blocked(self.running, std::time::Instant::now()) {
+                if self
+                    .voice
+                    .wake_is_blocked(self.running, std::time::Instant::now())
+                {
                     return Task::none();
                 }
                 // The current bundle or OS may not support capture. Suppress
@@ -544,7 +593,13 @@ impl Mercury {
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
-                    if !self.voice.preferences.wake_phrase.chars().any(char::is_alphanumeric) {
+                    if !self
+                        .voice
+                        .preferences
+                        .wake_phrase
+                        .chars()
+                        .any(char::is_alphanumeric)
+                    {
                         return Task::none();
                     }
                     self.voice.epoch = self.voice.epoch.wrapping_add(1);
@@ -558,21 +613,34 @@ impl Mercury {
                 }
             }
             #[cfg(any(target_os = "macos", test))]
-            Action::CheckInputStream(epoch) if self.voice.recording && epoch == self.voice.epoch => {
+            Action::CheckInputStream(epoch)
+                if self.voice.recording && epoch == self.voice.epoch =>
+            {
                 #[cfg(target_os = "macos")]
-                if self.voice.input.as_ref().is_some_and(mac::Recording::active) {
+                if self
+                    .voice
+                    .input
+                    .as_ref()
+                    .is_some_and(mac::Recording::active)
+                {
                     return wake::check_stream(epoch);
                 }
                 self.input_failed(tr("The microphone disconnected.").into());
             }
-            Action::Signal(epoch, Signal::Transcript(text, final_result)) if epoch == self.voice.epoch && self.voice.wake_listening => {
+            Action::Signal(epoch, Signal::Transcript(text, final_result))
+                if epoch == self.voice.epoch && self.voice.wake_listening =>
+            {
                 #[cfg(not(target_os = "macos"))]
                 {
-                    if !final_result { return Task::none(); }
+                    if !final_result {
+                        return Task::none();
+                    }
                     self.voice.wake_listening = false;
                     let _ = self.voice_update(Action::CancelRecord);
-                    if let Some(command) = mercury_engine::transcribe::wake_command(self.voice.preferences.active_wake_phrase(), &text)
-                        && !self.running
+                    if let Some(command) = mercury_engine::transcribe::wake_command(
+                        self.voice.preferences.active_wake_phrase(),
+                        &text,
+                    ) && !self.running
                     {
                         if command.is_empty() {
                             let action = self.wake_action();
@@ -598,11 +666,18 @@ impl Mercury {
                     if wake_restart_due(final_result, text.len()) {
                         // A system recognition session ends after about a minute.
                         self.voice.cancel_input();
-                        return Task::perform(async { tokio::time::sleep(Duration::from_millis(300)).await; }, |_| Message::Voice(Action::WakeArm));
+                        return Task::perform(
+                            async {
+                                tokio::time::sleep(Duration::from_millis(300)).await;
+                            },
+                            |_| Message::Voice(Action::WakeArm),
+                        );
                     }
                 }
             }
-            Action::Signal(epoch, Signal::Failure(error)) if epoch == self.voice.epoch && self.voice.wake_listening => {
+            Action::Signal(epoch, Signal::Failure(error))
+                if epoch == self.voice.epoch && self.voice.wake_listening =>
+            {
                 #[cfg(target_os = "macos")]
                 if let Some(false) = self.voice.input.as_ref().map(mac::Recording::active) {
                     self.input_failed(error);
@@ -610,10 +685,13 @@ impl Mercury {
                 }
                 self.voice.cancel_input();
                 self.voice.error = Some(error);
-                self.voice.wake_retry_after = Some(std::time::Instant::now() + Duration::from_secs(30));
+                self.voice.wake_retry_after =
+                    Some(std::time::Instant::now() + Duration::from_secs(30));
             }
             Action::Signal(epoch, signal) if epoch == self.voice.epoch => match signal {
-                Signal::InputOpened(name, rate) if self.voice.recording || self.voice.wake_listening => {
+                Signal::InputOpened(name, rate)
+                    if self.voice.recording || self.voice.wake_listening =>
+                {
                     self.voice.devices.active_input = Some(format!("{name} · {rate} Hz"));
                 }
                 Signal::InputFailure(error) => self.input_failed(error),
@@ -635,7 +713,10 @@ impl Mercury {
                             self.voice.preferences.speech_locale(),
                             match self.voice.devices.input() {
                                 Ok(device) => device,
-                                Err(reason) => { self.input_failed(reason.into()); return Task::none(); }
+                                Err(reason) => {
+                                    self.input_failed(reason.into());
+                                    return Task::none();
+                                }
                             },
                             epoch,
                             self.voice.sender.clone(),
@@ -664,7 +745,12 @@ impl Mercury {
                     // In a voice conversation a 1.5s pause ends the utterance.
                     if self.voice.conversation && self.voice.recording {
                         let (epoch, revision) = (self.voice.epoch, self.voice.transcript_revision);
-                        return Task::perform(async { tokio::time::sleep(Duration::from_millis(1500)).await; }, move |_| Message::Voice(Action::Silence(epoch, revision)));
+                        return Task::perform(
+                            async {
+                                tokio::time::sleep(Duration::from_millis(1500)).await;
+                            },
+                            move |_| Message::Voice(Action::Silence(epoch, revision)),
+                        );
                     }
                 }
                 Signal::Failure(error) => {
@@ -694,19 +780,37 @@ impl Mercury {
             Action::FinishTimeout(epoch) if epoch == self.voice.epoch && self.voice.finishing => {
                 return self.finish_voice_turn();
             }
-            Action::Silence(epoch, revision) if epoch == self.voice.epoch && self.voice.recording && self.voice.transcript_revision == revision && !self.voice.transcript.trim().is_empty() => {
+            Action::Silence(epoch, revision)
+                if epoch == self.voice.epoch
+                    && self.voice.recording
+                    && self.voice.transcript_revision == revision
+                    && !self.voice.transcript.trim().is_empty() =>
+            {
                 return self.voice_update(Action::StopRecord);
             }
             Action::Conversation(on) => {
-                if self.voice.wake_listening { self.voice.wake_listening = false; let _ = self.voice_update(Action::CancelRecord); }
+                if self.voice.wake_listening {
+                    self.voice.wake_listening = false;
+                    let _ = self.voice_update(Action::CancelRecord);
+                }
                 if on {
-                    if !self.voice.begin_conversation() { return Task::none(); }
+                    if !self.voice.begin_conversation() {
+                        return Task::none();
+                    }
                     return self.voice_update(Action::Record);
                 }
                 self.voice.conversation = false;
                 let _ = self.voice_update(Action::CancelRecord);
                 let stop = self.voice_update(Action::StopSpeaking);
-                return Task::batch([stop, Task::perform(async { tokio::time::sleep(Duration::from_millis(800)).await; }, |_| Message::Voice(Action::WakeArm))]);
+                return Task::batch([
+                    stop,
+                    Task::perform(
+                        async {
+                            tokio::time::sleep(Duration::from_millis(800)).await;
+                        },
+                        |_| Message::Voice(Action::WakeArm),
+                    ),
+                ]);
             }
             Action::CancelRecord => self.voice.cancel_input(),
             Action::Speak(id, body) => return self.play_speech(id, body, Origin::Message),
@@ -715,13 +819,16 @@ impl Mercury {
             Action::SelectVoice(voice) => {
                 self.voice.preferences.voice_id = voice.id.clone();
                 self.voice.selected_voice = Some(voice);
-                if let Err(error) = State::save(|saved| saved.voice_id.clone_from(&self.voice.preferences.voice_id)) {
+                if let Err(error) =
+                    State::save(|saved| saved.voice_id.clone_from(&self.voice.preferences.voice_id))
+                {
                     self.voice.error = Some(error);
                 }
             }
             Action::Rate(speed) => {
                 self.voice.preferences.speed = speed.clamp(0.5, 2.0);
-                if let Err(error) = State::save(|saved| saved.speed = self.voice.preferences.speed) {
+                if let Err(error) = State::save(|saved| saved.speed = self.voice.preferences.speed)
+                {
                     self.voice.error = Some(error);
                 }
             }
@@ -748,9 +855,13 @@ impl Mercury {
                     phrase => (phrase.to_owned(), true),
                 };
                 #[cfg(target_os = "macos")]
-                let (phrase, explicit) = (self.voice.preferences.wake_phrase.clone(), self.voice.preferences.wake_phrase_explicit);
+                let (phrase, explicit) = (
+                    self.voice.preferences.wake_phrase.clone(),
+                    self.voice.preferences.wake_phrase_explicit,
+                );
                 if !cfg!(target_os = "macos") && !phrase.chars().any(char::is_alphanumeric) {
-                    self.voice.error = Some(tr("Enter a wake phrase with at least one word.").into());
+                    self.voice.error =
+                        Some(tr("Enter a wake phrase with at least one word.").into());
                     return Task::none();
                 }
                 match State::save(|saved| {
@@ -770,7 +881,7 @@ impl Mercury {
                     }
                     Err(error) => self.voice.error = Some(error),
                 }
-            },
+            }
             _ => {}
         }
         Task::none()
@@ -778,20 +889,28 @@ impl Mercury {
     fn protect_voice_draft(&mut self) -> bool {
         use iced::widget::text_editor;
         if self.composer_has_payload() || self.draft_files.pending > 0 {
-            self.composer.perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+            self.composer
+                .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
             return true;
         }
         false
     }
 
     fn wake_action(&mut self) -> Action {
-        if self.protect_voice_draft() { Action::Record } else { Action::Conversation(true) }
+        if self.protect_voice_draft() {
+            Action::Record
+        } else {
+            Action::Conversation(true)
+        }
     }
 
     /// In a voice conversation, send what was just dictated.
     fn finish_voice_turn(&mut self) -> Task<Message> {
         let pending_speech = self.voice.pending_speech.take();
-        if pending_speech.as_ref().is_some_and(|speech| !speech.owner.matches(self)) {
+        if pending_speech
+            .as_ref()
+            .is_some_and(|speech| !speech.owner.matches(self))
+        {
             return self.voice_update(Action::CancelRecord);
         }
         let spoken = !self.voice.transcript.trim().is_empty();
@@ -801,7 +920,9 @@ impl Mercury {
             self.note(tr("Wake command added to the existing draft, not sent."));
         }
         self.finish_dictation();
-        if spoken && self.voice.conversation && !self.running { return self.update(Message::Send); }
+        if spoken && self.voice.conversation && !self.running {
+            return self.update(Message::Send);
+        }
         if let Some(speech) = pending_speech {
             return self.play_speech(speech.id, speech.body, speech.owner.origin);
         }
@@ -820,8 +941,12 @@ impl Mercury {
         if !text.trim().is_empty() {
             // Paste replaces the selection. Iced's cursor columns are UTF-8 byte offsets.
             let cursor = self.composer.cursor();
-            let start = cursor.selection.into_iter().chain([cursor.position])
-                .min_by_key(|p| (p.line, p.column)).unwrap();
+            let start = cursor
+                .selection
+                .into_iter()
+                .chain([cursor.position])
+                .min_by_key(|p| (p.line, p.column))
+                .unwrap();
             let line = self.composer.line(start.line).unwrap_or_default();
             let left = line.text.get(..start.column).unwrap_or_default();
             let prefix = mercury_engine::transcribe::speech_separator(left, text.trim());
@@ -834,7 +959,9 @@ impl Mercury {
                 ));
             if let Err(error) = self.save_draft() {
                 self.error(crate::tr_format!(
-                    "Dictation added, but the draft could not be saved: {error}", "已添加听写内容，但无法保存草稿。{error}", "已添加聽寫內容，但無法儲存草稿。{error}"
+                    "Dictation added, but the draft could not be saved: {error}",
+                    "已添加听写内容，但无法保存草稿。{error}",
+                    "已添加聽寫內容，但無法儲存草稿。{error}"
                 ));
             }
         }
@@ -862,28 +989,57 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         .size(12)
         .padding(8);
         let help = if cfg!(target_os = "macos") {
-            tr("Use the microphone button to dictate into your draft. macOS needs an installed on-device speech model.")
+            tr(
+                "Use the microphone button to dictate into your draft. macOS needs an installed on-device speech model.",
+            )
         } else {
-            tr("Use the microphone button to dictate into your draft. Mercury downloads its local speech model the first time; audio stays on this computer.")
+            tr(
+                "Use the microphone button to dictate into your draft. Mercury downloads its local speech model the first time; audio stays on this computer.",
+            )
         };
-        body=body.push(text(help).size(12).color(p.muted))
-            .push(row![text(tr("Language")).size(13).width(110),language].spacing(12).align_y(Alignment::Center));
+        body = body.push(text(help).size(12).color(p.muted)).push(
+            row![text(tr("Language")).size(13).width(110), language]
+                .spacing(12)
+                .align_y(Alignment::Center),
+        );
         #[cfg(target_os = "macos")]
         {
-            body = body.push(button(text(tr("Save")).size(12)).on_press(Message::Voice(Action::Save)).padding([6,12]));
+            body = body.push(
+                button(text(tr("Save")).size(12))
+                    .on_press(Message::Voice(Action::Save))
+                    .padding([6, 12]),
+            );
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
         body = body
-            .push(checkbox(app.voice.preferences.wake_word).label(tr("Listen for a wake phrase"))
-                .on_toggle(|value| Message::Voice(Action::Wake(value))).text_size(12))
-            .push(row![text(tr("Wake phrase")).size(13).width(110),
-                text_input(app.voice.preferences.default_phrase(), &app.voice.wake_phrase_draft)
+            .push(
+                checkbox(app.voice.preferences.wake_word)
+                    .label(tr("Listen for a wake phrase"))
+                    .on_toggle(|value| Message::Voice(Action::Wake(value)))
+                    .text_size(12),
+            )
+            .push(
+                row![
+                    text(tr("Wake phrase")).size(13).width(110),
+                    text_input(
+                        app.voice.preferences.default_phrase(),
+                        &app.voice.wake_phrase_draft
+                    )
                     .on_input(|value| Message::Voice(Action::WakePhrase(value)))
-                    .on_submit(Message::Voice(Action::Save)).size(12).padding(8)]
-                .spacing(12).align_y(Alignment::Center))
-            .push(button(text(tr("Save voice settings")).size(12)).on_press(Message::Voice(Action::Save)).padding([6,12]));
+                    .on_submit(Message::Voice(Action::Save))
+                    .size(12)
+                    .padding(8)
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+            .push(
+                button(text(tr("Save voice settings")).size(12))
+                    .on_press(Message::Voice(Action::Save))
+                    .padding([6, 12]),
+            );
     }
     body = body
         .push(Space::new().height(18))
@@ -899,8 +1055,11 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     } else if let Some(reason) = unavailable {
         body = body.push(text(reason).size(12).color(p.muted));
         if matches!(app.voice.discovery, Discovery::Failed(_)) {
-            body = body.push(button(text(tr("Retry")).size(12))
-                .on_press(Message::SettingsView(super::settings::View::Voice)).padding([6,12]));
+            body = body.push(
+                button(text(tr("Retry")).size(12))
+                    .on_press(Message::SettingsView(super::settings::View::Voice))
+                    .padding([6, 12]),
+            );
         }
     } else {
         let voice = pick_list(
@@ -942,11 +1101,16 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         );
     }
     if let Some(reason) = &app.voice.wake_failure {
-        body = body.push(row![
-            text(reason).size(12).width(Fill),
-            button(text(tr("Retry wake listening")).size(12))
-                .on_press(Message::Voice(Action::Wake(true))).style(button::secondary)
-        ].spacing(8).align_y(Alignment::Center));
+        body = body.push(
+            row![
+                text(reason).size(12).width(Fill),
+                button(text(tr("Retry wake listening")).size(12))
+                    .on_press(Message::Voice(Action::Wake(true)))
+                    .style(button::secondary)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
     }
     if let Some(error) = &app.voice.error
         && Some(error.as_str()) != unavailable
@@ -963,19 +1127,19 @@ mod mac {
     use super::devices::{Choice, apple};
     use super::{Signal, Voice};
     use block2::RcBlock;
-    use objc2_foundation::{NSBundle, NSError, NSLocale, NSString};
-    use objc2_avf_audio::{
-        AVAudioApplication, AVAudioEngine, AVAudioInputNode, AVAudioPCMBuffer, AVAudioTime,
-        AVSpeechBoundary, AVSpeechSynthesisVoice, AVSpeechSynthesizer, AVSpeechUtterance,
-    };
-    use objc2_speech::{
-        SFSpeechAudioBufferRecognitionRequest, SFSpeechRecognitionResult, SFSpeechRecognitionTask,
-        SFSpeechRecognizer, SFSpeechRecognizerAuthorizationStatus,
-    };
     use objc2::{
         AnyThread,
         rc::Retained,
         runtime::{AnyClass, Bool},
+    };
+    use objc2_avf_audio::{
+        AVAudioApplication, AVAudioEngine, AVAudioInputNode, AVAudioPCMBuffer, AVAudioTime,
+        AVSpeechBoundary, AVSpeechSynthesisVoice, AVSpeechSynthesizer, AVSpeechUtterance,
+    };
+    use objc2_foundation::{NSBundle, NSError, NSLocale, NSString};
+    use objc2_speech::{
+        SFSpeechAudioBufferRecognitionRequest, SFSpeechRecognitionResult, SFSpeechRecognitionTask,
+        SFSpeechRecognizer, SFSpeechRecognizerAuthorizationStatus,
     };
     use std::ptr::NonNull;
     type Sender = async_channel::Sender<(u64, Signal)>;
@@ -1028,23 +1192,24 @@ mod mac {
                 .objectForInfoDictionaryKey(&NSString::from_str(key))
                 .is_none()
             {
-                return Some(
-                    crate::i18n::tr("Dictation requires the packaged Mercury.app with speech and microphone usage descriptions. Launch Mercury.app to use it."),
-                );
+                return Some(crate::i18n::tr(
+                    "Dictation requires the packaged Mercury.app with speech and microphone usage descriptions. Launch Mercury.app to use it.",
+                ));
             }
         }
         if AnyClass::get(c"AVAudioApplication").is_none() {
-            return Some(
-                crate::i18n::tr("On-device dictation requires macOS 14 or later. Read aloud remains available."),
-            );
+            return Some(crate::i18n::tr(
+                "On-device dictation requires macOS 14 or later. Read aloud remains available.",
+            ));
         }
         None
     }
     pub fn authorize_microphone(epoch: u64, sender: Sender) -> Result<(), String> {
         if AnyClass::get(c"AVAudioApplication").is_none() {
-            return Err(
-                crate::i18n::tr("Native microphone authorization is unavailable on this macOS version.").into(),
-            );
+            return Err(crate::i18n::tr(
+                "Native microphone authorization is unavailable on this macOS version.",
+            )
+            .into());
         }
         let block = RcBlock::new(move |granted: Bool| {
             let _ = sender.try_send((epoch, Signal::MicrophonePermission(granted.as_bool())));
@@ -1068,7 +1233,12 @@ mod mac {
     impl Recording {
         // AVAudioEngine startup needs a real microphone and OS permission.
         #[cfg_attr(test, mutants::skip)]
-        pub fn start(language: &str, device: &Choice, epoch: u64, sender: Sender) -> Result<Self, Signal> {
+        pub fn start(
+            language: &str,
+            device: &Choice,
+            epoch: u64,
+            sender: Sender,
+        ) -> Result<Self, Signal> {
             // SAFETY: The tap and recognition blocks own their captures. Recording retains the engine and request until the tap is removed.
             unsafe {
                 let recognizer = if language.trim().is_empty() {
@@ -1080,8 +1250,16 @@ mod mac {
                     );
                     SFSpeechRecognizer::initWithLocale(SFSpeechRecognizer::alloc(), &locale)
                 }
-                .ok_or_else(|| Signal::Failure(crate::i18n::tr("Speech recognition is unavailable for that language").into()))?;
-                super::wake::check_recognizer(recognizer.supportsOnDeviceRecognition(), recognizer.isAvailable())?;
+                .ok_or_else(|| {
+                    Signal::Failure(
+                        crate::i18n::tr("Speech recognition is unavailable for that language")
+                            .into(),
+                    )
+                })?;
+                super::wake::check_recognizer(
+                    recognizer.supportsOnDeviceRecognition(),
+                    recognizer.isAvailable(),
+                )?;
                 let request = SFSpeechAudioBufferRecognitionRequest::new();
                 request.setRequiresOnDeviceRecognition(true);
                 request.setShouldReportPartialResults(true);
@@ -1089,8 +1267,13 @@ mod mac {
                 let input = engine.inputNode();
                 let (device, name) = apple::route(&input, device).map_err(Signal::InputFailure)?;
                 let format = input.outputFormatForBus(0);
-                if !super::devices::routing::usable_format(format.channelCount(), format.sampleRate()) {
-                    return Err(Signal::InputFailure(crate::i18n::tr("No usable microphone input is available.").into()));
+                if !super::devices::routing::usable_format(
+                    format.channelCount(),
+                    format.sampleRate(),
+                ) {
+                    return Err(Signal::InputFailure(
+                        crate::i18n::tr("No usable microphone input is available.").into(),
+                    ));
                 }
                 let opened = sender.clone();
                 let results = RcBlock::new(
@@ -1136,12 +1319,17 @@ mod mac {
                 recording.engine.prepare();
                 if let Err(error) = recording.engine.startAndReturnError() {
                     recording.finish();
-                    return Err(Signal::InputFailure(error.localizedDescription().to_string()));
+                    return Err(Signal::InputFailure(
+                        error.localizedDescription().to_string(),
+                    ));
                 }
                 if !recording.active() {
-                    return Err(Signal::InputFailure("The selected microphone disconnected.".into()));
+                    return Err(Signal::InputFailure(
+                        "The selected microphone disconnected.".into(),
+                    ));
                 }
-                let _ = opened.try_send((epoch, Signal::InputOpened(name, format.sampleRate() as u32)));
+                let _ =
+                    opened.try_send((epoch, Signal::InputOpened(name, format.sampleRate() as u32)));
                 Ok(recording)
             }
         }
@@ -1192,7 +1380,11 @@ mod mac {
                 synth: unsafe { AVSpeechSynthesizer::new() },
             }
         }
-        fn utterance(text: &str, voice_id: &str, speed: f32) -> Result<Retained<AVSpeechUtterance>, String> {
+        fn utterance(
+            text: &str,
+            voice_id: &str,
+            speed: f32,
+        ) -> Result<Retained<AVSpeechUtterance>, String> {
             // SAFETY: The text and voice objects live through configuration of the retained utterance.
             unsafe {
                 if text.trim().is_empty() {
@@ -1206,7 +1398,9 @@ mod mac {
                     let voice = (0..installed.count())
                         .map(|i| installed.objectAtIndex(i))
                         .find(|v| v.identifier().to_string() == voice_id)
-                        .ok_or(crate::i18n::tr("The selected speech voice is no longer installed"))?;
+                        .ok_or(crate::i18n::tr(
+                            "The selected speech voice is no longer installed",
+                        ))?;
                     utterance.setVoice(Some(&voice));
                 }
                 utterance.setRate((0.5 * speed).clamp(0.1, 1.0));
@@ -1269,12 +1463,23 @@ mod mac {
 fn wake_phrase(phrase: &str, text: &str) -> bool {
     if phrase == CHINESE_WAKE_PHRASE {
         // macOS streams a cumulative transcript, including speech before the greeting.
-        return text.chars().filter(|c| c.is_alphanumeric()).collect::<String>().contains(phrase);
+        return text
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .contains(phrase);
     }
     let mut greeting = false;
-    for word in text.split(|ch: char| !ch.is_alphanumeric()).filter(|word| !word.is_empty()) {
-        if greeting && word.eq_ignore_ascii_case("mercury") { return true; }
-        greeting = ["hey", "hi", "hay"].iter().any(|prefix| word.eq_ignore_ascii_case(prefix));
+    for word in text
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        if greeting && word.eq_ignore_ascii_case("mercury") {
+            return true;
+        }
+        greeting = ["hey", "hi", "hay"]
+            .iter()
+            .any(|prefix| word.eq_ignore_ascii_case(prefix));
     }
     false
 }
@@ -1291,21 +1496,27 @@ mod wake_tests {
         let prefs: super::Preferences = serde_json::from_str(r#"{"wake_word":true}"#).unwrap();
         assert!(prefs.wake_word);
         assert_eq!(prefs.active_wake_phrase(), "Hey Mercury");
-        let saved: super::Preferences = serde_json::from_str(r#"{"wake_phrase":"Hey Hermes"}"#).unwrap();
+        let saved: super::Preferences =
+            serde_json::from_str(r#"{"wake_phrase":"Hey Hermes"}"#).unwrap();
         assert_eq!(saved.wake_phrase, "Hey Mercury");
-        let custom: super::Preferences = serde_json::from_str(r#"{"wake_phrase":"Hey Jerry"}"#).unwrap();
+        let custom: super::Preferences =
+            serde_json::from_str(r#"{"wake_phrase":"Hey Jerry"}"#).unwrap();
         assert_eq!(custom.wake_phrase, "Hey Jerry");
         assert!(!custom.automatic_wake_phrase());
-        let old: super::Preferences = serde_json::from_str(r#"{"locale":"zh-CN","wake_phrase":"Hey Mercury"}"#).unwrap();
+        let old: super::Preferences =
+            serde_json::from_str(r#"{"locale":"zh-CN","wake_phrase":"Hey Mercury"}"#).unwrap();
         assert_eq!(old.active_wake_phrase(), "你好水星");
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn native_dictation_requires_usage_descriptions_in_the_app_bundle() {
-        assert_eq!(super::mac::dictation_unavailable(), Some(
-            "Dictation requires the packaged Mercury.app with speech and microphone usage descriptions. Launch Mercury.app to use it.",
-        ));
+        assert_eq!(
+            super::mac::dictation_unavailable(),
+            Some(
+                "Dictation requires the packaged Mercury.app with speech and microphone usage descriptions. Launch Mercury.app to use it.",
+            )
+        );
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -1324,7 +1535,10 @@ mod wake_tests {
             name: String::new(),
             locale: locale.into(),
         });
-        let mut prefs = super::Preferences { locale: " zh_Hant ".into(), ..Default::default() };
+        let mut prefs = super::Preferences {
+            locale: " zh_Hant ".into(),
+            ..Default::default()
+        };
         assert_eq!(prefs.speech_locale(), "zh-TW");
         assert_eq!(prefs.active_wake_phrase(), "你好水星");
         assert_eq!(prefs.output_voice_id(&voices), "zh-TW");
@@ -1338,7 +1552,10 @@ mod wake_tests {
         prefs.locale = "fr-CA".into();
         assert_eq!(prefs.speech_locale(), "fr-CA");
         assert_eq!(prefs.active_wake_phrase(), "Hey Mercury");
-        for (language, expected) in [(crate::i18n::Language::Simplified, "zh-CN"), (crate::i18n::Language::Traditional, "zh-TW")] {
+        for (language, expected) in [
+            (crate::i18n::Language::Simplified, "zh-CN"),
+            (crate::i18n::Language::Traditional, "zh-TW"),
+        ] {
             crate::i18n::activate(Some(language));
             let automatic = super::Preferences::default();
             assert_eq!(automatic.speech_locale(), expected);
@@ -1388,8 +1605,15 @@ mod conversation_tests {
 
     #[test]
     fn system_voice_label_follows_language_without_renaming_installed_voices() {
-        let system = Voice { id: String::new(), name: "System voice".into(), locale: String::new() };
-        let real = Voice { id: "installed".into(), ..system.clone() };
+        let system = Voice {
+            id: String::new(),
+            name: "System voice".into(),
+            locale: String::new(),
+        };
+        let real = Voice {
+            id: "installed".into(),
+            ..system.clone()
+        };
         assert_eq!(system.to_string(), "System voice");
         crate::i18n::activate(Some(crate::i18n::Language::Traditional));
         assert_eq!(system.to_string(), "系統語音");
@@ -1399,14 +1623,20 @@ mod conversation_tests {
     #[test]
     fn speech_availability_follows_the_installed_voice_list() {
         let mut state = State::default();
-        let reason = state.speech_unavailable().expect("missing voices need an explanation");
+        let reason = state
+            .speech_unavailable()
+            .expect("missing voices need an explanation");
         #[cfg(target_os = "linux")]
         assert!(reason.contains("eSpeak"));
         #[cfg(target_os = "windows")]
         assert!(reason.contains("Windows System.Speech"));
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         assert!(reason.contains("system speech voice"));
-        state.voices.push(Voice { id: "fixture".into(), name: "Fixture".into(), locale: String::new() });
+        state.voices.push(Voice {
+            id: "fixture".into(),
+            name: "Fixture".into(),
+            locale: String::new(),
+        });
         assert_eq!(state.speech_unavailable(), None);
     }
 
@@ -1425,8 +1655,15 @@ mod conversation_tests {
                 assert!(app.voice.authorizing && app.voice.error.is_none());
                 let _ = app.voice_update(Action::Signal(epoch, signal));
                 assert!(!app.voice.authorizing && !app.voice.recording);
-                let error = app.voice.error.as_deref().expect("explain the denied permission");
-                assert!(error.contains("permission was denied") && error.contains(setting), "{error}");
+                let error = app
+                    .voice
+                    .error
+                    .as_deref()
+                    .expect("explain the denied permission");
+                assert!(
+                    error.contains("permission was denied") && error.contains(setting),
+                    "{error}"
+                );
             }
         });
     }
@@ -1438,20 +1675,42 @@ mod conversation_tests {
             std::fs::create_dir_all(&home).unwrap();
             let file = home.join("voice-settings.json");
             for invalid in [
-                Preferences { speed: 2.5, ..Preferences::default() },
-                Preferences { locale: "a".repeat(65), ..Preferences::default() },
-                Preferences { wake_phrase: "a".repeat(129), ..Preferences::default() },
+                Preferences {
+                    speed: 2.5,
+                    ..Preferences::default()
+                },
+                Preferences {
+                    locale: "a".repeat(65),
+                    ..Preferences::default()
+                },
+                Preferences {
+                    wake_phrase: "a".repeat(129),
+                    ..Preferences::default()
+                },
             ] {
                 std::fs::write(&file, serde_json::to_vec(&invalid).unwrap()).unwrap();
                 let state = State::open();
-                assert_eq!(state.error.as_deref(), Some("Saved voice settings could not be read."));
+                assert_eq!(
+                    state.error.as_deref(),
+                    Some("Saved voice settings could not be read.")
+                );
                 assert_eq!(state.preferences.speed, Preferences::default().speed);
                 assert_eq!(state.preferences.locale, Preferences::default().locale);
-                assert_eq!(state.preferences.wake_phrase, Preferences::default().wake_phrase);
+                assert_eq!(
+                    state.preferences.wake_phrase,
+                    Preferences::default().wake_phrase
+                );
             }
-            std::fs::write(home.join("appearance-preferences.json"), r#"{"language":"zh-Hant"}"#).unwrap();
+            std::fs::write(
+                home.join("appearance-preferences.json"),
+                r#"{"language":"zh-Hant"}"#,
+            )
+            .unwrap();
             let (app, _) = Mercury::new();
-            assert_eq!(app.voice.error.as_deref(), Some("無法讀取已儲存的語音設定。"));
+            assert_eq!(
+                app.voice.error.as_deref(),
+                Some("無法讀取已儲存的語音設定。")
+            );
         });
     }
 
@@ -1463,7 +1722,10 @@ mod conversation_tests {
             app.voice.microphone = recorder::SILENT_MICROPHONE;
             app.voice.dictation_check = || Some("fixture dictation unavailable");
             let _ = app.voice_update(Action::Record);
-            assert_eq!(app.voice.error.as_deref(), Some("fixture dictation unavailable"));
+            assert_eq!(
+                app.voice.error.as_deref(),
+                Some("fixture dictation unavailable")
+            );
             assert!(app.voice.input.is_none());
             app.voice.dictation_check = || None;
             app.voice.preferences.wake_word = true;
@@ -1482,7 +1744,13 @@ mod conversation_tests {
             if installed {
                 assert!(app.banner.is_none());
             } else {
-                assert!(app.banner.as_ref().unwrap().text.contains("downloads its model"));
+                assert!(
+                    app.banner
+                        .as_ref()
+                        .unwrap()
+                        .text
+                        .contains("downloads its model")
+                );
             }
             let _ = app.voice_update(Action::CancelRecord);
 
@@ -1502,24 +1770,51 @@ mod conversation_tests {
     fn speaking_yields_the_wake_listener_and_keeps_finished_dictation() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _boot) = Mercury::new();
-            app.voice.install_voices(vec![Voice { id: "v".into(), name: "Fixture".into(), locale: String::new() }]);
-            (app.voice.recording, app.voice.wake_listening, app.voice.transcript) = (true, true, "hey her".into());
+            app.voice.install_voices(vec![Voice {
+                id: "v".into(),
+                name: "Fixture".into(),
+                locale: String::new(),
+            }]);
+            (
+                app.voice.recording,
+                app.voice.wake_listening,
+                app.voice.transcript,
+            ) = (true, true, "hey her".into());
             let _ = app.voice_update(Action::Speak("0:0".into(), String::new()));
             assert!(!app.voice.wake_listening && !app.voice.recording);
-            assert!(!app.composer.text().contains("hey her"), "the wake listener's words are not a draft");
+            assert!(
+                !app.composer.text().contains("hey her"),
+                "the wake listener's words are not a draft"
+            );
             (app.voice.recording, app.voice.transcript) = (true, "dictated words".into());
             let epoch = app.voice.epoch;
             let _ = app.voice_update(Action::Speak("0:0".into(), String::new()));
-            assert!(app.voice.finishing, "read-aloud waits for the recognizer to finish");
-            let _ = app.voice_update(Action::Signal(epoch, Signal::Transcript("dictated words".into(), true)));
-            assert!(app.composer.text().contains("dictated words"), "dictation is finished into the draft");
+            assert!(
+                app.voice.finishing,
+                "read-aloud waits for the recognizer to finish"
+            );
+            let _ = app.voice_update(Action::Signal(
+                epoch,
+                Signal::Transcript("dictated words".into(), true),
+            ));
+            assert!(
+                app.composer.text().contains("dictated words"),
+                "dictation is finished into the draft"
+            );
         });
     }
     #[test]
     fn stopping_voice_for_a_chat_switch_lets_the_fallback_wake_listener_rearm() {
-        let mut voice = State { wake_listening: true, recording: true, ..State::default() };
+        let mut voice = State {
+            wake_listening: true,
+            recording: true,
+            ..State::default()
+        };
         voice.stop_all();
-        assert!(!voice.wake_listening && !voice.recording, "WakeArm skips the microphone while the flag stays set");
+        assert!(
+            !voice.wake_listening && !voice.recording,
+            "WakeArm skips the microphone while the flag stays set"
+        );
     }
     #[test]
     fn wake_is_armed_only_when_enabled_idle_and_outside_cooldown() {
@@ -1585,7 +1880,13 @@ mod conversation_tests {
 
             let _ = app.voice_update(Action::WakePhrase(" ! ".into()));
             let _ = app.voice_update(Action::Save);
-            assert!(app.voice.error.as_deref().unwrap().contains("at least one word"));
+            assert!(
+                app.voice
+                    .error
+                    .as_deref()
+                    .unwrap()
+                    .contains("at least one word")
+            );
             assert_eq!(State::open().preferences.active_wake_phrase(), phrase);
         });
     }
@@ -1596,11 +1897,17 @@ mod conversation_tests {
             let (mut app, _boot) = Mercury::new();
             app.voice.wake_listening = true;
             let epoch = app.voice.epoch;
-            let _ = app.voice_update(Action::Signal(epoch.wrapping_sub(1), Signal::Failure("old".into())));
+            let _ = app.voice_update(Action::Signal(
+                epoch.wrapping_sub(1),
+                Signal::Failure("old".into()),
+            ));
             assert!(app.voice.wake_listening);
             assert!(app.voice.wake_retry_after.is_none());
             let now = std::time::Instant::now();
-            let _ = app.voice_update(Action::Signal(epoch, Signal::Failure("recognizer busy".into())));
+            let _ = app.voice_update(Action::Signal(
+                epoch,
+                Signal::Failure("recognizer busy".into()),
+            ));
             assert!(!app.voice.wake_listening);
             assert_eq!(app.voice.error.as_deref(), Some("recognizer busy"));
             assert!(app.voice.wake_retry_after.unwrap() >= now + Duration::from_secs(30));
@@ -1614,7 +1921,9 @@ mod conversation_tests {
             let (mut app, _boot) = Mercury::new();
             let _ = app.voice_update(Action::WakePhrase(" 早安水星 ".into()));
             let _ = app.voice_update(Action::SelectVoice(Voice {
-                id: "missing-fixture".into(), name: "Fixture".into(), locale: "en-US".into(),
+                id: "missing-fixture".into(),
+                name: "Fixture".into(),
+                locale: "en-US".into(),
             }));
             let _ = app.voice_update(Action::Save);
             crate::i18n::activate(Some(crate::i18n::Language::Traditional));
@@ -1622,15 +1931,25 @@ mod conversation_tests {
             assert_eq!(app.voice.preferences.speech_locale(), "zh-TW");
             assert_eq!(app.voice.wake_phrase_draft, "早安水星");
             assert_eq!(app.voice.preferences.active_wake_phrase(), "早安水星");
-            assert_eq!(app.voice.preferences.output_voice_id(&[]), "missing-fixture");
+            assert_eq!(
+                app.voice.preferences.output_voice_id(&[]),
+                "missing-fixture"
+            );
             assert!(app.voice.discovering());
             assert!(app.voice.error.is_none());
             app.voice.install_voices(Vec::new());
             assert!(app.voice.selected_voice.is_none());
-            assert_eq!(app.voice.error.as_deref(), Some(tr("Your saved speech voice is not installed. Choose an installed voice to use speech output.")));
+            assert_eq!(
+                app.voice.error.as_deref(),
+                Some(tr(
+                    "Your saved speech voice is not installed. Choose an installed voice to use speech output."
+                ))
+            );
 
             let _ = app.voice_update(Action::SelectVoice(Voice {
-                id: String::new(), name: "System voice".into(), locale: String::new(),
+                id: String::new(),
+                name: "System voice".into(),
+                locale: String::new(),
             }));
             let _ = app.voice_update(Action::WakePhrase(" Hey Mercury ".into()));
             let _ = app.voice_update(Action::Save);
@@ -1660,7 +1979,8 @@ mod conversation_tests {
             app.composer = iced::widget::text_editor::Content::with_text("请帮我");
             let epoch = app.voice.epoch;
             let _ = app.voice_update(Action::Signal(
-                epoch, Signal::Transcript("你好水星打开笔记。".into(), true),
+                epoch,
+                Signal::Transcript("你好水星打开笔记。".into(), true),
             ));
             assert_eq!(app.composer.text(), "请帮我打开笔记。");
             assert!(!app.voice.conversation && !app.running);
@@ -1672,26 +1992,35 @@ mod conversation_tests {
     fn native_wake_command_does_not_send_or_replace_an_existing_draft() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _boot) = Mercury::new();
-            app.voice.install_voices(vec![Voice { id: "v".into(), name: "Fixture".into(), locale: String::new() }]);
+            app.voice.install_voices(vec![Voice {
+                id: "v".into(),
+                name: "Fixture".into(),
+                locale: String::new(),
+            }]);
             app.voice.preferences.wake_phrase = "Hey Jerry".into();
             app.voice.wake_listening = true;
             app.composer = iced::widget::text_editor::Content::with_text("Keep my draft.");
             let epoch = app.voice.epoch;
             let _ = app.voice_update(Action::Signal(
-                epoch.wrapping_sub(1), Signal::Transcript("Hey Jerry, stale".into(), true),
+                epoch.wrapping_sub(1),
+                Signal::Transcript("Hey Jerry, stale".into(), true),
             ));
             assert_eq!(app.composer.text(), "Keep my draft.");
             assert!(app.voice.wake_listening);
             let _ = app.voice_update(Action::Signal(
-                epoch, Signal::Transcript("Hey Jerry, open my notes.".into(), true),
+                epoch,
+                Signal::Transcript("Hey Jerry, open my notes.".into(), true),
             ));
             assert_eq!(app.composer.text(), "Keep my draft. open my notes.");
             assert!(!app.voice.wake_listening && !app.voice.conversation && !app.running);
 
             let directory = tempfile::tempdir().unwrap();
             let file = mercury_engine::Attachment::capture_bytes(
-                directory.path(), "notes.txt".into(), b"draft fixture",
-            ).unwrap();
+                directory.path(),
+                "notes.txt".into(),
+                b"draft fixture",
+            )
+            .unwrap();
             for pending in [false, true] {
                 app.composer = iced::widget::text_editor::Content::new();
                 app.draft_files.files = if pending { vec![] } else { vec![file.clone()] };
@@ -1699,7 +2028,8 @@ mod conversation_tests {
                 app.voice.wake_listening = true;
                 let epoch = app.voice.epoch;
                 let _ = app.voice_update(Action::Signal(
-                    epoch, Signal::Transcript("Hey Jerry, open my notes.".into(), true),
+                    epoch,
+                    Signal::Transcript("Hey Jerry, open my notes.".into(), true),
                 ));
                 assert_eq!(app.composer.text(), "open my notes.");
                 assert_eq!(app.draft_files.files.len(), usize::from(!pending));
@@ -1714,7 +2044,8 @@ mod conversation_tests {
             app.voice.wake_listening = true;
             let epoch = app.voice.epoch;
             let _ = app.voice_update(Action::Signal(
-                epoch, Signal::Transcript("Hey Jerry".into(), true),
+                epoch,
+                Signal::Transcript("Hey Jerry".into(), true),
             ));
             assert!(app.voice.recording && !app.voice.conversation);
             let _ = app.voice_update(Action::CancelRecord);
@@ -1723,7 +2054,8 @@ mod conversation_tests {
             app.voice.wake_listening = true;
             let epoch = app.voice.epoch;
             let _ = app.voice_update(Action::Signal(
-                epoch, Signal::Transcript("Hey Jerry, open my notes.".into(), true),
+                epoch,
+                Signal::Transcript("Hey Jerry, open my notes.".into(), true),
             ));
             assert!(app.voice.conversation);
         });
@@ -1737,16 +2069,24 @@ mod conversation_tests {
             app.voice.install_voices(Vec::new());
             app.voice.dictation_check = || None;
             app.voice.preferences.wake_phrase = "Hey Jerry".into();
-            let reason = app.voice.speech_unavailable().expect("no installed voice is a reason");
+            let reason = app
+                .voice
+                .speech_unavailable()
+                .expect("no installed voice is a reason");
             app.composer = iced::widget::text_editor::Content::with_text("Keep my draft.");
-            app.composer.perform(iced::widget::text_editor::Action::SelectAll);
+            app.composer
+                .perform(iced::widget::text_editor::Action::SelectAll);
 
             app.voice.wake_listening = true;
             let epoch = app.voice.epoch;
             let _ = app.voice_update(Action::Signal(
-                epoch, Signal::Transcript("Hey Jerry, open my notes.".into(), true),
+                epoch,
+                Signal::Transcript("Hey Jerry, open my notes.".into(), true),
             ));
-            assert!(!app.voice.conversation, "a wake request cannot start a conversation that cannot speak");
+            assert!(
+                !app.voice.conversation,
+                "a wake request cannot start a conversation that cannot speak"
+            );
             assert_eq!(app.composer.text(), "Keep my draft. open my notes.");
             assert!(!app.running);
             assert_eq!(app.voice.error.as_deref(), Some(reason));
@@ -1754,7 +2094,10 @@ mod conversation_tests {
             app.composer = iced::widget::text_editor::Content::new();
             app.voice.wake_listening = true;
             let epoch = app.voice.epoch;
-            let _ = app.voice_update(Action::Signal(epoch, Signal::Transcript("Hey Jerry".into(), true)));
+            let _ = app.voice_update(Action::Signal(
+                epoch,
+                Signal::Transcript("Hey Jerry".into(), true),
+            ));
             assert!(!app.voice.conversation && !app.voice.recording);
             assert_eq!(app.voice.error.as_deref(), Some(reason));
         });
@@ -1769,22 +2112,42 @@ mod conversation_tests {
             app.voice.recording = true;
             app.banner = None;
             let epoch = app.voice.epoch;
-            let _task = app.voice_update(Action::Signal(epoch, Signal::Transcript(String::new(), true)));
-            assert!(app.banner.is_none(), "an empty utterance attempted to submit the existing draft");
+            let _task = app.voice_update(Action::Signal(
+                epoch,
+                Signal::Transcript(String::new(), true),
+            ));
+            assert!(
+                app.banner.is_none(),
+                "an empty utterance attempted to submit the existing draft"
+            );
             assert_eq!(app.composer.text(), "keep my draft");
             let epoch = app.voice.epoch;
             app.voice.recording = true;
-            let timer = app.voice_update(Action::Signal(epoch, Signal::Transcript("hello".into(), false)));
-            let _latest = app.voice_update(Action::Signal(epoch, Signal::Transcript("world".into(), false)));
-            let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+            let timer = app.voice_update(Action::Signal(
+                epoch,
+                Signal::Transcript("hello".into(), false),
+            ));
+            let _latest = app.voice_update(Action::Signal(
+                epoch,
+                Signal::Transcript("world".into(), false),
+            ));
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap();
             runtime.block_on(async {
                 use iced::futures::StreamExt;
                 let mut stream = iced_runtime::task::into_stream(timer).unwrap();
                 while let Some(action) = stream.next().await {
-                    if let iced_runtime::Action::Output(message) = action { let _task = app.update(message); }
+                    if let iced_runtime::Action::Output(message) = action {
+                        let _task = app.update(message);
+                    }
                 }
             });
-            assert!(app.voice.recording, "the older partial transcript stopped recording");
+            assert!(
+                app.voice.recording,
+                "the older partial transcript stopped recording"
+            );
         });
     }
 }

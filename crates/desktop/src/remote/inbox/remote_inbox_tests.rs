@@ -1,36 +1,75 @@
 use super::*;
-use crate::{Mercury, connections, remote};
 use crate::interaction_tests::in_isolated_profile;
+use crate::{Mercury, connections, remote};
 use chrono::Utc;
 use iced::futures::StreamExt;
-use mercury_engine::{Config, cron::{Draft, Store}};
+use mercury_engine::{
+    Config,
+    cron::{Draft, Store},
+};
 
 fn result() -> InboxItem {
     InboxItem {
-        id: "item".into(), job_id: "daily".into(), run_id: "run".into(), job_name: "Remote daily".into(),
-        session_id: Some("result".into()), routine_session_id: Some("source".into()),
-        delivered_at: "2026-12-01T10:05:00Z".into(), preview: "Report preview".into(),
-        output: "Report body".into(), unread: true, read_at: None,
+        id: "item".into(),
+        job_id: "daily".into(),
+        run_id: "run".into(),
+        job_name: "Remote daily".into(),
+        session_id: Some("result".into()),
+        routine_session_id: Some("source".into()),
+        delivered_at: "2026-12-01T10:05:00Z".into(),
+        preview: "Report preview".into(),
+        output: "Report body".into(),
+        unread: true,
+        read_at: None,
     }
 }
 
 fn page() -> InboxPage {
-    InboxPage { items: vec![result()], total_count: 2, unread_count: 1, next_offset: Some(1), offset: 0 }
+    InboxPage {
+        items: vec![result()],
+        total_count: 2,
+        unread_count: 1,
+        next_offset: Some(1),
+        offset: 0,
+    }
 }
 
 #[test]
 fn remote_inbox_rejects_mismatched_reads_pages_and_runs() {
     assert!(read_confirmed(&json!({"id":"item","unread":false}), "item"));
-    assert!(!read_confirmed(&json!({"id":"other","unread":false}), "item"));
+    assert!(!read_confirmed(
+        &json!({"id":"other","unread":false}),
+        "item"
+    ));
     assert!(!read_confirmed(&json!({"id":"item","unread":true}), "item"));
     assert!(!read_confirmed(&json!({"id":"item"}), "item"));
 
     let mut rows = page();
     for (offset, next_offset) in [(0, Some(2)), (1, Some(0)), (1, Some(1))] {
-        assert!(append_page(&mut rows, InboxPage { offset, next_offset, ..page() }, 1).is_err());
+        assert!(
+            append_page(
+                &mut rows,
+                InboxPage {
+                    offset,
+                    next_offset,
+                    ..page()
+                },
+                1
+            )
+            .is_err()
+        );
         assert_eq!(rows, page());
     }
-    append_page(&mut rows, InboxPage { offset: 1, next_offset: Some(2), ..page() }, 1).unwrap();
+    append_page(
+        &mut rows,
+        InboxPage {
+            offset: 1,
+            next_offset: Some(2),
+            ..page()
+        },
+        1,
+    )
+    .unwrap();
     assert_eq!(rows.items, [result()], "a shifted row appears once");
     assert_eq!(rows.next_offset, Some(2));
 
@@ -49,26 +88,44 @@ pub(crate) fn connected(app: &mut Mercury) -> Arc<Connection> {
     connections::save_test_token(&root, URL, "fixture").unwrap();
     app.connections.config.mode = connections::Mode::Remote;
     app.connections.config.url = URL.into();
-    let conn = Connection::new(root.clone(), remote::Route::selected(&root, &app.connections).unwrap(), Config::default());
+    let conn = Connection::new(
+        root.clone(),
+        remote::Route::selected(&root, &app.connections).unwrap(),
+        Config::default(),
+    );
     app.chat.connection = Some(conn.clone());
     conn
 }
 
 pub(crate) fn selected(conn: &Arc<Connection>) -> Inbox {
-    Inbox { owner: Some(conn.clone()), request: 7, page: page(), selected: Some("item".into()), ..Inbox::default() }
+    Inbox {
+        owner: Some(conn.clone()),
+        request: 7,
+        page: page(),
+        selected: Some("item".into()),
+        ..Inbox::default()
+    }
 }
 
 #[tokio::test]
 async fn remote_inbox_rejects_stale_controls_busy_clicks_and_results_after_reconnect() {
-    if !in_isolated_profile() { return; }
+    if !in_isolated_profile() {
+        return;
+    }
     let (mut app, _boot) = Mercury::new();
     let conn = connected(&mut app);
     let mut inbox = selected(&conn);
     let token = inbox.request;
     for (busy, request) in [(false, token - 1), (true, token)] {
         inbox.busy = busy;
-        for action in [Action::More(request), Action::Read(request, "item".into()), Action::Run(request)] {
-            assert!(iced_runtime::task::into_stream(inbox.update(Some(conn.clone()), action)).is_none());
+        for action in [
+            Action::More(request),
+            Action::Read(request, "item".into()),
+            Action::Run(request),
+        ] {
+            assert!(
+                iced_runtime::task::into_stream(inbox.update(Some(conn.clone()), action)).is_none()
+            );
             assert_eq!(inbox.request, token);
         }
     }
@@ -78,7 +135,10 @@ async fn remote_inbox_rejects_stale_controls_busy_clicks_and_results_after_recon
     assert_eq!(inbox.item().unwrap().id, "item");
     let _ = inbox.update(Some(conn.clone()), Action::Run(token));
     assert!(inbox.busy);
-    let _ = inbox.update(Some(conn.clone()), Action::Details(token, Err("late".into())));
+    let _ = inbox.update(
+        Some(conn.clone()),
+        Action::Details(token, Err("late".into())),
+    );
     assert!(inbox.busy && inbox.run_error.is_none());
     let new_conn = connected(&mut app);
     assert!(!inbox.matches(&new_conn));
@@ -95,12 +155,21 @@ async fn remote_inbox_rejects_stale_controls_busy_clicks_and_results_after_recon
 async fn remote_inbox_does_not_use_the_default_store_for_a_named_stock_profile() {
     let root = tempfile::tempdir().unwrap();
     let route = remote::Route::Remote {
-        profile: Some("worker".into()), origin: URL.into(), stock_base: Some(URL.into()),
-        token: "fixture".into(), binding: "fixture".into(), tls_ca: None, tls_pin: None,
+        profile: Some("worker".into()),
+        origin: URL.into(),
+        stock_base: Some(URL.into()),
+        token: "fixture".into(),
+        binding: "fixture".into(),
+        tls_ca: None,
+        tls_pin: None,
     };
     for route in [route, remote::Route::Local] {
         let conn = Connection::new(root.path().to_owned(), route, Config::default());
-        for action in [Action::Refresh, Action::Read(7, "item".into()), Action::Run(7)] {
+        for action in [
+            Action::Refresh,
+            Action::Read(7, "item".into()),
+            Action::Run(7),
+        ] {
             let mut inbox = selected(&conn);
             let task = inbox.update(Some(conn.clone()), action);
             assert!(iced_runtime::task::into_stream(task).is_none());
@@ -122,40 +191,80 @@ async fn drive(inbox: &mut Inbox, conn: &Arc<Connection>, action: Action) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_inbox_two_clients_follow_the_exact_old_run_and_keep_one_read_item() {
-    if !crate::interaction_tests::in_isolated_profile() { return; }
+    if !crate::interaction_tests::in_isolated_profile() {
+        return;
+    }
     let (mut app, _boot) = Mercury::new();
     let local = app.library.as_ref().unwrap().root().to_path_buf();
     let host = tempfile::tempdir().unwrap();
     let library = mercury_library::Library::open(host.path()).unwrap();
     let folder = host.path().join("reports");
     std::fs::create_dir(&folder).unwrap();
-    let project = library.create_project(&folder, Some("Reports"), false).unwrap();
-    let result = library.create_session(Some(&project.id), Some("Result")).unwrap();
+    let project = library
+        .create_project(&folder, Some("Reports"), false)
+        .unwrap();
+    let result = library
+        .create_session(Some(&project.id), Some("Result"))
+        .unwrap();
     let source = library.create_session(None, Some("Source")).unwrap();
     let item = {
         let store = Store::open_gateway(host.path()).unwrap();
         let start = Utc::now();
-        let job = store.create(Draft { name: "Remote daily".into(), prompt: "hello".into(),
-            paused: true, deliver: "inbox".into(), ..Draft::default() }, start).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    name: "Remote daily".into(),
+                    prompt: "hello".into(),
+                    paused: true,
+                    deliver: "inbox".into(),
+                    ..Draft::default()
+                },
+                start,
+            )
+            .unwrap();
         let mut first = None;
         for n in 0..=INBOX_LIST_LIMIT {
             let at = start + chrono::Duration::seconds(n as i64);
-            let claim = store.claim_gateway_now(&job.id, &format!("run-{n}"), at).unwrap();
+            let claim = store
+                .claim_gateway_now(&job.id, &format!("run-{n}"), at)
+                .unwrap();
             if n == 0 {
-                store.bind_gateway_session(&claim.run.id, &result.id).unwrap();
-                store.bind_gateway_routine(&claim.run.id, &source.id).unwrap();
+                store
+                    .bind_gateway_session(&claim.run.id, &result.id)
+                    .unwrap();
+                store
+                    .bind_gateway_routine(&claim.run.id, &source.id)
+                    .unwrap();
             }
             store.begin(&claim, at).unwrap();
-            let item = store.finish_gateway_inbox(&claim, format!("Report {n}"), at).unwrap();
+            let item = store
+                .finish_gateway_inbox(&claim, format!("Report {n}"), at)
+                .unwrap();
             first.get_or_insert(item);
         }
         first.unwrap()
     };
-    let config = Config { base_url: "http://127.0.0.1:1/v1".into(), model: "remote".into(), api_key: String::new(), ..Default::default() };
-    let gateway = mercury_gateway::Gateway::start(mercury_gateway::GatewayConfig::new(host.path(), config.clone())).await.unwrap();
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".into(),
+        model: "remote".into(),
+        api_key: String::new(),
+        ..Default::default()
+    };
+    let gateway = mercury_gateway::Gateway::start(mercury_gateway::GatewayConfig::new(
+        host.path(),
+        config.clone(),
+    ))
+    .await
+    .unwrap();
     let url = gateway.http_url();
     connections::save_test_token(&local, &url, gateway.token()).unwrap();
-    let client = || Connection::new(local.clone(), remote::Route::remote(&local, &url, "").unwrap(), config.clone());
+    let client = || {
+        Connection::new(
+            local.clone(),
+            remote::Route::remote(&local, &url, "").unwrap(),
+            config.clone(),
+        )
+    };
     let a = client();
     let b = client();
     let mut inbox = Inbox::default();
@@ -164,9 +273,18 @@ async fn remote_inbox_two_clients_follow_the_exact_old_run_and_keep_one_read_ite
     let more = Action::More(inbox.request);
     drive(&mut inbox, &a, more).await;
     assert!(inbox.page.items.iter().any(|i| i.id == item.id && i.unread));
-    let shifted = fetch(a.clone(), INBOX_LIST_LIMIT, None, Some(item.id.clone())).await.unwrap();
+    let shifted = fetch(a.clone(), INBOX_LIST_LIMIT, None, Some(item.id.clone()))
+        .await
+        .unwrap();
     assert!(shifted.items.iter().any(|i| i.id == item.id));
-    let script = inbox.page.items.iter().rev().find(|i| i.session_id.is_none()).unwrap().clone();
+    let script = inbox
+        .page
+        .items
+        .iter()
+        .rev()
+        .find(|i| i.session_id.is_none())
+        .unwrap()
+        .clone();
     let old = fetch_run(a.clone(), script.clone()).await.unwrap();
     assert_eq!(old["run_id"], script.run_id);
     let read = Action::Read(inbox.request, item.id.clone());
@@ -187,8 +305,12 @@ async fn remote_inbox_two_clients_follow_the_exact_old_run_and_keep_one_read_ite
     for id in [&result.id, &source.id] {
         window.app.screen = crate::Screen::Cron;
         let latest = window.app.scheduled.remote.request;
-        window.dispatch(crate::Message::Scheduled(crate::scheduled::Action::Remote(Action::Chat(latest, id.clone()))));
-        window.until(|app| app.chat.ready && app.current.as_ref().is_some_and(|s| &s.id == id)).await;
+        window.dispatch(crate::Message::Scheduled(crate::scheduled::Action::Remote(
+            Action::Chat(latest, id.clone()),
+        )));
+        window
+            .until(|app| app.chat.ready && app.current.as_ref().is_some_and(|s| &s.id == id))
+            .await;
         let app = &window.app;
         let expected = (id == &result.id).then_some(&project.id);
         assert_eq!(app.chat.scope.as_ref(), expected);
@@ -206,7 +328,13 @@ async fn remote_inbox_two_clients_follow_the_exact_old_run_and_keep_one_read_ite
         drive(&mut other, conn, Action::Refresh).await;
         let more = Action::More(other.request);
         drive(&mut other, conn, more).await;
-        assert!(other.page.items.iter().any(|i| i.id == item.id && !i.unread));
+        assert!(
+            other
+                .page
+                .items
+                .iter()
+                .any(|i| i.id == item.id && !i.unread)
+        );
         assert_eq!(other.page.unread_count, INBOX_LIST_LIMIT);
         let read = Action::Read(other.request, item.id.clone());
         drive(&mut other, conn, read).await;
@@ -216,7 +344,10 @@ async fn remote_inbox_two_clients_follow_the_exact_old_run_and_keep_one_read_ite
     drive(&mut app.scheduled.remote, &a, Action::Refresh).await;
     assert!(!app.scheduled.remote.item().unwrap().unread);
     assert_eq!(app.scheduled.remote.page.unread_count, INBOX_LIST_LIMIT);
-    let _ = app.scheduled.remote.update(Some(a), Action::Loaded(token, Ok(InboxPage::default())));
+    let _ = app
+        .scheduled
+        .remote
+        .update(Some(a), Action::Loaded(token, Ok(InboxPage::default())));
     assert_eq!(app.scheduled.remote.page.items.len(), INBOX_LIST_LIMIT + 1);
 }
 

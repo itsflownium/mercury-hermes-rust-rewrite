@@ -144,7 +144,9 @@ mod tests {
         let (_mode, rx) = watch::channel(Mode::Hidden);
         let mut output = Box::pin(paced(source, rx));
         tokio::spawn(async move {
-            for _ in 0..128 { tx.send(text("x")).await.unwrap(); }
+            for _ in 0..128 {
+                tx.send(text("x")).await.unwrap();
+            }
             std::future::pending::<()>().await;
         });
         let batch = tokio::time::timeout(Duration::from_millis(200), output.next()).await;

@@ -1,16 +1,18 @@
 //! Native model/account flows from stock0284ce17 model-picker and model settings.
-use crate::i18n::tr;
+use super::{
+    Config, Mercury, Message, Preferences, Screen, Session, connections, remote, settings, ui,
+};
 use crate::appearance::text;
-use super::{Config, Mercury, Message, Preferences, Screen, Session, connections, remote, settings, ui};
+use crate::i18n::tr;
+use iced::{
+    Alignment, Border, Element, Fill, Length, Task,
+    widget::{Space, button, column, container, responsive, row, scrollable, text_input, toggler},
+};
 use mercury_engine::{
     CLIPROXYAPI, OPENCODE_GO, ProviderKind,
     credentials::{EndpointProfile, EndpointStore, scope_for},
     models::{GenerationOptions, Model, provider_group_label},
     portal,
-};
-use iced::{
-    Alignment, Border, Element, Fill, Length, Task,
-    widget::{Space, button, column, container, responsive, row, scrollable, text_input, toggler},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -57,7 +59,10 @@ pub(super) enum Action {
     ToggleZdr,
     RefreshUsage,
     UsageApplied(UsageRequest, Result<serde_json::Value, String>),
-    UsageLoaded(UsageRequest, Result<mercury_engine::models::GoUsage, String>),
+    UsageLoaded(
+        UsageRequest,
+        Result<mercury_engine::models::GoUsage, String>,
+    ),
     ProviderPushed(Result<serde_json::Value, String>),
 }
 impl std::fmt::Debug for Action {
@@ -104,8 +109,17 @@ impl Preset {
     fn page(self) -> settings::View {
         match self {
             Self::Nous => settings::View::Accounts,
-            Self::Custom | Self::Ollama | Self::LmStudio | Self::LlamaCpp | Self::Vllm | Self::CliProxyApi => settings::View::CustomEndpoints,
-            Self::OpenRouter | Self::OpenAi | Self::Anthropic | Self::OpenCodeGo | Self::CommandCode => settings::View::ApiKeys,
+            Self::Custom
+            | Self::Ollama
+            | Self::LmStudio
+            | Self::LlamaCpp
+            | Self::Vllm
+            | Self::CliProxyApi => settings::View::CustomEndpoints,
+            Self::OpenRouter
+            | Self::OpenAi
+            | Self::Anthropic
+            | Self::OpenCodeGo
+            | Self::CommandCode => settings::View::ApiKeys,
         }
     }
     fn base(self) -> &'static str {
@@ -180,7 +194,8 @@ pub(super) struct UsageRequest {
 
 impl UsageRequest {
     fn matches(&self, app: &Mercury) -> bool {
-        self.owner == app.catalog_owner() && self.mode == app.connections.config.mode
+        self.owner == app.catalog_owner()
+            && self.mode == app.connections.config.mode
             && self.gateway == app.chat.route_key()
     }
 }
@@ -284,7 +299,9 @@ impl Default for State {
 /// last session chose wins over the first URL match, because two saved keys (two accounts) can share
 /// one URL.
 /// How preferences name a chosen account sign-in, beside saved endpoint IDs.
-pub(super) fn account_choice(id: &str) -> String { format!("account:{id}") }
+pub(super) fn account_choice(id: &str) -> String {
+    format!("account:{id}")
+}
 
 /// The `provider.set` body for a remote gateway. A catalog-routed selection (OpenCode Go,
 /// Command Code) carries the whole native route so sessions created without desktop options keep
@@ -317,27 +334,40 @@ fn remote_provider_payload(config: &Config, options: &GenerationOptions) -> serd
     body
 }
 
-fn restore_endpoint(vault: &EndpointStore, endpoints: &[EndpointProfile], config: &mut Config, endpoint: Option<&str>)
-    -> anyhow::Result<Option<EndpointProfile>> {
+fn restore_endpoint(
+    vault: &EndpointStore,
+    endpoints: &[EndpointProfile],
+    config: &mut Config,
+    endpoint: Option<&str>,
+) -> anyhow::Result<Option<EndpointProfile>> {
     // A chosen account sign-in for this URL keeps authenticating with the account, not with a
     // saved key that happens to share its URL.
     if let Some(id) = endpoint.and_then(|choice| choice.strip_prefix("account:"))
-        && mercury_engine::accounts::for_base_url(&config.base_url).is_some_and(|account| account.id == id)
+        && mercury_engine::accounts::for_base_url(&config.base_url)
+            .is_some_and(|account| account.id == id)
     {
         return Ok(None);
     }
-    if config.kind == ProviderKind::CliProxyApi && config.cliproxyapi.is_some() && endpoint.is_none() {
+    if config.kind == ProviderKind::CliProxyApi
+        && config.cliproxyapi.is_some()
+        && endpoint.is_none()
+    {
         return Ok(None);
     }
     let wanted = scope_for(&config.base_url, config.kind).ok();
     let matches = |entry: &&EndpointProfile| {
-        entry.kind == config.kind && wanted.is_some() && scope_for(&entry.base_url, entry.kind).ok() == wanted
+        entry.kind == config.kind
+            && wanted.is_some()
+            && scope_for(&entry.base_url, entry.kind).ok() == wanted
     };
-    let profile = endpoint.and_then(|id| endpoints.iter().find(|entry| entry.id == id))
+    let profile = endpoint
+        .and_then(|id| endpoints.iter().find(|entry| entry.id == id))
         .filter(matches)
         .or_else(|| endpoints.iter().find(matches))
         .cloned();
-    if !portal::is_portal(&config.base_url) && config.api_key.is_empty() && config.cliproxyapi.is_none()
+    if !portal::is_portal(&config.base_url)
+        && config.api_key.is_empty()
+        && config.cliproxyapi.is_none()
         && let Some(profile) = &profile
     {
         let saved = vault.config(&profile.id)?;
@@ -348,10 +378,13 @@ fn restore_endpoint(vault: &EndpointStore, endpoints: &[EndpointProfile], config
 }
 
 fn saved_native_route(profile: &EndpointProfile) -> mercury_engine::models::NativeRoute {
-    profile.native.clone().unwrap_or_else(|| mercury_engine::models::NativeRoute {
-        protocol: profile.protocol.clone(),
-        ..Default::default()
-    })
+    profile
+        .native
+        .clone()
+        .unwrap_or_else(|| mercury_engine::models::NativeRoute {
+            protocol: profile.protocol.clone(),
+            ..Default::default()
+        })
 }
 
 impl State {
@@ -383,16 +416,24 @@ impl State {
             Ok(())
         })();
         if let Err(error) = result {
-            state.error = Some(crate::tr_format!("Could not load provider settings: {error}", "无法加载提供商设置：{error}", "無法載入供應商設定：{error}"));
+            state.error = Some(crate::tr_format!(
+                "Could not load provider settings: {error}",
+                "无法加载提供商设置：{error}",
+                "無法載入供應商設定：{error}"
+            ));
             state.options_readable = false;
         }
         state.restore_catalog(config);
         state.load_options(config);
         if config.kind.uses_catalog_route()
-            && let Some(profile) = state.selected_endpoint.as_ref()
+            && let Some(profile) = state
+                .selected_endpoint
+                .as_ref()
                 .and_then(|id| state.endpoints.iter().find(|profile| &profile.id == id))
         {
-            state.options.fill_native_route(&saved_native_route(profile));
+            state
+                .options
+                .fill_native_route(&saved_native_route(profile));
         }
         state
     }
@@ -407,12 +448,15 @@ impl State {
             || self.catalog_endpoint.as_ref() != Some(&endpoint)
             || self.error.is_some()
             || config.model == portal::AUTO_MODEL
-            || self.options.api_base_url.as_deref().is_some_and(|base| {
-                scope_for(base, config.kind).ok().as_ref() != Some(&endpoint)
-            })
-            || config.cliproxyapi.as_deref().is_some_and(|proxy| {
-                proxy.billing.is_some() || proxy.imported.is_some()
-            })
+            || self
+                .options
+                .api_base_url
+                .as_deref()
+                .is_some_and(|base| scope_for(base, config.kind).ok().as_ref() != Some(&endpoint))
+            || config
+                .cliproxyapi
+                .as_deref()
+                .is_some_and(|proxy| proxy.billing.is_some() || proxy.imported.is_some())
         {
             return None;
         }
@@ -425,22 +469,35 @@ impl State {
             Some(group) if model.provider_groups.iter().any(|listed| listed == group) => {
                 model.group_metadata.get(group)?.supports_vision
             }
-            None if !model.group_only && model.provider_groups.is_empty() && model.group_metadata.is_empty() => model.supports_vision,
+            None if !model.group_only
+                && model.provider_groups.is_empty()
+                && model.group_metadata.is_empty() =>
+            {
+                model.supports_vision
+            }
             _ => None,
         }?;
         Some((endpoint, support))
     }
 
-    pub(super) fn model_for_group(&self, id: &str, group: Option<&str>) -> Option<std::borrow::Cow<'_, Model>> {
+    pub(super) fn model_for_group(
+        &self,
+        id: &str,
+        group: Option<&str>,
+    ) -> Option<std::borrow::Cow<'_, Model>> {
         let model = self.catalog.iter().find(|model| model.id == id)?;
-        Some(if group.is_some_and(|group| model.group_metadata.contains_key(group)) {
-            std::borrow::Cow::Owned(model.clone().for_provider_group(group))
-        } else {
-            std::borrow::Cow::Borrowed(model)
-        })
+        Some(
+            if group.is_some_and(|group| model.group_metadata.contains_key(group)) {
+                std::borrow::Cow::Owned(model.clone().for_provider_group(group))
+            } else {
+                std::borrow::Cow::Borrowed(model)
+            },
+        )
     }
     pub fn model_label<'a>(&'a self, config: &'a Config) -> &'a str {
-        self.catalog.iter().find(|model| model.id == config.model)
+        self.catalog
+            .iter()
+            .find(|model| model.id == config.model)
             .map(|model| model.name.as_str())
             .unwrap_or(if config.model == portal::AUTO_MODEL {
                 tr("Auto")
@@ -453,7 +510,9 @@ impl State {
         if kind == ProviderKind::CliProxyApi && effort == Some("ultra") {
             tr("Ultra")
         } else {
-            super::reasoning::short(effort.or((kind == ProviderKind::CliProxyApi).then_some("default")))
+            super::reasoning::short(
+                effort.or((kind == ProviderKind::CliProxyApi).then_some("default")),
+            )
         }
     }
     fn restore_catalog(&mut self, config: &Config) {
@@ -471,7 +530,8 @@ impl State {
     /// `None` until the address in the form has answered.
     pub(super) fn listed_models(&self, config: &Config) -> Option<usize> {
         let scope = scope_for(&config.base_url, config.kind).ok()?;
-        (self.catalog_at.is_some() && self.catalog_scope.as_ref() == Some(&scope)).then_some(self.catalog.len())
+        (self.catalog_at.is_some() && self.catalog_scope.as_ref() == Some(&scope))
+            .then_some(self.catalog.len())
     }
 
     pub fn invalidate(&mut self) {
@@ -499,28 +559,55 @@ impl State {
                 self.saved
                     .entries
                     .iter()
-                    .find(|entry| entry.scope == wanted && entry.model == config.model && entry.kind == config.kind && entry.endpoint == endpoint)
+                    .find(|entry| {
+                        entry.scope == wanted
+                            && entry.model == config.model
+                            && entry.kind == config.kind
+                            && entry.endpoint == endpoint
+                    })
                     .map(|entry| entry.options.clone())
             })
             .unwrap_or_else(|| {
-                let provider_group = config.cliproxyapi.as_deref()
+                let provider_group = config
+                    .cliproxyapi
+                    .as_deref()
                     .and_then(|settings| settings.imported.as_ref())
                     .and_then(|profile| profile.selected.as_ref())
-                    .filter(|selected| selected.model.as_deref().is_none_or(|id| id == config.model))
+                    .filter(|selected| {
+                        selected
+                            .model
+                            .as_deref()
+                            .is_none_or(|id| id == config.model)
+                    })
                     .and_then(|selected| selected.group.clone());
-                GenerationOptions { provider_group, ..Default::default() }
+                GenerationOptions {
+                    provider_group,
+                    ..Default::default()
+                }
             });
         // The catalog is authoritative for a catalog-routed model's native protocol. Keep a
         // saved protocol when no catalog is loaded yet; clear a stale one once the list is known.
         if config.kind.uses_catalog_route() && !self.catalog.is_empty() {
-            let route = self.catalog.iter().find(|model| model.id == config.model).and_then(|model| {
-                let protocol = model.recommended_api.clone();
-                protocol.map(|protocol| {
-                    let base_url = model.api.get(&protocol).and_then(|api| api.base_url.clone());
-                    let reasoning_field = model.reasoning_field(&protocol).map(str::to_owned);
-                    (protocol, base_url, reasoning_field, model.reasoning_efforts.clone())
-                })
-            });
+            let route = self
+                .catalog
+                .iter()
+                .find(|model| model.id == config.model)
+                .and_then(|model| {
+                    let protocol = model.recommended_api.clone();
+                    protocol.map(|protocol| {
+                        let base_url = model
+                            .api
+                            .get(&protocol)
+                            .and_then(|api| api.base_url.clone());
+                        let reasoning_field = model.reasoning_field(&protocol).map(str::to_owned);
+                        (
+                            protocol,
+                            base_url,
+                            reasoning_field,
+                            model.reasoning_efforts.clone(),
+                        )
+                    })
+                });
             match route {
                 Some((protocol, base_url, reasoning_field, reasoning_efforts)) => {
                     self.options.api_protocol = Some(protocol);
@@ -553,25 +640,27 @@ impl State {
         self.reasoning = self.options.reasoning_effort.clone().unwrap_or_default();
     }
     fn option_endpoint(&self, config: &Config) -> Option<String> {
-        (config.kind == ProviderKind::CliProxyApi).then(|| self.selected_endpoint.clone()).flatten()
+        (config.kind == ProviderKind::CliProxyApi)
+            .then(|| self.selected_endpoint.clone())
+            .flatten()
     }
 
     pub(super) fn save_options(&mut self, config: &Config) -> Result<(), String> {
         if !self.options_readable {
-            return Err(
-                tr("Saved model options could not be read; existing values were left unchanged.")
-                    .into(),
-            );
+            return Err(tr(
+                "Saved model options could not be read; existing values were left unchanged.",
+            )
+            .into());
         }
         let wanted = scope_for(&config.base_url, config.kind).map_err(|e| e.to_string())?;
         self.options.validate().map_err(|e| e.to_string())?;
         let endpoint = self.option_endpoint(config);
-        if let Some(entry) = self
-            .saved
-            .entries
-            .iter_mut()
-            .find(|entry| entry.scope == wanted && entry.model == config.model && entry.kind == config.kind && entry.endpoint == endpoint)
-        {
+        if let Some(entry) = self.saved.entries.iter_mut().find(|entry| {
+            entry.scope == wanted
+                && entry.model == config.model
+                && entry.kind == config.kind
+                && entry.endpoint == endpoint
+        }) {
             entry.options = self.options.clone();
         } else {
             if self.saved.entries.len() >= 512 {
@@ -740,8 +829,12 @@ impl Mercury {
     /// Takes the picked model. From the endpoint form it only fills the form in, like typing the
     /// model ID. Anywhere else it becomes the model in use, here and on a remote gateway.
     fn select_model(&mut self, id: String, group: Option<String>) -> Task<Message> {
-        let listed = self.models.catalog.iter().any(|model| model.id == id
-            && group.as_ref().map_or(!model.group_only, |group| model.provider_groups.contains(group)));
+        let listed = self.models.catalog.iter().any(|model| {
+            model.id == id
+                && group.as_ref().map_or(!model.group_only, |group| {
+                    model.provider_groups.contains(group)
+                })
+        });
         if !listed && !(self.is_portal() && id == portal::AUTO_MODEL && group.is_none()) {
             return Task::none();
         }
@@ -757,7 +850,9 @@ impl Mercury {
             return restore;
         }
         let result = self.persist_provider(false).and_then(|()| {
-            if matches!(self.config.kind, ProviderKind::CliProxyApi) || self.config.kind.uses_catalog_route() {
+            if matches!(self.config.kind, ProviderKind::CliProxyApi)
+                || self.config.kind.uses_catalog_route()
+            {
                 self.models.save_options(&self.config)?;
             }
             Ok(())
@@ -785,7 +880,11 @@ impl Mercury {
         };
         self.models.generation = self.models.generation.wrapping_add(1);
         self.models.loading = true;
-        self.models.catalog_apply_route = if refresh { self.catalog_gateway() } else { None };
+        self.models.catalog_apply_route = if refresh {
+            self.catalog_gateway()
+        } else {
+            None
+        };
         self.models.catalog_draft = self.drafting_endpoint();
         self.models.error = None;
         let request = CatalogRequest {
@@ -830,8 +929,7 @@ impl Mercury {
         if self.models.loading {
             return Task::none();
         }
-        let stale = self.models.catalog.is_empty()
-            || catalog_is_stale(self.models.catalog_at, now);
+        let stale = self.models.catalog.is_empty() || catalog_is_stale(self.models.catalog_at, now);
         if !stale || catalog_backoff_active(self.models.catalog_retry_at, now) {
             return Task::none();
         }
@@ -881,27 +979,46 @@ impl Mercury {
     }
 
     fn usage_blocked(&self) -> bool {
-        self.models.usage_apply.as_ref().is_some_and(|r| r.matches(self))
+        self.models
+            .usage_apply
+            .as_ref()
+            .is_some_and(|r| r.matches(self))
     }
 
     fn usage_display(&self) -> (bool, bool, bool) {
-        let current = self.models.usage_request.as_ref().is_some_and(|r| r.matches(self));
+        let current = self
+            .models
+            .usage_request
+            .as_ref()
+            .is_some_and(|r| r.matches(self));
         let loading = current && self.models.usage_loading;
-        (current, loading, !self.running && !loading && !self.usage_blocked())
+        (
+            current,
+            loading,
+            !self.running && !loading && !self.usage_blocked(),
+        )
     }
 
     fn usage_error(&self, current: bool) -> Option<&str> {
         if current {
             self.models.usage_error.as_deref()
         } else {
-            self.usage_blocked().then(|| tr("Apply provider settings on the gateway to refresh usage."))
+            self.usage_blocked()
+                .then(|| tr("Apply provider settings on the gateway to refresh usage."))
         }
     }
 
     fn apply_with_usage(&mut self, refresh: bool) -> Task<Message> {
         let push = self.push_provider_to_remote();
-        if !matches!(self.connections.config.mode, connections::Mode::Remote | connections::Mode::Ssh) {
-            return if refresh { self.refresh_opencode_usage() } else { push };
+        if !matches!(
+            self.connections.config.mode,
+            connections::Mode::Remote | connections::Mode::Ssh
+        ) {
+            return if refresh {
+                self.refresh_opencode_usage()
+            } else {
+                push
+            };
         }
         if self.config.kind != ProviderKind::OpenCodeGo {
             return push;
@@ -915,13 +1032,18 @@ impl Mercury {
             return push;
         }
         push.map(move |message| match message {
-            Message::Models(Action::ProviderPushed(result)) =>
-                Message::Models(Action::UsageApplied(request.clone(), result)),
+            Message::Models(Action::ProviderPushed(result)) => {
+                Message::Models(Action::UsageApplied(request.clone(), result))
+            }
             other => other,
         })
     }
 
-    fn usage_applied(&mut self, request: UsageRequest, result: Result<serde_json::Value, String>) -> Task<Message> {
+    fn usage_applied(
+        &mut self,
+        request: UsageRequest,
+        result: Result<serde_json::Value, String>,
+    ) -> Task<Message> {
         if self.models.usage_apply.as_ref() != Some(&request) {
             return Task::none();
         }
@@ -933,15 +1055,29 @@ impl Mercury {
         if refresh {
             self.models.usage_apply = None;
         }
-        if !request.matches(self) { return Task::none(); }
+        if !request.matches(self) {
+            return Task::none();
+        }
         let push = self.models_update(Action::ProviderPushed(result));
-        if refresh { Task::batch([push, self.refresh_opencode_usage()]) } else { push }
+        if refresh {
+            Task::batch([push, self.refresh_opencode_usage()])
+        } else {
+            push
+        }
     }
 
-    fn usage_loaded(&mut self, request: UsageRequest, result: Result<mercury_engine::models::GoUsage, String>) {
-        if !self.models.usage_loading || self.models.usage_request.as_ref() != Some(&request) { return; }
+    fn usage_loaded(
+        &mut self,
+        request: UsageRequest,
+        result: Result<mercury_engine::models::GoUsage, String>,
+    ) {
+        if !self.models.usage_loading || self.models.usage_request.as_ref() != Some(&request) {
+            return;
+        }
         self.models.usage_loading = false;
-        if !request.matches(self) { return; }
+        if !request.matches(self) {
+            return;
+        }
         match result {
             Ok(usage) => {
                 self.models.usage = Some(usage);
@@ -978,9 +1114,17 @@ impl Mercury {
                 let request = self.begin_usage();
                 Task::perform(
                     async move {
-                        conn.request("provider.usage", serde_json::json!({})).await
-                            .and_then(|value| serde_json::from_value(value)
-                                .map_err(|error| crate::tr_format!("Invalid OpenCode Go usage: {error}", "OpenCode Go 用量无效：{error}", "OpenCode Go 用量無效：{error}")))
+                        conn.request("provider.usage", serde_json::json!({}))
+                            .await
+                            .and_then(|value| {
+                                serde_json::from_value(value).map_err(|error| {
+                                    crate::tr_format!(
+                                        "Invalid OpenCode Go usage: {error}",
+                                        "OpenCode Go 用量无效：{error}",
+                                        "OpenCode Go 用量無效：{error}"
+                                    )
+                                })
+                            })
                     },
                     move |result| Message::Models(Action::UsageLoaded(request.clone(), result)),
                 )
@@ -990,7 +1134,8 @@ impl Mercury {
                 let request = self.begin_usage();
                 Task::perform(
                     async move {
-                        mercury_engine::models::opencode_go_usage(config).await
+                        mercury_engine::models::opencode_go_usage(config)
+                            .await
                             .map_err(|error| format!("{error:#}"))
                     },
                     move |result| Message::Models(Action::UsageLoaded(request.clone(), result)),
@@ -1003,7 +1148,9 @@ impl Mercury {
         #[cfg(feature = "reliquary")]
         if let Some(library) = self.library.as_ref()
             && mercury_reliquary_plugin::switchboard_config(library.root()).is_ok_and(|config| {
-                config.model(mercury_reliquary_plugin::ModelSlot::GeneralDecision).is_some()
+                config
+                    .model(mercury_reliquary_plugin::ModelSlot::GeneralDecision)
+                    .is_some()
             })
         {
             return self.sync_workspace_memory(library.root().to_owned());
@@ -1099,13 +1246,17 @@ impl Mercury {
                 self.models.loading = false;
                 let coalesced = std::mem::take(&mut self.models.catalog_pending);
                 let gateway = self.models.catalog_apply_route.take();
-                let remote = matches!(self.connections.config.mode, connections::Mode::Remote | connections::Mode::Ssh);
+                let remote = matches!(
+                    self.connections.config.mode,
+                    connections::Mode::Remote | connections::Mode::Ssh
+                );
                 // A passive refresh reads the desktop's provider. It cannot establish ownership
                 // of the remote route, especially after a different client changed the gateway.
                 // Nor can a test of the endpoint form: that route is not saved yet.
                 let draft = std::mem::take(&mut self.models.catalog_draft);
-                let apply_route = !draft && (!remote || (!coalesced && gateway.is_some()
-                    && gateway == self.catalog_gateway()));
+                let apply_route = !draft
+                    && (!remote
+                        || (!coalesced && gateway.is_some() && gateway == self.catalog_gateway()));
                 let mut next = Task::none();
                 match result {
                     Ok((endpoint, catalog)) => {
@@ -1118,17 +1269,25 @@ impl Mercury {
                         self.portal_connected = portal::is_available();
                         if apply_route && self.config.kind.uses_catalog_route() {
                             let mut route_changed = false;
-                            if let Some(model) = self.models.catalog.iter().find(|model| model.id == self.config.model) {
+                            if let Some(model) = self
+                                .models
+                                .catalog
+                                .iter()
+                                .find(|model| model.id == self.config.model)
+                            {
                                 let before = self.models.options.native_route();
                                 let protocol = model.recommended_api.clone();
                                 self.models.options.api_protocol.clone_from(&protocol);
-                                self.models.options.api_base_url = protocol.as_deref()
+                                self.models.options.api_base_url = protocol
+                                    .as_deref()
                                     .and_then(|protocol| model.api.get(protocol))
                                     .and_then(|api| api.base_url.clone());
-                                self.models.options.reasoning_field = protocol.as_deref()
+                                self.models.options.reasoning_field = protocol
+                                    .as_deref()
                                     .and_then(|protocol| model.reasoning_field(protocol))
                                     .map(str::to_owned);
-                                self.models.options.reasoning_efforts = model.reasoning_efforts.clone();
+                                self.models.options.reasoning_efforts =
+                                    model.reasoning_efforts.clone();
                                 if let Err(error) = self.models.save_options(&self.config) {
                                     self.models.error = Some(error);
                                 }
@@ -1136,7 +1295,8 @@ impl Mercury {
                                     let route = self.models.options.native_route();
                                     let vault = self.models.vault.clone();
                                     if let Some(vault) = vault
-                                        && let Err(error) = vault.set_route(&id, (!route.is_empty()).then_some(&route))
+                                        && let Err(error) = vault
+                                            .set_route(&id, (!route.is_empty()).then_some(&route))
                                     {
                                         self.models.error = Some(error.to_string());
                                     }
@@ -1147,7 +1307,10 @@ impl Mercury {
                             }
                             // A refreshed catalog can change `recommended_api`; push the new
                             // route so the gateway's endpoint record is not left stale.
-                            next = if should_push_provider_route(route_changed, self.models.selected_endpoint.is_some()) {
+                            next = if should_push_provider_route(
+                                route_changed,
+                                self.models.selected_endpoint.is_some(),
+                            ) {
                                 self.apply_with_usage(self.config.kind == ProviderKind::OpenCodeGo)
                             } else {
                                 self.refresh_opencode_usage()
@@ -1172,7 +1335,9 @@ impl Mercury {
                 return next;
             }
             Action::Select(id, group) => return self.select_model(id, group),
-            Action::CliproxyApi(action) if !self.running && self.config.kind == ProviderKind::CliProxyApi => {
+            Action::CliproxyApi(action)
+                if !self.running && self.config.kind == ProviderKind::CliProxyApi =>
+            {
                 cliproxyapi::update(self, action);
             }
             Action::Fallback(action) if !self.running => fallbacks::update(self, action),
@@ -1208,7 +1373,8 @@ impl Mercury {
                     .find(|profile| {
                         preset != Preset::CliProxyApi
                             && profile.kind == self.config.kind
-                            && scope_for(&profile.base_url, profile.kind).ok() == scope_for(&self.config.base_url, self.config.kind).ok()
+                            && scope_for(&profile.base_url, profile.kind).ok()
+                                == scope_for(&self.config.base_url, self.config.kind).ok()
                     })
                     .cloned()
                 {
@@ -1244,9 +1410,15 @@ impl Mercury {
                         self.models.restore_catalog(&self.config);
                         self.models.load_options(&self.config);
                         if self.config.kind.uses_catalog_route()
-                            && let Some(profile) = self.models.endpoints.iter().find(|profile| profile.id == id)
+                            && let Some(profile) = self
+                                .models
+                                .endpoints
+                                .iter()
+                                .find(|profile| profile.id == id)
                         {
-                            self.models.options.fill_native_route(&saved_native_route(profile));
+                            self.models
+                                .options
+                                .fill_native_route(&saved_native_route(profile));
                         }
                         if let Err(error) = Preferences::save(&self.config, Some(&id)) {
                             self.models.error = Some(error);
@@ -1257,7 +1429,10 @@ impl Mercury {
                         } else {
                             Task::none()
                         };
-                        let usage = should_refresh_go_usage(self.config.kind, self.models.catalog_scope.is_some());
+                        let usage = should_refresh_go_usage(
+                            self.config.kind,
+                            self.models.catalog_scope.is_some(),
+                        );
                         return Task::batch([discover, self.apply_with_usage(usage)]);
                     }
                     Err(error) => self.models.error = Some(error),
@@ -1350,9 +1525,10 @@ impl Mercury {
                 self.models.options.zdr = !self.models.options.zdr;
                 if let Err(error) = self.models.save_options(&self.config) {
                     self.models.error = Some(error);
-                } else if let (Some(vault), Some(id)) =
-                    (self.models.vault.clone(), self.models.selected_endpoint.clone())
-                {
+                } else if let (Some(vault), Some(id)) = (
+                    self.models.vault.clone(),
+                    self.models.selected_endpoint.clone(),
+                ) {
                     let route = self.models.options.native_route();
                     if let Err(error) = vault.set_route(&id, Some(&route)) {
                         self.models.error = Some(error.to_string());
@@ -1364,10 +1540,9 @@ impl Mercury {
             Action::SaveOptions if !self.running => {
                 self.models.error = None;
                 let result = (|| -> Result<(), String> {
-                    let model = self
-                        .models
-                        .current_model(&self.config)
-                        .ok_or(tr("Refresh the model catalog before changing model options"))?;
+                    let model = self.models.current_model(&self.config).ok_or(tr(
+                        "Refresh the model catalog before changing model options",
+                    ))?;
                     let parse = |text: &str| -> Result<Option<f64>, String> {
                         if text.trim().is_empty() {
                             Ok(None)
@@ -1392,7 +1567,9 @@ impl Mercury {
                     if let (Some(max), Some(limit)) = (max, model.max_output_tokens) {
                         if u64::from(max) > limit {
                             return Err(crate::tr_format!(
-                                "This model supports at most {limit} output tokens", "此模型最多支持输出 {limit} 个词元", "此模型最多支援輸出 {limit} 個Token"
+                                "This model supports at most {limit} output tokens",
+                                "此模型最多支持输出 {limit} 个词元",
+                                "此模型最多支援輸出 {limit} 個Token"
                             ));
                         }
                     }
@@ -1462,10 +1639,15 @@ impl Mercury {
             let saved = vault
                 .save(self.models.selected_endpoint.as_deref(), name, &self.config)
                 .map_err(|e| e.to_string())?;
-            let route = self.config.kind.uses_catalog_route()
+            let route = self
+                .config
+                .kind
+                .uses_catalog_route()
                 .then(|| self.models.options.native_route())
                 .unwrap_or_default();
-            vault.set_route(&saved.id, (!route.is_empty()).then_some(&route)).map_err(|e| e.to_string())?;
+            vault
+                .set_route(&saved.id, (!route.is_empty()).then_some(&route))
+                .map_err(|e| e.to_string())?;
             self.models.selected_endpoint = Some(saved.id);
             self.models.reload_endpoints();
         }
@@ -1516,24 +1698,50 @@ pub(super) fn picker(app: &Mercury) -> Element<'_, Message> {
     .spacing(6);
     let mut list = column![].spacing(2);
     if app.is_portal() {
-        list = list.push(model_button(app, portal::AUTO_MODEL, tr("Auto"), None, None));
+        list = list.push(model_button(
+            app,
+            portal::AUTO_MODEL,
+            tr("Auto"),
+            None,
+            None,
+        ));
     }
     let query = normalize(&app.models.query);
     let mut count = 0;
     for (group, models) in catalog_groups(app) {
         let label = group.map_or(tr("Default route"), |name| group_label(&app.config, name));
-        let mut matches = models.into_iter().filter(|model| {
-            query.is_empty() || normalize(&format!("{} {} {label}", model.id, model.name)).contains(&query)
-        }).take(150 - count).peekable();
+        let mut matches = models
+            .into_iter()
+            .filter(|model| {
+                query.is_empty()
+                    || normalize(&format!("{} {} {label}", model.id, model.name)).contains(&query)
+            })
+            .take(150 - count)
+            .peekable();
         if matches.peek().is_some() && app.config.kind == ProviderKind::CliProxyApi {
-            list = list.push(container(text(label.to_owned()).size(12).font(ui::medium()).color(p.muted))
-                .padding([6, 8]));
+            list = list.push(
+                container(
+                    text(label.to_owned())
+                        .size(12)
+                        .font(ui::medium())
+                        .color(p.muted),
+                )
+                .padding([6, 8]),
+            );
         }
         for model in matches {
             count += 1;
-            list = list.push(model_button(app, &model.id, &model.name, Some(model), group));
+            list = list.push(model_button(
+                app,
+                &model.id,
+                &model.name,
+                Some(model),
+                group,
+            ));
         }
-        if count == 150 { break; }
+        if count == 150 {
+            break;
+        }
     }
     if let Some(error) = &app.models.error {
         list = list.push(text(error).size(12).color(p.muted));
@@ -1542,10 +1750,7 @@ pub(super) fn picker(app: &Mercury) -> Element<'_, Message> {
     } else if count == 0 {
         list = list.push(text(tr("No matching models.")).size(12).color(p.muted));
     }
-    let mut footer = row![
-        text(provider_label(app)).size(11).color(p.muted),
-    ]
-    .spacing(6);
+    let mut footer = row![text(provider_label(app)).size(11).color(p.muted),].spacing(6);
     if app.config.kind.is_commandcode() {
         footer = footer.push(zdr_badge(app));
     }
@@ -1580,14 +1785,26 @@ const MAX_OUTPUT_INPUT: &str = "settings-model-max-output";
 fn model_detail_lines(model: &Model) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(limit) = model.context_length {
-        lines.push(crate::tr_format!("Context: {limit} tokens", "上下文：{limit} 个词元", "上下文：{limit} 個Token"));
+        lines.push(crate::tr_format!(
+            "Context: {limit} tokens",
+            "上下文：{limit} 个词元",
+            "上下文：{limit} 個Token"
+        ));
     }
     if let Some(limit) = model.max_output_tokens {
-        lines.push(crate::tr_format!("Output limit · {limit} tokens", "输出上限 · {limit} 个词元", "輸出上限 · {limit} 個Token"));
+        lines.push(crate::tr_format!(
+            "Output limit · {limit} tokens",
+            "输出上限 · {limit} 个词元",
+            "輸出上限 · {limit} 個Token"
+        ));
     }
     if let Some(go) = &model.go {
         if let Some(usage) = go.monthly_usage.get("go") {
-            lines.push(crate::tr_format!("OpenCode Go monthly usage weight · {usage}", "OpenCode Go 每月用量权重 · {usage}", "OpenCode Go 每月用量權重 · {usage}"));
+            lines.push(crate::tr_format!(
+                "OpenCode Go monthly usage weight · {usage}",
+                "OpenCode Go 每月用量权重 · {usage}",
+                "OpenCode Go 每月用量權重 · {usage}"
+            ));
         }
         if go.training == Some(true) {
             lines.push(tr("Data handling: this model may train on requests").into());
@@ -1634,7 +1851,9 @@ fn zdr_control<'a>(app: &'a Mercury) -> Element<'a, Message> {
     let toggle = if app.running {
         toggler(on).size(17)
     } else {
-        toggler(on).size(17).on_toggle(|_| Message::Models(Action::ToggleZdr))
+        toggler(on)
+            .size(17)
+            .on_toggle(|_| Message::Models(Action::ToggleZdr))
     };
     column![
         row![
@@ -1689,7 +1908,14 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
         .padding([7, 10])
         .width(control_width)
         .style(move |_, status| button::Style {
-            background: Some(p.ink(if status == button::Status::Hovered { 0.07 } else { 0.04 }).into()),
+            background: Some(
+                p.ink(if status == button::Status::Hovered {
+                    0.07
+                } else {
+                    0.04
+                })
+                .into(),
+            ),
             text_color: p.foreground,
             border: Border {
                 color: p.ink(0.1),
@@ -1702,10 +1928,12 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
         let model_label = if app.models.loading && app.models.catalog.is_empty() {
             tr("Loading models…").to_owned()
         } else if app.config.kind == ProviderKind::CliProxyApi {
-            let route = app.models.options.provider_group.as_deref().map_or(
-                tr("Default route"),
-                |group| group_label(&app.config, group),
-            );
+            let route = app
+                .models
+                .options
+                .provider_group
+                .as_deref()
+                .map_or(tr("Default route"), |group| group_label(&app.config, group));
             format!("{route} · {}", app.models.model_label(&app.config))
         } else {
             app.models.model_label(&app.config).to_owned()
@@ -1721,7 +1949,14 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
         .padding([7, 10])
         .width(control_width)
         .style(move |_, status| button::Style {
-            background: Some(p.ink(if status == button::Status::Hovered { 0.07 } else { 0.04 }).into()),
+            background: Some(
+                p.ink(if status == button::Status::Hovered {
+                    0.07
+                } else {
+                    0.04
+                })
+                .into(),
+            ),
             text_color: p.foreground,
             border: Border {
                 color: p.ink(0.1),
@@ -1733,7 +1968,9 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
         .into();
         let label = column![
             text(tr("Model ID")).size(13),
-            text(tr("The exact ID sent to the provider.")).size(11).color(p.muted),
+            text(tr("The exact ID sent to the provider."))
+                .size(11)
+                .color(p.muted),
         ]
         .spacing(2)
         .width(Fill);
@@ -1745,7 +1982,9 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
             .width(Fill);
         let apply = container(
             button(text(tr("Use ID")).size(12))
-                .on_press_maybe((!app.running).then_some(Message::Models(Action::ApplyProvider(false))))
+                .on_press_maybe(
+                    (!app.running).then_some(Message::Models(Action::ApplyProvider(false))),
+                )
                 .padding([7, 12]),
         )
         .width(if stacked { Fill } else { Length::Shrink })
@@ -1758,15 +1997,22 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
         } else {
             row![
                 label,
-                row![input, apply].spacing(6).align_y(Alignment::Center).width(control_width),
+                row![input, apply]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .width(control_width),
             ]
             .spacing(12)
             .align_y(Alignment::Center)
             .into()
         };
-        column![field(tr("Provider"), provider.into()), field(tr("Model"), picker), manual]
-            .spacing(8)
-            .into()
+        column![
+            field(tr("Provider"), provider.into()),
+            field(tr("Model"), picker),
+            manual
+        ]
+        .spacing(8)
+        .into()
     })
     .height(Length::Shrink);
     let mut content = column![fields].spacing(8);
@@ -1775,9 +2021,11 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
     }
     if shows_commandcode_studio_note(app.config.kind) {
         content = content.push(
-            text(tr("Billing and usage are in Command Code Studio · https://commandcode.ai/studio"))
-                .size(11)
-                .color(p.muted),
+            text(tr(
+                "Billing and usage are in Command Code Studio · https://commandcode.ai/studio",
+            ))
+            .size(11)
+            .color(p.muted),
         );
     }
     if let Some(model) = app.models.current_model(&app.config) {
@@ -1790,10 +2038,17 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
                 row![
                     text(tr("OpenCode Go usage")).size(12),
                     Space::new().width(Fill),
-                    button(text(if loading { tr("Loading…") } else { tr("Refresh") }).size(11))
-                        .on_press_maybe(can_refresh.then_some(Message::Models(Action::RefreshUsage)))
-                        .padding([4, 8])
-                        .style(button::text),
+                    button(
+                        text(if loading {
+                            tr("Loading…")
+                        } else {
+                            tr("Refresh")
+                        })
+                        .size(11)
+                    )
+                    .on_press_maybe(can_refresh.then_some(Message::Models(Action::RefreshUsage)))
+                    .padding([4, 8])
+                    .style(button::text),
                 ]
                 .align_y(Alignment::Center),
             );
@@ -1806,21 +2061,53 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
                     (tr("Monthly limit"), usage.monthly.as_ref()),
                 ] {
                     let Some(window) = window else { continue };
-                    let percent = window.percent.map_or_else(|| "—".to_owned(), |percent| format!("{percent:.0}%"));
-                    let status = if window.limited() { tr("limit reached").to_owned() } else { window.status.clone().unwrap_or_else(|| "ok".into()) };
-                    let reset = window.resets_at.as_deref().map(|reset| crate::tr_format!(" · resets {reset}", " · 重置时间 {reset}", " · 重設時間 {reset}")).unwrap_or_default();
-                    content = content.push(text(format!("{label}: {percent} · {status}{reset}")).size(11).color(p.muted));
+                    let percent = window
+                        .percent
+                        .map_or_else(|| "—".to_owned(), |percent| format!("{percent:.0}%"));
+                    let status = if window.limited() {
+                        tr("limit reached").to_owned()
+                    } else {
+                        window.status.clone().unwrap_or_else(|| "ok".into())
+                    };
+                    let reset = window
+                        .resets_at
+                        .as_deref()
+                        .map(|reset| {
+                            crate::tr_format!(
+                                " · resets {reset}",
+                                " · 重置时间 {reset}",
+                                " · 重設時間 {reset}"
+                            )
+                        })
+                        .unwrap_or_default();
+                    content = content.push(
+                        text(format!("{label}: {percent} · {status}{reset}"))
+                            .size(11)
+                            .color(p.muted),
+                    );
                 }
             }
         }
         if let Some(vision) = model.supports_vision {
-            content = content.push(text(if vision { tr("Image input supported") } else { tr("Image input unavailable") }).size(11).color(p.muted));
+            content = content.push(
+                text(if vision {
+                    tr("Image input supported")
+                } else {
+                    tr("Image input unavailable")
+                })
+                .size(11)
+                .color(p.muted),
+            );
         }
         if model.supports_pdf == Some(true) {
             content = content.push(text(tr("PDF input supported")).size(11).color(p.muted));
         }
         if model.supports_structured_output == Some(true) {
-            content = content.push(text(tr("Structured output supported")).size(11).color(p.muted));
+            content = content.push(
+                text(tr("Structured output supported"))
+                    .size(11)
+                    .color(p.muted),
+            );
         }
         if model.supports("temperature") {
             content = content.push(setting_input(
@@ -1843,9 +2130,12 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
             ));
         }
         if model.supports("reasoning") || model.supports("reasoning_effort") {
-            let mut choices = row![text(tr("Reasoning effort")).size(12), Space::new().width(Fill)]
-                .spacing(4)
-                .align_y(Alignment::Center);
+            let mut choices = row![
+                text(tr("Reasoning effort")).size(12),
+                Space::new().width(Fill)
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center);
             let mut levels = vec![("", "Default")];
             if model.reasoning_efforts.is_empty() {
                 levels.extend([("low", "Low"), ("medium", "Med"), ("high", "High")]);
@@ -1853,8 +2143,11 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
                 if model.reasoning_efforts.iter().any(|level| level == "none") {
                     levels.push(("none", "Off"));
                 }
-                levels.extend(super::reasoning::LEVELS.into_iter().filter(|(id, _)|
-                    model.reasoning_efforts.iter().any(|level| level == id)));
+                levels.extend(
+                    super::reasoning::LEVELS
+                        .into_iter()
+                        .filter(|(id, _)| model.reasoning_efforts.iter().any(|level| level == id)),
+                );
             }
             for (id, label) in levels {
                 let active = app.models.reasoning == id;
@@ -1989,7 +2282,15 @@ fn model_button<'a>(
         title = title.push(text(tr("Free")).size(10).color(p.accent));
     }
     if let Some(api) = model.and_then(|model| model.recommended_api.as_deref()) {
-        title = title.push(text(crate::tr_format!("native: {api}", "原生：{api}", "原生：{api}")).size(10).color(p.muted));
+        title = title.push(
+            text(crate::tr_format!(
+                "native: {api}",
+                "原生：{api}",
+                "原生：{api}"
+            ))
+            .size(10)
+            .color(p.muted),
+        );
     }
     if selected {
         title = title.push(text("✓").size(13).color(p.accent));
@@ -1998,19 +2299,34 @@ fn model_button<'a>(
         .map(|model| {
             let mut details = model.id.clone();
             if let Some(limit) = model.context_length {
-                details.push_str(&crate::tr_format!(" · {limit} context", " · 上下文 {limit}", " · 上下文 {limit}"));
+                details.push_str(&crate::tr_format!(
+                    " · {limit} context",
+                    " · 上下文 {limit}",
+                    " · 上下文 {limit}"
+                ));
             }
             if let Some(limit) = model.max_output_tokens {
-                details.push_str(&crate::tr_format!(" · {limit} output", " · 输出 {limit}", " · 輸出 {limit}"));
+                details.push_str(&crate::tr_format!(
+                    " · {limit} output",
+                    " · 输出 {limit}",
+                    " · 輸出 {limit}"
+                ));
             }
             if let Some(usage) = model.go.as_ref().and_then(|go| go.monthly_usage.get("go")) {
-                details.push_str(&crate::tr_format!(" · Go usage weight {usage}", " · Go 用量权重 {usage}", " · Go 用量權重 {usage}"));
+                details.push_str(&crate::tr_format!(
+                    " · Go usage weight {usage}",
+                    " · Go 用量权重 {usage}",
+                    " · Go 用量權重 {usage}"
+                ));
             }
             details
         })
         .unwrap_or_else(|| id.to_owned());
     button(column![title, text(details).size(10).color(p.muted)].spacing(4))
-        .on_press(Message::Models(Action::Select(id.to_owned(), group.map(str::to_owned))))
+        .on_press(Message::Models(Action::Select(
+            id.to_owned(),
+            group.map(str::to_owned),
+        )))
         .padding([9, 10])
         .width(Fill)
         .style(move |_, status| button::Style {
@@ -2078,7 +2394,10 @@ fn catalog_groups(app: &Mercury) -> Vec<(Option<&str>, Vec<&Model>)> {
             default.push(model);
         }
     }
-    let mut sections: Vec<_> = groups.into_iter().map(|(group, models)| (Some(group), models)).collect();
+    let mut sections: Vec<_> = groups
+        .into_iter()
+        .map(|(group, models)| (Some(group), models))
+        .collect();
     if !default.is_empty() {
         sections.push((None, default));
     }
@@ -2116,12 +2435,17 @@ mod tests {
 
         crate::interaction_tests::isolated_ui_test(|| {
             let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
-                crate::appearance::UI_FONT, 16.into(), Some("tiny-skia"),
-            )).unwrap();
+                crate::appearance::UI_FONT,
+                16.into(),
+                Some("tiny-skia"),
+            ))
+            .unwrap();
             let mut title: Element<'_, Message> = picker_title().into();
             let mut tree = Tree::new(&title);
             let _ = title.as_widget_mut().layout(
-                &mut tree, &renderer, &Limits::new(iced::Size::ZERO, iced::Size::new(680.0, 100.0)),
+                &mut tree,
+                &renderer,
+                &Limits::new(iced::Size::ZERO, iced::Size::new(680.0, 100.0)),
             );
             let font = tree.state.downcast_ref::<TitleState>().raw().font();
             assert_eq!(font.family, crate::appearance::UI_FONT.family);
@@ -2188,18 +2512,55 @@ mod tests {
 
     #[test]
     fn presets_keep_their_names_and_bases() {
-        assert_eq!((Preset::Nous.name(), Preset::Nous.base()), ("Nous Portal", portal::INFERENCE));
-        assert_eq!((Preset::OpenRouter.name(), Preset::OpenRouter.base()), ("OpenRouter", mercury_engine::OPENROUTER));
-        assert_eq!((Preset::OpenAi.name(), Preset::OpenAi.base()), ("OpenAI", mercury_engine::OPENAI));
-        assert_eq!((Preset::Anthropic.name(), Preset::Anthropic.base()), ("Anthropic", mercury_engine::ANTHROPIC));
-        assert_eq!((Preset::OpenCodeGo.name(), Preset::OpenCodeGo.base()), ("OpenCode Go", OPENCODE_GO));
-        assert_eq!((Preset::CommandCode.name(), Preset::CommandCode.base()), ("Command Code", mercury_engine::COMMANDCODE));
-        assert_eq!((Preset::Custom.name(), Preset::Custom.base()), ("", ""), "a new endpoint starts empty");
-        assert_eq!((Preset::Ollama.name(), Preset::Ollama.base()), ("Ollama", "http://localhost:11434/v1"));
-        assert_eq!((Preset::LmStudio.name(), Preset::LmStudio.base()), ("LM Studio", "http://localhost:1234/v1"));
-        assert_eq!((Preset::LlamaCpp.name(), Preset::LlamaCpp.base()), ("llama.cpp", "http://localhost:8080/v1"));
-        assert_eq!((Preset::Vllm.name(), Preset::Vllm.base()), ("vLLM", "http://localhost:8000/v1"));
-        assert_eq!((Preset::CliProxyApi.name(), Preset::CliProxyApi.base()), ("CLIProxyAPI", CLIPROXYAPI));
+        assert_eq!(
+            (Preset::Nous.name(), Preset::Nous.base()),
+            ("Nous Portal", portal::INFERENCE)
+        );
+        assert_eq!(
+            (Preset::OpenRouter.name(), Preset::OpenRouter.base()),
+            ("OpenRouter", mercury_engine::OPENROUTER)
+        );
+        assert_eq!(
+            (Preset::OpenAi.name(), Preset::OpenAi.base()),
+            ("OpenAI", mercury_engine::OPENAI)
+        );
+        assert_eq!(
+            (Preset::Anthropic.name(), Preset::Anthropic.base()),
+            ("Anthropic", mercury_engine::ANTHROPIC)
+        );
+        assert_eq!(
+            (Preset::OpenCodeGo.name(), Preset::OpenCodeGo.base()),
+            ("OpenCode Go", OPENCODE_GO)
+        );
+        assert_eq!(
+            (Preset::CommandCode.name(), Preset::CommandCode.base()),
+            ("Command Code", mercury_engine::COMMANDCODE)
+        );
+        assert_eq!(
+            (Preset::Custom.name(), Preset::Custom.base()),
+            ("", ""),
+            "a new endpoint starts empty"
+        );
+        assert_eq!(
+            (Preset::Ollama.name(), Preset::Ollama.base()),
+            ("Ollama", "http://localhost:11434/v1")
+        );
+        assert_eq!(
+            (Preset::LmStudio.name(), Preset::LmStudio.base()),
+            ("LM Studio", "http://localhost:1234/v1")
+        );
+        assert_eq!(
+            (Preset::LlamaCpp.name(), Preset::LlamaCpp.base()),
+            ("llama.cpp", "http://localhost:8080/v1")
+        );
+        assert_eq!(
+            (Preset::Vllm.name(), Preset::Vllm.base()),
+            ("vLLM", "http://localhost:8000/v1")
+        );
+        assert_eq!(
+            (Preset::CliProxyApi.name(), Preset::CliProxyApi.base()),
+            ("CLIProxyAPI", CLIPROXYAPI)
+        );
     }
 
     #[test]
@@ -2215,14 +2576,17 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(model_detail_lines(&model), [
-            "Context: 1000 tokens",
-            "Output limit · 200 tokens",
-            "OpenCode Go monthly usage weight · 3",
-            "Data handling: this model may train on requests",
-            "Data handling: zero data retention is unavailable",
-            "Availability: limited regions",
-        ]);
+        assert_eq!(
+            model_detail_lines(&model),
+            [
+                "Context: 1000 tokens",
+                "Output limit · 200 tokens",
+                "OpenCode Go monthly usage weight · 3",
+                "Data handling: this model may train on requests",
+                "Data handling: zero data retention is unavailable",
+                "Availability: limited regions",
+            ]
+        );
         let quiet = Model {
             go: Some(mercury_engine::models::GoModelInfo {
                 training: Some(false),
@@ -2249,7 +2613,10 @@ mod tests {
             protocol: Some("messages".into()),
             native: None,
         };
-        assert_eq!(saved_native_route(&profile).protocol.as_deref(), Some("messages"));
+        assert_eq!(
+            saved_native_route(&profile).protocol.as_deref(),
+            Some("messages")
+        );
         let profile = EndpointProfile {
             protocol: Some("messages".into()),
             native: Some(mercury_engine::models::NativeRoute {
@@ -2258,7 +2625,10 @@ mod tests {
             }),
             ..profile
         };
-        assert_eq!(saved_native_route(&profile).protocol.as_deref(), Some("responses"));
+        assert_eq!(
+            saved_native_route(&profile).protocol.as_deref(),
+            Some("responses")
+        );
     }
 
     #[test]
@@ -2290,8 +2660,14 @@ mod tests {
         };
         state.load_options(&config);
         assert_eq!(state.options.api_protocol.as_deref(), Some("responses"));
-        assert_eq!(state.options.api_base_url.as_deref(), Some("https://opencode.ai/inference/go/openai/v1"));
-        assert_eq!(state.options.reasoning_field.as_deref(), Some("reasoning_content"));
+        assert_eq!(
+            state.options.api_base_url.as_deref(),
+            Some("https://opencode.ai/inference/go/openai/v1")
+        );
+        assert_eq!(
+            state.options.reasoning_field.as_deref(),
+            Some("reasoning_content")
+        );
     }
 
     #[test]
@@ -2309,17 +2685,28 @@ mod tests {
                 cliproxyapi: None,
             };
             let saved = vault.save(None, "OpenCode Go", &config).unwrap();
-            vault.set_route(&saved.id, Some(&mercury_engine::models::NativeRoute {
-                protocol: Some("responses".into()),
-                base_url: Some("https://opencode.ai/inference/go/openai/v1".into()),
-                reasoning_field: Some("reasoning_content".into()),
-                ..Default::default()
-            })).unwrap();
+            vault
+                .set_route(
+                    &saved.id,
+                    Some(&mercury_engine::models::NativeRoute {
+                        protocol: Some("responses".into()),
+                        base_url: Some("https://opencode.ai/inference/go/openai/v1".into()),
+                        reasoning_field: Some("reasoning_content".into()),
+                        ..Default::default()
+                    }),
+                )
+                .unwrap();
             let state = State::open(&mut config, Some(&saved.id));
             assert_eq!(state.selected_endpoint.as_deref(), Some(saved.id.as_str()));
             assert_eq!(state.options.api_protocol.as_deref(), Some("responses"));
-            assert_eq!(state.options.api_base_url.as_deref(), Some("https://opencode.ai/inference/go/openai/v1"));
-            assert_eq!(state.options.reasoning_field.as_deref(), Some("reasoning_content"));
+            assert_eq!(
+                state.options.api_base_url.as_deref(),
+                Some("https://opencode.ai/inference/go/openai/v1")
+            );
+            assert_eq!(
+                state.options.reasoning_field.as_deref(),
+                Some("reasoning_content")
+            );
         });
     }
 
@@ -2339,10 +2726,15 @@ mod tests {
         config.kind = ProviderKind::CliProxyApi;
         config.api_key = "proxy-fixture-key".into();
         let proxy = vault.save(Some("proxy"), "CLIProxyAPI", &config).unwrap();
-        assert_eq!(vault.config(&proxy.id).unwrap().kind, ProviderKind::CliProxyApi);
+        assert_eq!(
+            vault.config(&proxy.id).unwrap().kind,
+            ProviderKind::CliProxyApi
+        );
         config.api_key.clear();
         let endpoints = vault.list().unwrap();
-        let restored = restore_endpoint(&vault, &endpoints, &mut config, Some(&custom.id)).unwrap().unwrap();
+        let restored = restore_endpoint(&vault, &endpoints, &mut config, Some(&custom.id))
+            .unwrap()
+            .unwrap();
         assert_eq!(restored.id, proxy.id);
         assert_eq!(config.api_key, "proxy-fixture-key");
     }
@@ -2352,28 +2744,82 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = EndpointStore::open(dir.path()).unwrap();
         let url = "https://api.example.com/v1";
-        let key = |api_key: &str| Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None, base_url: url.into(), model: "m".into(), api_key: api_key.into() };
-        vault.save(None, "Personal", &key("personal-fixture-key")).unwrap();
+        let key = |api_key: &str| Config {
+            kind: Default::default(),
+            commandcode_env_zdr: None,
+            cliproxyapi: None,
+            base_url: url.into(),
+            model: "m".into(),
+            api_key: api_key.into(),
+        };
+        vault
+            .save(None, "Personal", &key("personal-fixture-key"))
+            .unwrap();
         let work = vault.save(None, "Work", &key("work-fixture-key")).unwrap();
         let endpoints = vault.list().unwrap();
 
         let mut config = key("");
-        let restored = restore_endpoint(&vault, &endpoints, &mut config, Some(&work.id)).unwrap().unwrap();
-        assert_eq!((restored.name.as_str(), config.api_key.as_str()), ("Work", "work-fixture-key"));
+        let restored = restore_endpoint(&vault, &endpoints, &mut config, Some(&work.id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (restored.name.as_str(), config.api_key.as_str()),
+            ("Work", "work-fixture-key")
+        );
 
         // Without a remembered choice, or with one for another URL, the first match is used.
         for remembered in [None, Some("endpoint-gone")] {
             let mut config = key("");
-            let restored = restore_endpoint(&vault, &endpoints, &mut config, remembered).unwrap().unwrap();
-            assert_eq!((restored.name.as_str(), config.api_key.as_str()), ("Personal", "personal-fixture-key"));
+            let restored = restore_endpoint(&vault, &endpoints, &mut config, remembered)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (restored.name.as_str(), config.api_key.as_str()),
+                ("Personal", "personal-fixture-key")
+            );
         }
         // A chosen account sign-in is not swapped for a saved key with the same URL.
-        let account = mercury_engine::accounts::CATALOG.iter().find(|a| mercury_engine::accounts::for_base_url(a.base_url).is_some()).unwrap();
-        vault.save(None, "Shared", &Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None, base_url: account.base_url.into(), model: "m".into(), api_key: "shared-fixture-key".into() }).unwrap();
+        let account = mercury_engine::accounts::CATALOG
+            .iter()
+            .find(|a| mercury_engine::accounts::for_base_url(a.base_url).is_some())
+            .unwrap();
+        vault
+            .save(
+                None,
+                "Shared",
+                &Config {
+                    kind: Default::default(),
+                    commandcode_env_zdr: None,
+                    cliproxyapi: None,
+                    base_url: account.base_url.into(),
+                    model: "m".into(),
+                    api_key: "shared-fixture-key".into(),
+                },
+            )
+            .unwrap();
         let endpoints = vault.list().unwrap();
-        let mut config = Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None, base_url: account.base_url.into(), model: "m".into(), api_key: String::new() };
-        assert!(restore_endpoint(&vault, &endpoints, &mut config, Some(&account_choice(account.id))).unwrap().is_none());
-        assert!(config.api_key.is_empty(), "the account authenticates, not the saved key");
+        let mut config = Config {
+            kind: Default::default(),
+            commandcode_env_zdr: None,
+            cliproxyapi: None,
+            base_url: account.base_url.into(),
+            model: "m".into(),
+            api_key: String::new(),
+        };
+        assert!(
+            restore_endpoint(
+                &vault,
+                &endpoints,
+                &mut config,
+                Some(&account_choice(account.id))
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            config.api_key.is_empty(),
+            "the account authenticates, not the saved key"
+        );
         // An explicit key is never replaced.
         let mut config = key("explicit-fixture-key");
         restore_endpoint(&vault, &endpoints, &mut config, Some(&work.id)).unwrap();
@@ -2407,8 +2853,14 @@ mod tests {
             cliproxyapi: None,
         });
         assert_eq!(state.options.api_protocol.as_deref(), Some("responses"));
-        assert_eq!(state.options.api_base_url.as_deref(), Some("https://opencode.ai/inference/go/openai/v1"));
-        assert_eq!(state.options.reasoning_field.as_deref(), Some("reasoning_content"));
+        assert_eq!(
+            state.options.api_base_url.as_deref(),
+            Some("https://opencode.ai/inference/go/openai/v1")
+        );
+        assert_eq!(
+            state.options.reasoning_field.as_deref(),
+            Some("reasoning_content")
+        );
         assert_eq!(state.options.reasoning_efforts, ["low", "high"]);
     }
 
@@ -2434,8 +2886,14 @@ mod tests {
         assert!(encoded.contains("\"responses\""));
         let restored: SavedOptions = serde_json::from_str(&encoded).unwrap();
         assert_eq!(restored.entries[0].kind, ProviderKind::OpenCodeGo);
-        assert_eq!(restored.entries[0].options.api_protocol.as_deref(), Some("responses"));
-        assert_eq!(restored.entries[0].options.api_base_url.as_deref(), Some("https://opencode.ai/inference/go/openai/v1"));
+        assert_eq!(
+            restored.entries[0].options.api_protocol.as_deref(),
+            Some("responses")
+        );
+        assert_eq!(
+            restored.entries[0].options.api_base_url.as_deref(),
+            Some("https://opencode.ai/inference/go/openai/v1")
+        );
 
         let dir = tempfile::tempdir().unwrap();
         let vault = EndpointStore::open(dir.path()).unwrap();
@@ -2448,26 +2906,47 @@ mod tests {
             cliproxyapi: None,
         };
         let saved = vault.save(None, "OpenCode Go", &config).unwrap();
-        vault.set_route(&saved.id, Some(&mercury_engine::models::NativeRoute {
-            protocol: Some("messages".into()),
-            base_url: Some("https://opencode.ai/inference/go/anthropic/v1".into()),
-            reasoning_field: Some("reasoning_content".into()),
-            reasoning_efforts: vec!["low".into(), "high".into()],
-            ..Default::default()
-        })).unwrap();
-        let profile = vault.list().unwrap().into_iter().find(|profile| profile.id == saved.id).unwrap();
+        vault
+            .set_route(
+                &saved.id,
+                Some(&mercury_engine::models::NativeRoute {
+                    protocol: Some("messages".into()),
+                    base_url: Some("https://opencode.ai/inference/go/anthropic/v1".into()),
+                    reasoning_field: Some("reasoning_content".into()),
+                    reasoning_efforts: vec!["low".into(), "high".into()],
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        let profile = vault
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|profile| profile.id == saved.id)
+            .unwrap();
         assert_eq!(profile.protocol.as_deref(), Some("messages"));
         let native = profile.native.expect("native route");
-        assert_eq!(native.base_url.as_deref(), Some("https://opencode.ai/inference/go/anthropic/v1"));
+        assert_eq!(
+            native.base_url.as_deref(),
+            Some("https://opencode.ai/inference/go/anthropic/v1")
+        );
         assert_eq!(native.reasoning_field.as_deref(), Some("reasoning_content"));
         assert_eq!(native.reasoning_efforts, ["low", "high"]);
         assert_eq!(
-            vault.native_route(&saved.id).unwrap().unwrap().protocol.as_deref(),
+            vault
+                .native_route(&saved.id)
+                .unwrap()
+                .unwrap()
+                .protocol
+                .as_deref(),
             Some("messages")
         );
         let loaded = vault.config(&saved.id).unwrap();
         assert_eq!(loaded.kind, ProviderKind::OpenCodeGo);
-        assert_eq!(scope_for(&loaded.base_url, loaded.kind).unwrap(), "https://opencode.ai/inference/go");
+        assert_eq!(
+            scope_for(&loaded.base_url, loaded.kind).unwrap(),
+            "https://opencode.ai/inference/go"
+        );
     }
 
     #[test]
@@ -2490,12 +2969,21 @@ mod tests {
         let body = remote_provider_payload(&config, &options);
         assert_eq!(body["kind"], "opencode_go");
         assert_eq!(body["protocol"], "messages");
-        assert_eq!(body["api_base_url"], "https://opencode.ai/inference/go/anthropic/v1");
+        assert_eq!(
+            body["api_base_url"],
+            "https://opencode.ai/inference/go/anthropic/v1"
+        );
         assert_eq!(body["reasoning_field"], "reasoning_content");
-        assert_eq!(body["reasoning_efforts"], serde_json::json!(["low", "high"]));
+        assert_eq!(
+            body["reasoning_efforts"],
+            serde_json::json!(["low", "high"])
+        );
 
         let generic = remote_provider_payload(
-            &Config { kind: ProviderKind::Auto, ..config },
+            &Config {
+                kind: ProviderKind::Auto,
+                ..config
+            },
             &options,
         );
         assert!(generic.get("protocol").is_none());
@@ -2532,10 +3020,13 @@ mod tests {
         Model {
             id: id.into(),
             recommended_api: Some(protocol.into()),
-            api: BTreeMap::from([(protocol.into(), mercury_engine::models::ModelApi {
-                base_url: Some("https://opencode.ai/inference/go/openai/v1".into()),
-                ..Default::default()
-            })]),
+            api: BTreeMap::from([(
+                protocol.into(),
+                mercury_engine::models::ModelApi {
+                    base_url: Some("https://opencode.ai/inference/go/openai/v1".into()),
+                    ..Default::default()
+                },
+            )]),
             reasoning_efforts: vec!["low".into(), "high".into()],
             provider_groups: groups.iter().map(|group| (*group).to_owned()).collect(),
             ..Default::default()
@@ -2563,7 +3054,11 @@ mod tests {
                 app.config.base_url = base.into();
                 assert_eq!(provider_label(&app), label);
             }
-            app.models.endpoints = vec![endpoint_profile("saved", "Team gateway", ProviderKind::Auto)];
+            app.models.endpoints = vec![endpoint_profile(
+                "saved",
+                "Team gateway",
+                ProviderKind::Auto,
+            )];
             app.models.selected_endpoint = Some("saved".into());
             assert_eq!(provider_label(&app), "Team gateway");
         });
@@ -2575,20 +3070,56 @@ mod tests {
             let (mut app, _) = crate::Mercury::new();
             app.config.kind = ProviderKind::OpenCodeGo;
             app.models.catalog = vec![
-                Model { id: "chat".into(), provider_groups: vec!["team".into()], ..Default::default() },
-                Model { id: "embed".into(), model_type: Some("embedding".into()), provider_groups: vec!["team".into()], ..Default::default() },
-                Model { id: "group-only".into(), provider_groups: vec!["team".into()], group_only: true, ..Default::default() },
+                Model {
+                    id: "chat".into(),
+                    provider_groups: vec!["team".into()],
+                    ..Default::default()
+                },
+                Model {
+                    id: "embed".into(),
+                    model_type: Some("embedding".into()),
+                    provider_groups: vec!["team".into()],
+                    ..Default::default()
+                },
+                Model {
+                    id: "group-only".into(),
+                    provider_groups: vec!["team".into()],
+                    group_only: true,
+                    ..Default::default()
+                },
             ];
             let groups = catalog_groups(&app);
-            let team = groups.iter().find(|(group, _)| *group == Some("team")).unwrap();
-            assert_eq!(team.1.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["chat", "group-only"]);
+            let team = groups
+                .iter()
+                .find(|(group, _)| *group == Some("team"))
+                .unwrap();
+            assert_eq!(
+                team.1
+                    .iter()
+                    .map(|model| model.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["chat", "group-only"]
+            );
             let default = groups.iter().find(|(group, _)| group.is_none()).unwrap();
-            assert_eq!(default.1.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["chat"]);
+            assert_eq!(
+                default
+                    .1
+                    .iter()
+                    .map(|model| model.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["chat"]
+            );
 
             app.config.kind = ProviderKind::Auto;
             let groups = catalog_groups(&app);
-            let team = groups.iter().find(|(group, _)| *group == Some("team")).unwrap();
-            assert!(team.1.iter().any(|model| model.id == "embed"), "a non-Go catalog keeps its non-chat rows");
+            let team = groups
+                .iter()
+                .find(|(group, _)| *group == Some("team"))
+                .unwrap();
+            assert!(
+                team.1.iter().any(|model| model.id == "embed"),
+                "a non-Go catalog keeps its non-chat rows"
+            );
             let default = groups.iter().find(|(group, _)| group.is_none()).unwrap();
             assert!(default.1.iter().any(|model| model.id == "embed"));
         });
@@ -2605,19 +3136,38 @@ mod tests {
             app.models.selected_endpoint = Some(saved.id.clone());
             app.models.vault = Some(vault.clone());
             let source = scope_for(&app.config.base_url, app.config.kind).unwrap();
-            let request = CatalogRequest { generation: app.models.generation, scope: source.clone(), owner: app.catalog_owner() };
+            let request = CatalogRequest {
+                generation: app.models.generation,
+                scope: source.clone(),
+                owner: app.catalog_owner(),
+            };
             let _ = app.update(Message::Models(Action::Loaded(
                 request,
-                Ok((source, vec![route_model("other", "messages", &[]), route_model("kimi-k3", "responses", &[])])),
+                Ok((
+                    source,
+                    vec![
+                        route_model("other", "messages", &[]),
+                        route_model("kimi-k3", "responses", &[]),
+                    ],
+                )),
             )));
             assert_eq!(app.models.catalog.len(), 2);
             assert_eq!(app.usage_display(), (true, true, false));
-            assert_eq!(app.models.options.api_protocol.as_deref(), Some("responses"));
-            assert_eq!(app.models.options.api_base_url.as_deref(), Some("https://opencode.ai/inference/go/openai/v1"));
+            assert_eq!(
+                app.models.options.api_protocol.as_deref(),
+                Some("responses")
+            );
+            assert_eq!(
+                app.models.options.api_base_url.as_deref(),
+                Some("https://opencode.ai/inference/go/openai/v1")
+            );
             assert_eq!(app.models.options.reasoning_efforts, ["low", "high"]);
             let route = vault.native_route(&saved.id).unwrap().unwrap();
             assert_eq!(route.protocol.as_deref(), Some("responses"));
-            assert_eq!(route.base_url.as_deref(), Some("https://opencode.ai/inference/go/openai/v1"));
+            assert_eq!(
+                route.base_url.as_deref(),
+                Some("https://opencode.ai/inference/go/openai/v1")
+            );
         });
     }
 
@@ -2625,9 +3175,20 @@ mod tests {
     fn a_loaded_non_go_catalog_does_not_take_a_native_route() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _) = crate::Mercury::new();
-            app.config = Config { kind: ProviderKind::Auto, base_url: "https://example.test/v1".into(), model: "kimi-k3".into(), api_key: "fixture-key".into(), commandcode_env_zdr: None, cliproxyapi: None };
+            app.config = Config {
+                kind: ProviderKind::Auto,
+                base_url: "https://example.test/v1".into(),
+                model: "kimi-k3".into(),
+                api_key: "fixture-key".into(),
+                commandcode_env_zdr: None,
+                cliproxyapi: None,
+            };
             let source = scope_for(&app.config.base_url, app.config.kind).unwrap();
-            let request = CatalogRequest { generation: app.models.generation, scope: source.clone(), owner: app.catalog_owner() };
+            let request = CatalogRequest {
+                generation: app.models.generation,
+                scope: source.clone(),
+                owner: app.catalog_owner(),
+            };
             let _ = app.update(Message::Models(Action::Loaded(
                 request,
                 Ok((source, vec![route_model("kimi-k3", "responses", &[])])),
@@ -2645,10 +3206,16 @@ mod tests {
                 route_model("kimi-k3", "responses", &["team"]),
                 route_model("other", "messages", &["team"]),
             ];
-            let _ = app.update(Message::Models(Action::Select("kimi-k3".into(), Some("team".into()))));
+            let _ = app.update(Message::Models(Action::Select(
+                "kimi-k3".into(),
+                Some("team".into()),
+            )));
             assert_eq!(app.config.model, "kimi-k3");
             assert_eq!(app.models.options.provider_group.as_deref(), Some("team"));
-            assert_eq!(app.models.options.api_protocol.as_deref(), Some("responses"));
+            assert_eq!(
+                app.models.options.api_protocol.as_deref(),
+                Some("responses")
+            );
         });
     }
 
@@ -2663,7 +3230,10 @@ mod tests {
             ];
             let _ = app.update(Message::Models(Action::Select("wanted".into(), None)));
             assert_eq!(app.config.model, "wanted");
-            assert_eq!(app.models.options.api_protocol.as_deref(), Some("responses"));
+            assert_eq!(
+                app.models.options.api_protocol.as_deref(),
+                Some("responses")
+            );
         });
     }
 
@@ -2671,7 +3241,14 @@ mod tests {
     fn selecting_a_model_outside_go_keeps_the_saved_route() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _) = crate::Mercury::new();
-            app.config = Config { kind: ProviderKind::Auto, base_url: "https://example.test/v1".into(), model: "other".into(), api_key: "fixture-key".into(), commandcode_env_zdr: None, cliproxyapi: None };
+            app.config = Config {
+                kind: ProviderKind::Auto,
+                base_url: "https://example.test/v1".into(),
+                model: "other".into(),
+                api_key: "fixture-key".into(),
+                commandcode_env_zdr: None,
+                cliproxyapi: None,
+            };
             app.models.catalog = vec![route_model("kimi-k3", "responses", &[])];
             let _ = app.update(Message::Models(Action::Select("kimi-k3".into(), None)));
             assert_eq!(app.models.options.api_protocol, None);
@@ -2683,21 +3260,46 @@ mod tests {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _) = crate::Mercury::new();
             let pick = |app: &mut crate::Mercury, id: &str, group: Option<&str>| {
-                let _ = app.update(Message::Models(Action::Select(id.into(), group.map(str::to_owned))));
+                let _ = app.update(Message::Models(Action::Select(
+                    id.into(),
+                    group.map(str::to_owned),
+                )));
                 app.config.model.clone()
             };
-            app.config = Config { kind: ProviderKind::Auto, base_url: "https://example.test/v1".into(), model: "other".into(), api_key: "fixture-key".into(), commandcode_env_zdr: None, cliproxyapi: None };
+            app.config = Config {
+                kind: ProviderKind::Auto,
+                base_url: "https://example.test/v1".into(),
+                model: "other".into(),
+                api_key: "fixture-key".into(),
+                commandcode_env_zdr: None,
+                cliproxyapi: None,
+            };
             app.models.catalog = vec![route_model("kimi-k3", "responses", &[])];
             assert_eq!(pick(&mut app, "unlisted", None), "other");
-            assert_eq!(pick(&mut app, "kimi-k3", Some("team")), "other", "the model is not in that group");
-            assert_eq!(pick(&mut app, portal::AUTO_MODEL, None), "other", "Auto belongs to the portal");
+            assert_eq!(
+                pick(&mut app, "kimi-k3", Some("team")),
+                "other",
+                "the model is not in that group"
+            );
+            assert_eq!(
+                pick(&mut app, portal::AUTO_MODEL, None),
+                "other",
+                "Auto belongs to the portal"
+            );
             assert_eq!(pick(&mut app, "kimi-k3", None), "kimi-k3");
 
-            app.config = Config { model: "seed".into(), ..app.portal_config() };
+            app.config = Config {
+                model: "seed".into(),
+                ..app.portal_config()
+            };
             assert!(app.is_portal());
             app.models.catalog.clear();
             assert_eq!(pick(&mut app, "unlisted", None), "seed");
-            assert_eq!(pick(&mut app, portal::AUTO_MODEL, Some("team")), "seed", "Auto has no group");
+            assert_eq!(
+                pick(&mut app, portal::AUTO_MODEL, Some("team")),
+                "seed",
+                "Auto has no group"
+            );
             assert_eq!(pick(&mut app, portal::AUTO_MODEL, None), portal::AUTO_MODEL);
         });
     }
@@ -2724,7 +3326,14 @@ mod tests {
     fn a_preset_changes_nothing_while_a_turn_is_running() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _) = crate::Mercury::new();
-            app.config = Config { kind: ProviderKind::Auto, base_url: "https://example.test/v1".into(), model: "other".into(), api_key: "fixture-key".into(), commandcode_env_zdr: None, cliproxyapi: None };
+            app.config = Config {
+                kind: ProviderKind::Auto,
+                base_url: "https://example.test/v1".into(),
+                model: "other".into(),
+                api_key: "fixture-key".into(),
+                commandcode_env_zdr: None,
+                cliproxyapi: None,
+            };
             let (config, screen, view) = (app.config.clone(), app.screen, app.settings_view);
             app.running = true;
             let _ = app.update(Message::Models(Action::Preset(Preset::Ollama)));
@@ -2749,10 +3358,24 @@ mod tests {
             let _ = app.update(Message::Models(Action::Preset(Preset::Custom)));
             assert_eq!(app.settings_view, settings::View::CustomEndpoints);
             assert_eq!(app.config.kind, ProviderKind::Auto);
-            assert_eq!((app.config.base_url.as_str(), app.config.model.as_str(), app.config.api_key.as_str()), ("", "", ""));
+            assert_eq!(
+                (
+                    app.config.base_url.as_str(),
+                    app.config.model.as_str(),
+                    app.config.api_key.as_str()
+                ),
+                ("", "", "")
+            );
             assert_eq!(app.models.endpoint_name, "");
-            assert_eq!(app.models.selected_endpoint, None, "saving it adds an endpoint instead of replacing one");
-            assert_eq!(app.models.listed_models(&app.config), None, "an empty address has not answered");
+            assert_eq!(
+                app.models.selected_endpoint, None,
+                "saving it adds an endpoint instead of replacing one"
+            );
+            assert_eq!(
+                app.models.listed_models(&app.config),
+                None,
+                "an empty address has not answered"
+            );
             // Saving it as it stands is refused in the form, not later in a chat.
             let _ = app.update(Message::Models(Action::SaveEndpoint));
             assert!(app.models.error.is_some());
@@ -2760,8 +3383,17 @@ mod tests {
 
             // A named server fills in its documented address and nothing else.
             let _ = app.update(Message::Models(Action::Preset(Preset::LmStudio)));
-            assert_eq!((app.models.endpoint_name.as_str(), app.config.base_url.as_str()), ("LM Studio", "http://localhost:1234/v1"));
-            assert_eq!((app.config.model.as_str(), app.config.api_key.as_str()), ("", ""));
+            assert_eq!(
+                (
+                    app.models.endpoint_name.as_str(),
+                    app.config.base_url.as_str()
+                ),
+                ("LM Studio", "http://localhost:1234/v1")
+            );
+            assert_eq!(
+                (app.config.model.as_str(), app.config.api_key.as_str()),
+                ("", "")
+            );
         });
     }
 
@@ -2775,8 +3407,14 @@ mod tests {
             assert!(app.models.loading);
             let request = app.catalog_request();
             let endpoint = scope_for(&app.config.base_url, app.config.kind).unwrap();
-            let models = vec![route_model("llama3", "chat-completions", &[]), route_model("qwen3", "chat-completions", &[])];
-            let _ = app.update(Message::Models(Action::Loaded(request, Ok((endpoint, models)))));
+            let models = vec![
+                route_model("llama3", "chat-completions", &[]),
+                route_model("qwen3", "chat-completions", &[]),
+            ];
+            let _ = app.update(Message::Models(Action::Loaded(
+                request,
+                Ok((endpoint, models)),
+            )));
             assert!(!app.models.loading);
             assert_eq!(app.models.listed_models(&app.config), Some(2));
             // Typing another address is another endpoint that has not answered yet.
@@ -2794,14 +3432,34 @@ mod tests {
             app.models.vault = Some(vault.clone());
             let preferences = || std::fs::read(crate::Preferences::path().unwrap()).ok();
             // A working provider is in use before the form opens.
-            app.config = Config { kind: ProviderKind::Auto, base_url: "http://127.0.0.1:2/v1".into(), model: "active-before-form".into(), api_key: "active-key".into(), commandcode_env_zdr: None, cliproxyapi: None };
+            app.config = Config {
+                kind: ProviderKind::Auto,
+                base_url: "http://127.0.0.1:2/v1".into(),
+                model: "active-before-form".into(),
+                api_key: "active-key".into(),
+                commandcode_env_zdr: None,
+                cliproxyapi: None,
+            };
             app.models.selected_endpoint = None;
             app.models.endpoint_name = "Working".into();
-            app.models.options = GenerationOptions { max_output_tokens: Some(321), ..Default::default() };
+            app.models.options = GenerationOptions {
+                max_output_tokens: Some(321),
+                ..Default::default()
+            };
             // What the next local send takes: `submit` clones these two.
-            let in_use = |app: &crate::Mercury| (app.config.base_url.clone(), app.config.model.clone(), app.config.api_key.clone(), app.models.options.max_output_tokens);
+            let in_use = |app: &crate::Mercury| {
+                (
+                    app.config.base_url.clone(),
+                    app.config.model.clone(),
+                    app.config.api_key.clone(),
+                    app.models.options.max_output_tokens,
+                )
+            };
             let working = in_use(&app);
-            let models = vec![route_model("llama3", "chat-completions", &[]), route_model("qwen3", "chat-completions", &[])];
+            let models = vec![
+                route_model("llama3", "chat-completions", &[]),
+                route_model("qwen3", "chat-completions", &[]),
+            ];
             let test_and_choose = |app: &mut crate::Mercury| {
                 let _ = app.update(Message::Models(Action::Preset(Preset::Custom)));
                 let _ = app.update(Message::BaseUrl("http://127.0.0.1:1/v1".into()));
@@ -2809,7 +3467,10 @@ mod tests {
                 let _ = app.update(Message::Models(Action::Refresh));
                 let request = app.catalog_request();
                 let endpoint = scope_for(&app.config.base_url, app.config.kind).unwrap();
-                let _ = app.update(Message::Models(Action::Loaded(request, Ok((endpoint, models.clone())))));
+                let _ = app.update(Message::Models(Action::Loaded(
+                    request,
+                    Ok((endpoint, models.clone())),
+                )));
                 let _ = app.update(Message::Models(Action::Open));
                 let _ = app.update(Message::Models(Action::Select("qwen3".into(), None)));
                 assert_eq!(app.config.model, "qwen3", "the pick fills the form in");
@@ -2829,8 +3490,18 @@ mod tests {
             // sent to an address that was only tested.
             let _ = app.update(Message::Navigate(Screen::Chat));
             assert_eq!(in_use(&app), working);
-            assert_eq!((app.models.selected_endpoint.as_deref(), app.models.endpoint_name.as_str()), (None, "Working"));
-            assert_eq!(app.models.listed_models(&app.config), None, "the tested list belongs to the other address");
+            assert_eq!(
+                (
+                    app.models.selected_endpoint.as_deref(),
+                    app.models.endpoint_name.as_str()
+                ),
+                (None, "Working")
+            );
+            assert_eq!(
+                app.models.listed_models(&app.config),
+                None,
+                "the tested list belongs to the other address"
+            );
             assert!(vault.list().unwrap().is_empty());
             assert_eq!(preferences(), saved);
 
@@ -2850,8 +3521,18 @@ mod tests {
             // Typing over the saved form and leaving returns to what was saved.
             let _ = app.update(Message::Model("typed-after-save".into()));
             let _ = app.update(Message::Navigate(Screen::Chat));
-            assert_eq!((app.config.base_url.as_str(), app.config.model.as_str(), app.config.api_key.as_str()), ("http://127.0.0.1:1/v1", "qwen3", "fixture-key"));
-            assert_eq!(app.models.selected_endpoint.as_deref(), Some(stored[0].id.as_str()));
+            assert_eq!(
+                (
+                    app.config.base_url.as_str(),
+                    app.config.model.as_str(),
+                    app.config.api_key.as_str()
+                ),
+                ("http://127.0.0.1:1/v1", "qwen3", "fixture-key")
+            );
+            assert_eq!(
+                app.models.selected_endpoint.as_deref(),
+                Some(stored[0].id.as_str())
+            );
 
             // The picker anywhere else still makes its pick the model in use at once.
             app.models.catalog = models.clone();
@@ -2876,12 +3557,18 @@ mod tests {
                 let _ = app.update(Message::Model("qwen3".into()));
                 let _ = app.update(Message::Models(Action::SaveEndpoint));
                 assert!(app.models.error.is_none(), "{:?}", app.models.error);
-                app.models.selected_endpoint.clone().expect("saving selects the endpoint")
+                app.models
+                    .selected_endpoint
+                    .clone()
+                    .expect("saving selects the endpoint")
             };
             let disconnected = |app: &crate::Mercury| {
                 assert!(vault.list().unwrap().is_empty());
                 assert_eq!(app.models.selected_endpoint, None);
-                assert_eq!(app.config.api_key, "", "the removed key is not what the next message is sent with");
+                assert_eq!(
+                    app.config.api_key, "",
+                    "the removed key is not what the next message is sent with"
+                );
                 assert!(app.config.cliproxyapi.is_none());
             };
 
@@ -2900,19 +3587,41 @@ mod tests {
             let _ = app.update(Message::ApiKey("draft-key".into()));
             let _ = app.update(Message::Models(Action::RemoveEndpoint(id)));
             assert!(vault.list().unwrap().is_empty());
-            assert_eq!(app.config.api_key, "draft-key", "the draft in the form is another endpoint");
+            assert_eq!(
+                app.config.api_key, "draft-key",
+                "the draft in the form is another endpoint"
+            );
             let _ = app.update(Message::Navigate(Screen::Chat));
             disconnected(&app);
-            assert_eq!((app.config.base_url.as_str(), app.config.model.as_str()), ("http://127.0.0.1:1/v1", "qwen3"), "the address and model stay, as when it is removed while in use");
+            assert_eq!(
+                (app.config.base_url.as_str(), app.config.model.as_str()),
+                ("http://127.0.0.1:1/v1", "qwen3"),
+                "the address and model stay, as when it is removed while in use"
+            );
 
             // Removing some other endpoint leaves the held provider and its key alone.
             let id = fill_and_save(&mut app);
-            let other = vault.save(None, "Other", &Config { base_url: "http://127.0.0.1:4/v1".into(), ..app.config.clone() }).unwrap();
+            let other = vault
+                .save(
+                    None,
+                    "Other",
+                    &Config {
+                        base_url: "http://127.0.0.1:4/v1".into(),
+                        ..app.config.clone()
+                    },
+                )
+                .unwrap();
             let _ = app.update(Message::Navigate(Screen::Chat));
             let _ = app.update(Message::Models(Action::Preset(Preset::Custom)));
             let _ = app.update(Message::Models(Action::RemoveEndpoint(other.id)));
             let _ = app.update(Message::Navigate(Screen::Chat));
-            assert_eq!((app.models.selected_endpoint.as_deref(), app.config.api_key.as_str()), (Some(id.as_str()), "removed-key"));
+            assert_eq!(
+                (
+                    app.models.selected_endpoint.as_deref(),
+                    app.config.api_key.as_str()
+                ),
+                (Some(id.as_str()), "removed-key")
+            );
         });
     }
 
@@ -2938,16 +3647,33 @@ mod tests {
             app.models.endpoint_name = "Command Code".into();
             app.screen = Screen::Provider;
             app.settings_view = settings::View::CustomEndpoints;
-            let route = |vault: &EndpointStore| vault.list().unwrap().into_iter().find(|profile| profile.id == saved.id).map(|profile| saved_native_route(&profile)).unwrap();
+            let route = |vault: &EndpointStore| {
+                vault
+                    .list()
+                    .unwrap()
+                    .into_iter()
+                    .find(|profile| profile.id == saved.id)
+                    .map(|profile| saved_native_route(&profile))
+                    .unwrap()
+            };
             let before = route(&vault);
             let source = app.config.base_url.clone();
-            let recommended = vec![route_model("kimi-k3", "responses", &[]), route_model("kimi-k4", "responses", &[])];
+            let recommended = vec![
+                route_model("kimi-k3", "responses", &[]),
+                route_model("kimi-k4", "responses", &[]),
+            ];
 
             // Test connection: the list arrives, and nothing is saved here or sent to the gateway.
             let _ = app.models_update(Action::Refresh);
             let request = app.catalog_request();
-            let task = app.models_update(Action::Loaded(request, Ok((source.clone(), recommended.clone()))));
-            assert!(iced_runtime::task::into_stream(task).is_none(), "a test sends the gateway nothing");
+            let task = app.models_update(Action::Loaded(
+                request,
+                Ok((source.clone(), recommended.clone())),
+            ));
+            assert!(
+                iced_runtime::task::into_stream(task).is_none(),
+                "a test sends the gateway nothing"
+            );
             assert_eq!(app.models.listed_models(&app.config), Some(2));
             assert_eq!(app.models.options.api_protocol, None);
             assert!(app.models.saved.entries.is_empty());
@@ -2965,12 +3691,18 @@ mod tests {
             // gateway that provider. The list it then asks for saves the model's options.
             let task = app.models_update(Action::SaveEndpoint);
             assert!(app.models.error.is_none(), "{:?}", app.models.error);
-            assert!(iced_runtime::task::into_stream(task).is_some(), "saving reaches the gateway");
+            assert!(
+                iced_runtime::task::into_stream(task).is_some(),
+                "saving reaches the gateway"
+            );
             assert_eq!(vault.config(&saved.id).unwrap().model, "kimi-k4");
             assert_eq!(route(&vault).protocol.as_deref(), Some("responses"));
             let request = app.catalog_request();
             let _ = app.models_update(Action::Loaded(request, Ok((source, recommended))));
-            assert_eq!(app.models.options.api_protocol.as_deref(), Some("responses"));
+            assert_eq!(
+                app.models.options.api_protocol.as_deref(),
+                Some("responses")
+            );
             assert_eq!(app.models.saved.entries.len(), 1);
         });
     }
@@ -2982,7 +3714,10 @@ mod tests {
             let _ = app.update(Message::Models(Action::Preset(Preset::CommandCode)));
             assert_eq!(app.config.kind, ProviderKind::CommandCode);
             assert_eq!(app.config.base_url, mercury_engine::COMMANDCODE);
-            assert!(app.models.options.zdr, "a new Command Code endpoint is ZDR-enabled");
+            assert!(
+                app.models.options.zdr,
+                "a new Command Code endpoint is ZDR-enabled"
+            );
         });
     }
 
@@ -3005,7 +3740,10 @@ mod tests {
         let body = remote_provider_payload(&config, &options);
         assert_eq!(body["kind"], "commandcode");
         assert_eq!(body["protocol"], "messages");
-        assert_eq!(body["reasoning_efforts"], serde_json::json!(["low", "high"]));
+        assert_eq!(
+            body["reasoning_efforts"],
+            serde_json::json!(["low", "high"])
+        );
         assert_eq!(body["zdr"], false);
     }
 
@@ -3019,7 +3757,10 @@ mod tests {
             assert_eq!(provider_label(&app), "Command Code");
             assert!(shows_commandcode_studio_note(ProviderKind::CommandCode));
             assert!(!shows_commandcode_studio_note(ProviderKind::OpenCodeGo));
-            assert!(!shows_opencode_go_usage(ProviderKind::CommandCode), "Command Code hides Go meters");
+            assert!(
+                !shows_opencode_go_usage(ProviderKind::CommandCode),
+                "Command Code hides Go meters"
+            );
         });
     }
 
@@ -3029,12 +3770,24 @@ mod tests {
             let (mut app, _) = crate::Mercury::new();
             app.config.kind = ProviderKind::CommandCode;
             app.models.catalog = vec![
-                Model { id: "claude-sonnet-5-5".into(), supported_endpoints: vec!["/messages".into()], ..Default::default() },
-                Model { id: "gpt-6-luna".into(), supported_endpoints: vec!["/chat/completions".into(), "/responses".into()], ..Default::default() },
+                Model {
+                    id: "claude-sonnet-5-5".into(),
+                    supported_endpoints: vec!["/messages".into()],
+                    ..Default::default()
+                },
+                Model {
+                    id: "gpt-6-luna".into(),
+                    supported_endpoints: vec!["/chat/completions".into(), "/responses".into()],
+                    ..Default::default()
+                },
             ];
             let groups = catalog_groups(&app);
             let default = groups.iter().find(|(group, _)| group.is_none()).unwrap();
-            assert_eq!(default.1.len(), 2, "no OpenCode `is_chat` filter drops Command Code rows");
+            assert_eq!(
+                default.1.len(),
+                2,
+                "no OpenCode `is_chat` filter drops Command Code rows"
+            );
         });
     }
 
@@ -3072,10 +3825,15 @@ mod tests {
             let vault = EndpointStore::open(directory.path()).unwrap();
             let config = go_config("kimi-k3");
             let saved = vault.save(None, "Go", &config).unwrap();
-            vault.set_route(&saved.id, Some(&mercury_engine::models::NativeRoute {
-                protocol: Some("messages".into()),
-                ..Default::default()
-            })).unwrap();
+            vault
+                .set_route(
+                    &saved.id,
+                    Some(&mercury_engine::models::NativeRoute {
+                        protocol: Some("messages".into()),
+                        ..Default::default()
+                    }),
+                )
+                .unwrap();
             app.models.vault = Some(vault.clone());
             app.models.endpoints = vault.list().unwrap();
             app.models.catalog_scope = Some(scope_for(&config.base_url, config.kind).unwrap());
@@ -3092,7 +3850,14 @@ mod tests {
             let (mut app, _) = crate::Mercury::new();
             let directory = tempfile::tempdir().unwrap();
             let vault = EndpointStore::open(directory.path()).unwrap();
-            let config = Config { kind: ProviderKind::Auto, base_url: "https://example.test/v1".into(), model: "fixture-model".into(), api_key: "fixture-key".into(), commandcode_env_zdr: None, cliproxyapi: None };
+            let config = Config {
+                kind: ProviderKind::Auto,
+                base_url: "https://example.test/v1".into(),
+                model: "fixture-model".into(),
+                api_key: "fixture-key".into(),
+                commandcode_env_zdr: None,
+                cliproxyapi: None,
+            };
             let saved = vault.save(None, "Custom", &config).unwrap();
             app.models.vault = Some(vault.clone());
             app.models.endpoints = vault.list().unwrap();
@@ -3123,7 +3888,10 @@ mod tests {
             // even though the provider is Command Code.
             app.running = true;
             let _ = app.update(Message::Models(Action::ToggleZdr));
-            assert!(app.models.options.zdr, "the toggle is inert while a turn runs");
+            assert!(
+                app.models.options.zdr,
+                "the toggle is inert while a turn runs"
+            );
 
             // A non-Command-Code provider blocks it too, even when nothing is running.
             app.running = false;
@@ -3139,7 +3907,10 @@ mod tests {
 
             app.config.kind = ProviderKind::CommandCode;
             let _ = app.update(Message::Models(Action::ToggleZdr));
-            assert!(!app.models.options.zdr, "the toggle flips when both guards pass");
+            assert!(
+                !app.models.options.zdr,
+                "the toggle flips when both guards pass"
+            );
         });
     }
 
@@ -3164,16 +3935,30 @@ mod tests {
             app.models.reasoning = "high".into();
             app.running = false;
             let _ = app.update(Message::Models(Action::SaveOptions));
-            assert!(!app.models.options.zdr, "saving model options keeps the user's ZDR choice");
+            assert!(
+                !app.models.options.zdr,
+                "saving model options keeps the user's ZDR choice"
+            );
             assert_eq!(app.models.options.temperature, Some(0.7));
             let saved: SavedOptions = serde_json::from_slice(
                 &std::fs::read(directory.path().join("model-options.json")).unwrap(),
-            ).unwrap();
-            let entry = saved.entries.iter().find(|entry| entry.model == app.config.model).unwrap();
-            assert!(!entry.options.zdr, "the saved options keep the user's ZDR choice");
+            )
+            .unwrap();
+            let entry = saved
+                .entries
+                .iter()
+                .find(|entry| entry.model == app.config.model)
+                .unwrap();
+            assert!(
+                !entry.options.zdr,
+                "the saved options keep the user's ZDR choice"
+            );
 
             let _ = app.update(Message::Models(Action::ResetOptions));
-            assert!(!app.models.options.zdr, "a reset keeps the user's ZDR choice");
+            assert!(
+                !app.models.options.zdr,
+                "a reset keeps the user's ZDR choice"
+            );
             assert!(app.models.temperature.is_empty());
             assert!(app.models.max_output.is_empty());
             assert!(app.models.reasoning.is_empty());
@@ -3196,12 +3981,21 @@ mod tests {
             };
             app.models.options_readable = true;
             app.models.options.temperature = Some(0.9);
-            app.models.catalog = vec![Model { id: "plain".into(), ..Default::default() }];
+            app.models.catalog = vec![Model {
+                id: "plain".into(),
+                ..Default::default()
+            }];
             app.models.saved.entries.clear();
             let _ = app.update(Message::Models(Action::Select("plain".into(), None)));
             assert_eq!(app.config.model, "plain", "the selection still applies");
-            assert!(!app.models.saved.entries.iter().any(|entry| entry.model == "plain"),
-                "a non-catalog, non-CliProxyApi route keeps no saved options");
+            assert!(
+                !app.models
+                    .saved
+                    .entries
+                    .iter()
+                    .any(|entry| entry.model == "plain"),
+                "a non-catalog, non-CliProxyApi route keeps no saved options"
+            );
 
             // Command Code is catalog-routed, so the selection is persisted.
             app.config = Config {
@@ -3212,12 +4006,24 @@ mod tests {
                 commandcode_env_zdr: None,
                 cliproxyapi: None,
             };
-            app.models.catalog = vec![Model { id: "claude-sonnet-5-5".into(), ..Default::default() }];
+            app.models.catalog = vec![Model {
+                id: "claude-sonnet-5-5".into(),
+                ..Default::default()
+            }];
             app.models.saved.entries.clear();
-            let _ = app.update(Message::Models(Action::Select("claude-sonnet-5-5".into(), None)));
+            let _ = app.update(Message::Models(Action::Select(
+                "claude-sonnet-5-5".into(),
+                None,
+            )));
             assert_eq!(app.config.model, "claude-sonnet-5-5");
-            assert!(app.models.saved.entries.iter().any(|entry| entry.model == "claude-sonnet-5-5"),
-                "a catalog-routed selection saves its options");
+            assert!(
+                app.models
+                    .saved
+                    .entries
+                    .iter()
+                    .any(|entry| entry.model == "claude-sonnet-5-5"),
+                "a catalog-routed selection saves its options"
+            );
 
             // CliProxyApi is persisted by its own endpoint-scoped branch.
             let (mut app, _) = crate::Mercury::new();
@@ -3231,12 +4037,21 @@ mod tests {
                 cliproxyapi: None,
             };
             app.models.options_readable = true;
-            app.models.catalog = vec![Model { id: "cpa-model".into(), ..Default::default() }];
+            app.models.catalog = vec![Model {
+                id: "cpa-model".into(),
+                ..Default::default()
+            }];
             app.models.saved.entries.clear();
             let _ = app.update(Message::Models(Action::Select("cpa-model".into(), None)));
             assert_eq!(app.config.model, "cpa-model");
-            assert!(app.models.saved.entries.iter().any(|entry| entry.model == "cpa-model"),
-                "a CliProxyApi selection saves its options");
+            assert!(
+                app.models
+                    .saved
+                    .entries
+                    .iter()
+                    .any(|entry| entry.model == "cpa-model"),
+                "a CliProxyApi selection saves its options"
+            );
         });
     }
 
@@ -3255,9 +4070,18 @@ mod tests {
             };
             let _ = app.update(Message::Models(Action::ResetOptions));
             assert_eq!(app.models.options.provider_group.as_deref(), Some("team"));
-            assert_eq!(app.models.options.api_protocol.as_deref(), Some("responses"));
-            assert_eq!(app.models.options.api_base_url.as_deref(), Some("https://opencode.ai/inference/go/openai/v1"));
-            assert_eq!(app.models.options.reasoning_field.as_deref(), Some("reasoning_content"));
+            assert_eq!(
+                app.models.options.api_protocol.as_deref(),
+                Some("responses")
+            );
+            assert_eq!(
+                app.models.options.api_base_url.as_deref(),
+                Some("https://opencode.ai/inference/go/openai/v1")
+            );
+            assert_eq!(
+                app.models.options.reasoning_field.as_deref(),
+                Some("reasoning_content")
+            );
             assert_eq!(app.models.options.reasoning_efforts, ["low"]);
         });
     }
@@ -3273,12 +4097,22 @@ mod tests {
             assert!(app.models.usage_loading);
             let quota = serde_json::from_value(serde_json::json!({
                 "weekly":{"status":"rate-limited","percent":100}
-            })).unwrap();
+            }))
+            .unwrap();
             app.usage_loaded(new.clone(), Ok(quota));
             app.usage_loaded(old, Ok(Default::default()));
             app.models.invalidate();
             assert_eq!(app.usage_display(), (true, false, true));
-            assert!(app.models.usage.as_ref().unwrap().weekly.as_ref().unwrap().limited());
+            assert!(
+                app.models
+                    .usage
+                    .as_ref()
+                    .unwrap()
+                    .weekly
+                    .as_ref()
+                    .unwrap()
+                    .limited()
+            );
             app.config.api_key = "rotated".into();
             assert!(!new.matches(&app));
             app.usage_loaded(new, Err("old account".into()));
@@ -3303,7 +4137,11 @@ mod tests {
             app.models.selected_endpoint = Some("second".into());
             let second = app.begin_usage();
             app.models.usage_apply = Some(second.clone());
-            assert_eq!(app.models_update(Action::UsageApplied(first, Ok(serde_json::json!({})))).units(), 0);
+            assert_eq!(
+                app.models_update(Action::UsageApplied(first, Ok(serde_json::json!({}))))
+                    .units(),
+                0
+            );
             assert!(app.current_usage(&second) && app.models.usage_loading);
             let _ = app.models_update(Action::UsageApplied(second, Err("not applied".into())));
             assert!(!app.models.usage_loading);
@@ -3311,7 +4149,10 @@ mod tests {
             assert_eq!(app.models.error.as_deref(), Some("not applied"));
             let current = app.begin_usage();
             app.models.usage_apply = Some(current.clone());
-            let task = app.models_update(Action::UsageApplied(current.clone(), Ok(serde_json::json!({}))));
+            let task = app.models_update(Action::UsageApplied(
+                current.clone(),
+                Ok(serde_json::json!({})),
+            ));
             assert!(task.units() > 0 && app.models.usage_loading);
             assert!(!app.current_usage(&current));
         });
@@ -3326,7 +4167,11 @@ mod tests {
             let pending = app.begin_usage();
             app.models.usage_apply = Some(pending.clone());
             app.connections.config.mode = crate::connections::Mode::Local;
-            assert_eq!(app.usage_applied(pending, Ok(serde_json::json!({}))).units(), 0);
+            assert_eq!(
+                app.usage_applied(pending, Ok(serde_json::json!({})))
+                    .units(),
+                0
+            );
             app.connections.config.mode = crate::connections::Mode::Remote;
             assert_eq!(app.usage_display(), (true, false, true));
             let read = app.begin_usage();
@@ -3343,7 +4188,12 @@ mod tests {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _) = crate::Mercury::new();
             let origin = "http://127.0.0.1:1";
-            crate::connections::save_test_token(app.library.as_ref().unwrap().root(), origin, "fixture-token").unwrap();
+            crate::connections::save_test_token(
+                app.library.as_ref().unwrap().root(),
+                origin,
+                "fixture-token",
+            )
+            .unwrap();
             app.connections.config.mode = crate::connections::Mode::Remote;
             app.connections.config.url = origin.into();
             app.refresh_gateway_route();
@@ -3383,7 +4233,14 @@ mod tests {
             let _ = app.update(Message::Models(Action::RefreshUsage));
             assert!(app.models.usage_loading);
 
-            app.config = Config { kind: ProviderKind::Auto, base_url: "https://example.test/v1".into(), model: "m".into(), api_key: "k".into(), commandcode_env_zdr: None, cliproxyapi: None };
+            app.config = Config {
+                kind: ProviderKind::Auto,
+                base_url: "https://example.test/v1".into(),
+                model: "m".into(),
+                api_key: "k".into(),
+                commandcode_env_zdr: None,
+                cliproxyapi: None,
+            };
             app.models.usage = Some(Default::default());
             app.models.usage_loading = false;
             let _ = app.update(Message::Models(Action::RefreshUsage));
@@ -3397,7 +4254,10 @@ mod tests {
             assert!(!app.models.usage_loading);
 
             let request = app.begin_usage();
-            let _ = app.update(Message::Models(Action::UsageLoaded(request, Ok(Default::default()))));
+            let _ = app.update(Message::Models(Action::UsageLoaded(
+                request,
+                Ok(Default::default()),
+            )));
             assert!(!app.models.usage_loading);
             assert!(app.models.usage.is_some());
         });
@@ -3420,9 +4280,19 @@ mod tests {
             app.models.vault = Some(vault);
             app.persist_provider(false).unwrap();
             let id = app.models.selected_endpoint.clone().unwrap();
-            let route = app.models.vault.as_ref().unwrap().native_route(&id).unwrap().unwrap();
+            let route = app
+                .models
+                .vault
+                .as_ref()
+                .unwrap()
+                .native_route(&id)
+                .unwrap()
+                .unwrap();
             assert_eq!(route.protocol.as_deref(), Some("responses"));
-            assert_eq!(route.base_url.as_deref(), Some("https://opencode.ai/inference/go/openai/v1"));
+            assert_eq!(
+                route.base_url.as_deref(),
+                Some("https://opencode.ai/inference/go/openai/v1")
+            );
         });
     }
 
@@ -3442,7 +4312,6 @@ mod tests {
         assert!(!should_refresh_go_usage(ProviderKind::Auto, false));
     }
 
-
     /// The freshness windows are the whole on-open policy: a list younger than the window is not
     /// asked again, and a failed attempt holds the next one back for its own window.
     #[test]
@@ -3450,11 +4319,17 @@ mod tests {
         let now = Instant::now();
         assert!(catalog_is_stale(None, now), "an unknown age is stale");
         assert!(!catalog_is_stale(Some(now), now));
-        assert!(!catalog_is_stale(Some(now - CATALOG_FRESH_FOR + Duration::from_secs(1)), now));
+        assert!(!catalog_is_stale(
+            Some(now - CATALOG_FRESH_FOR + Duration::from_secs(1)),
+            now
+        ));
         assert!(catalog_is_stale(Some(now - CATALOG_FRESH_FOR), now));
         assert!(!catalog_backoff_active(None, now));
         assert!(!catalog_backoff_active(Some(now), now));
-        assert!(catalog_backoff_active(Some(now + Duration::from_secs(1)), now));
+        assert!(catalog_backoff_active(
+            Some(now + Duration::from_secs(1)),
+            now
+        ));
     }
 
     /// A reply belongs to the profile, provider, endpoint and credential that asked for it.
@@ -3471,15 +4346,32 @@ mod tests {
         assert_eq!(owner, catalog_key(Some(Path::new("one")), None, &config));
         assert_ne!(owner, catalog_key(Some(Path::new("two")), None, &config));
         assert_ne!(owner, catalog_key(None, None, &config));
-        assert_ne!(owner, catalog_key(Some(Path::new("one")), Some("saved-endpoint"), &config));
-        assert_ne!(owner, catalog_key(Some(Path::new("one")), None, &Config {
-            api_key: "second".into(),
-            ..config.clone()
-        }));
-        assert_ne!(owner, catalog_key(Some(Path::new("one")), None, &Config {
-            base_url: "https://other.test/v1".into(),
-            ..config.clone()
-        }));
+        assert_ne!(
+            owner,
+            catalog_key(Some(Path::new("one")), Some("saved-endpoint"), &config)
+        );
+        assert_ne!(
+            owner,
+            catalog_key(
+                Some(Path::new("one")),
+                None,
+                &Config {
+                    api_key: "second".into(),
+                    ..config.clone()
+                }
+            )
+        );
+        assert_ne!(
+            owner,
+            catalog_key(
+                Some(Path::new("one")),
+                None,
+                &Config {
+                    base_url: "https://other.test/v1".into(),
+                    ..config.clone()
+                }
+            )
+        );
     }
 
     fn plain_config() -> Config {
@@ -3494,7 +4386,10 @@ mod tests {
     }
 
     fn plain_catalog() -> Vec<Model> {
-        vec![Model { id: "chosen".into(), ..Default::default() }]
+        vec![Model {
+            id: "chosen".into(),
+            ..Default::default()
+        }]
     }
 
     /// A reopened picker draws the list it already has and asks the owner once for a newer one,
@@ -3518,13 +4413,30 @@ mod tests {
             let _ = app.update(Message::Models(Action::Open));
             assert!(app.models.loading, "a stale list is revalidated on open");
             assert_eq!(app.models.generation, generation + 1, "exactly one request");
-            assert_eq!(app.models.catalog.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["chosen"],
-                "the cached rows are still shown");
-            assert!(app.chat.route_key().is_none(), "opening the picker never dials a gateway");
-            assert!(app.chat.tasks.is_empty(), "and never starts a machine to answer");
+            assert_eq!(
+                app.models
+                    .catalog
+                    .iter()
+                    .map(|model| model.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["chosen"],
+                "the cached rows are still shown"
+            );
+            assert!(
+                app.chat.route_key().is_none(),
+                "opening the picker never dials a gateway"
+            );
+            assert!(
+                app.chat.tasks.is_empty(),
+                "and never starts a machine to answer"
+            );
 
             let _ = app.update(Message::Models(Action::Open));
-            assert_eq!(app.models.generation, generation + 1, "no second request while one is in flight");
+            assert_eq!(
+                app.models.generation,
+                generation + 1,
+                "no second request while one is in flight"
+            );
         });
     }
 
@@ -3540,24 +4452,45 @@ mod tests {
             let _ = app.update(Message::Models(Action::Open));
             assert!(app.models.loading);
             let _ = app.update(Message::Models(Action::Query("cho".into())));
-            assert_eq!(app.models.query, "cho", "typing filters the rows the picker already shows");
+            assert_eq!(
+                app.models.query, "cho",
+                "typing filters the rows the picker already shows"
+            );
             let return_focus = app.models.return_focus;
 
             let source = scope_for(&app.config.base_url, app.config.kind).unwrap();
             let request = app.catalog_request();
             let _ = app.update(Message::Models(Action::Loaded(
                 request,
-                Ok((source, vec![
-                    Model { id: "chosen".into(), ..Default::default() },
-                    Model { id: "newer".into(), ..Default::default() },
-                ])),
+                Ok((
+                    source,
+                    vec![
+                        Model {
+                            id: "chosen".into(),
+                            ..Default::default()
+                        },
+                        Model {
+                            id: "newer".into(),
+                            ..Default::default()
+                        },
+                    ],
+                )),
             )));
-            assert_eq!(app.config.model, "chosen", "the current model is not replaced by the refresh");
-            assert_eq!(app.models.query, "cho", "the search the person typed is kept");
+            assert_eq!(
+                app.config.model, "chosen",
+                "the current model is not replaced by the refresh"
+            );
+            assert_eq!(
+                app.models.query, "cho",
+                "the search the person typed is kept"
+            );
             assert!(app.models.picker, "the picker stays open");
             assert!(!app.models.loading);
             assert_eq!(app.models.catalog.len(), 2);
-            assert_eq!(app.models.return_focus, return_focus, "the dismissal focus is not re-targeted");
+            assert_eq!(
+                app.models.return_focus, return_focus,
+                "the dismissal focus is not re-targeted"
+            );
             assert!(app.models.error.is_none());
         });
     }
@@ -3577,21 +4510,45 @@ mod tests {
             for _ in 0..3 {
                 let _ = app.update(Message::Models(Action::CatalogChanged("local".into())));
             }
-            assert_eq!(app.models.generation, generation + 1, "three notifications, one request");
+            assert_eq!(
+                app.models.generation,
+                generation + 1,
+                "three notifications, one request"
+            );
             assert!(app.models.loading);
-            assert!(app.models.catalog_pending, "the two late ones wait for the reply");
+            assert!(
+                app.models.catalog_pending,
+                "the two late ones wait for the reply"
+            );
 
             let source = scope_for(&app.config.base_url, app.config.kind).unwrap();
             let request = app.catalog_request();
-            let _ = app.update(Message::Models(Action::Loaded(request, Ok((source.clone(), plain_catalog())))));
-            assert_eq!(app.models.generation, generation + 2, "one trailing refresh covers them");
+            let _ = app.update(Message::Models(Action::Loaded(
+                request,
+                Ok((source.clone(), plain_catalog())),
+            )));
+            assert_eq!(
+                app.models.generation,
+                generation + 2,
+                "one trailing refresh covers them"
+            );
             assert!(!app.models.catalog_pending);
-            assert!(app.models.catalog_at.is_some(), "the list that just landed is fresh");
+            assert!(
+                app.models.catalog_at.is_some(),
+                "the list that just landed is fresh"
+            );
 
             let request = app.catalog_request();
-            let _ = app.update(Message::Models(Action::Loaded(request, Ok((source, plain_catalog())))));
+            let _ = app.update(Message::Models(Action::Loaded(
+                request,
+                Ok((source, plain_catalog())),
+            )));
             assert!(!app.models.loading);
-            assert_eq!(app.models.generation, generation + 2, "and it coalesced into no third request");
+            assert_eq!(
+                app.models.generation,
+                generation + 2,
+                "and it coalesced into no third request"
+            );
         });
     }
 
@@ -3607,18 +4564,39 @@ mod tests {
             let generation = app.models.generation;
 
             let _ = app.update(Message::Models(Action::CatalogChanged("local".into())));
-            assert_eq!(app.models.generation, generation, "a closed picker asks nothing now");
-            assert!(app.models.catalog_at.is_none(), "but its cached list is known stale");
+            assert_eq!(
+                app.models.generation, generation,
+                "a closed picker asks nothing now"
+            );
+            assert!(
+                app.models.catalog_at.is_none(),
+                "but its cached list is known stale"
+            );
             let _ = app.update(Message::Models(Action::Open));
-            assert_eq!(app.models.generation, generation + 1, "the next open revalidates it once");
+            assert_eq!(
+                app.models.generation,
+                generation + 1,
+                "the next open revalidates it once"
+            );
 
             let source = scope_for(&app.config.base_url, app.config.kind).unwrap();
             let request = app.catalog_request();
-            let _ = app.update(Message::Models(Action::Loaded(request, Ok((source, plain_catalog())))));
+            let _ = app.update(Message::Models(Action::Loaded(
+                request,
+                Ok((source, plain_catalog())),
+            )));
             let generation = app.models.generation;
-            let _ = app.update(Message::Models(Action::CatalogChanged("elsewhere:9:other".into())));
-            assert_eq!(app.models.generation, generation, "another route's catalog is not this list");
-            assert!(app.models.catalog_at.is_some(), "and it does not mark this list stale");
+            let _ = app.update(Message::Models(Action::CatalogChanged(
+                "elsewhere:9:other".into(),
+            )));
+            assert_eq!(
+                app.models.generation, generation,
+                "another route's catalog is not this list"
+            );
+            assert!(
+                app.models.catalog_at.is_some(),
+                "and it does not mark this list stale"
+            );
         });
     }
 
@@ -3633,21 +4611,41 @@ mod tests {
             app.models.catalog_at = None;
             let _ = app.update(Message::Models(Action::Open));
             let request = app.catalog_request();
-            let _ = app.update(Message::Models(Action::Loaded(request, Err("Catalog is offline".into()))));
-            assert_eq!(app.models.catalog.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["chosen"],
-                "the cached rows are untouched");
+            let _ = app.update(Message::Models(Action::Loaded(
+                request,
+                Err("Catalog is offline".into()),
+            )));
+            assert_eq!(
+                app.models
+                    .catalog
+                    .iter()
+                    .map(|model| model.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["chosen"],
+                "the cached rows are untouched"
+            );
             assert_eq!(app.models.error.as_deref(), Some("Catalog is offline"));
             assert!(!app.models.loading);
-            assert!(app.models.catalog_retry_at.is_some(), "the failed attempt armed its backoff");
+            assert!(
+                app.models.catalog_retry_at.is_some(),
+                "the failed attempt armed its backoff"
+            );
 
             let _ = app.update(Message::Models(Action::Close));
             let generation = app.models.generation;
             let _ = app.update(Message::Models(Action::Open));
-            assert_eq!(app.models.generation, generation, "an offline owner is not dialled once per open");
+            assert_eq!(
+                app.models.generation, generation,
+                "an offline owner is not dialled once per open"
+            );
             assert!(!app.models.loading);
 
             let _ = app.update(Message::Models(Action::Refresh));
-            assert_eq!(app.models.generation, generation + 1, "the Refresh control asks now");
+            assert_eq!(
+                app.models.generation,
+                generation + 1,
+                "the Refresh control asks now"
+            );
             assert!(app.models.catalog_retry_at.is_none());
         });
     }
@@ -3664,23 +4662,58 @@ mod tests {
             let _ = app.update(Message::Models(Action::Open));
             let source = scope_for(&app.config.base_url, app.config.kind).unwrap();
             let current = app.catalog_request();
-            let other = Model { id: "theirs".into(), ..Default::default() };
+            let other = Model {
+                id: "theirs".into(),
+                ..Default::default()
+            };
 
             for request in [
-                CatalogRequest { owner: current.owner ^ 1, ..current.clone() },
-                CatalogRequest { generation: current.generation.wrapping_sub(1), ..current.clone() },
-                CatalogRequest { scope: "https://other.test/v1".into(), ..current.clone() },
+                CatalogRequest {
+                    owner: current.owner ^ 1,
+                    ..current.clone()
+                },
+                CatalogRequest {
+                    generation: current.generation.wrapping_sub(1),
+                    ..current.clone()
+                },
+                CatalogRequest {
+                    scope: "https://other.test/v1".into(),
+                    ..current.clone()
+                },
             ] {
-                let _ = app.update(Message::Models(Action::Loaded(request, Ok((source.clone(), vec![other.clone()])))));
-                assert!(app.models.loading, "the request in flight still owns the state");
-                assert_eq!(app.models.catalog.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["chosen"],
-                    "a late reply never replaces this list");
+                let _ = app.update(Message::Models(Action::Loaded(
+                    request,
+                    Ok((source.clone(), vec![other.clone()])),
+                )));
+                assert!(
+                    app.models.loading,
+                    "the request in flight still owns the state"
+                );
+                assert_eq!(
+                    app.models
+                        .catalog
+                        .iter()
+                        .map(|model| model.id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["chosen"],
+                    "a late reply never replaces this list"
+                );
             }
 
-            let _ = app.update(Message::Models(Action::Loaded(current, Ok((source, vec![other.clone()])))));
+            let _ = app.update(Message::Models(Action::Loaded(
+                current,
+                Ok((source, vec![other.clone()])),
+            )));
             assert!(!app.models.loading);
-            assert_eq!(app.models.catalog.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["theirs"],
-                "the answer to the request in flight lands");
+            assert_eq!(
+                app.models
+                    .catalog
+                    .iter()
+                    .map(|model| model.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["theirs"],
+                "the answer to the request in flight lands"
+            );
         });
     }
 
@@ -3700,12 +4733,24 @@ mod tests {
             app.models.return_focus = None;
 
             let _ = app.update(Message::Models(Action::Select("kimi-k3".into(), None)));
-            assert!(!app.models.picker, "the unchanged selection closes the picker");
+            assert!(
+                !app.models.picker,
+                "the unchanged selection closes the picker"
+            );
             assert_eq!(app.config.model, "kimi-k3");
-            assert_eq!(app.models.options.api_protocol.as_deref(), Some("responses"),
-                "the row keeps the route its catalog entry names");
-            assert!(app.models.saved.entries.is_empty(), "and nothing is re-persisted");
-            assert!(app.models.error.is_none(), "a close is never a storage error");
+            assert_eq!(
+                app.models.options.api_protocol.as_deref(),
+                Some("responses"),
+                "the row keeps the route its catalog entry names"
+            );
+            assert!(
+                app.models.saved.entries.is_empty(),
+                "and nothing is re-persisted"
+            );
+            assert!(
+                app.models.error.is_none(),
+                "a close is never a storage error"
+            );
         });
     }
 
@@ -3733,10 +4778,18 @@ mod tests {
             assert_ne!(owner, provider, "another endpoint is another owner");
 
             app.config.kind = ProviderKind::OpenCodeGo;
-            assert_ne!(provider, app.catalog_owner(), "another provider kind is another owner");
+            assert_ne!(
+                provider,
+                app.catalog_owner(),
+                "another provider kind is another owner"
+            );
 
             app.config = plain_config();
-            assert_eq!(owner, app.catalog_owner(), "the same owner reads the same key twice");
+            assert_eq!(
+                owner,
+                app.catalog_owner(),
+                "the same owner reads the same key twice"
+            );
         });
     }
 
@@ -3781,16 +4834,17 @@ mod tests {
                 iced_runtime::task::into_stream(task).is_some(),
                 "the first load pushes the route the gateway does not hold yet"
             );
-            assert_eq!(app.models.options.api_protocol.as_deref(), Some("responses"));
+            assert_eq!(
+                app.models.options.api_protocol.as_deref(),
+                Some("responses")
+            );
             let first_route = app.models.options.native_route();
 
             // The same recommendation again: nothing changes, so no push task is queued.
             let _ = app.discover_models();
             let request = app.catalog_request();
-            let task = app.models_update(Action::Loaded(
-                request,
-                Ok((source.clone(), recommended)),
-            ));
+            let task =
+                app.models_update(Action::Loaded(request, Ok((source.clone(), recommended))));
             assert_eq!(app.models.options.native_route(), first_route);
             assert!(
                 iced_runtime::task::into_stream(task).is_none(),
@@ -3808,7 +4862,10 @@ mod tests {
             let task = app.models_update(Action::Loaded(request, Ok((source.clone(), moved))));
             assert!(iced_runtime::task::into_stream(task).is_none());
             assert_eq!(app.models.options.native_route(), first_route);
-            assert_eq!(app.models.catalog[0].recommended_api.as_deref(), Some("messages"));
+            assert_eq!(
+                app.models.catalog[0].recommended_api.as_deref(),
+                Some("messages")
+            );
 
             // Finishing an explicit refresh after switching machines cannot write to the new
             // machine either, even when both pickers use the same local endpoint.
@@ -3835,5 +4892,4 @@ mod tests {
             assert_eq!(app.models.options.api_protocol.as_deref(), Some("messages"));
         });
     }
-
 }

@@ -1,15 +1,15 @@
 //! Settings controls for the selected profile’s independent gateway owner.
-use crate::i18n::tr;
 use super::{Mercury, Message, ui};
 use crate::appearance::text;
+use crate::i18n::tr;
+use iced::{
+    Alignment, Element, Fill, Font, Task,
+    widget::{Space, button, column, container, row},
+};
 use mercury_engine::Config;
 use mercury_gateway::{
     client::{ClientOptions, GatewayClient},
     owner::{OwnerConnection, ensure_local},
-};
-use iced::{
-    Alignment, Element, Fill, Font, Task,
-    widget::{Space, button, column, container, row},
 };
 use serde_json::{Value, json};
 use std::{fmt, path::PathBuf, time::Duration};
@@ -92,7 +92,8 @@ impl State {
         match action {
             Action::Start if !self.busy && self.info.is_none() => {
                 let Some(profile_root) = profile_root else {
-                    self.error = Some(tr("Open a local profile before starting its gateway.").into());
+                    self.error =
+                        Some(tr("Open a local profile before starting its gateway.").into());
                     return Task::none();
                 };
                 self.generation += 1;
@@ -216,18 +217,48 @@ impl State {
                 self.busy = true;
                 self.error = None;
                 self.notice = None;
-                return Task::perform(async move {
-                    let token = info.owner.local_token().await.map_err(|e| format!("{e:#}"))?;
-                    let response = reqwest::Client::new().get(format!("{}/api/status", info.http_url)).bearer_auth(&token).send().await.map_err(|e| e.to_string())?;
-                    if !response.status().is_success() { return Err(crate::tr_format!("Could not check owner enrollment ({}).", "无法检查所有者注册状态（{}）。", "無法檢查擁有者註冊狀態（{}）。", response.status())); }
-                    let status: Value = response.json().await.map_err(|e| e.to_string())?;
-                    if status["oauth_owner_enrolled"] == true { return Err(tr("An OAuth owner is already enrolled.").into()); }
-                    super::gateway_oauth::mercury_sign_in(info.profile_root, info.http_url, Some(token), true).await
-                }, Action::Enrolled);
+                return Task::perform(
+                    async move {
+                        let token = info
+                            .owner
+                            .local_token()
+                            .await
+                            .map_err(|e| format!("{e:#}"))?;
+                        let response = reqwest::Client::new()
+                            .get(format!("{}/api/status", info.http_url))
+                            .bearer_auth(&token)
+                            .send()
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        if !response.status().is_success() {
+                            return Err(crate::tr_format!(
+                                "Could not check owner enrollment ({}).",
+                                "无法检查所有者注册状态（{}）。",
+                                "無法檢查擁有者註冊狀態（{}）。",
+                                response.status()
+                            ));
+                        }
+                        let status: Value = response.json().await.map_err(|e| e.to_string())?;
+                        if status["oauth_owner_enrolled"] == true {
+                            return Err(tr("An OAuth owner is already enrolled.").into());
+                        }
+                        super::gateway_oauth::mercury_sign_in(
+                            info.profile_root,
+                            info.http_url,
+                            Some(token),
+                            true,
+                        )
+                        .await
+                    },
+                    Action::Enrolled,
+                );
             }
             Action::Enrolled(result) => {
                 self.busy = false;
-                match result { Ok(()) => self.notice = Some(tr("Google owner enrolled.").into()), Err(error) => self.error = Some(error) }
+                match result {
+                    Ok(()) => self.notice = Some(tr("Google owner enrolled.").into()),
+                    Err(error) => self.error = Some(error),
+                }
             }
             Action::CopyToken if self.info.is_some() => {
                 let owner = self.info.as_ref().map(|i| i.owner.clone());
@@ -317,7 +348,13 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     let mut controls = row![].spacing(7);
     let managed = gateway.info.as_ref().is_some_and(|i| i.owner.is_native());
     if gateway.info.is_some() {
-        controls = controls.push(button(text(tr("Enroll Google owner")).size(12)).on_press_maybe((!gateway.busy).then_some(Message::LocalGateway(Action::EnrollOwner))).padding([6, 12]));
+        controls = controls.push(
+            button(text(tr("Enroll Google owner")).size(12))
+                .on_press_maybe(
+                    (!gateway.busy).then_some(Message::LocalGateway(Action::EnrollOwner)),
+                )
+                .padding([6, 12]),
+        );
         controls = controls.push(
             button(text(tr("Stop")).size(12))
                 .on_press_maybe(
@@ -355,7 +392,9 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         );
     }
     content = content.push(controls);
-    if let Some(notice) = &gateway.notice { content = content.push(text(notice).size(12).color(p.accent)); }
+    if let Some(notice) = &gateway.notice {
+        content = content.push(text(notice).size(12).color(p.accent));
+    }
     if let Some(error) = &gateway.error {
         content = content.push(
             text(error)

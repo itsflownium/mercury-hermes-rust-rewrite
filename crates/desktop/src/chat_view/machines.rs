@@ -68,7 +68,11 @@ fn personal_chat(row: &SessionSummary) -> bool {
 impl Owner {
     fn display_label(&self) -> &str {
         // Saved names are user input, even when identical to a catalog key.
-        if self.saved_id.is_some() { &self.label } else { tr(&self.label) }
+        if self.saved_id.is_some() {
+            &self.label
+        } else {
+            tr(&self.label)
+        }
     }
 
     fn local(root: &Path) -> Self {
@@ -316,9 +320,14 @@ impl List {
             })
             .filter(|(owner, row)| {
                 query.is_empty()
-                    || [row.title.as_str(), &owner.label, owner.display_label(), &owner.profile]
-                        .iter()
-                        .any(|s| s.to_lowercase().contains(&query))
+                    || [
+                        row.title.as_str(),
+                        &owner.label,
+                        owner.display_label(),
+                        &owner.profile,
+                    ]
+                    .iter()
+                    .any(|s| s.to_lowercase().contains(&query))
             })
             .collect()
     }
@@ -373,10 +382,15 @@ impl Mercury {
             if section.failed || !owner.present(self) {
                 body = body.push(
                     row![
-                        text(crate::tr_format!("{} · {} unavailable", "{} · {} 不可用", "{} · {} 無法使用",
-                            owner.display_label(), owner.profile))
-                            .size(11)
-                            .width(Fill),
+                        text(crate::tr_format!(
+                            "{} · {} unavailable",
+                            "{} · {} 不可用",
+                            "{} · {} 無法使用",
+                            owner.display_label(),
+                            owner.profile
+                        ))
+                        .size(11)
+                        .width(Fill),
                         button(text(tr("Retry")).size(11))
                             .style(quiet_button)
                             .on_press(Message::MachineChats(Event::Retry(owner.clone())))
@@ -384,7 +398,15 @@ impl Mercury {
                     .align_y(Alignment::Center),
                 );
             } else if section.loading {
-                body = body.push(text(crate::tr_format!("Loading {}…", "正在加载 {}…", "正在載入 {}…", owner.display_label())).size(11));
+                body = body.push(
+                    text(crate::tr_format!(
+                        "Loading {}…",
+                        "正在加载 {}…",
+                        "正在載入 {}…",
+                        owner.display_label()
+                    ))
+                    .size(11),
+                );
             }
         }
         if rows.is_empty() && !list.sections.iter().any(|s| s.loading) {

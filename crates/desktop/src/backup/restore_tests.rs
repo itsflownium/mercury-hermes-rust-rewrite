@@ -120,7 +120,9 @@ fn a_late_report_cannot_refresh_a_recreated_profile_with_the_same_name() {
     let owner = Library::open(dir.path()).unwrap();
     let path = owner.create_profile("work").unwrap().path;
     let mut state = State::default();
-    let request = state.start(&Library::open(&path).unwrap(), "Importing backup…").unwrap();
+    let request = state
+        .start(&Library::open(&path).unwrap(), "Importing backup…")
+        .unwrap();
     owner.delete_profile("work").unwrap();
     owner.create_profile("work").unwrap();
     let current = Library::open(&path).unwrap();

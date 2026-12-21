@@ -8,8 +8,16 @@
 //! offered in the native preview header, and only a real click on that Iced
 //! button opens the OS browser. There is no IPC handler, no devtools in release
 //! builds, and the data store is non-persistent (incognito).
-use iced::{Color, Rectangle, Task, advanced::widget::{self, Id, Operation, operation::Outcome}, window};
-use std::{cell::RefCell, path::{Path, PathBuf}, sync::{Arc, Mutex}};
+use iced::{
+    Color, Rectangle, Task,
+    advanced::widget::{self, Id, Operation, operation::Outcome},
+    window,
+};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
 /// The container id of the preview pane the webview covers.
 pub(super) const PANE: &str = "artifact-webview";
@@ -27,14 +35,26 @@ pub(super) enum Decision {
 
 /// Decide a navigation or popup request for a guest scoped to `root`.
 pub(super) fn decide(url: &str, root: &Path) -> Decision {
-    if matches!(url, "about:blank" | "about:srcdoc") { return Decision::Allow; }
-    let Ok(parsed) = url::Url::parse(url) else { return Decision::Block };
+    if matches!(url, "about:blank" | "about:srcdoc") {
+        return Decision::Allow;
+    }
+    let Ok(parsed) = url::Url::parse(url) else {
+        return Decision::Block;
+    };
     match parsed.scheme() {
         "file" => {
-            let Ok(path) = parsed.to_file_path() else { return Decision::Block };
+            let Ok(path) = parsed.to_file_path() else {
+                return Decision::Block;
+            };
             // Resolve `..` and symlinks; a path that does not exist cannot be checked, so it is refused.
-            let (Ok(path), Ok(root)) = (path.canonicalize(), root.canonicalize()) else { return Decision::Block };
-            if path.starts_with(&root) { Decision::Allow } else { Decision::Block }
+            let (Ok(path), Ok(root)) = (path.canonicalize(), root.canonicalize()) else {
+                return Decision::Block;
+            };
+            if path.starts_with(&root) {
+                Decision::Allow
+            } else {
+                Decision::Block
+            }
         }
         "http" | "https" if parsed.host_str().is_some() => Decision::External(parsed.to_string()),
         _ => Decision::Block,
@@ -54,7 +74,10 @@ pub(super) struct Host {
     pub offered: Arc<Mutex<Option<String>>>,
 }
 
-struct Live { webview: wry::WebView, file: PathBuf }
+struct Live {
+    webview: wry::WebView,
+    file: PathBuf,
+}
 thread_local! {
     // The webview is created and driven only on the event-loop thread via window::run.
     static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
@@ -63,35 +86,78 @@ thread_local! {
 /// `&dyn Window` → a sized handle for `build_as_child`.
 struct Parent<'a>(&'a dyn window::Window);
 impl raw_window_handle::HasWindowHandle for Parent<'_> {
-    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> { self.0.window_handle() }
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        self.0.window_handle()
+    }
 }
 
 fn rect(bounds: Rectangle, scale: f32) -> wry::Rect {
     wry::Rect {
-        position: wry::dpi::LogicalPosition::new((bounds.x * scale) as f64, (bounds.y * scale) as f64).into(),
-        size: wry::dpi::LogicalSize::new((bounds.width * scale).max(1.0) as f64, (bounds.height * scale).max(1.0) as f64).into(),
+        position: wry::dpi::LogicalPosition::new(
+            (bounds.x * scale) as f64,
+            (bounds.y * scale) as f64,
+        )
+        .into(),
+        size: wry::dpi::LogicalSize::new(
+            (bounds.width * scale).max(1.0) as f64,
+            (bounds.height * scale).max(1.0) as f64,
+        )
+        .into(),
     }
 }
 
 struct FindPane(Option<Rectangle>);
 impl Operation<Option<Rectangle>> for FindPane {
-    fn traverse(&mut self, f: &mut dyn FnMut(&mut dyn Operation<Option<Rectangle>>)) { f(self) }
-    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) { if id == Some(&Id::new(PANE)) { self.0 = Some(bounds); } }
-    fn finish(&self) -> Outcome<Option<Rectangle>> { Outcome::Some(self.0) }
+    fn traverse(&mut self, f: &mut dyn FnMut(&mut dyn Operation<Option<Rectangle>>)) {
+        f(self)
+    }
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if id == Some(&Id::new(PANE)) {
+            self.0 = Some(bounds);
+        }
+    }
+    fn finish(&self) -> Outcome<Option<Rectangle>> {
+        Outcome::Some(self.0)
+    }
 }
 
 impl Host {
     /// Bring the webview in line with what the UI shows. `file` is the HTML
     /// artifact to show (None hides it); `scale` maps Iced units to window points.
-    pub fn sync<M: Send + 'static>(&mut self, file: Option<PathBuf>, revision: u64, background: Color, scale: f32, bounds_message: fn(Option<Rectangle>) -> M) -> Task<M> {
+    pub fn sync<M: Send + 'static>(
+        &mut self,
+        file: Option<PathBuf>,
+        revision: u64,
+        background: Color,
+        scale: f32,
+        bounds_message: fn(Option<Rectangle>) -> M,
+    ) -> Task<M> {
         #[cfg(debug_assertions)]
-        if mercury_engine::environment::var_os("MERCURY_WEBVIEW_TRACE").is_some() { eprintln!("webview sync: window={:?} file={:?} bounds={:?} visible={}", self.window, file, self.bounds, self.visible); }
-        let Some(id) = self.window else { return Task::none() };
+        if mercury_engine::environment::var_os("MERCURY_WEBVIEW_TRACE").is_some() {
+            eprintln!(
+                "webview sync: window={:?} file={:?} bounds={:?} visible={}",
+                self.window, file, self.bounds, self.visible
+            );
+        }
+        let Some(id) = self.window else {
+            return Task::none();
+        };
         match file {
             None => {
-                if !self.visible { return Task::none(); }
+                if !self.visible {
+                    return Task::none();
+                }
                 self.visible = false;
-                window::run(id, |_| LIVE.with(|live| { if let Some(live) = live.borrow().as_ref() { let _ = live.webview.set_visible(false); } })).discard()
+                window::run(id, |_| {
+                    LIVE.with(|live| {
+                        if let Some(live) = live.borrow().as_ref() {
+                            let _ = live.webview.set_visible(false);
+                        }
+                    })
+                })
+                .discard()
             }
             Some(file) => {
                 let Some(bounds) = self.bounds else {
@@ -101,10 +167,16 @@ impl Host {
                 let offered = self.offered.clone();
                 let document = (file.clone(), revision);
                 let reload = self.shown.as_ref() != Some(&document);
-                if reload { self.shown = Some(document); self.clear_offer(); }
+                if reload {
+                    self.shown = Some(document);
+                    self.clear_offer();
+                }
                 self.visible = true;
                 let measure = widget::operate(FindPane(None)).map(bounds_message);
-                let place = window::run(id, move |window| place(window, &file, bounds, background, scale, offered, reload)).discard();
+                let place = window::run(id, move |window| {
+                    place(window, &file, bounds, background, scale, offered, reload)
+                })
+                .discard();
                 Task::batch([place, measure])
             }
         }
@@ -115,19 +187,40 @@ impl Host {
         self.bounds = bounds;
         changed
     }
-    pub fn offered_link(&self) -> Option<String> { self.offered.lock().ok().and_then(|o| o.clone()) }
-    pub fn clear_offer(&self) { if let Ok(mut offered) = self.offered.lock() { *offered = None; } }
+    pub fn offered_link(&self) -> Option<String> {
+        self.offered.lock().ok().and_then(|o| o.clone())
+    }
+    pub fn clear_offer(&self) {
+        if let Ok(mut offered) = self.offered.lock() {
+            *offered = None;
+        }
+    }
 }
 
-fn place(window: &dyn window::Window, file: &Path, bounds: Rectangle, background: Color, scale: f32, offered: Arc<Mutex<Option<String>>>, reload: bool) {
+fn place(
+    window: &dyn window::Window,
+    file: &Path,
+    bounds: Rectangle,
+    background: Color,
+    scale: f32,
+    offered: Arc<Mutex<Option<String>>>,
+    reload: bool,
+) {
     LIVE.with(|live| {
         let mut live = live.borrow_mut();
         let rebuild = reload || live.as_ref().is_none_or(|l| l.file != file);
         if rebuild {
             *live = None; // Drop the previous guest entirely: a new file gets a fresh, empty store.
             let root = file.parent().map(Path::to_path_buf).unwrap_or_default();
-            let Ok(url) = url::Url::from_file_path(file) else { return };
-            let bg = ((background.r * 255.0) as u8, (background.g * 255.0) as u8, (background.b * 255.0) as u8, 255);
+            let Ok(url) = url::Url::from_file_path(file) else {
+                return;
+            };
+            let bg = (
+                (background.r * 255.0) as u8,
+                (background.g * 255.0) as u8,
+                (background.b * 255.0) as u8,
+                255,
+            );
             let (nav_root, nav_offer) = (root.clone(), offered.clone());
             let popup_root = root.clone();
             let builder = wry::WebViewBuilder::new()
@@ -139,15 +232,31 @@ fn place(window: &dyn window::Window, file: &Path, bounds: Rectangle, background
                 .with_clipboard(false)
                 .with_navigation_handler(move |url| match decide(&url, &nav_root) {
                     Decision::Allow => true,
-                    Decision::External(link) => { if let Ok(mut o) = nav_offer.lock() { *o = Some(link); } false }
+                    Decision::External(link) => {
+                        if let Ok(mut o) = nav_offer.lock() {
+                            *o = Some(link);
+                        }
+                        false
+                    }
                     Decision::Block => false,
                 })
                 .with_new_window_req_handler(move |url, _| {
-                    if let Decision::External(link) = decide(&url, &popup_root) && let Ok(mut o) = offered.lock() { *o = Some(link); }
+                    if let Decision::External(link) = decide(&url, &popup_root)
+                        && let Ok(mut o) = offered.lock()
+                    {
+                        *o = Some(link);
+                    }
                     wry::NewWindowResponse::Deny
                 });
             match builder.build_as_child(&Parent(window)) {
-                Ok(webview) => { #[cfg(debug_assertions)] eprintln!("preview webview created for {}", file.display()); *live = Some(Live { webview, file: file.to_path_buf() }) }
+                Ok(webview) => {
+                    #[cfg(debug_assertions)]
+                    eprintln!("preview webview created for {}", file.display());
+                    *live = Some(Live {
+                        webview,
+                        file: file.to_path_buf(),
+                    })
+                }
                 Err(error) => eprintln!("Could not create the preview webview: {error}"),
             }
         }
@@ -162,16 +271,30 @@ fn place(window: &dyn window::Window, file: &Path, bounds: Rectangle, background
 mod tests {
     #[test]
     fn a_visible_preview_remeasures_its_bounds_and_tracks_the_opened_revision() {
-        let mut host = Host {window:Some(window::Id::unique()), ..Default::default()};
-        host.measured(Some(Rectangle {x:0.0,y:0.0,width:200.0,height:100.0}));
+        let mut host = Host {
+            window: Some(window::Id::unique()),
+            ..Default::default()
+        };
+        host.measured(Some(Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 100.0,
+        }));
         let file = PathBuf::from("report.html");
-        let tick = |_:Option<Rectangle>| ();
+        let tick = |_: Option<Rectangle>| ();
         let _initial = host.sync(Some(file.clone()), 1, Color::WHITE, 1.0, tick);
         let next = host.sync(Some(file.clone()), 1, Color::WHITE, 1.0, tick);
         assert_eq!(next.units(), 2, "a visible document is placed and measured");
-        host.offered.lock().unwrap().replace("https://example.test/old".into());
+        host.offered
+            .lock()
+            .unwrap()
+            .replace("https://example.test/old".into());
         let _new = host.sync(Some(file), 2, Color::WHITE, 1.0, tick);
-        assert!(host.offered_link().is_none(), "the refreshed document starts with a fresh guest");
+        assert!(
+            host.offered_link().is_none(),
+            "the refreshed document starts with a fresh guest"
+        );
     }
 
     use super::*;
@@ -185,18 +308,50 @@ mod tests {
         std::fs::write(dir.path().join("secret.html"), "").unwrap();
         let file = |p: &Path| url::Url::from_file_path(p).unwrap().to_string();
         // Inside the artifact's folder: allowed, including a fragment.
-        assert_eq!(decide(&file(&root.join("index.html")), &root), Decision::Allow);
-        assert_eq!(decide(&(file(&root.join("pages/two.html")) + "#top"), &root), Decision::Allow);
+        assert_eq!(
+            decide(&file(&root.join("index.html")), &root),
+            Decision::Allow
+        );
+        assert_eq!(
+            decide(&(file(&root.join("pages/two.html")) + "#top"), &root),
+            Decision::Allow
+        );
         assert_eq!(decide("about:blank", &root), Decision::Allow);
         // Outside it, by sibling path or `..`: blocked.
-        assert_eq!(decide(&file(&dir.path().join("secret.html")), &root), Decision::Block);
-        assert_eq!(decide(&format!("{}/../secret.html", url::Url::from_file_path(&root).unwrap()), &root), Decision::Block);
+        assert_eq!(
+            decide(&file(&dir.path().join("secret.html")), &root),
+            Decision::Block
+        );
+        assert_eq!(
+            decide(
+                &format!(
+                    "{}/../secret.html",
+                    url::Url::from_file_path(&root).unwrap()
+                ),
+                &root
+            ),
+            Decision::Block
+        );
         assert_eq!(decide("file:///etc/passwd", &root), Decision::Block);
         // Web links are offered, never loaded.
-        assert_eq!(decide("https://example.com/a?b=1", &root), Decision::External("https://example.com/a?b=1".into()));
-        assert_eq!(decide("http://localhost:3000/", &root), Decision::External("http://localhost:3000/".into()));
+        assert_eq!(
+            decide("https://example.com/a?b=1", &root),
+            Decision::External("https://example.com/a?b=1".into())
+        );
+        assert_eq!(
+            decide("http://localhost:3000/", &root),
+            Decision::External("http://localhost:3000/".into())
+        );
         // Other schemes are refused.
-        for url in ["javascript:alert(1)", "data:text/html,<b>x</b>", "blob:https://x/1", "ftp://example.com/", "mercury://x", "mailto:a@b.c", "not a url"] {
+        for url in [
+            "javascript:alert(1)",
+            "data:text/html,<b>x</b>",
+            "blob:https://x/1",
+            "ftp://example.com/",
+            "mercury://x",
+            "mailto:a@b.c",
+            "not a url",
+        ] {
             assert_eq!(decide(url, &root), Decision::Block, "{url}");
         }
     }

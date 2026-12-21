@@ -3,7 +3,11 @@
 //! the one quick-settle easing. Navigation, selection and panel folds never animate, and leaving
 //! is instant. Iced cannot fade a whole subtree, so a surface arrives under a veil of its own
 //! colour that clears.
-use iced::{Animation, Color, Element, Length, Subscription, animation::Easing, widget::{Space, container, stack}};
+use iced::{
+    Animation, Color, Element, Length, Subscription,
+    animation::Easing,
+    widget::{Space, container, stack},
+};
 use std::time::{Duration, Instant};
 
 /// --portal-motion-base: disclosures, popovers and reveals.
@@ -32,15 +36,24 @@ pub(super) struct Reveal {
 impl Default for Reveal {
     fn default() -> Self {
         // Avoid motion at startup until the first system preference arrives.
-        Self { reduced: true, key: None, surface: Animation::new(true), scrim: Animation::new(true), now: Instant::now() }
+        Self {
+            reduced: true,
+            key: None,
+            surface: Animation::new(true),
+            scrim: Animation::new(true),
+            now: Instant::now(),
+        }
     }
 }
 
 impl Reveal {
     pub(super) fn subscription(&self) -> Subscription<Event> {
-        let preferences = Subscription::run(|| mundy::Preferences::stream(mundy::Interest::ReducedMotion))
-            .map(|prefs| Event::Reduced(prefs.reduced_motion.is_reduce()));
-        if !self.animating() { return preferences; }
+        let preferences =
+            Subscription::run(|| mundy::Preferences::stream(mundy::Interest::ReducedMotion))
+                .map(|prefs| Event::Reduced(prefs.reduced_motion.is_reduce()));
+        if !self.animating() {
+            return preferences;
+        }
         Subscription::batch([preferences, iced::window::frames().map(Event::Frame)])
     }
 
@@ -49,7 +62,9 @@ impl Reveal {
             Event::Frame(now) => now,
             Event::Reduced(reduced) => {
                 self.reduced = reduced;
-                if reduced { self.settle(); }
+                if reduced {
+                    self.settle();
+                }
                 Instant::now()
             }
         }
@@ -63,10 +78,18 @@ impl Reveal {
     /// Moves the clock to `now` and starts the reveal when a different surface (`key`) opens.
     pub(super) fn sync(&mut self, key: Option<String>, now: Instant) {
         self.now = now;
-        if key == self.key { return; }
+        if key == self.key {
+            return;
+        }
         if key.is_some() && !self.reduced {
-            self.surface = Animation::new(false).duration(BASE).easing(EASE).go(true, now);
-            self.scrim = Animation::new(false).duration(SLOW).easing(EASE).go(true, now);
+            self.surface = Animation::new(false)
+                .duration(BASE)
+                .easing(EASE)
+                .go(true, now);
+            self.scrim = Animation::new(false)
+                .duration(SLOW)
+                .easing(EASE)
+                .go(true, now);
         } else {
             self.settle();
         }
@@ -74,26 +97,54 @@ impl Reveal {
     }
 
     /// Whether a reveal is in flight, so the app asks for frames only then.
-    fn animating(&self) -> bool { self.surface.is_animating(self.now) || self.scrim.is_animating(self.now) }
+    fn animating(&self) -> bool {
+        self.surface.is_animating(self.now) || self.scrim.is_animating(self.now)
+    }
 
     /// A scrim's alpha on its way to `alpha`.
-    pub(super) fn scrim(&self, alpha: f32) -> f32 { self.scrim.interpolate(0.0, alpha, self.now) }
+    pub(super) fn scrim(&self, alpha: f32) -> f32 {
+        self.scrim.interpolate(0.0, alpha, self.now)
+    }
 
     /// How far below its resting place the surface still is; callers add it to their offset.
-    pub(super) fn rise(&self) -> f32 { RISE * (1.0 - self.progress()) }
+    pub(super) fn rise(&self) -> f32 {
+        RISE * (1.0 - self.progress())
+    }
 
     /// `surface` under a veil of `ground` (its own fill) that clears as it arrives.
-    pub(super) fn surface<'a, M: 'a>(&self, surface: Element<'a, M>, ground: Color, radius: f32) -> Element<'a, M> {
+    pub(super) fn surface<'a, M: 'a>(
+        &self,
+        surface: Element<'a, M>,
+        ground: Color,
+        radius: f32,
+    ) -> Element<'a, M> {
         let t = self.progress();
-        if t >= 1.0 { return surface; }
-        let veil = container(Space::new().width(Length::Fill).height(Length::Fill)).style(move |_| container::Style {
-            background: Some(Color { a: 1.0 - t, ..ground }.into()),
-            border: iced::Border { radius: radius.into(), ..Default::default() }, ..Default::default()
-        });
+        if t >= 1.0 {
+            return surface;
+        }
+        let veil =
+            container(Space::new().width(Length::Fill).height(Length::Fill)).style(move |_| {
+                container::Style {
+                    background: Some(
+                        Color {
+                            a: 1.0 - t,
+                            ..ground
+                        }
+                        .into(),
+                    ),
+                    border: iced::Border {
+                        radius: radius.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            });
         stack![surface, veil].into()
     }
 
-    fn progress(&self) -> f32 { self.surface.interpolate(0.0, 1.0, self.now) }
+    fn progress(&self) -> f32 {
+        self.surface.interpolate(0.0, 1.0, self.now)
+    }
 }
 
 #[cfg(test)]
@@ -139,7 +190,10 @@ mod tests {
         assert!(reveal.animating());
         assert!((reveal.rise() - RISE).abs() < 0.01 && reveal.scrim(0.22) < 0.01);
         reveal.sync(Some("menu".into()), start + BASE);
-        assert!(reveal.animating(), "the scrim still needs frames after the surface settles");
+        assert!(
+            reveal.animating(),
+            "the scrim still needs frames after the surface settles"
+        );
         reveal.sync(Some("menu".into()), start + SLOW);
         assert!(!reveal.animating());
         assert!(reveal.rise() < 0.01 && (reveal.scrim(0.22) - 0.22).abs() < 0.001);

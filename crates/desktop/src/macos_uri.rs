@@ -1,7 +1,7 @@
 //! Receive LaunchServices URL Apple events without replacing Iced's app delegate.
-use objc2::{define_class, msg_send, sel, MainThreadOnly};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
+use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_foundation::{MainThreadMarker, NSObject};
 
 const GET_URL: u32 = u32::from_be_bytes(*b"GURL"); // kInternetEventClass / kAEGetURL
@@ -50,7 +50,9 @@ pub(super) fn install() -> Option<Retained<UrlHandler>> {
     // SAFETY: The class lookup and main-thread marker establish the receiver of +sharedApplication.
     let app: *mut AnyObject = unsafe { msg_send![app_class, sharedApplication] };
     // SAFETY: The shared application lives through the event loop. A nil result stops installation.
-    unsafe { app.as_ref()?; }
+    unsafe {
+        app.as_ref()?;
+    }
     let class = AnyClass::get(c"NSAppleEventManager")?;
     // SAFETY: The runtime lookup above selects NSAppleEventManager and its singleton class method.
     let manager: *mut AnyObject = unsafe { msg_send![class, sharedAppleEventManager] };

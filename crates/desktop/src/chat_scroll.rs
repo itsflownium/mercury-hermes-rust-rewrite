@@ -58,7 +58,11 @@ pub(super) fn latest(turns: &[Turn]) -> Range<usize> {
 
 // Keep the adjacent page for continuity. The opposite edge is evicted so
 // reading a whole archive never leaves every turn mounted at once.
-pub(super) fn adjacent(turns: &[Turn], old: Range<usize>, direction: Direction) -> Option<(Range<usize>, usize)> {
+pub(super) fn adjacent(
+    turns: &[Turn],
+    old: Range<usize>,
+    direction: Direction,
+) -> Option<(Range<usize>, usize)> {
     let current = &turns[old.clone()];
     match direction {
         Direction::Earlier if old.start > 0 => {
@@ -83,7 +87,11 @@ pub(super) struct Anchor {
 }
 
 pub(super) fn scroll_id(hud: bool) -> &'static str {
-    if hud { "hud.conversation" } else { "conversation" }
+    if hud {
+        "hud.conversation"
+    } else {
+        "conversation"
+    }
 }
 
 pub(super) fn turn_id(hud: bool, turn: usize) -> Id {
@@ -127,7 +135,7 @@ pub(super) fn resolve_anchor(
 struct MeasureAnchor {
     scroll_id: Id,
     turn_ids: std::collections::HashMap<Id, usize>,
-    viewport: Option<(f32, f32)>, // (content_top, scroll_y)
+    viewport: Option<(f32, f32)>,  // (content_top, scroll_y)
     turns: Vec<(usize, f32, f32)>, // (turn_index, bounds.y, bounds.height)
 }
 
@@ -216,7 +224,10 @@ impl Operation<Option<AbsoluteOffset>> for ResolveAnchor {
         let resolved = match (self.viewport, self.found) {
             (Some((content_top, max_scroll)), Some((y, height))) => {
                 let target_y = ((y - content_top) + self.fraction * height).clamp(0.0, max_scroll);
-                Some(AbsoluteOffset { x: 0.0, y: target_y })
+                Some(AbsoluteOffset {
+                    x: 0.0,
+                    y: target_y,
+                })
             }
             _ => self.fallback,
         };
@@ -259,7 +270,10 @@ mod tests {
             let id = turn_id(false, i);
             measure.container(
                 Some(&id),
-                Rectangle::new(Point::new(0.0, 40.0 + i as f32 * 200.0), iced::Size::new(719.0, 200.0)),
+                Rectangle::new(
+                    Point::new(0.0, 40.0 + i as f32 * 200.0),
+                    iced::Size::new(719.0, 200.0),
+                ),
             );
         }
         let Outcome::Some(Some(anchor)) = measure.finish() else {
@@ -289,7 +303,10 @@ mod tests {
             let id = turn_id(false, i);
             resolve.container(
                 Some(&id),
-                Rectangle::new(Point::new(0.0, 40.0 + i as f32 * 300.0), iced::Size::new(481.0, 300.0)),
+                Rectangle::new(
+                    Point::new(0.0, 40.0 + i as f32 * 300.0),
+                    iced::Size::new(481.0, 300.0),
+                ),
             );
         }
         let Outcome::Some(Some(offset)) = resolve.finish() else {
@@ -301,8 +318,11 @@ mod tests {
     #[test]
     fn dual_window_hud_and_main_transcripts_do_not_mix_bounds() {
         let mut dummy = DummyScrollable;
-        let feed = |op: &mut dyn Operation<Option<AbsoluteOffset>>, hud_first: bool, dummy: &mut DummyScrollable| {
-            let main_pass = |op: &mut dyn Operation<Option<AbsoluteOffset>>, dummy: &mut DummyScrollable| {
+        let feed = |op: &mut dyn Operation<Option<AbsoluteOffset>>,
+                    hud_first: bool,
+                    dummy: &mut DummyScrollable| {
+            let main_pass = |op: &mut dyn Operation<Option<AbsoluteOffset>>,
+                             dummy: &mut DummyScrollable| {
                 let id = Id::new(scroll_id(false));
                 op.scrollable(
                     Some(&id),
@@ -313,10 +333,17 @@ mod tests {
                 );
                 for i in 0..25 {
                     let tid = turn_id(false, i);
-                    op.container(Some(&tid), Rectangle::new(Point::new(0.0, 40.0 + i as f32 * 200.0), iced::Size::new(719.0, 200.0)));
+                    op.container(
+                        Some(&tid),
+                        Rectangle::new(
+                            Point::new(0.0, 40.0 + i as f32 * 200.0),
+                            iced::Size::new(719.0, 200.0),
+                        ),
+                    );
                 }
             };
-            let hud_pass = |op: &mut dyn Operation<Option<AbsoluteOffset>>, dummy: &mut DummyScrollable| {
+            let hud_pass = |op: &mut dyn Operation<Option<AbsoluteOffset>>,
+                            dummy: &mut DummyScrollable| {
                 let id = Id::new(scroll_id(true));
                 op.scrollable(
                     Some(&id),
@@ -327,7 +354,13 @@ mod tests {
                 );
                 for i in 0..25 {
                     let tid = turn_id(true, i);
-                    op.container(Some(&tid), Rectangle::new(Point::new(0.0, 10.0 + i as f32 * 320.0), iced::Size::new(480.0, 320.0)));
+                    op.container(
+                        Some(&tid),
+                        Rectangle::new(
+                            Point::new(0.0, 10.0 + i as f32 * 320.0),
+                            iced::Size::new(480.0, 320.0),
+                        ),
+                    );
                 }
             };
             if hud_first {
@@ -350,8 +383,13 @@ mod tests {
                 found: None,
             };
             feed(&mut resolve_hud, hud_first, &mut dummy);
-            let Outcome::Some(Some(offset)) = resolve_hud.finish() else { panic!("expected hud offset") };
-            assert!((offset.y - 4000.0).abs() < 1e-3, "hud_first={hud_first}: {offset:?}");
+            let Outcome::Some(Some(offset)) = resolve_hud.finish() else {
+                panic!("expected hud offset")
+            };
+            assert!(
+                (offset.y - 4000.0).abs() < 1e-3,
+                "hud_first={hud_first}: {offset:?}"
+            );
         }
 
         // Closing HUD from turn 16 (fraction 0.25) resolves main's turn 16 (16*200 + 50 = 3250) in both orders.
@@ -365,8 +403,13 @@ mod tests {
                 found: None,
             };
             feed(&mut resolve_main, hud_first, &mut dummy);
-            let Outcome::Some(Some(offset)) = resolve_main.finish() else { panic!("expected main offset") };
-            assert!((offset.y - 3250.0).abs() < 1e-3, "hud_first={hud_first}: {offset:?}");
+            let Outcome::Some(Some(offset)) = resolve_main.finish() else {
+                panic!("expected main offset")
+            };
+            assert!(
+                (offset.y - 3250.0).abs() < 1e-3,
+                "hud_first={hud_first}: {offset:?}"
+            );
         }
     }
 }

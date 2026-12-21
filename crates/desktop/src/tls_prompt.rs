@@ -1,8 +1,11 @@
 //! Trust-on-first-use dialog for a remote gateway's TLS certificate.
-use crate::i18n::tr;
 use super::{Mercury, Message, tls_trust, ui};
 use crate::appearance::text;
-use iced::{Alignment, Color, Element, Fill, Task, widget::{Space, button, column, container, row}};
+use crate::i18n::tr;
+use iced::{
+    Alignment, Color, Element, Fill, Task,
+    widget::{Space, button, column, container, row},
+};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -38,13 +41,22 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
             app.note(tr("Gateway certificate not accepted."));
         }
         Action::Accept => {
-            match tls_trust::trust(&prompt.root, &prompt.origin, &prompt.fingerprint, &prompt.der) {
+            match tls_trust::trust(
+                &prompt.root,
+                &prompt.origin,
+                &prompt.fingerprint,
+                &prompt.der,
+            ) {
                 Ok(()) => {
                     app.note(tr("Gateway certificate accepted."));
                     app.reset_gateway_connection();
                     app.refresh_gateway_route();
                 }
-                Err(error) => app.error(crate::tr_format!("Could not save the accepted certificate: {error}", "无法保存已接受的证书：{error}", "無法儲存已接受的憑證：{error}")),
+                Err(error) => app.error(crate::tr_format!(
+                    "Could not save the accepted certificate: {error}",
+                    "无法保存已接受的证书：{error}",
+                    "無法儲存已接受的憑證：{error}"
+                )),
             }
         }
     }
@@ -76,7 +88,13 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         .center_x(Fill)
         .center_y(Fill)
         .style(|_| container::Style {
-            background: Some(Color { a: 0.45, ..Color::BLACK }.into()),
+            background: Some(
+                Color {
+                    a: 0.45,
+                    ..Color::BLACK
+                }
+                .into(),
+            ),
             ..Default::default()
         })
         .into()

@@ -144,12 +144,14 @@ impl Mercury {
             return Some(tr("Waiting for the selected gateway."));
         }
         if self.approval_mode() == "unknown" {
-            return Some(tr("Approval mode unavailable. Reconnect or reopen this chat."));
+            return Some(tr(
+                "Approval mode unavailable. Reconnect or reopen this chat.",
+            ));
         }
         if self.running || self.chat.submitting || self.stopping {
-            return Some(
-                tr("This turn keeps its current policy. Wait until the turn ends to change it."),
-            );
+            return Some(tr(
+                "This turn keeps its current policy. Wait until the turn ends to change it.",
+            ));
         }
         if self.local_approval_draft() {
             return None;
@@ -166,9 +168,9 @@ impl Mercury {
                 .as_ref()
                 .is_none_or(|conn| conn.is_stock())
         {
-            return Some(
-                tr("This chat reports its policy but does not allow edits from this connection."),
-            );
+            return Some(tr(
+                "This chat reports its policy but does not allow edits from this connection.",
+            ));
         }
         None
     }
@@ -190,7 +192,12 @@ impl Mercury {
 
     pub(crate) fn refresh_approval(&mut self, notify: bool) -> Task<Message> {
         if notify {
-            self.note(crate::tr_format!("Approval mode: {}", "审批模式：{}", "核准模式：{}", self.approval_mode()));
+            self.note(crate::tr_format!(
+                "Approval mode: {}",
+                "审批模式：{}",
+                "核准模式：{}",
+                self.approval_mode()
+            ));
         }
         if self.chat.approval.observed.is_none() {
             return Task::none();
@@ -258,9 +265,9 @@ impl Mercury {
             let confirmed = result
                 .is_some_and(|value| value["key"] == "approval_mode" && value["value"] == mode);
             if !confirmed {
-                self.error(
-                    tr("The gateway did not confirm the approval change. Checking the current mode."),
-                );
+                self.error(tr(
+                    "The gateway did not confirm the approval change. Checking the current mode.",
+                ));
             } else if !self.chat.is_remote() {
                 self.profile_settings.saved.approval_mode = mode.to_owned();
             }
@@ -282,7 +289,12 @@ impl Mercury {
             current.editable = false;
         }
         if request.notify {
-            self.note(crate::tr_format!("Approval mode: {}", "审批模式：{}", "核准模式：{}", self.approval_mode()));
+            self.note(crate::tr_format!(
+                "Approval mode: {}",
+                "审批模式：{}",
+                "核准模式：{}",
+                self.approval_mode()
+            ));
         }
         Task::none()
     }
@@ -382,9 +394,7 @@ pub(crate) mod goal {
             status: Status::parse(object.get("status")?.as_str()?)?,
             turns_used: object.get("turns_used")?.as_u64()?,
             max_turns: object.get("max_turns")?.as_u64()?,
-            parked: object
-                .get("parked")
-                .is_some_and(|parked| !parked.is_null()),
+            parked: object.get("parked").is_some_and(|parked| !parked.is_null()),
         })
     }
 
@@ -504,7 +514,10 @@ pub(crate) mod goal {
         }
 
         fn cancel(&mut self) {
-            for request in [self.reading.take(), self.pending.take()].into_iter().flatten() {
+            for request in [self.reading.take(), self.pending.take()]
+                .into_iter()
+                .flatten()
+            {
                 request.cancel.cancel();
             }
         }
@@ -517,7 +530,12 @@ pub(crate) mod goal {
 
         /// Fresh evidence for a one-click action: a current, recent read, with no read in flight, no
         /// failed read and no dismissal already pending.
-        pub(crate) fn fresh(&self, sid: Option<&str>, epoch: u64, now_ms: u64) -> Option<&Snapshot> {
+        pub(crate) fn fresh(
+            &self,
+            sid: Option<&str>,
+            epoch: u64,
+            now_ms: u64,
+        ) -> Option<&Snapshot> {
             if self.reading.is_some() || self.error.is_some() || self.pending.is_some() {
                 return None;
             }
@@ -597,11 +615,20 @@ pub(crate) mod goal {
         pub(crate) fn learn(&mut self, value: &Value, sid: &str, epoch: u64, now_ms: u64) {
             match parse(&value["control"]) {
                 Some(snapshot) => {
-                    self.read = Some(Read { snapshot, sid: sid.to_owned(), epoch, at_ms: now_ms });
+                    self.read = Some(Read {
+                        snapshot,
+                        sid: sid.to_owned(),
+                        epoch,
+                        at_ms: now_ms,
+                    });
                     self.error = None;
                     self.retries = 0;
                 }
-                None => self.failed(tr_format!("The gateway returned an unreadable goal snapshot.", "网关返回了无法解析的目标状态。", "閘道傳回了無法解析的目標狀態。")),
+                None => self.failed(tr_format!(
+                    "The gateway returned an unreadable goal snapshot.",
+                    "网关返回了无法解析的目标状态。",
+                    "閘道傳回了無法解析的目標狀態。"
+                )),
             }
         }
 
@@ -622,17 +649,28 @@ pub(crate) mod goal {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use serde_json::json;
         use crate::interaction_tests::{element_texts, in_isolated_profile};
+        use serde_json::json;
 
         const HOUR: u64 = 3_600_000;
 
         fn goal(status: Status, parked: bool) -> Goal {
-            Goal { title: "Ship the fixture".into(), status, turns_used: 3, max_turns: 20, parked }
+            Goal {
+                title: "Ship the fixture".into(),
+                status,
+                turns_used: 3,
+                max_turns: 20,
+                parked,
+            }
         }
 
         fn snapshot(status: Status, parked: bool, updated_at: f64, awaiting: bool) -> Snapshot {
-            Snapshot { revision: "rev-1".into(), updated_at, awaiting, goal: Some(goal(status, parked)) }
+            Snapshot {
+                revision: "rev-1".into(),
+                updated_at,
+                awaiting,
+                goal: Some(goal(status, parked)),
+            }
         }
 
         fn control(status: &str, updated_at: f64, revision: &str) -> Value {
@@ -654,7 +692,13 @@ pub(crate) mod goal {
                     revision: "abc".into(),
                     updated_at: 12.5,
                     awaiting: true,
-                    goal: Some(Goal { title: "Ship it".into(), status: Status::Paused, turns_used: 2, max_turns: 20, parked: true }),
+                    goal: Some(Goal {
+                        title: "Ship it".into(),
+                        status: Status::Paused,
+                        turns_used: 2,
+                        max_turns: 20,
+                        parked: true
+                    }),
                 })
             );
             // No goal: a plain loop or an empty control still parses, with nothing to dismiss.
@@ -668,7 +712,11 @@ pub(crate) mod goal {
             }
             let unparked = json!({"goal":{"title":"x","status":"active","turns_used":0,"max_turns":0,"parked":null},"revision":"r","updated_at":1.0});
             assert!(!parse(&unparked).unwrap().goal.unwrap().parked);
-            for (raw, status) in [("active", Status::Active), ("paused", Status::Paused), ("done", Status::Done)] {
+            for (raw, status) in [
+                ("active", Status::Active),
+                ("paused", Status::Paused),
+                ("done", Status::Done),
+            ] {
                 let row = json!({"goal":{"title":"x","status":raw,"turns_used":0,"max_turns":0},"revision":"r","updated_at":1.0});
                 assert_eq!(parse(&row).unwrap().goal.unwrap().status, status, "{raw}");
             }
@@ -690,7 +738,11 @@ pub(crate) mod goal {
         fn idle_time_needs_nothing_working_on_the_goal() {
             let now = 10 * HOUR;
             let idle = |busy, awaiting, parked, seconds: f64| {
-                idle_ms(&snapshot(Status::Active, parked, seconds, awaiting), busy, now)
+                idle_ms(
+                    &snapshot(Status::Active, parked, seconds, awaiting),
+                    busy,
+                    now,
+                )
             };
             assert_eq!(idle(false, false, false, 4.0 * 3600.0), Some(6 * HOUR));
             // A running turn, an awaited reply or a parked barrier can still move it.
@@ -701,7 +753,14 @@ pub(crate) mod goal {
             assert_eq!(idle(false, false, false, 0.0), None);
             assert_eq!(idle(false, false, false, 11.0 * 3600.0), Some(0));
             // Fractional seconds are milliseconds: 9.9995 s is 9_999 ms, so 1 ms of idle at 10 s.
-            assert_eq!(idle_ms(&snapshot(Status::Active, false, 9.9995, false), false, 10_000), Some(1));
+            assert_eq!(
+                idle_ms(
+                    &snapshot(Status::Active, false, 9.9995, false),
+                    false,
+                    10_000
+                ),
+                Some(1)
+            );
         }
 
         #[test]
@@ -709,16 +768,41 @@ pub(crate) mod goal {
             let now = 100 * HOUR;
             let at = |status, updated: f64| snapshot(status, false, updated, false);
             // No goal is nothing to dismiss.
-            assert!(!dismissable(&Snapshot { goal: None, ..at(Status::Active, 0.0) }, false, now));
+            assert!(!dismissable(
+                &Snapshot {
+                    goal: None,
+                    ..at(Status::Active, 0.0)
+                },
+                false,
+                now
+            ));
             // Done goals go at once, even mid-turn.
             assert!(dismissable(&at(Status::Done, 99.0 * 3600.0), true, now));
             // An active or paused goal needs the full stale window, judged at the boundary.
-            assert!(dismissable(&at(Status::Paused, 94.0 * 3600.0), false, now), "exactly six hours is stale");
-            assert!(!dismissable(&at(Status::Paused, 94.0 * 3600.0 + 1.0), false, now), "one second less is not");
+            assert!(
+                dismissable(&at(Status::Paused, 94.0 * 3600.0), false, now),
+                "exactly six hours is stale"
+            );
+            assert!(
+                !dismissable(&at(Status::Paused, 94.0 * 3600.0 + 1.0), false, now),
+                "one second less is not"
+            );
             // Parked, awaiting or running goals are not idle, whatever their clock says.
-            assert!(!dismissable(&snapshot(Status::Active, true, 1.0, false), false, now));
-            assert!(!dismissable(&snapshot(Status::Active, false, 1.0, true), false, now));
-            assert!(!dismissable(&snapshot(Status::Active, false, 1.0, false), true, now));
+            assert!(!dismissable(
+                &snapshot(Status::Active, true, 1.0, false),
+                false,
+                now
+            ));
+            assert!(!dismissable(
+                &snapshot(Status::Active, false, 1.0, true),
+                false,
+                now
+            ));
+            assert!(!dismissable(
+                &snapshot(Status::Active, false, 1.0, false),
+                true,
+                now
+            ));
         }
 
         #[test]
@@ -727,17 +811,43 @@ pub(crate) mod goal {
             let row = |status, updated: f64, busy| {
                 summary(&snapshot(status, false, updated, false), busy, now)
             };
-            assert_eq!(row(Status::Active, 99.0 * 3600.0, false).unwrap(), "Goal active · 3/20");
-            assert_eq!(row(Status::Paused, 93.0 * 3600.0, false).unwrap(), "Goal paused · 3/20 · idle 7h");
-            assert_eq!(row(Status::Done, 1.0, false).unwrap(), "Goal done · 3/20", "a done goal needs no idle suffix");
+            assert_eq!(
+                row(Status::Active, 99.0 * 3600.0, false).unwrap(),
+                "Goal active · 3/20"
+            );
+            assert_eq!(
+                row(Status::Paused, 93.0 * 3600.0, false).unwrap(),
+                "Goal paused · 3/20 · idle 7h"
+            );
+            assert_eq!(
+                row(Status::Done, 1.0, false).unwrap(),
+                "Goal done · 3/20",
+                "a done goal needs no idle suffix"
+            );
             // A goal with no turn budget shows only its state, and no goal shows nothing.
             let mut unlimited = snapshot(Status::Active, false, 0.0, false);
             unlimited.goal.as_mut().unwrap().max_turns = 0;
             assert_eq!(summary(&unlimited, false, now).unwrap(), "Goal active");
-            assert_eq!(summary(&Snapshot { goal: None, ..unlimited }, false, now), None);
+            assert_eq!(
+                summary(
+                    &Snapshot {
+                        goal: None,
+                        ..unlimited
+                    },
+                    false,
+                    now
+                ),
+                None
+            );
             // A fresh goal shows no idle suffix, and neither does one something is working on.
-            assert_eq!(row(Status::Active, 99.5 * 3600.0, false).unwrap(), "Goal active · 3/20");
-            assert_eq!(row(Status::Active, 93.0 * 3600.0, true).unwrap(), "Goal active · 3/20");
+            assert_eq!(
+                row(Status::Active, 99.5 * 3600.0, false).unwrap(),
+                "Goal active · 3/20"
+            );
+            assert_eq!(
+                row(Status::Active, 93.0 * 3600.0, true).unwrap(),
+                "Goal active · 3/20"
+            );
         }
 
         #[tokio::test]
@@ -749,21 +859,48 @@ pub(crate) mod goal {
             app.chat.sid = Some("chat-a".into());
             app.chat.ready = true;
             let epoch = app.run_id;
-            app.chat.goal.learn(&control("paused", 1.0, "rev-1"), "chat-a", epoch, 0);
+            app.chat
+                .goal
+                .learn(&control("paused", 1.0, "rev-1"), "chat-a", epoch, 0);
             // Any other event kind is left to the transcript dispatch.
-            app.accept_other_event(&json!({"type":"message.delta","payload":control("active", 2.0, "rev-2")}));
-            assert_eq!(app.chat.goal.current(Some("chat-a"), epoch).unwrap().revision, "rev-1");
+            app.accept_other_event(
+                &json!({"type":"message.delta","payload":control("active", 2.0, "rev-2")}),
+            );
+            assert_eq!(
+                app.chat
+                    .goal
+                    .current(Some("chat-a"), epoch)
+                    .unwrap()
+                    .revision,
+                "rev-1"
+            );
             // The owner's control update replaces the shown snapshot.
-            app.accept_other_event(&json!({"type":"session.control.update","payload":control("active", 2.0, "rev-2")}));
-            assert_eq!(app.chat.goal.current(Some("chat-a"), epoch).unwrap().revision, "rev-2");
+            app.accept_other_event(
+                &json!({"type":"session.control.update","payload":control("active", 2.0, "rev-2")}),
+            );
+            assert_eq!(
+                app.chat
+                    .goal
+                    .current(Some("chat-a"), epoch)
+                    .unwrap()
+                    .revision,
+                "rev-2"
+            );
         }
 
         #[test]
         fn a_read_needs_an_attached_session_on_an_open_native_socket() {
             let state = State::default();
             assert!(state.may_read(true, true, false));
-            for (ready, open, stock) in [(false, true, false), (true, false, false), (true, true, true)] {
-                assert!(!state.may_read(ready, open, stock), "ready={ready} open={open} stock={stock}");
+            for (ready, open, stock) in [
+                (false, true, false),
+                (true, false, false),
+                (true, true, true),
+            ] {
+                assert!(
+                    !state.may_read(ready, open, stock),
+                    "ready={ready} open={open} stock={stock}"
+                );
             }
         }
 
@@ -771,13 +908,36 @@ pub(crate) mod goal {
         fn a_dismissal_is_offered_only_for_a_fresh_idle_goal_of_an_attached_session() {
             let now = 10 * HOUR;
             let mut state = State::default();
-            assert_eq!(state.dismissal("chat-a", 1, now, false, true), None, "nothing read yet");
+            assert_eq!(
+                state.dismissal("chat-a", 1, now, false, true),
+                None,
+                "nothing read yet"
+            );
             state.learn(&control("paused", 1.0, "rev-1"), "chat-a", 1, now);
-            assert_eq!(state.dismissal("chat-a", 1, now, false, true).as_deref(), Some("rev-1"));
-            assert_eq!(state.dismissal("chat-a", 1, now, false, false), None, "no attached session");
-            assert_eq!(state.dismissal("chat-a", 1, now, true, true), None, "a turn is running");
-            assert_eq!(state.dismissal("chat-b", 1, now, false, true), None, "another chat");
-            assert_eq!(state.dismissal("chat-a", 1, now + FRESH_FOR_MS + 1, false, true), None, "stale evidence");
+            assert_eq!(
+                state.dismissal("chat-a", 1, now, false, true).as_deref(),
+                Some("rev-1")
+            );
+            assert_eq!(
+                state.dismissal("chat-a", 1, now, false, false),
+                None,
+                "no attached session"
+            );
+            assert_eq!(
+                state.dismissal("chat-a", 1, now, true, true),
+                None,
+                "a turn is running"
+            );
+            assert_eq!(
+                state.dismissal("chat-b", 1, now, false, true),
+                None,
+                "another chat"
+            );
+            assert_eq!(
+                state.dismissal("chat-a", 1, now + FRESH_FOR_MS + 1, false, true),
+                None,
+                "stale evidence"
+            );
         }
 
         #[test]
@@ -786,8 +946,16 @@ pub(crate) mod goal {
             state.target = Some(("chat-a".into(), 1));
             for attempt in 1..=3 {
                 state.failed(format!("attempt {attempt}"));
-                assert_eq!(state.wants_read(Some("chat-a"), 1), attempt < 3, "attempt {attempt}");
-                assert_eq!(state.should_read(Some("chat-a"), 1, 0), attempt < 3, "a retry is due while attempts remain");
+                assert_eq!(
+                    state.wants_read(Some("chat-a"), 1),
+                    attempt < 3,
+                    "attempt {attempt}"
+                );
+                assert_eq!(
+                    state.should_read(Some("chat-a"), 1, 0),
+                    attempt < 3,
+                    "a retry is due while attempts remain"
+                );
             }
             // Another session, or another window generation, never keeps this timer.
             assert!(!state.wants_read(Some("chat-b"), 1));
@@ -816,28 +984,47 @@ pub(crate) mod goal {
             app.chat.ready = true;
             let epoch = app.run_id;
             let now = 10 * HOUR;
-            let request = |sid: &str| Arc::new(Request {
-                connection: connection.clone(),
-                epoch,
-                sid: sid.into(),
-                revision: String::new(),
-                cancel: CancellationToken::new(),
-            });
+            let request = |sid: &str| {
+                Arc::new(Request {
+                    connection: connection.clone(),
+                    epoch,
+                    sid: sid.into(),
+                    revision: String::new(),
+                    cancel: CancellationToken::new(),
+                })
+            };
 
             // An initial read that fails keeps a bounded retry alive instead of dropping the timer.
             let read = request("chat-a");
             app.chat.goal.target = Some(("chat-a".into(), epoch));
             app.chat.goal.reading = Some(read.clone());
-            let _ = app.finish_goal(Reply { request: read, op: Op::Read, result: Err("transient".into()) });
+            let _ = app.finish_goal(Reply {
+                request: read,
+                op: Op::Read,
+                result: Err("transient".into()),
+            });
             assert_eq!(app.chat.goal.error.as_deref(), Some("transient"));
-            assert!(app.chat.goal.wants_read(Some("chat-a"), epoch), "a failed read keeps the age timer");
-            assert!(app.chat.goal.should_read(Some("chat-a"), epoch, now), "the next tick retries");
-            assert!(!app.chat.goal.can_dismiss(Some("chat-a"), epoch, now, false), "a failed read is never evidence");
+            assert!(
+                app.chat.goal.wants_read(Some("chat-a"), epoch),
+                "a failed read keeps the age timer"
+            );
+            assert!(
+                app.chat.goal.should_read(Some("chat-a"), epoch, now),
+                "the next tick retries"
+            );
+            assert!(
+                !app.chat.goal.can_dismiss(Some("chat-a"), epoch, now, false),
+                "a failed read is never evidence"
+            );
 
             // The retry answers, and the chat was not reopened.
             let retry = request("chat-a");
             app.chat.goal.reading = Some(retry.clone());
-            let _ = app.finish_goal(Reply { request: retry, op: Op::Read, result: Ok(control("paused", 1.0, "rev-1")) });
+            let _ = app.finish_goal(Reply {
+                request: retry,
+                op: Op::Read,
+                result: Ok(control("paused", 1.0, "rev-1")),
+            });
             assert!(app.chat.goal.error.is_none());
             assert!(app.chat.goal.can_dismiss(Some("chat-a"), epoch, now, false));
 
@@ -847,8 +1034,15 @@ pub(crate) mod goal {
             assert!(!app.chat.goal.wants_read(Some("chat-a"), epoch));
             app.chat.sid = Some("chat-b".into());
             assert!(!app.chat.goal.wants_read(Some("chat-b"), epoch));
-            let _ = app.finish_goal(Reply { request: stale, op: Op::Read, result: Ok(control("paused", 1.0, "rev-2")) });
-            assert!(!app.chat.goal.can_dismiss(Some("chat-b"), epoch, now, false), "the old chat's reply cannot enable the new one");
+            let _ = app.finish_goal(Reply {
+                request: stale,
+                op: Op::Read,
+                result: Ok(control("paused", 1.0, "rev-2")),
+            });
+            assert!(
+                !app.chat.goal.can_dismiss(Some("chat-b"), epoch, now, false),
+                "the old chat's reply cannot enable the new one"
+            );
 
             // Every hold at once is still a hold: a chain of conditions, not any one of them.
             let held = request("chat-a");
@@ -858,13 +1052,25 @@ pub(crate) mod goal {
             // One hold at a time: each condition alone keeps the timer from reading.
             app.chat.goal.pending = Some(held.clone());
             app.chat.goal.reading = None;
-            assert!(!app.chat.goal.wants_read(Some("chat-a"), epoch), "a dismissal in flight holds the timer");
+            assert!(
+                !app.chat.goal.wants_read(Some("chat-a"), epoch),
+                "a dismissal in flight holds the timer"
+            );
             app.chat.goal.pending = None;
-            assert!(!app.chat.goal.wants_read(Some("chat-a"), epoch + 1), "another generation holds nothing");
+            assert!(
+                !app.chat.goal.wants_read(Some("chat-a"), epoch + 1),
+                "another generation holds nothing"
+            );
             assert!(app.chat.goal.wants_read(Some("chat-a"), epoch));
             app.chat.goal.reading = Some(held.clone());
-            assert!(!app.chat.goal.wants_read(Some("chat-a"), epoch), "a read in flight holds the timer");
-            assert!(!app.chat.goal.may_read(true, true, false), "a read in flight holds the next one");
+            assert!(
+                !app.chat.goal.wants_read(Some("chat-a"), epoch),
+                "a read in flight holds the timer"
+            );
+            assert!(
+                !app.chat.goal.may_read(true, true, false),
+                "a read in flight holds the next one"
+            );
             app.chat.goal.pending = None;
             app.chat.goal.reading = None;
             assert!(app.chat.goal.may_read(true, true, false));
@@ -872,7 +1078,10 @@ pub(crate) mod goal {
             // A closed socket sends nothing: the read guard is a refusal, not a pass.
             app.chat.goal.reading = None;
             let _ = app.refresh_goal();
-            assert!(app.chat.goal.reading.is_none(), "a closed socket sends no read");
+            assert!(
+                app.chat.goal.reading.is_none(),
+                "a closed socket sends no read"
+            );
 
             // Resetting and dropping the state cancel the work they own.
             let token = CancellationToken::new();
@@ -894,7 +1103,10 @@ pub(crate) mod goal {
                 cancel: token.clone(),
             }));
             drop(std::mem::take(&mut app.chat.goal));
-            assert!(token.is_cancelled(), "dropping the state cancels its request");
+            assert!(
+                token.is_cancelled(),
+                "dropping the state cancels its request"
+            );
         }
 
         #[tokio::test]
@@ -908,7 +1120,11 @@ pub(crate) mod goal {
                 "type": "subagent.progress",
                 "payload": {"id":"child","delegation_id":"delegate","goal":"Subtask","status":"running","task_index":0,"task_count":1}
             }))));
-            assert_eq!(app.subagents.len(), 1, "the dispatch arm next to the goal's event still runs");
+            assert_eq!(
+                app.subagents.len(),
+                1,
+                "the dispatch arm next to the goal's event still runs"
+            );
         }
 
         #[test]
@@ -943,23 +1159,45 @@ pub(crate) mod goal {
                 cancel: CancellationToken::new(),
             });
             let now = 10 * HOUR;
-            app.chat.goal.learn(&control("active", 0.0, "rev-1"), "chat-a", epoch, now);
+            app.chat
+                .goal
+                .learn(&control("active", 0.0, "rev-1"), "chat-a", epoch, now);
             assert!(app.chat.goal.current(Some("chat-a"), epoch).is_some());
             // A snapshot of another chat, another generation or no chat is not shown.
             assert!(app.chat.goal.current(Some("chat-b"), epoch).is_none());
             assert!(app.chat.goal.current(None, epoch).is_none());
             assert!(app.chat.goal.current(Some("chat-a"), epoch + 1).is_none());
-            assert!(!app.chat.goal.can_dismiss(Some("chat-a"), epoch, now, false), "a goal that never ran is not idle");
+            assert!(
+                !app.chat.goal.can_dismiss(Some("chat-a"), epoch, now, false),
+                "a goal that never ran is not idle"
+            );
 
-            app.chat.goal.learn(&control("paused", 1.0, "rev-1"), "chat-a", epoch, now);
+            app.chat
+                .goal
+                .learn(&control("paused", 1.0, "rev-1"), "chat-a", epoch, now);
             assert!(app.chat.goal.can_dismiss(Some("chat-a"), epoch, now, false));
             // Exactly at the freshness boundary is still fresh; one millisecond later it is not.
-            assert!(app.chat.goal.fresh(Some("chat-a"), epoch, now + FRESH_FOR_MS).is_some());
-            assert!(app.chat.goal.fresh(Some("chat-a"), epoch, now + FRESH_FOR_MS + 1).is_none());
+            assert!(
+                app.chat
+                    .goal
+                    .fresh(Some("chat-a"), epoch, now + FRESH_FOR_MS)
+                    .is_some()
+            );
+            assert!(
+                app.chat
+                    .goal
+                    .fresh(Some("chat-a"), epoch, now + FRESH_FOR_MS + 1)
+                    .is_none()
+            );
             // A snapshot of another chat, another window generation or no chat at all is not this one.
             assert!(app.chat.goal.fresh(Some("chat-b"), epoch, now).is_none());
             assert!(app.chat.goal.fresh(None, epoch, now).is_none());
-            assert!(app.chat.goal.fresh(Some("chat-a"), epoch + 1, now).is_none());
+            assert!(
+                app.chat
+                    .goal
+                    .fresh(Some("chat-a"), epoch + 1, now)
+                    .is_none()
+            );
             // A read in flight, a failed read and a pending dismissal each withhold the action.
             app.chat.goal.reading = Some(request.clone());
             assert!(app.chat.goal.fresh(Some("chat-a"), epoch, now).is_none());
@@ -999,55 +1237,151 @@ pub(crate) mod goal {
             // A read for this chat applies its snapshot.
             let read = make("rev-1", epoch, "chat-a");
             app.chat.goal.reading = Some(read.clone());
-            let _ = app.finish_goal(Reply { request: read, op: Op::Read, result: Ok(control("paused", 1.0, "rev-1")) });
+            let _ = app.finish_goal(Reply {
+                request: read,
+                op: Op::Read,
+                result: Ok(control("paused", 1.0, "rev-1")),
+            });
             assert!(app.chat.goal.reading.is_none());
-            assert_eq!(app.chat.goal.current(Some("chat-a"), epoch).unwrap().revision, "rev-1");
+            assert_eq!(
+                app.chat
+                    .goal
+                    .current(Some("chat-a"), epoch)
+                    .unwrap()
+                    .revision,
+                "rev-1"
+            );
 
             // A read reply for another window generation is dropped and leaves the live one pending.
             let live = make("rev-1", epoch, "chat-a");
             app.chat.goal.reading = Some(live.clone());
             let late = make("rev-2", epoch + 1, "chat-a");
-            let _ = app.finish_goal(Reply { request: late, op: Op::Read, result: Ok(control("active", 1.0, "rev-2")) });
-            assert!(app.chat.goal.reading.as_ref().is_some_and(|reading| Arc::ptr_eq(reading, &live)));
-            assert_eq!(app.chat.goal.current(Some("chat-a"), epoch).unwrap().revision, "rev-1");
+            let _ = app.finish_goal(Reply {
+                request: late,
+                op: Op::Read,
+                result: Ok(control("active", 1.0, "rev-2")),
+            });
+            assert!(
+                app.chat
+                    .goal
+                    .reading
+                    .as_ref()
+                    .is_some_and(|reading| Arc::ptr_eq(reading, &live))
+            );
+            assert_eq!(
+                app.chat
+                    .goal
+                    .current(Some("chat-a"), epoch)
+                    .unwrap()
+                    .revision,
+                "rev-1"
+            );
 
             // A reply for another chat is dropped too.
             let other_chat = make("rev-3", epoch, "chat-b");
             app.chat.goal.reading = Some(other_chat.clone());
-            let _ = app.finish_goal(Reply { request: other_chat, op: Op::Read, result: Ok(control("active", 1.0, "rev-3")) });
-            assert_eq!(app.chat.goal.current(Some("chat-a"), epoch).unwrap().revision, "rev-1");
+            let _ = app.finish_goal(Reply {
+                request: other_chat,
+                op: Op::Read,
+                result: Ok(control("active", 1.0, "rev-3")),
+            });
+            assert_eq!(
+                app.chat
+                    .goal
+                    .current(Some("chat-a"), epoch)
+                    .unwrap()
+                    .revision,
+                "rev-1"
+            );
 
             // A failed read is not evidence: the snapshot and its dismissal go.
             app.chat.goal.reading = Some(live.clone());
-            let _ = app.finish_goal(Reply { request: live, op: Op::Read, result: Err("gateway said no".into()) });
+            let _ = app.finish_goal(Reply {
+                request: live,
+                op: Op::Read,
+                result: Err("gateway said no".into()),
+            });
             assert_eq!(app.chat.goal.error.as_deref(), Some("gateway said no"));
-            assert!(!app.chat.goal.can_dismiss(Some("chat-a"), epoch, now_ms(), false), "a failed read is never evidence");
+            assert!(
+                !app.chat
+                    .goal
+                    .can_dismiss(Some("chat-a"), epoch, now_ms(), false),
+                "a failed read is never evidence"
+            );
 
             // A clear applies only to the pending request.
             let clear = make("rev-1", epoch, "chat-a");
             app.chat.goal.pending = Some(clear.clone());
             let impostor = make("rev-1", epoch, "chat-a");
-            let _ = app.finish_goal(Reply { request: impostor, op: Op::Clear, result: Ok(control("paused", 1.0, "rev-2")) });
-            assert!(app.chat.goal.pending.is_some(), "another request does not settle the pending one");
-            assert_eq!(app.chat.goal.current(Some("chat-a"), epoch).unwrap().revision, "rev-1", "the impostor's answer landed");
+            let _ = app.finish_goal(Reply {
+                request: impostor,
+                op: Op::Clear,
+                result: Ok(control("paused", 1.0, "rev-2")),
+            });
+            assert!(
+                app.chat.goal.pending.is_some(),
+                "another request does not settle the pending one"
+            );
+            assert_eq!(
+                app.chat
+                    .goal
+                    .current(Some("chat-a"), epoch)
+                    .unwrap()
+                    .revision,
+                "rev-1",
+                "the impostor's answer landed"
+            );
 
             // The matching clear applies the owner's answer.
-            let _ = app.finish_goal(Reply { request: clear, op: Op::Clear, result: Ok(control("active", 2.0, "rev-3")) });
+            let _ = app.finish_goal(Reply {
+                request: clear,
+                op: Op::Clear,
+                result: Ok(control("active", 2.0, "rev-3")),
+            });
             assert!(app.chat.goal.pending.is_none());
-            assert_eq!(app.chat.goal.current(Some("chat-a"), epoch).unwrap().revision, "rev-3");
+            assert_eq!(
+                app.chat
+                    .goal
+                    .current(Some("chat-a"), epoch)
+                    .unwrap()
+                    .revision,
+                "rev-3"
+            );
 
             // A clear whose window generation moved on settles nothing.
             let moved = make("rev-3", epoch + 1, "chat-a");
             app.chat.goal.pending = Some(moved.clone());
-            let _ = app.finish_goal(Reply { request: moved, op: Op::Clear, result: Ok(control("done", 3.0, "rev-4")) });
+            let _ = app.finish_goal(Reply {
+                request: moved,
+                op: Op::Clear,
+                result: Ok(control("done", 3.0, "rev-4")),
+            });
             assert!(app.chat.goal.pending.is_none());
-            assert_eq!(app.chat.goal.current(Some("chat-a"), epoch).unwrap().revision, "rev-3");
+            assert_eq!(
+                app.chat
+                    .goal
+                    .current(Some("chat-a"), epoch)
+                    .unwrap()
+                    .revision,
+                "rev-3"
+            );
             // A chat that is not ready owns nothing either.
             let late = make("rev-5", epoch, "chat-a");
             app.chat.goal.pending = Some(late.clone());
             app.chat.ready = false;
-            let _ = app.finish_goal(Reply { request: late, op: Op::Clear, result: Ok(control("done", 3.0, "rev-5")) });
-            assert_eq!(app.chat.goal.current(Some("chat-a"), epoch).unwrap().revision, "rev-3");
+            let _ = app.finish_goal(Reply {
+                request: late,
+                op: Op::Clear,
+                result: Ok(control("done", 3.0, "rev-5")),
+            });
+            assert_eq!(
+                app.chat
+                    .goal
+                    .current(Some("chat-a"), epoch)
+                    .unwrap()
+                    .revision,
+                "rev-3"
+            );
         }
 
         #[tokio::test]
@@ -1059,19 +1393,45 @@ pub(crate) mod goal {
             app.chat.sid = Some("chat-a".into());
             app.chat.ready = true;
             let now = now_ms();
-            let closes = |texts: &[String]| texts.iter().filter(|text| text.as_str() == "\u{ea76}").count();
+            let closes = |texts: &[String]| {
+                texts
+                    .iter()
+                    .filter(|text| text.as_str() == "\u{ea76}")
+                    .count()
+            };
             let fresh = now as f64 / 1000.0;
-            app.chat.goal.learn(&control("paused", fresh, "rev-1"), "chat-a", app.run_id, now);
+            app.chat.goal.learn(
+                &control("paused", fresh, "rev-1"),
+                "chat-a",
+                app.run_id,
+                now,
+            );
             let texts = element_texts(app.composer_view());
-            assert!(texts.iter().any(|text| text.contains("Goal paused")), "{texts:?}");
+            assert!(
+                texts.iter().any(|text| text.contains("Goal paused")),
+                "{texts:?}"
+            );
             let without = closes(&texts);
 
             // An idle goal gains the dismiss control; a fresh one does not.
-            app.chat.goal.learn(&control("paused", 1.0, "rev-1"), "chat-a", app.run_id, now);
+            app.chat
+                .goal
+                .learn(&control("paused", 1.0, "rev-1"), "chat-a", app.run_id, now);
             let texts = element_texts(app.composer_view());
-            assert!(texts.iter().any(|text| text.contains("Goal paused")), "{texts:?}");
-            assert_eq!(closes(&texts), without + 1, "an idle goal offers one more close control: {texts:?}");
-            assert!(app.chat.goal.can_dismiss(app.chat.session_id(), app.run_id, now, false));
+            assert!(
+                texts.iter().any(|text| text.contains("Goal paused")),
+                "{texts:?}"
+            );
+            assert_eq!(
+                closes(&texts),
+                without + 1,
+                "an idle goal offers one more close control: {texts:?}"
+            );
+            assert!(
+                app.chat
+                    .goal
+                    .can_dismiss(app.chat.session_id(), app.run_id, now, false)
+            );
 
             // No goal, no row.
             app.chat.goal.reset();

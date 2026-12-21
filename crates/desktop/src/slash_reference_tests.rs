@@ -1,5 +1,8 @@
 use super::*;
-use std::{path::{Path, PathBuf}, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 fn local_composer() -> (Mercury, PathBuf) {
     let (mut app, _boot) = Mercury::new();
@@ -237,9 +240,18 @@ fn only_a_word_starting_with_at_is_a_reference() {
 
 #[test]
 fn only_a_numeric_line_range_needs_quotes() {
-    assert_eq!(reference_path_value("dir:name"), Some(("dir:name".into(), false)));
-    assert_eq!(reference_path_value("file:12-"), Some(("file:12-".into(), false)));
-    assert_eq!(reference_path_value("file:12-34"), Some(("\"file:12-34\"".into(), true)));
+    assert_eq!(
+        reference_path_value("dir:name"),
+        Some(("dir:name".into(), false))
+    );
+    assert_eq!(
+        reference_path_value("file:12-"),
+        Some(("file:12-".into(), false))
+    );
+    assert_eq!(
+        reference_path_value("file:12-34"),
+        Some(("\"file:12-34\"".into(), true))
+    );
 }
 
 #[test]
@@ -248,10 +260,21 @@ fn completed_references_leave_the_cursor_after_them() {
         let (mut app, workspace) = local_composer();
         std::fs::create_dir(workspace.join("docs")).unwrap();
         std::fs::write(workspace.join("design notes.md"), "notes").unwrap();
-        for (expected, ending) in [("@folder:docs/", "@folder:docs/X"), ("@file:design notes.md", "@file:\"design notes.md\" X")] {
-            pick(&mut app, &format!("Read {}:", expected.split_once(':').unwrap().0), expected);
-            app.composer.perform(text_editor::Action::Edit(text_editor::Edit::Insert('X')));
-            assert_eq!(app.composer.text().trim_end_matches('\n'), format!("Read {ending}"));
+        for (expected, ending) in [
+            ("@folder:docs/", "@folder:docs/X"),
+            ("@file:design notes.md", "@file:\"design notes.md\" X"),
+        ] {
+            pick(
+                &mut app,
+                &format!("Read {}:", expected.split_once(':').unwrap().0),
+                expected,
+            );
+            app.composer
+                .perform(text_editor::Action::Edit(text_editor::Edit::Insert('X')));
+            assert_eq!(
+                app.composer.text().trim_end_matches('\n'),
+                format!("Read {ending}")
+            );
         }
     });
 }

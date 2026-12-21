@@ -1,6 +1,6 @@
 use super::*;
 use mercury_engine::{Status, Turn};
-use mercury_library::{UpstreamMessage, UpstreamSession, SessionSource};
+use mercury_library::{SessionSource, UpstreamMessage, UpstreamSession};
 use std::collections::BTreeMap;
 
 fn session(id: &str, root: &Path) -> SessionSummary {
@@ -10,7 +10,9 @@ fn session(id: &str, root: &Path) -> SessionSummary {
         project_id: None,
         directory: root.into(),
         created_at: "2026-06-17T12:00:00Z".into(),
-        updated_at: "2026-06-17T12:00:00Z".into(), last_active: None, bot: None,
+        updated_at: "2026-06-17T12:00:00Z".into(),
+        last_active: None,
+        bot: None,
         source: SessionSource::Native,
         archived: false,
         hidden: false,
@@ -95,7 +97,10 @@ fn media_backup_names_keep_their_underscore_suffix_and_spaces() {
         ],
     );
     let found = values(&found);
-    assert!(found.contains(&"/tmp/My Documents/report.pdf_backup"), "{found:?}");
+    assert!(
+        found.contains(&"/tmp/My Documents/report.pdf_backup"),
+        "{found:?}"
+    );
     assert!(found.contains(&"/tmp/report.pdf"), "{found:?}");
     assert!(found.contains(&"/tmp/notes.pdf_foo_bar"), "{found:?}");
     assert!(found.contains(&"/tmp/plain.pdf"), "{found:?}");
@@ -105,12 +110,19 @@ fn media_backup_names_keep_their_underscore_suffix_and_spaces() {
 fn spaced_backup_paths_end_before_sentence_punctuation_or_the_next_marker() {
     for suffix in [".", "!", "?", "_.", ",", ";"] {
         let mut paths = Vec::new();
-        media_values(&format!("MEDIA:/tmp/My Documents/résumé.pdf_backup{suffix} MEDIA:/tmp/end.png"),
-            &mut |path, _| paths.push(path));
-        assert_eq!(paths, ["/tmp/My Documents/résumé.pdf_backup", "/tmp/end.png"]);
+        media_values(
+            &format!("MEDIA:/tmp/My Documents/résumé.pdf_backup{suffix} MEDIA:/tmp/end.png"),
+            &mut |path, _| paths.push(path),
+        );
+        assert_eq!(
+            paths,
+            ["/tmp/My Documents/résumé.pdf_backup", "/tmp/end.png"]
+        );
     }
     let mut paths = Vec::new();
-    media_values("MEDIA:/tmp/a b.pdf_copyMEDIA:/tmp/c.pdf", &mut |path, _| paths.push(path));
+    media_values("MEDIA:/tmp/a b.pdf_copyMEDIA:/tmp/c.pdf", &mut |path, _| {
+        paths.push(path)
+    });
     assert_eq!(paths, ["/tmp/a b.pdf_copy", "/tmp/c.pdf"]);
 }
 
@@ -385,7 +397,9 @@ fn source_message(
 }
 fn history(entries: Vec<Entry>) -> History {
     let mut history = History::default();
-    history.turns.push(Turn { message_times: vec![], context: String::new(),
+    history.turns.push(Turn {
+        message_times: vec![],
+        context: String::new(),
         attachments: vec![],
         prompt: "Synthetic fixture prompt".into(),
         model: "fixture-model".into(),
@@ -443,7 +457,11 @@ fn imported_lineage_retains_original_timestamp_and_cwd_then_adds_native_continua
             calls: vec![],
         },
     ]);
-    mercury_engine::restore_conversation(&summary.directory, serde_json::to_value(&native).unwrap()).unwrap();
+    mercury_engine::restore_conversation(
+        &summary.directory,
+        serde_json::to_value(&native).unwrap(),
+    )
+    .unwrap();
     let index = load(&library, None).unwrap();
     assert!(index.failures.is_empty());
     assert_eq!(index.artifacts.len(), 2);
@@ -488,7 +506,11 @@ fn native_written_files_use_owner_workspace_and_global_index_ignores_selected_pr
             result: json!({"path":"report.md","bytes_written":3,"created":true,"verified":true})
                 .to_string(),
         }]);
-        mercury_engine::restore_conversation(&summary.directory, serde_json::to_value(&native).unwrap()).unwrap();
+        mercury_engine::restore_conversation(
+            &summary.directory,
+            serde_json::to_value(&native).unwrap(),
+        )
+        .unwrap();
         ids.push((project.id, summary.id));
     }
     library.select_project(Some(&ids[0].0)).unwrap();
@@ -516,7 +538,11 @@ fn corrupt_session_is_discarded_and_other_sessions_continue_indexing() {
         calls: vec![],
     }]);
     for summary in [&good, &bad] {
-        mercury_engine::restore_conversation(&summary.directory, serde_json::to_value(&native).unwrap()).unwrap();
+        mercury_engine::restore_conversation(
+            &summary.directory,
+            serde_json::to_value(&native).unwrap(),
+        )
+        .unwrap();
     }
     std::fs::write(
         bad.directory.join("upstream-source.json"),

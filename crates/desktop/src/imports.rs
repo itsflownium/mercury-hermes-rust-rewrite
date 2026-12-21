@@ -1,13 +1,13 @@
 //! Explicit, asynchronous copy of user-selected upstream conversations.
 //! Merely opening this panel never discovers or reads a database.
-use crate::i18n::tr;
 use crate::appearance::text;
-use mercury_library::{
-    UpstreamHistory, UpstreamSession, ImportReport, Library, Project, SessionSummary,
-};
+use crate::i18n::tr;
 use iced::{
     Element, Font, Length, Padding, Task, Theme,
     widget::{button, column, container, row, scrollable, text_input},
+};
+use mercury_library::{
+    ImportReport, Library, Project, SessionSummary, UpstreamHistory, UpstreamSession,
 };
 use std::{
     fmt,
@@ -89,10 +89,12 @@ impl ImportPanel {
                 return (
                     Task::perform(
                         async {
-                            tokio::task::spawn_blocking(|| crate::picker::choose(tr("Choose a state.db history file"), false))
-                                .await
-                                .map_err(|error| error.to_string())
-                                .and_then(|result| result)
+                            tokio::task::spawn_blocking(|| {
+                                crate::picker::choose(tr("Choose a state.db history file"), false)
+                            })
+                            .await
+                            .map_err(|error| error.to_string())
+                            .and_then(|result| result)
                         },
                         Message::FileChosen,
                     ),
@@ -113,8 +115,7 @@ impl ImportPanel {
             }
             Message::Load if self.working.is_none() => {
                 if self.path.trim().is_empty() {
-                    self.error =
-                        Some(tr("Choose a state.db file or enter its full path.").into());
+                    self.error = Some(tr("Choose a state.db file or enter its full path.").into());
                     return (Task::none(), None);
                 }
                 let path = expand_path(self.path.trim());
@@ -127,7 +128,13 @@ impl ImportPanel {
                         async move {
                             tokio::task::spawn_blocking(move || load_source(&path))
                                 .await
-                                .map_err(|error| crate::tr_format!("Could not read history: {error}", "无法读取历史记录：{error}", "無法讀取歷史記錄：{error}"))
+                                .map_err(|error| {
+                                    crate::tr_format!(
+                                        "Could not read history: {error}",
+                                        "无法读取历史记录：{error}",
+                                        "無法讀取歷史記錄：{error}"
+                                    )
+                                })
                                 .and_then(|result| result)
                         },
                         Message::Loaded,
@@ -149,8 +156,9 @@ impl ImportPanel {
             Message::Search(query) => self.query = query,
             Message::Import(id) if self.working.is_none() => {
                 let Some(library) = library else {
-                    self.error =
-                        Some(tr("Your chat library is unavailable. Reopen the app and retry.").into());
+                    self.error = Some(
+                        tr("Your chat library is unavailable. Reopen the app and retry.").into(),
+                    );
                     return (Task::none(), None);
                 };
                 let Some(source) = &self.source else {
@@ -216,14 +224,22 @@ impl ImportPanel {
     ) -> Element<'a, Message> {
         let busy = self.working.is_some();
         let destination = project
-            .map(|project| crate::tr_format!("Destination workspace: {}", "目标工作区：{}", "目標工作區：{}", project.name))
+            .map(|project| {
+                crate::tr_format!(
+                    "Destination workspace: {}",
+                    "目标工作区：{}",
+                    "目標工作區：{}",
+                    project.name
+                )
+            })
             .unwrap_or_else(|| tr("Destination: chats without a workspace").into());
         let mut source_actions =
             row![button(tr("Read history")).on_press_maybe((!busy).then_some(Message::Load)),]
                 .spacing(10);
         {
-            source_actions = source_actions
-                .push(button(tr("Choose file…")).on_press_maybe((!busy).then_some(Message::Browse)));
+            source_actions = source_actions.push(
+                button(tr("Choose file…")).on_press_maybe((!busy).then_some(Message::Browse)),
+            );
         }
         if self.source.is_some() {
             source_actions = source_actions.push(
@@ -279,7 +295,9 @@ impl ImportPanel {
             if !report.already_imported {
                 result = result.push(
                     text(crate::tr_format!(
-                        "{} conversation messages imported", "已导入 {} 条对话消息", "已匯入 {} 條對話訊息",
+                        "{} conversation messages imported",
+                        "已导入 {} 条对话消息",
+                        "已匯入 {} 條對話訊息",
                         report.imported_messages
                     ))
                     .size(12)
@@ -290,9 +308,14 @@ impl ImportPanel {
                 result = result.push(text(format!("• {warning}")).size(12).style(muted));
             }
             result = result.push(
-                text(crate::tr_format!("Source archive: {}", "源归档：{}", "源封存：{}", report.archive_path.display()))
-                    .size(11)
-                    .style(muted),
+                text(crate::tr_format!(
+                    "Source archive: {}",
+                    "源归档：{}",
+                    "源封存：{}",
+                    report.archive_path.display()
+                ))
+                .size(11)
+                .style(muted),
             );
             result = result.push(
                 button(tr("Open imported chat"))
@@ -300,9 +323,11 @@ impl ImportPanel {
             );
             if running {
                 result = result.push(
-                    text(tr("Finish the active response before opening another session."))
-                        .size(12)
-                        .style(muted),
+                    text(tr(
+                        "Finish the active response before opening another session.",
+                    ))
+                    .size(12)
+                    .style(muted),
                 );
             }
             content = content.push(container(result).padding([10, 0]).width(Length::Fill));
@@ -312,7 +337,9 @@ impl ImportPanel {
             let mut list = column![
                 text(tr("Sessions")).size(14).font(semibold()),
                 text(crate::tr_format!(
-                    "{} matching conversations · {} total", "匹配 {} 条对话，共 {} 条", "符合 {} 條對話，共 {} 條",
+                    "{} matching conversations · {} total",
+                    "匹配 {} 条对话，共 {} 条",
+                    "符合 {} 條對話，共 {} 條",
                     matches.len(),
                     source.conversations.len()
                 ))
@@ -419,11 +446,20 @@ fn muted(theme: &Theme) -> iced::widget::text::Style {
 }
 
 fn load_source(path: &Path) -> Result<LoadedSource, String> {
-    let history = UpstreamHistory::open(path)
-        .map_err(|error| crate::tr_format!("Could not read this history file: {error:#}", "无法读取此历史记录文件：{error:#}", "無法讀取此歷史記錄檔案：{error:#}"))?;
-    let conversations = history
-        .conversations()
-        .map_err(|error| crate::tr_format!("Could not list this history: {error:#}", "无法列出此历史记录：{error:#}", "無法列出此歷史記錄：{error:#}"))?;
+    let history = UpstreamHistory::open(path).map_err(|error| {
+        crate::tr_format!(
+            "Could not read this history file: {error:#}",
+            "无法读取此历史记录文件：{error:#}",
+            "無法讀取此歷史記錄檔案：{error:#}"
+        )
+    })?;
+    let conversations = history.conversations().map_err(|error| {
+        crate::tr_format!(
+            "Could not list this history: {error:#}",
+            "无法列出此历史记录：{error:#}",
+            "無法列出此歷史記錄：{error:#}"
+        )
+    })?;
     let path = history.database().to_owned();
     Ok(LoadedSource {
         history: Arc::new(Mutex::new(history)),
@@ -453,19 +489,31 @@ fn short_label(value: &str, limit: usize) -> String {
 }
 
 fn selected_tip<'a>(chats: &'a [Vec<UpstreamSession>], id: &str) -> Option<&'a UpstreamSession> {
-    chats.iter().filter_map(|chat| chat.last()).find(|tip| tip.id == id)
+    chats
+        .iter()
+        .filter_map(|chat| chat.last())
+        .find(|tip| tip.id == id)
 }
 
 fn matching_tips<'a>(chats: &'a [Vec<UpstreamSession>], query: &str) -> Vec<&'a UpstreamSession> {
     let query = query.trim().to_lowercase();
-    chats.iter().filter(|chat| query.is_empty() || chat.iter().any(|session| {
-        [
-            session.title.as_str(),
-            session.id.as_str(),
-            session.source.as_str(),
-            session.model.as_deref().unwrap_or(""),
-        ].iter().any(|field| field.to_lowercase().contains(&query))
-    })).filter_map(|chat| chat.last()).collect()
+    chats
+        .iter()
+        .filter(|chat| {
+            query.is_empty()
+                || chat.iter().any(|session| {
+                    [
+                        session.title.as_str(),
+                        session.id.as_str(),
+                        session.source.as_str(),
+                        session.model.as_deref().unwrap_or(""),
+                    ]
+                    .iter()
+                    .any(|field| field.to_lowercase().contains(&query))
+                })
+        })
+        .filter_map(|chat| chat.last())
+        .collect()
 }
 
 #[cfg(test)]
@@ -479,10 +527,14 @@ mod tests {
                 "id":id, "title":title, "source":"cli", "model":"fixture",
                 "started_at":1.0, "last_activity_at":2.0, "message_count":1,
                 "archived":false, "hidden":false, "raw":{}
-            })).unwrap()
+            }))
+            .unwrap()
         };
         let chats = vec![
-            vec![segment("root", "Launch plans"), segment("tip", "Final plan")],
+            vec![
+                segment("root", "Launch plans"),
+                segment("tip", "Final plan"),
+            ],
             vec![segment("other", "Another chat")],
         ];
         for query in ["root", "  LAUNCH  ", "tip", "Final", "plan"] {

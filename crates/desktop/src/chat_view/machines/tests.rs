@@ -9,7 +9,11 @@ mod ownership;
 fn machine_labels_follow_the_language_but_preserve_saved_names() {
     use crate::i18n::{Language, activate};
     let local = Owner::local(Path::new("."));
-    let mut gateway = Owner { socket: Some(Weak::new()), label: "Selected gateway".into(), ..local.clone() };
+    let mut gateway = Owner {
+        socket: Some(Weak::new()),
+        label: "Selected gateway".into(),
+        ..local.clone()
+    };
     for (language, device, selected) in [
         (Language::Simplified, "此设备", "所选网关"),
         (Language::Traditional, "這部裝置", "所選閘道"),

@@ -51,11 +51,19 @@ pub(crate) fn retry_interrupt(
     if running || stock {
         return None;
     }
-    let pending = pending.filter(|pending| pending.interrupts() && pending.same_submission(params, origin))?;
-    pending.params["interrupt_admission_id"].as_str().map(str::to_owned)
+    let pending = pending
+        .filter(|pending| pending.interrupts() && pending.same_submission(params, origin))?;
+    pending.params["interrupt_admission_id"]
+        .as_str()
+        .map(str::to_owned)
 }
 
-pub(crate) fn kept_target(pending: Option<&PendingSubmission>, params: &Value, origin: Origin, target: &str) -> String {
+pub(crate) fn kept_target(
+    pending: Option<&PendingSubmission>,
+    params: &Value,
+    origin: Origin,
+    target: &str,
+) -> String {
     pending
         .filter(|pending| pending.same_submission(params, origin))
         .and_then(|pending| pending.params["interrupt_admission_id"].as_str())

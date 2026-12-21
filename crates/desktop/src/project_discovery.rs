@@ -5,11 +5,11 @@
 use crate::i18n::tr;
 use crate::{Mercury, Message, appearance::text, settings::View, ui};
 use fs2::FileExt;
-use mercury_library::Project;
 use iced::{
     Alignment, Element, Fill, Font, Length, Task,
     widget::{Space, button, checkbox, column, container, row, scrollable, text_editor},
 };
+use mercury_library::Project;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -260,10 +260,12 @@ impl State {
                 return (
                     Task::perform(
                         async {
-                            tokio::task::spawn_blocking(|| super::choose_folder(super::picker::choose))
-                                .await
-                                .map_err(|_| tr("Could not open the folder picker").to_owned())
-                                .and_then(|result| result)
+                            tokio::task::spawn_blocking(|| {
+                                super::choose_folder(super::picker::choose)
+                            })
+                            .await
+                            .map_err(|_| tr("Could not open the folder picker").to_owned())
+                            .and_then(|result| result)
                         },
                         Action::RootChosen,
                     ),
@@ -308,7 +310,9 @@ impl State {
                                 Ok(policy)
                             })
                             .await
-                            .map_err(|_| tr("Could not save repository discovery settings").to_owned())
+                            .map_err(|_| {
+                                tr("Could not save repository discovery settings").to_owned()
+                            })
                             .and_then(|result| result)
                         },
                         Action::Saved,
@@ -376,9 +380,11 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     let enabled = row![
         column![
             text(tr("Automatic Repository Discovery")).size(13),
-            text(tr("Scan local folders for Git repositories to show in Projects."))
-                .size(12)
-                .color(p.muted)
+            text(tr(
+                "Scan local folders for Git repositories to show in Projects."
+            ))
+            .size(12)
+            .color(p.muted)
         ]
         .spacing(3)
         .width(Fill),
@@ -393,9 +399,11 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         row![
             column![
                 text(tr("Repository Discovery Roots")).size(13),
-                text(tr("Folders to scan, one per line. Empty uses only registered projects."))
-                    .size(12)
-                    .color(p.muted)
+                text(tr(
+                    "Folders to scan, one per line. Empty uses only registered projects."
+                ))
+                .size(12)
+                .color(p.muted)
             ]
             .spacing(3)
             .width(Fill),
@@ -414,9 +422,9 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
             .padding(8),
         column![
             text(tr("Excluded Repository Paths")).size(13),
-            text(
-                tr("Folders and their descendants to skip during repository discovery, one per line.")
-            )
+            text(tr(
+                "Folders and their descendants to skip during repository discovery, one per line."
+            ))
             .size(12)
             .color(p.muted)
         ]
@@ -445,12 +453,18 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
             .padding([6, 10])
             .style(button::secondary),
             Space::new().width(Fill),
-            button(text(if state.saving { tr("Applying…") } else { tr("Apply") }).size(12))
-                .on_press_maybe(
-                    (state.dirty && !state.saving)
-                        .then_some(Message::ProjectDiscovery(Action::Apply))
-                )
-                .padding([6, 12])
+            button(
+                text(if state.saving {
+                    tr("Applying…")
+                } else {
+                    tr("Apply")
+                })
+                .size(12)
+            )
+            .on_press_maybe(
+                (state.dirty && !state.saving).then_some(Message::ProjectDiscovery(Action::Apply))
+            )
+            .padding([6, 12])
         ]
         .spacing(8),
     ]
@@ -471,7 +485,10 @@ pub(super) fn suggestions(app: &Mercury) -> Element<'_, Message> {
     let p = ui::palette(app.dark);
     let state = &app.project_discovery;
     let header = row![
-        text(tr("Repositories")).size(12).font(semibold()).width(Fill),
+        text(tr("Repositories"))
+            .size(12)
+            .font(semibold())
+            .width(Fill),
         button(ui::icon(
             if state.scanning { "close" } else { "refresh" },
             13,
@@ -533,7 +550,11 @@ pub(super) fn suggestions(app: &Mercury) -> Element<'_, Message> {
         body = body.push(text(status).size(11).color(p.muted));
     }
     if !state.scanning && count == 0 && state.report.is_some() {
-        body = body.push(text(tr("No new repositories found.")).size(12).color(p.muted));
+        body = body.push(
+            text(tr("No new repositories found."))
+                .size(12)
+                .color(p.muted),
+        );
     }
     if let Some(error) = &state.error {
         body = body.push(text(error).size(11).color(p.muted));
@@ -552,7 +573,9 @@ fn status(state: &State) -> Option<String> {
     }
     if let Some(report) = &state.report {
         return Some(crate::tr_format!(
-            "{} repositories · {} folders across {} roots{}{}", "{} 个仓库 · {} 个文件夹，分布在 {} 个根目录中{}{}", "{} 個存放庫 · {} 個資料夾，分布在 {} 個根目錄中{}{}",
+            "{} repositories · {} folders across {} roots{}{}",
+            "{} 个仓库 · {} 个文件夹，分布在 {} 个根目录中{}{}",
+            "{} 個存放庫 · {} 個資料夾，分布在 {} 個根目錄中{}{}",
             report.candidates.len(),
             report.directories,
             report.roots,
@@ -562,7 +585,12 @@ fn status(state: &State) -> Option<String> {
                 ""
             },
             if report.unreadable > 0 {
-                crate::tr_format!(" · {} folders unreadable", " · {} 个文件夹无法读取", " · {} 個資料夾無法讀取", report.unreadable)
+                crate::tr_format!(
+                    " · {} folders unreadable",
+                    " · {} 个文件夹无法读取",
+                    " · {} 個資料夾無法讀取",
+                    report.unreadable
+                )
             } else {
                 String::new()
             }
@@ -604,7 +632,9 @@ fn parse_paths(value: &str) -> Result<Vec<PathBuf>, String> {
 fn normalize(value: &str) -> Result<PathBuf, String> {
     let value = value.trim();
     if value.len() > 4096 || value.chars().any(char::is_control) {
-        return Err(tr("Discovery paths must be full folder paths without control characters.").into());
+        return Err(
+            tr("Discovery paths must be full folder paths without control characters.").into(),
+        );
     }
     let path = if value == "~" || value.starts_with("~/") {
         let home = std::env::var_os("HOME").ok_or(tr("Enter an absolute discovery path"))?;
@@ -634,9 +664,10 @@ fn load_settings(path: &Path) -> Result<Option<Policy>, String> {
         Err(error) => return Err(error.to_string()),
     };
     if !metadata.file_type().is_file() || metadata.len() > 128 * 1024 {
-        return Err(
-            tr("Repository discovery settings must be a regular file smaller than 128 KiB.").into(),
-        );
+        return Err(tr(
+            "Repository discovery settings must be a regular file smaller than 128 KiB.",
+        )
+        .into());
     }
     let mut bytes = Vec::new();
     File::open(path)

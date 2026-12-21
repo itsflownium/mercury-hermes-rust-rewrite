@@ -2,7 +2,7 @@
 //! Native adapters supply saved engine turns and explicit imported archive rows.
 use crate::i18n::tr;
 use mercury_engine::{Entry, History};
-use mercury_library::{UpstreamArchive, Library, SessionSummary};
+use mercury_library::{Library, SessionSummary, UpstreamArchive};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -296,8 +296,7 @@ fn media_values(text: &str, push: &mut impl FnMut(String, bool)) {
                                 || rest[*i..].starts_with("MEDIA:")
                         })
                         .map_or(rest.len(), |(i, _)| i);
-                    let extra = rest[..stop]
-                        .trim_end_matches(['_', '.', ',', ';', ':', '!', '?']);
+                    let extra = rest[..stop].trim_end_matches(['_', '.', ',', ';', ':', '!', '?']);
                     if !extra.is_empty() {
                         value.push('_');
                         value.push_str(extra);
@@ -655,7 +654,9 @@ pub fn load(library: &Library, live: Option<(SessionSummary, History)>) -> Resul
                     .sum::<usize>()
                     > 16 * 1024 * 1024
             {
-                return Err(tr("Session artifact index exceeds the Desktop safe-load limit").to_owned());
+                return Err(
+                    tr("Session artifact index exceeds the Desktop safe-load limit").to_owned(),
+                );
             }
             Ok(artifacts)
         })();
@@ -681,7 +682,11 @@ pub fn load(library: &Library, live: Option<(SessionSummary, History)>) -> Resul
 /// The local file an artifact names, once the path policy allows reading or opening it. Every
 /// read and open of a model-named file goes through here.
 pub fn readable_path(artifact: &Artifact) -> Result<PathBuf, String> {
-    policy::check(&artifact.value, &artifact.base_dir, &policy::Homes::current()?)
+    policy::check(
+        &artifact.value,
+        &artifact.base_dir,
+        &policy::Homes::current()?,
+    )
 }
 
 #[cfg(test)]

@@ -7,8 +7,8 @@
 //! keyboard tree navigation, persistent ignore preferences, document/rendered
 //! previews and image formats beyond PNG/JPEG. Large trees are bounded here.
 
-use crate::i18n::tr;
 use crate::appearance::text;
+use crate::i18n::tr;
 use crate::{
     git::{self, Decoration},
     ui,
@@ -376,7 +376,9 @@ impl Files {
                         // A collapsed folder's listing is from before this refresh; drop it so
                         // expanding the folder lists it again.
                         let expanded = &self.expanded;
-                        self.branches.retain(|path, _| path.as_os_str().is_empty() || expanded.contains(path));
+                        self.branches.retain(|path, _| {
+                            path.as_os_str().is_empty() || expanded.contains(path)
+                        });
                         let expanded: Vec<_> = self.expanded.iter().cloned().collect();
                         return Task::batch(
                             expanded.into_iter().map(|path| self.load_directory(path)),
@@ -435,7 +437,11 @@ impl Files {
         };
         if let Some(error) = &branch.error {
             result.push(Visible::Placeholder(
-                crate::tr_format!("Unable to read ({error})", "无法读取（{error}）", "無法讀取（{error}）"),
+                crate::tr_format!(
+                    "Unable to read ({error})",
+                    "无法读取（{error}）",
+                    "無法讀取（{error}）"
+                ),
                 depth,
                 true,
             ));
@@ -451,20 +457,33 @@ impl Files {
                     if self.branches.contains_key(&item.path) {
                         self.visible(&item.path, depth + 1, result);
                     } else {
-                        result.push(Visible::Placeholder(tr("Loading…").into(), depth + 1, false));
+                        result.push(Visible::Placeholder(
+                            tr("Loading…").into(),
+                            depth + 1,
+                            false,
+                        ));
                     }
                 }
             }
             if listing.truncated {
                 result.push(Visible::Placeholder(
-                    crate::tr_format!("Showing up to {MAX_DIRECTORY_ROWS} entries", "最多显示 {MAX_DIRECTORY_ROWS} 项", "最多顯示 {MAX_DIRECTORY_ROWS} 項"),
+                    crate::tr_format!(
+                        "Showing up to {MAX_DIRECTORY_ROWS} entries",
+                        "最多显示 {MAX_DIRECTORY_ROWS} 项",
+                        "最多顯示 {MAX_DIRECTORY_ROWS} 項"
+                    ),
                     depth,
                     false,
                 ));
             }
             if listing.omitted > 0 {
                 result.push(Visible::Placeholder(
-                    crate::tr_format!("Unable to read ({} entries)", "无法读取（{} 项）", "無法讀取（{} 項）", listing.omitted),
+                    crate::tr_format!(
+                        "Unable to read ({} entries)",
+                        "无法读取（{} 项）",
+                        "無法讀取（{} 項）",
+                        listing.omitted
+                    ),
                     depth,
                     true,
                 ));
@@ -552,7 +571,11 @@ impl Files {
         if let Some(error) = &self.root_error {
             body = body.push(empty_state(
                 tr("UNREADABLE"),
-                crate::tr_format!("Could not read this folder ({error}).", "无法读取此文件夹（{error}）。", "無法讀取此資料夾（{error}）。"),
+                crate::tr_format!(
+                    "Could not read this folder ({error}).",
+                    "无法读取此文件夹（{error}）。",
+                    "無法讀取此資料夾（{error}）。"
+                ),
                 Some(Action::Refresh),
             ));
         } else {
@@ -582,13 +605,21 @@ impl Files {
                     body = body.push(skeleton);
                 }
             } else if root_listing.is_some_and(|listing| listing.rows.is_empty()) {
-                body = body.push(empty_state(tr("EMPTY"), tr("This folder is empty.").into(), None));
+                body = body.push(empty_state(
+                    tr("EMPTY"),
+                    tr("This folder is empty.").into(),
+                    None,
+                ));
             } else {
                 let mut visible = Vec::new();
                 self.visible(Path::new(""), 0, &mut visible);
                 if visible.len() >= MAX_VISIBLE_ROWS {
                     visible.push(Visible::Placeholder(
-                        crate::tr_format!("Showing first {MAX_VISIBLE_ROWS} visible entries", "仅显示前 {MAX_VISIBLE_ROWS} 个可见项", "僅顯示前 {MAX_VISIBLE_ROWS} 個可見項"),
+                        crate::tr_format!(
+                            "Showing first {MAX_VISIBLE_ROWS} visible entries",
+                            "仅显示前 {MAX_VISIBLE_ROWS} 个可见项",
+                            "僅顯示前 {MAX_VISIBLE_ROWS} 個可見項"
+                        ),
                         0,
                         false,
                     ));
@@ -727,7 +758,11 @@ impl Files {
                 text(path.file_name().unwrap_or_default().to_string_lossy())
                     .size(12)
                     .width(Fill),
-                icon_action("close", tr("Close preview pane"), Some(Action::ClosePreview))
+                icon_action(
+                    "close",
+                    tr("Close preview pane"),
+                    Some(Action::ClosePreview)
+                )
             ]
             .align_y(Alignment::Center),
         )
@@ -781,7 +816,12 @@ impl Files {
                 .into(),
                 PreviewBody::Binary => empty_state(
                     tr("THIS LOOKS LIKE A BINARY FILE"),
-                    crate::tr_format!("Previewing {} may show unreadable text.", "预览 {} 可能会显示乱码。", "預覽 {} 可能會顯示亂碼。", preview.name),
+                    crate::tr_format!(
+                        "Previewing {} may show unreadable text.",
+                        "预览 {} 可能会显示乱码。",
+                        "預覽 {} 可能會顯示亂碼。",
+                        preview.name
+                    ),
                     None,
                 ),
                 PreviewBody::Large => container(
@@ -791,7 +831,8 @@ impl Files {
                             "{} is {} bytes (over 8 MiB). Previewing the full file may be slow.",
                             "{} 的大小为 {} 字节（超过 8 MiB），预览完整文件可能较慢。",
                             "{} 的大小為 {} 位元組（超過 8 MiB），預覽完整檔案可能較慢。",
-                            preview.name, preview.size
+                            preview.name,
+                            preview.size
                         ))
                         .size(12),
                         button(text(tr("Preview anyway")).size(12))
@@ -1101,9 +1142,9 @@ fn preview(workspace: &Workspace, relative: &Path, allow_large: bool) -> io::Res
             || dimensions.0 > 8192
             || dimensions.1 > 8192
         {
-            return Err(io::Error::other(
-                tr("Image dimensions exceed the preview limit"),
-            ));
+            return Err(io::Error::other(tr(
+                "Image dimensions exceed the preview limit",
+            )));
         }
         let mut reader = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?;
         let mut limits = image::Limits::default();
@@ -1136,7 +1177,8 @@ fn exceeds_text_limit_message(name: &str, size: u64) -> String {
         "{} is {} bytes, which exceeds the 16 MiB preview limit. Open it in your system editor or terminal to inspect the full file.",
         "{} 的大小为 {} 字节，超过 16 MiB 预览上限。请在系统编辑器或终端中打开以查看完整文件。",
         "{} 的大小為 {} 位元組，超過 16 MiB 預覽上限。請在系統編輯器或終端機中開啟以檢視完整檔案。",
-        name, size
+        name,
+        size
     )
 }
 
@@ -1150,7 +1192,9 @@ fn read_text_preview(
     hard_limit: usize,
 ) -> io::Result<PreviewBody> {
     if size > hard_limit as u64 {
-        return Ok(PreviewBody::Unavailable(exceeds_text_limit_message(name, size)));
+        return Ok(PreviewBody::Unavailable(exceeds_text_limit_message(
+            name, size,
+        )));
     }
     if size > auto_limit as u64 && !allow_large {
         return Ok(PreviewBody::Large);
@@ -1325,7 +1369,10 @@ mod tests {
         files.workspace = Some(workspace.clone());
         files.branches.insert(
             "a".into(),
-            Branch { listing: Some(Arc::new(list(&workspace, Path::new("a"), false).unwrap())), ..Branch::default() },
+            Branch {
+                listing: Some(Arc::new(list(&workspace, Path::new("a"), false).unwrap())),
+                ..Branch::default()
+            },
         );
         tree.write("a/new.txt", b"two");
         let _ = files.update(Action::Refresh);
@@ -1335,10 +1382,16 @@ mod tests {
             decorations: git::tree_decorations(&workspace.root),
         };
         let _ = files.update(Action::Ready(files.root_request, Ok(Arc::new(data))));
-        assert!(files.branches.contains_key(Path::new("")), "the fresh root listing stays");
+        assert!(
+            files.branches.contains_key(Path::new("")),
+            "the fresh root listing stays"
+        );
         let _ = files.update(Action::ToggleDirectory("a".into()));
         let branch = &files.branches[Path::new("a")];
-        assert!(branch.loading && branch.listing.is_none(), "the folder is listed again, not shown from the old listing");
+        assert!(
+            branch.loading && branch.listing.is_none(),
+            "the folder is listed again, not shown from the old listing"
+        );
     }
     #[test]
     fn text_binary_large_and_png_previews_use_real_bounded_reads() {
@@ -1382,11 +1435,15 @@ mod tests {
             matches!(preview(&workspace, Path::new("text.txt"), false).unwrap().body, PreviewBody::Text(ref text) if text == "native β preview")
         );
         assert!(matches!(
-            preview(&workspace, Path::new("binary.bin"), false).unwrap().body,
+            preview(&workspace, Path::new("binary.bin"), false)
+                .unwrap()
+                .body,
             PreviewBody::Binary
         ));
         assert!(matches!(
-            preview(&workspace, Path::new("invalid.txt"), false).unwrap().body,
+            preview(&workspace, Path::new("invalid.txt"), false)
+                .unwrap()
+                .body,
             PreviewBody::Binary
         ));
         assert!(matches!(
@@ -1403,8 +1460,13 @@ mod tests {
         assert!(matches!(pending.body, PreviewBody::Large));
         files.preview_path = Some("large.txt".into());
         files.preview = Some(Arc::new(pending));
-        let labels = crate::interaction_tests::element_texts(files.preview_view().unwrap().map(crate::Message::Files));
-        assert!(labels.contains(&format!("large.txt is {} bytes (over 8 MiB). Previewing the full file may be slow.", EIGHT_MIB + 1)));
+        let labels = crate::interaction_tests::element_texts(
+            files.preview_view().unwrap().map(crate::Message::Files),
+        );
+        assert!(labels.contains(&format!(
+            "large.txt is {} bytes (over 8 MiB). Previewing the full file may be slow.",
+            EIGHT_MIB + 1
+        )));
         assert!(labels.iter().any(|label| label == "Preview anyway"));
         let large = preview(&workspace, Path::new("large.txt"), true).unwrap();
         assert!(matches!(
@@ -1426,7 +1488,16 @@ mod tests {
 
         // 5. Files growing past the automatic or hard limit during read are caught cleanly, while exact hard limit succeeds.
         assert!(matches!(
-            read_text_preview(Cursor::new(b"12345"), Vec::new(), "grow.txt", 4, false, 4, 8).unwrap(),
+            read_text_preview(
+                Cursor::new(b"12345"),
+                Vec::new(),
+                "grow.txt",
+                4,
+                false,
+                4,
+                8
+            )
+            .unwrap(),
             PreviewBody::Large
         ));
         assert!(matches!(

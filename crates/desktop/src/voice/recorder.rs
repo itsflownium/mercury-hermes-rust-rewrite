@@ -83,8 +83,8 @@ impl Recording {
         };
         std::thread::spawn(move || {
             let _warm = (mode == Mode::Wake).then(|| speech.keep_warm());
-            let previews = shows_previews(mode, mercury_engine::transcribe::installed(&data))
-                .then(|| {
+            let previews =
+                shows_previews(mode, mercury_engine::transcribe::installed(&data)).then(|| {
                     Previews::start(
                         recognizer(&data, &speech, &locale),
                         preview_sink(epoch, &sender, &stop, &discard),
@@ -100,7 +100,10 @@ impl Recording {
                     .block_on(speech.transcribe(data, samples, locale, discard.clone()))
                     .map_err(|e| format!("{e:#}"))
             };
-            run(&stop, &discard, mode, microphone, &device, locale, epoch, &sender, previews, transcribe);
+            run(
+                &stop, &discard, mode, microphone, &device, locale, epoch, &sender, previews,
+                transcribe,
+            );
         });
         recording
     }
@@ -231,13 +234,20 @@ struct Feedback {
 
 impl Feedback {
     fn new(mode: Mode) -> Self {
-        Self { mode, step: None, reported: None, previewed: None }
+        Self {
+            mode,
+            step: None,
+            reported: None,
+            previewed: None,
+        }
     }
 
     /// The level step to show, when it changed. Wake listening has no indicator.
     fn level(&mut self, state: &mut Captured, now: Instant) -> Option<u8> {
         if self.mode == Mode::Wake
-            || self.reported.is_some_and(|at| now.duration_since(at) < LEVEL_EVERY)
+            || self
+                .reported
+                .is_some_and(|at| now.duration_since(at) < LEVEL_EVERY)
         {
             return None;
         }
@@ -249,12 +259,20 @@ impl Feedback {
 
     /// The recording so far, when dictation holds speech no preview has covered,
     /// the recognizer is free and the last preview is not too recent.
-    fn preview(&mut self, state: &mut Captured, rate: u32, now: Instant, idle: bool) -> Option<Vec<i16>> {
+    fn preview(
+        &mut self,
+        state: &mut Captured,
+        rate: u32,
+        now: Instant,
+        idle: bool,
+    ) -> Option<Vec<i16>> {
         if self.mode != Mode::Dictation
             || !idle
             || !state.unheard
             || state.samples.len() > rate as usize * PREVIEW_SECONDS
-            || self.previewed.is_some_and(|at| now.duration_since(at) < PREVIEW_EVERY)
+            || self
+                .previewed
+                .is_some_and(|at| now.duration_since(at) < PREVIEW_EVERY)
         {
             return None;
         }
@@ -291,7 +309,11 @@ impl Previews {
                 working.store(false, Ordering::Release);
             }
         });
-        Self { queue, busy, cancel }
+        Self {
+            queue,
+            busy,
+            cancel,
+        }
     }
 
     fn idle(&self) -> bool {
@@ -320,12 +342,19 @@ fn recognizer(
     locale: &str,
 ) -> impl Fn(Vec<i16>, &CancellationToken) -> Option<String> + Send + 'static {
     let (data, speech, locale) = (data.to_owned(), speech.clone(), locale.to_owned());
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
     move |samples, cancelled| {
         let text = runtime
             .as_ref()
             .ok()?
-            .block_on(speech.transcribe_installed(data.clone(), samples, locale.clone(), cancelled.clone()))
+            .block_on(speech.transcribe_installed(
+                data.clone(),
+                samples,
+                locale.clone(),
+                cancelled.clone(),
+            ))
             .ok()?;
         words(text)
     }
@@ -743,13 +772,19 @@ mod tests {
 
     #[test]
     fn an_interrupted_take_is_offered_only_when_it_has_words() {
-        assert!(matches!(heard("words".into(), None), Signal::Transcript(text, true) if text == "words"));
-        assert!(matches!(heard(String::new(), None), Signal::Transcript(text, true) if text.is_empty()));
+        assert!(
+            matches!(heard("words".into(), None), Signal::Transcript(text, true) if text == "words")
+        );
+        assert!(
+            matches!(heard(String::new(), None), Signal::Transcript(text, true) if text.is_empty())
+        );
         assert!(matches!(
             heard("words".into(), Some("ended".into())),
             Signal::Interrupted(text, reason) if text == "words" && reason == "ended"
         ));
-        assert!(matches!(heard(" \n".into(), Some("ended".into())), Signal::InputFailure(reason) if reason == "ended"));
+        assert!(
+            matches!(heard(" \n".into(), Some("ended".into())), Signal::InputFailure(reason) if reason == "ended")
+        );
     }
 
     /// Speech, then the device ends on its own a moment after the stream opens.
@@ -793,7 +828,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_offline_recognizer_after_a_device_end_reports_the_device_and_a_second_take_opens() {
+    async fn a_failed_offline_recognizer_after_a_device_end_reports_the_device_and_a_second_take_opens()
+     {
         let home = tempfile::tempdir().unwrap();
         // A file where the model folder belongs: the recognizer fails without any network.
         let blocked_profile = home.path().join("profile");
@@ -801,10 +837,11 @@ mod tests {
         let (sender, receiver) = async_channel::unbounded();
         // The input level is feedback while capturing, not part of what a take reports.
         let next = async || loop {
-            let signal: (u64, Signal) = tokio::time::timeout(Duration::from_secs(10), receiver.recv())
-                .await
-                .unwrap()
-                .unwrap();
+            let signal: (u64, Signal) =
+                tokio::time::timeout(Duration::from_secs(10), receiver.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
             if !matches!(signal.1, Signal::Level(_)) {
                 return signal;
             }
@@ -829,7 +866,11 @@ mod tests {
             panic!("a device end is an input failure even when transcription fails")
         };
         assert_eq!(epoch, 1);
-        assert!(reason.starts_with("fixture device ended ") && reason.len() > "fixture device ended ".len(), "{reason}");
+        assert!(
+            reason.starts_with("fixture device ended ")
+                && reason.len() > "fixture device ended ".len(),
+            "{reason}"
+        );
         drop(first);
 
         // The failed take is settled: a second one opens the microphone and reports once more.
@@ -858,13 +899,24 @@ mod tests {
             })
         };
         let mut transcriptions = 0;
-        run(&stop, &discard, Mode::Dictation, ENDS_AFTER_SPEECH, &Choice::Default, String::new(), 7, &sender, None, |samples, _| {
-            transcriptions += 1;
-            assert_eq!(samples, [8191, -16383]);
-            started.send(()).unwrap();
-            proceed.recv().unwrap();
-            Ok("words".into())
-        });
+        run(
+            &stop,
+            &discard,
+            Mode::Dictation,
+            ENDS_AFTER_SPEECH,
+            &Choice::Default,
+            String::new(),
+            7,
+            &sender,
+            None,
+            |samples, _| {
+                transcriptions += 1;
+                assert_eq!(samples, [8191, -16383]);
+                started.send(()).unwrap();
+                proceed.recv().unwrap();
+                Ok("words".into())
+            },
+        );
         // A take that never reached the transcriber releases the canceller instead of hanging.
         drop(started);
         canceller.join().unwrap();
@@ -875,7 +927,10 @@ mod tests {
                 signals.push(signal);
             }
         }
-        assert!(matches!(&signals[..], [(7, Signal::InputOpened(..))]), "a cancelled take reports nothing");
+        assert!(
+            matches!(&signals[..], [(7, Signal::InputOpened(..))]),
+            "a cancelled take reports nothing"
+        );
     }
 
     /// Stop, cancellation and the device's own end land within the same poll of the capture loop.
@@ -904,11 +959,26 @@ mod tests {
                 })
             };
             let counted = transcriptions.clone();
-            run(&stop, &discard, Mode::Dictation, ENDS_AFTER_SPEECH, &Choice::Default, String::new(), 7, &sender, None, |samples, _| {
-                counted.fetch_add(1, Ordering::SeqCst);
-                assert_eq!(samples, [8191, -16383], "the speech heard before the end is what is transcribed");
-                Ok("words".into())
-            });
+            run(
+                &stop,
+                &discard,
+                Mode::Dictation,
+                ENDS_AFTER_SPEECH,
+                &Choice::Default,
+                String::new(),
+                7,
+                &sender,
+                None,
+                |samples, _| {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(
+                        samples,
+                        [8191, -16383],
+                        "the speech heard before the end is what is transcribed"
+                    );
+                    Ok("words".into())
+                },
+            );
             racer.join().unwrap();
             let mut results = Vec::new();
             while let Ok((epoch, signal)) = receiver.try_recv() {
@@ -918,13 +988,23 @@ mod tests {
                 }
             }
             let transcribed = transcriptions.load(Ordering::SeqCst);
-            assert!(transcribed <= 1 && results.len() <= 1, "round {round}: {transcribed} transcriptions, {} results", results.len());
+            assert!(
+                transcribed <= 1 && results.len() <= 1,
+                "round {round}: {transcribed} transcriptions, {} results",
+                results.len()
+            );
             if !cancels {
-                assert_eq!(transcribed, 1, "round {round}: the take is transcribed whoever ended it");
-                assert!(matches!(
-                    &results[..],
-                    [Signal::Transcript(text, true)] | [Signal::Interrupted(text, _)] if text == "words"
-                ), "round {round}");
+                assert_eq!(
+                    transcribed, 1,
+                    "round {round}: the take is transcribed whoever ended it"
+                );
+                assert!(
+                    matches!(
+                        &results[..],
+                        [Signal::Transcript(text, true)] | [Signal::Interrupted(text, _)] if text == "words"
+                    ),
+                    "round {round}"
+                );
             }
         }
     }
@@ -1137,7 +1217,11 @@ mod tests {
         add(&mut state, &[0.002; 480], None);
         // An unchanged level is not repeated, however long the room stays quiet.
         assert_eq!(feedback.level(&mut state, start + LEVEL_EVERY), None);
-        assert!(feedback.preview(&mut state, RATE, start + PREVIEW_EVERY * 5, true).is_none());
+        assert!(
+            feedback
+                .preview(&mut state, RATE, start + PREVIEW_EVERY * 5, true)
+                .is_none()
+        );
     }
 
     #[test]
@@ -1148,11 +1232,17 @@ mod tests {
         assert_eq!(feedback.level(&mut state, start), Some(0));
         add(&mut state, &[0.1; 480], None);
         // Reports are spaced out, and the loudest block since the last one is shown.
-        assert_eq!(feedback.level(&mut state, start + LEVEL_EVERY - Duration::from_millis(1)), None);
+        assert_eq!(
+            feedback.level(&mut state, start + LEVEL_EVERY - Duration::from_millis(1)),
+            None
+        );
         add(&mut state, &[0.002; 480], None);
         assert_eq!(feedback.level(&mut state, start + LEVEL_EVERY), Some(4));
         add(&mut state, &[0.9; 480], None);
-        assert_eq!(feedback.level(&mut state, start + LEVEL_EVERY * 2), Some(LEVEL_STEPS));
+        assert_eq!(
+            feedback.level(&mut state, start + LEVEL_EVERY * 2),
+            Some(LEVEL_STEPS)
+        );
         assert_eq!(feedback.level(&mut state, start + LEVEL_EVERY * 3), Some(0));
 
         // A busy recognizer is never handed a second preview.
@@ -1160,28 +1250,53 @@ mod tests {
         let first = feedback.preview(&mut state, RATE, start, true).unwrap();
         assert_eq!(first.len(), 480 * 3);
         // Nothing new was said, so nothing is recognized again.
-        assert!(feedback.preview(&mut state, RATE, start + PREVIEW_EVERY, true).is_none());
+        assert!(
+            feedback
+                .preview(&mut state, RATE, start + PREVIEW_EVERY, true)
+                .is_none()
+        );
         add(&mut state, &[0.002; 480], None);
-        assert!(feedback.preview(&mut state, RATE, start + PREVIEW_EVERY, true).is_none());
+        assert!(
+            feedback
+                .preview(&mut state, RATE, start + PREVIEW_EVERY, true)
+                .is_none()
+        );
         // A final partial chunk is previewed once the spacing allows it.
         add(&mut state, &[0.2; 160], None);
         let early = start + PREVIEW_EVERY - Duration::from_millis(1);
         assert!(feedback.preview(&mut state, RATE, early, true).is_none());
-        let last = feedback.preview(&mut state, RATE, start + PREVIEW_EVERY, true).unwrap();
+        let last = feedback
+            .preview(&mut state, RATE, start + PREVIEW_EVERY, true)
+            .unwrap();
         assert_eq!(last.len(), 480 * 4 + 160);
-        assert!(feedback.preview(&mut state, RATE, start + PREVIEW_EVERY * 2, true).is_none());
+        assert!(
+            feedback
+                .preview(&mut state, RATE, start + PREVIEW_EVERY * 2, true)
+                .is_none()
+        );
 
         // A long recording keeps its level and leaves the words to the final transcript.
         state.samples.resize(RATE as usize * PREVIEW_SECONDS, 0.0);
         add(&mut state, &[0.2; 1], None);
-        assert!(feedback.preview(&mut state, RATE, start + PREVIEW_EVERY * 9, true).is_none());
+        assert!(
+            feedback
+                .preview(&mut state, RATE, start + PREVIEW_EVERY * 9, true)
+                .is_none()
+        );
         state.samples.truncate(RATE as usize * PREVIEW_SECONDS);
-        assert!(feedback.preview(&mut state, RATE, start + PREVIEW_EVERY * 9, true).is_some());
+        assert!(
+            feedback
+                .preview(&mut state, RATE, start + PREVIEW_EVERY * 9, true)
+                .is_some()
+        );
     }
 
     #[test]
     fn a_recognition_without_words_is_no_preview() {
-        assert_eq!(words("heard so far".into()).as_deref(), Some("heard so far"));
+        assert_eq!(
+            words("heard so far".into()).as_deref(),
+            Some("heard so far")
+        );
         assert_eq!(words(" heard ".into()).as_deref(), Some(" heard "));
         assert_eq!(words(String::new()), None);
         assert_eq!(words(" \n\t".into()), None);
@@ -1210,7 +1325,10 @@ mod tests {
             let mut state = Captured::default();
             add(&mut state, &[0.5; 480], None);
             assert!(feedback.level(&mut state, now) == level);
-            assert_eq!(feedback.preview(&mut state, RATE, now, true).is_some(), preview);
+            assert_eq!(
+                feedback.preview(&mut state, RATE, now, true).is_some(),
+                preview
+            );
         }
     }
 
@@ -1220,17 +1338,28 @@ mod tests {
         let microphone = Microphone(|_, captured, _| {
             OPENED.fetch_add(1, Ordering::SeqCst);
             add(&mut captured.lock().unwrap(), &[0.2; 480], None);
-            Ok(InputStream { name: "Test".into(), rate: RATE, _stream: None })
+            Ok(InputStream {
+                name: "Test".into(),
+                rate: RATE,
+                _stream: None,
+            })
         });
         let stop = AtomicBool::new(false);
         let mut feedback = Feedback::new(Mode::Dictation);
         let (mut levels, mut previews) = (Vec::new(), Vec::new());
-        let take = record(&stop, Mode::Dictation, microphone, &Choice::Default, |_, _| {}, |state, rate| {
-            let now = Instant::now();
-            levels.extend(feedback.level(state, now));
-            previews.extend(feedback.preview(state, rate, now, true));
-            stop.store(true, Ordering::Release);
-        })
+        let take = record(
+            &stop,
+            Mode::Dictation,
+            microphone,
+            &Choice::Default,
+            |_, _| {},
+            |state, rate| {
+                let now = Instant::now();
+                levels.extend(feedback.level(state, now));
+                previews.extend(feedback.preview(state, rate, now, true));
+                stop.store(true, Ordering::Release);
+            },
+        )
         .unwrap();
         assert_eq!(OPENED.load(Ordering::SeqCst), 1);
         assert_eq!(levels, [LEVEL_STEPS]);
@@ -1254,7 +1383,10 @@ mod tests {
         previews.submit(vec![1, 2, 3]);
         assert!(!previews.idle());
         release.send(()).unwrap();
-        assert_eq!(seen.recv_timeout(Duration::from_secs(2)).unwrap(), "3 samples");
+        assert_eq!(
+            seen.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "3 samples"
+        );
         let settle = Instant::now();
         while !previews.idle() {
             assert!(settle.elapsed() < Duration::from_secs(2));
@@ -1300,7 +1432,11 @@ mod tests {
         }
         const SPEECH_ONLY: Microphone = Microphone(|_, captured, _| {
             add(&mut captured.lock().unwrap(), &[0.25, -0.5], None);
-            Ok(InputStream { name: "Test".into(), rate: RATE, _stream: None })
+            Ok(InputStream {
+                name: "Test".into(),
+                rate: RATE,
+                _stream: None,
+            })
         });
         /// The device ends on its own once the preview is decoding.
         const ENDS_DURING_PREVIEW: Microphone = Microphone(|_, captured, _| {
@@ -1309,7 +1445,11 @@ mod tests {
                 await_decoding();
                 captured.lock().unwrap().failure = Some("fixture device ended".into());
             });
-            Ok(InputStream { name: "Test".into(), rate: RATE, _stream: None })
+            Ok(InputStream {
+                name: "Test".into(),
+                rate: RATE,
+                _stream: None,
+            })
         });
         for device_ends in [false, true] {
             DECODING.store(false, Ordering::Release);
@@ -1321,16 +1461,20 @@ mod tests {
             let cancelled_previews = Arc::new(AtomicUsize::new(0));
             let previews = Previews::start(
                 {
-                    let (recognizer, cancelled_previews) = (recognizer.clone(), cancelled_previews.clone());
+                    let (recognizer, cancelled_previews) =
+                        (recognizer.clone(), cancelled_previews.clone());
                     move |_, cancelled| {
                         let _decoding = recognizer.lock().unwrap();
                         DECODING.store(true, Ordering::Release);
                         // A slow decode that only ends early when it is cancelled.
                         let started = Instant::now();
-                        while !cancelled.is_cancelled() && started.elapsed() < Duration::from_secs(10) {
+                        while !cancelled.is_cancelled()
+                            && started.elapsed() < Duration::from_secs(10)
+                        {
                             std::thread::sleep(Duration::from_millis(5));
                         }
-                        cancelled_previews.fetch_add(usize::from(cancelled.is_cancelled()), Ordering::SeqCst);
+                        cancelled_previews
+                            .fetch_add(usize::from(cancelled.is_cancelled()), Ordering::SeqCst);
                         Some("discarded preview".into())
                     }
                 },
@@ -1344,27 +1488,54 @@ mod tests {
                     stop.store(true, Ordering::Release);
                 })
             });
-            let microphone = if device_ends { ENDS_DURING_PREVIEW } else { SPEECH_ONLY };
+            let microphone = if device_ends {
+                ENDS_DURING_PREVIEW
+            } else {
+                SPEECH_ONLY
+            };
             let mut transcriptions = 0;
-            run(&stop, &discard, Mode::Dictation, microphone, &Choice::Default, String::new(), 7, &sender, Some(previews), |samples, _| {
-                // The final words wait for the recognizer, which the cancelled preview gives up.
-                let _decoding = recognizer.lock().unwrap();
-                assert_eq!(cancelled_previews.load(Ordering::SeqCst), 1, "the preview ended because it was cancelled");
-                transcriptions += 1;
-                assert_eq!(samples, [8191, -16383]);
-                Ok("final words".into())
-            });
+            run(
+                &stop,
+                &discard,
+                Mode::Dictation,
+                microphone,
+                &Choice::Default,
+                String::new(),
+                7,
+                &sender,
+                Some(previews),
+                |samples, _| {
+                    // The final words wait for the recognizer, which the cancelled preview gives up.
+                    let _decoding = recognizer.lock().unwrap();
+                    assert_eq!(
+                        cancelled_previews.load(Ordering::SeqCst),
+                        1,
+                        "the preview ended because it was cancelled"
+                    );
+                    transcriptions += 1;
+                    assert_eq!(samples, [8191, -16383]);
+                    Ok("final words".into())
+                },
+            );
             if let Some(stopper) = stopper {
                 stopper.join().unwrap();
             }
-            assert!(DECODING.load(Ordering::Acquire), "the recording asked for a preview");
+            assert!(
+                DECODING.load(Ordering::Acquire),
+                "the recording asked for a preview"
+            );
             assert_eq!(transcriptions, 1);
             let mut signals = Vec::new();
             while let Ok((epoch, signal)) = receiver.try_recv() {
                 assert_eq!(epoch, 7);
                 signals.push(signal);
             }
-            assert!(!signals.iter().any(|signal| matches!(signal, Signal::Preview(_))), "the discarded preview is never shown");
+            assert!(
+                !signals
+                    .iter()
+                    .any(|signal| matches!(signal, Signal::Preview(_))),
+                "the discarded preview is never shown"
+            );
             let settled: Vec<_> = signals
                 .iter()
                 .filter(|signal| !matches!(signal, Signal::InputOpened(..) | Signal::Level(_)))
@@ -1372,9 +1543,15 @@ mod tests {
             match (device_ends, &settled[..]) {
                 (false, [Signal::Transcript(text, true)]) => assert_eq!(text, "final words"),
                 (true, [Signal::Interrupted(text, reason)]) => {
-                    assert_eq!((text.as_str(), reason.as_str()), ("final words", "fixture device ended"));
+                    assert_eq!(
+                        (text.as_str(), reason.as_str()),
+                        ("final words", "fixture device ended")
+                    );
                 }
-                _ => panic!("the take settles exactly once (device_ends: {device_ends}, {} results)", settled.len()),
+                _ => panic!(
+                    "the take settles exactly once (device_ends: {device_ends}, {} results)",
+                    settled.len()
+                ),
             }
         }
     }

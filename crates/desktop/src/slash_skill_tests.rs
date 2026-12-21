@@ -1,8 +1,8 @@
 use super::*;
 use crate::{Config, Mercury, Message, remote};
 use axum::{Json, Router, http::header, routing::post};
-use mercury_engine::{managed_skills::Store, settings::ProfileSettings};
 use iced::futures::StreamExt;
+use mercury_engine::{managed_skills::Store, settings::ProfileSettings};
 use serde_json::{Value, json};
 use std::{sync::Mutex, time::Duration};
 
@@ -52,7 +52,12 @@ fn request_retries_and_picker_state_are_scoped_to_the_connection_and_chat() {
 fn skill_errors_restore_only_an_empty_current_composer_submission() {
     crate::interaction_tests::isolated_ui_test(|| {
         let (mut app, _boot) = Mercury::new();
-        let summary = app.library.as_ref().unwrap().create_session(None, None).unwrap();
+        let summary = app
+            .library
+            .as_ref()
+            .unwrap()
+            .create_session(None, None)
+            .unwrap();
         app.open_gateway_chat(summary.clone());
         app.chat.ready = true;
         let connection = app.chat.connection().unwrap();
@@ -123,7 +128,9 @@ async fn finish(app: &mut Mercury, task: Task<Message>, lose_reply: bool) -> Val
                         return value;
                     }
                     other => {
-                        if let Some(stream) = iced_runtime::task::into_stream(app.update(other)) { streams.push(stream); }
+                        if let Some(stream) = iced_runtime::task::into_stream(app.update(other)) {
+                            streams.push(stream);
+                        }
                     }
                 }
             }

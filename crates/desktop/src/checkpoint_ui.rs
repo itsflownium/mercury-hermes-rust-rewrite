@@ -1,14 +1,14 @@
 //! Manual rollback surface attached to stock Settings → Safety.
-use crate::i18n::tr;
 use super::{Mercury, Message, ui};
 use crate::appearance::text;
-use mercury_engine::{
-    checkpoint::{RestorePlan, Store, Summary},
-    settings::ProfileSettings,
-};
+use crate::i18n::tr;
 use iced::{
     Alignment, Element, Fill, Font, Task,
     widget::{Space, button, column, container, row, scrollable},
+};
+use mercury_engine::{
+    checkpoint::{RestorePlan, Store, Summary},
+    settings::ProfileSettings,
 };
 use std::path::PathBuf;
 #[derive(Clone, Debug)]
@@ -152,7 +152,9 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
             match result {
                 Ok(summary) => {
                     app.checkpoints.feedback = Some(Ok(crate::tr_format!(
-                        "Restored {}. A pre-rollback checkpoint was saved.", "已恢复 {}。已保存回滚前的检查点。", "已還原 {}。已儲存回覆前的檢查點。",
+                        "Restored {}. A pre-rollback checkpoint was saved.",
+                        "已恢复 {}。已保存回滚前的检查点。",
+                        "已還原 {}。已儲存回覆前的檢查點。",
                         summary.path.display()
                     )));
                     return update(app, Action::Refresh);
@@ -192,7 +194,9 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
             .push(text(&plan.description).size(12))
             .push(
                 text(crate::tr_format!(
-                    "Workspace: {}\nFile: {}", "工作区：{}\n文件：{}", "工作區：{}\n檔案：{}",
+                    "Workspace: {}\nFile: {}",
+                    "工作区：{}\n文件：{}",
+                    "工作區：{}\n檔案：{}",
                     plan.workspace.display(),
                     plan.path.display()
                 ))
@@ -228,7 +232,10 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
             let action: Element<'_, Message> = if record.restored {
                 text(tr("Restored")).size(11).color(p.muted).into()
             } else if !record.ready {
-                text(tr("Write not completed")).size(11).color(p.muted).into()
+                text(tr("Write not completed"))
+                    .size(11)
+                    .color(p.muted)
+                    .into()
             } else {
                 button(text(tr("Review restore")).size(11))
                     .on_press_maybe(
@@ -243,7 +250,9 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                     column![
                         text(record.path.to_string_lossy().into_owned()).size(12),
                         text(crate::tr_format!(
-                            "{} · {} · {} → {} bytes", "{} · {} · {} → {} 字节", "{} · {} · {} → {} 位元組",
+                            "{} · {} · {} → {} bytes",
+                            "{} · {} · {} → {} 字节",
+                            "{} · {} · {} → {} 位元組",
                             record.created_at,
                             record.label,
                             record.before_bytes,

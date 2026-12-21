@@ -64,7 +64,9 @@ struct Bookmark {
 impl Bookmark {
     fn save(&self, path: &Path) -> Result<(), String> {
         use std::io::Write;
-        let dir = path.parent().ok_or(tr("Missing terminal bookmark directory"))?;
+        let dir = path
+            .parent()
+            .ok_or(tr("Missing terminal bookmark directory"))?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
         serde_json::to_writer(&mut file, self).map_err(|e| e.to_string())?;
@@ -116,7 +118,9 @@ impl Tab {
             let mut updated = text_editor::Content::with_text(&contents);
             updated.move_to(cursor);
             // Keep the selected frame if scrolling would replace the text being copied.
-            if updated.selection() == selected { self.editor = updated; }
+            if updated.selection() == selected {
+                self.editor = updated;
+            }
             return;
         }
         self.editor = text_editor::Content::with_text(&contents);
@@ -150,7 +154,10 @@ pub struct TerminalPane {
 impl crate::Mercury {
     pub(super) fn sync_terminal_context(&mut self) {
         use crate::connections::Mode;
-        if self.chat.remote_not_ready() { self.terminal.clear_context(); return; }
+        if self.chat.remote_not_ready() {
+            self.terminal.clear_context();
+            return;
+        }
         let workspace = self.workspace();
         let target = self.library.as_ref().and_then(|library| {
             let root = library.root().to_owned();
@@ -165,14 +172,27 @@ impl crate::Mercury {
                 ),
                 Mode::Remote | Mode::Ssh | Mode::Cloud => {
                     let selected = crate::remote::Route::selected(&root, state).ok()?;
-                    let scope = if let Some(audience) = &self.chat.roster_audience { serde_json::to_string(audience).ok()? }
-                        else { self.chat.scope.as_deref().map(|id| format!("project:{id}")).unwrap_or_else(|| "general".into()) };
+                    let scope = if let Some(audience) = &self.chat.roster_audience {
+                        serde_json::to_string(audience).ok()?
+                    } else {
+                        self.chat
+                            .scope
+                            .as_deref()
+                            .map(|id| format!("project:{id}"))
+                            .unwrap_or_else(|| "general".into())
+                    };
                     let route = format!("{}:scope:{scope}", selected.view_key()?);
                     let auth_origin = selected.auth_origin()?.to_owned();
                     let profile = selected.profile().map(str::to_owned);
                     let (url, token, tls_ca, tls_pin) = match selected {
                         crate::remote::Route::Local => return None,
-                        crate::remote::Route::Remote { origin, token, tls_ca, tls_pin, .. } => (origin, token, tls_ca, tls_pin),
+                        crate::remote::Route::Remote {
+                            origin,
+                            token,
+                            tls_ca,
+                            tls_pin,
+                            ..
+                        } => (origin, token, tls_ca, tls_pin),
                     };
                     (
                         route,
@@ -199,7 +219,9 @@ impl crate::Mercury {
 }
 
 impl TerminalPane {
-    pub(super) fn clear_context(&mut self) { self.bind(None); }
+    pub(super) fn clear_context(&mut self) {
+        self.bind(None);
+    }
     pub fn new() -> Self {
         Self {
             target: None,
@@ -230,7 +252,11 @@ impl TerminalPane {
             Ok(files) => files,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
             Err(e) => {
-                self.error = Some(crate::tr_format!("Could not restore terminal tabs: {e}", "无法恢复终端标签页：{e}", "無法還原終端機分頁：{e}"));
+                self.error = Some(crate::tr_format!(
+                    "Could not restore terminal tabs: {e}",
+                    "无法恢复终端标签页：{e}",
+                    "無法還原終端機分頁：{e}"
+                ));
                 return;
             }
         };
@@ -286,7 +312,10 @@ impl TerminalPane {
     /// Whether the selected profile's gateway runs on this computer. A remote gateway's terminal
     /// and its provider CLIs are on the server, so a local attempt must not pretend to be theirs.
     pub fn local(&self) -> bool {
-        matches!(self.target.as_ref().map(|t| &t.access), Some(Access::Local { .. }))
+        matches!(
+            self.target.as_ref().map(|t| &t.access),
+            Some(Access::Local { .. })
+        )
     }
     pub fn account_shell(&mut self, command: String) -> Task<Action> {
         if !self.local() {
@@ -318,7 +347,11 @@ impl TerminalPane {
                 name: "Terminal".into(),
             };
             if let Err(e) = pending.save(&bookmark) {
-                self.error = Some(crate::tr_format!("Could not save terminal launch: {e}", "无法保存终端启动信息：{e}", "無法儲存終端機啟動資訊：{e}"));
+                self.error = Some(crate::tr_format!(
+                    "Could not save terminal launch: {e}",
+                    "无法保存终端启动信息：{e}",
+                    "無法儲存終端機啟動資訊：{e}"
+                ));
                 return Task::none();
             }
         }
@@ -349,7 +382,11 @@ impl TerminalPane {
             self.error = Some(tr("Connect to a profile gateway to open an agent terminal.").into());
             return Task::none();
         };
-        if let Some((&id, _)) = self.tabs.iter().find(|(_, tab)| tab.terminal_id.as_deref() == Some(&terminal_id)) {
+        if let Some((&id, _)) = self
+            .tabs
+            .iter()
+            .find(|(_, tab)| tab.terminal_id.as_deref() == Some(&terminal_id))
+        {
             self.current = Some(id);
             return self.attach(id, None);
         }
@@ -359,10 +396,21 @@ impl TerminalPane {
         }
         self.next += 1;
         let id = self.next;
-        let bookmark = target.root.join("terminal-tabs").join(format!("{}.json", uuid::Uuid::new_v4()));
-        let saved = Bookmark { scope: target.scope.clone(), terminal_id: Some(terminal_id.clone()), name: "Agent PTY".into() };
+        let bookmark = target
+            .root
+            .join("terminal-tabs")
+            .join(format!("{}.json", uuid::Uuid::new_v4()));
+        let saved = Bookmark {
+            scope: target.scope.clone(),
+            terminal_id: Some(terminal_id.clone()),
+            name: "Agent PTY".into(),
+        };
         if let Err(error) = saved.save(&bookmark) {
-            self.error = Some(crate::tr_format!("Could not save agent terminal bookmark: {error}", "无法保存智能体终端书签：{error}", "無法儲存代理程式終端機書籤：{error}"));
+            self.error = Some(crate::tr_format!(
+                "Could not save agent terminal bookmark: {error}",
+                "无法保存智能体终端书签：{error}",
+                "無法儲存代理程式終端機書籤：{error}"
+            ));
             return Task::none();
         }
         let tab = Tab {
@@ -431,7 +479,11 @@ impl TerminalPane {
             if let Err(e) = std::fs::remove_file(&tab.bookmark)
                 && e.kind() != std::io::ErrorKind::NotFound
             {
-                self.error = Some(crate::tr_format!("Could not remove the terminal bookmark: {e}", "无法移除终端书签：{e}", "無法移除終端機書籤：{e}"));
+                self.error = Some(crate::tr_format!(
+                    "Could not remove the terminal bookmark: {e}",
+                    "无法移除终端书签：{e}",
+                    "無法移除終端機書籤：{e}"
+                ));
             }
         }
         if self.current == Some(id) {
@@ -485,7 +537,9 @@ impl TerminalPane {
                     if !matches!(action, text_editor::Action::Edit(_)) {
                         let selected = tab.editor.cursor().selection.is_some();
                         tab.editor.perform(action);
-                        if selected && tab.editor.cursor().selection.is_none() { tab.refresh(); }
+                        if selected && tab.editor.cursor().selection.is_none() {
+                            tab.refresh();
+                        }
                     }
                 }
             }
@@ -575,8 +629,9 @@ impl TerminalPane {
                             }
                         }
                         _ => {
-                            self.error =
-                                Some(tr("Select the terminal tab to reattach before typing.").into())
+                            self.error = Some(
+                                tr("Select the terminal tab to reattach before typing.").into(),
+                            )
                         }
                     }
                 }
@@ -604,7 +659,8 @@ impl TerminalPane {
                     if tab.parser.screen().size() != (rows, cols) {
                         if let Some(commands) = &tab.commands {
                             if commands.try_send(Command::Resize { rows, cols }).is_err() {
-                                tab.notice = Some(tr("Terminal resize could not be delivered").into());
+                                tab.notice =
+                                    Some(tr("Terminal resize could not be delivered").into());
                             }
                         }
                         tab.parser.screen_mut().set_size(rows, cols);
@@ -687,18 +743,24 @@ impl TerminalPane {
             );
             if let Some(end) = &tab.notice {
                 body = body.push(text(end).size(11));
-                if tab.expired() && let Some(id) = self.current {
+                if tab.expired()
+                    && let Some(id) = self.current
+                {
                     body = body.push(button(tr("New terminal")).on_press(Action::Recover(id)));
                 }
             }
         } else {
-            body = body.push(container(button(tr("New terminal")).on_press(Action::New)).center(Fill));
+            body =
+                body.push(container(button(tr("New terminal")).on_press(Action::New)).center(Fill));
         }
         container(body).padding(4).width(Fill).height(Fill).into()
     }
 }
 
-fn terminal_key(key: text_editor::KeyPress, application_cursor: bool) -> Option<text_editor::Binding<Action>> {
+fn terminal_key(
+    key: text_editor::KeyPress,
+    application_cursor: bool,
+) -> Option<text_editor::Binding<Action>> {
     use text_editor::Binding;
     if !matches!(key.status, text_editor::Status::Focused { .. }) {
         return None;
@@ -711,7 +773,11 @@ fn terminal_key(key: text_editor::KeyPress, application_cursor: bool) -> Option<
             return Some(Binding::Copy);
         }
     }
-    if key.modifiers.logo() || (key.modifiers.control() && key.modifiers.shift() && matches!(key.key, Key::Character(_))) {
+    if key.modifiers.logo()
+        || (key.modifiers.control()
+            && key.modifiers.shift()
+            && matches!(key.key, Key::Character(_)))
+    {
         return match key.key.as_ref() {
             Key::Character("c") => Some(Binding::Copy),
             Key::Character("v") => Some(Binding::Custom(Action::Paste)),
@@ -740,7 +806,11 @@ fn terminal_key(key: text_editor::KeyPress, application_cursor: bool) -> Option<
     Some(Binding::Custom(Action::Input(bytes)))
 }
 
-fn navigation_key(key: Named, modifiers: iced::keyboard::Modifiers, application_cursor: bool) -> Option<Vec<u8>> {
+fn navigation_key(
+    key: Named,
+    modifiers: iced::keyboard::Modifiers,
+    application_cursor: bool,
+) -> Option<Vec<u8>> {
     let (number, end, ss3) = match key {
         Named::ArrowUp => ("", 'A', application_cursor),
         Named::ArrowDown => ("", 'B', application_cursor),
@@ -765,7 +835,10 @@ fn navigation_key(key: Named, modifiers: iced::keyboard::Modifiers, application_
         Named::F12 => ("24", '~', false),
         _ => return None,
     };
-    let modifier = 1 + u8::from(modifiers.shift()) + 2 * u8::from(modifiers.alt()) + 4 * u8::from(modifiers.control());
+    let modifier = 1
+        + u8::from(modifiers.shift())
+        + 2 * u8::from(modifiers.alt())
+        + 4 * u8::from(modifiers.control());
     let sequence = if modifier > 1 {
         let number = if number.is_empty() { "1" } else { number };
         format!("\x1b[{number};{modifier}{end}")
@@ -799,13 +872,24 @@ mod tests {
 
     #[test]
     fn process_output_keeps_selected_text_available_to_copy() {
-        let mut tab = Tab { name: "fixture".into(), bookmark: PathBuf::new(), terminal_id:None,
-            generation:0, commands:None, closing:false, parser:vt100::Parser::new(4,30,0),
-            editor:text_editor::Content::new(), notice:None, expired:false };
+        let mut tab = Tab {
+            name: "fixture".into(),
+            bookmark: PathBuf::new(),
+            terminal_id: None,
+            generation: 0,
+            commands: None,
+            closing: false,
+            parser: vt100::Parser::new(4, 30, 0),
+            editor: text_editor::Content::new(),
+            notice: None,
+            expired: false,
+        };
         tab.parser.process(b"select me");
         tab.refresh();
-        tab.editor.move_to(text_editor::Cursor { position:text_editor::Position { line:0, column:6 },
-            selection:Some(text_editor::Position { line:0, column:0 }) });
+        tab.editor.move_to(text_editor::Cursor {
+            position: text_editor::Position { line: 0, column: 6 },
+            selection: Some(text_editor::Position { line: 0, column: 0 }),
+        });
         let selected = tab.editor.selection().unwrap();
         tab.parser.process(b" now");
         tab.refresh();
@@ -818,19 +902,35 @@ mod tests {
         let plain = Modifiers::empty();
         for (key, modifiers, application, bytes) in [
             (Named::PageDown, Modifiers::CTRL, false, "\x1b[6;5~"),
-            (Named::F1, Modifiers::CTRL | Modifiers::SHIFT, true, "\x1b[1;6P"),
+            (
+                Named::F1,
+                Modifiers::CTRL | Modifiers::SHIFT,
+                true,
+                "\x1b[1;6P",
+            ),
             (Named::F12, Modifiers::ALT, false, "\x1b[24;3~"),
             (Named::ArrowUp, plain, true, "\x1bOA"),
             (Named::ArrowUp, plain, false, "\x1b[A"),
-            (Named::PageUp, plain, false, "\x1b[5~"), (Named::PageDown, plain, true, "\x1b[6~"),
-            (Named::F1, plain, false, "\x1bOP"), (Named::F5, plain, false, "\x1b[15~"),
+            (Named::PageUp, plain, false, "\x1b[5~"),
+            (Named::PageDown, plain, true, "\x1b[6~"),
+            (Named::F1, plain, false, "\x1bOP"),
+            (Named::F5, plain, false, "\x1b[15~"),
             (Named::F12, plain, false, "\x1b[24~"),
         ] {
             let key = Key::Named(key);
-            let event = text_editor::KeyPress { key:key.clone(), modified_key:key, text:None,
-                physical_key:iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::PageDown),
-                modifiers, status:text_editor::Status::Focused{is_hovered:false} };
-            assert!(matches!(terminal_key(event, application), Some(text_editor::Binding::Custom(Action::Input(sent))) if sent == bytes.as_bytes()));
+            let event = text_editor::KeyPress {
+                key: key.clone(),
+                modified_key: key,
+                text: None,
+                physical_key: iced::keyboard::key::Physical::Code(
+                    iced::keyboard::key::Code::PageDown,
+                ),
+                modifiers,
+                status: text_editor::Status::Focused { is_hovered: false },
+            };
+            assert!(
+                matches!(terminal_key(event, application), Some(text_editor::Binding::Custom(Action::Input(sent))) if sent == bytes.as_bytes())
+            );
         }
     }
 
@@ -850,20 +950,32 @@ mod tests {
             crate::gateway_oauth::save_stock_fixture_login(&root, dashboard);
             app.connections.config.mode = crate::connections::Mode::Remote;
             app.connections.config.url = dashboard.into();
-            app.connections.stock_profiles.push(crate::remote::StockProfile { name: "worker".into(), model: None });
+            app.connections
+                .stock_profiles
+                .push(crate::remote::StockProfile {
+                    name: "worker".into(),
+                    model: None,
+                });
             app.refresh_gateway_route();
             app.chat.ready = true;
             app.sync_terminal_context();
             let default_scope = app.terminal.target.as_ref().unwrap().scope.route.clone();
-            let _ = app.update(crate::Message::Connection(crate::connections::Action::StockProfile("worker".into())));
+            let _ = app.update(crate::Message::Connection(
+                crate::connections::Action::StockProfile("worker".into()),
+            ));
             app.chat.ready = true;
             app.sync_terminal_context();
             let mounted = app.terminal.target.as_ref().unwrap();
-            assert_ne!(mounted.scope.route, default_scope, "each profile keeps its own terminal scope");
+            assert_ne!(
+                mounted.scope.route, default_scope,
+                "each profile keeps its own terminal scope"
+            );
             // The host's root serves every profile, so the terminal dials it; the profile rides on
             // the scope and on the socket itself, where the host reads it to pick the session home.
-            assert!(matches!(&mounted.access, Access::Remote { url, auth_origin, profile, .. }
-                if url == dashboard && auth_origin == dashboard && profile.as_deref() == Some("worker")));
+            assert!(
+                matches!(&mounted.access, Access::Remote { url, auth_origin, profile, .. }
+                if url == dashboard && auth_origin == dashboard && profile.as_deref() == Some("worker"))
+            );
         });
     }
 
@@ -874,8 +986,14 @@ mod tests {
         let mut pane = TerminalPane::new();
         pane.target = Some(Target {
             root: path.clone(),
-            scope: Scope { route: "local".into(), workspace: Some(path.clone()) },
-            access: Access::Local { root: path, provider: mercury_engine::Config::from_env() },
+            scope: Scope {
+                route: "local".into(),
+                workspace: Some(path.clone()),
+            },
+            access: Access::Local {
+                root: path,
+                provider: mercury_engine::Config::from_env(),
+            },
         });
         let terminal_id = "A".repeat(43);
         let _task = pane.update(Action::AttachExisting(terminal_id.clone()));
@@ -884,7 +1002,8 @@ mod tests {
         assert_eq!(tab.generation, 1);
         assert_eq!(tab.name, "Agent PTY");
         assert_eq!(pane.tabs.len(), 1);
-        let saved: Bookmark = serde_json::from_slice(&std::fs::read(&tab.bookmark).unwrap()).unwrap();
+        let saved: Bookmark =
+            serde_json::from_slice(&std::fs::read(&tab.bookmark).unwrap()).unwrap();
         assert_eq!(saved.terminal_id.as_deref(), Some(terminal_id.as_str()));
     }
 }

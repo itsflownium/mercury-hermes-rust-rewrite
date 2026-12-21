@@ -124,6 +124,9 @@ mod tests {
         assert!(take_pending(dir.path(), "https://gateway.test:6969").is_none());
 
         trust(dir.path(), "https://gateway.test:6969", "ab:cd", &der).unwrap();
-        assert_eq!(pin(dir.path(), "https://gateway.test:6969"), Some(der.to_vec()));
+        assert_eq!(
+            pin(dir.path(), "https://gateway.test:6969"),
+            Some(der.to_vec())
+        );
     }
 }

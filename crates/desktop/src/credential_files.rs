@@ -36,8 +36,12 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("Missing credential directory.")?;
     let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|error| error.to_string())?;
     temp.write_all(bytes).map_err(|error| error.to_string())?;
-    temp.as_file().sync_all().map_err(|error| error.to_string())?;
-    temp.persist(path).map(|_| ()).map_err(|error| error.to_string())
+    temp.as_file()
+        .sync_all()
+        .map_err(|error| error.to_string())?;
+    temp.persist(path)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 /// Edit the latest settings under the same lock in every window.
@@ -45,10 +49,16 @@ pub(super) fn update_json<T>(path: &Path, edit: impl FnOnce(&mut T)) -> Result<T
 where
     T: Default + serde::de::DeserializeOwned + serde::Serialize,
 {
-    try_update_json(path, |saved| { edit(saved); Ok(()) })
+    try_update_json(path, |saved| {
+        edit(saved);
+        Ok(())
+    })
 }
 
-pub(super) fn try_update_json<T>(path: &Path, edit: impl FnOnce(&mut T) -> Result<(), String>) -> Result<T, String>
+pub(super) fn try_update_json<T>(
+    path: &Path,
+    edit: impl FnOnce(&mut T) -> Result<(), String>,
+) -> Result<T, String>
 where
     T: Default + serde::de::DeserializeOwned + serde::Serialize,
 {

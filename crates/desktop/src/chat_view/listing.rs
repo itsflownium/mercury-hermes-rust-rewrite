@@ -264,12 +264,16 @@ pub(crate) mod recovery {
                 let member = if self.chat.is_remote() {
                     label.reported_project.as_deref()
                 } else {
-                    self.projects.iter().find(|p| Some(p.id.as_str()) == label.project_id.as_deref())
-                        .map(|p| p.name.as_str()).or(label.reported_project.as_deref())
+                    self.projects
+                        .iter()
+                        .find(|p| Some(p.id.as_str()) == label.project_id.as_deref())
+                        .map(|p| p.name.as_str())
+                        .or(label.reported_project.as_deref())
                 };
                 return Some(label.display(member));
             }
-            self.chat_project().map(|p| (p.name.clone(), tr("Change workspace").to_owned()))
+            self.chat_project()
+                .map(|p| (p.name.clone(), tr("Change workspace").to_owned()))
         }
 
         pub(crate) fn workspace_repair(&self) -> Option<&Repair> {

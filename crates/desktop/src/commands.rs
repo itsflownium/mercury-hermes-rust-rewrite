@@ -6,8 +6,8 @@
 //! Only working native actions are offered. No plugin, gateway restart, paid
 //! operation, empty destination or unimplemented appearance picker is invented.
 
-use crate::i18n::tr;
 use crate::appearance::text;
+use crate::i18n::tr;
 use crate::{Screen, ui};
 use iced::{
     Alignment, Border, Color, Element, Fill, Length, Padding, Shadow, Task, Vector, keyboard,
@@ -195,7 +195,13 @@ const ITEMS: &[Item] = &[
         GoTo,
         "Star map",
         &[
-            "starmap", "memory", "memories", "skills", "graph", "learning", "constellation",
+            "starmap",
+            "memory",
+            "memories",
+            "skills",
+            "graph",
+            "learning",
+            "constellation",
         ],
         None,
         "sparkle"
@@ -216,7 +222,14 @@ const ITEMS: &[Item] = &[
         Some("mod+o"),
         "folder-opened"
     ),
-    item!(AttachFile, Commands, "Attach file…", &["attachment", "upload", "image"], None, "files"),
+    item!(
+        AttachFile,
+        Commands,
+        "Attach file…",
+        &["attachment", "upload", "image"],
+        None,
+        "files"
+    ),
     // Working view actions reuse the official keybind action copy. The terminal
     // toggle preserves the contribution's keepOpen and truthful state detail.
     item!(
@@ -227,10 +240,38 @@ const ITEMS: &[Item] = &[
         Some("mod+b"),
         "layout-sidebar-left"
     ),
-    item!(ToggleStatusbar, Commands, "Toggle status bar", &["status", "bar", "show", "hide"], Some("mod+shift+s"), "layout-panel"),
-    item!(Navigate(Screen::Pets), Commands, "Pet gallery", &["pet", "adopt", "petdex", "mascot"], None, "smiley"),
-    item!(TogglePet, Commands, "Toggle desktop pet", &["pet", "mascot", "egg", "companion", "overlay"], None, "smiley"),
-    item!(ToggleHud, Commands, "Toggle HUD mode", &["hud", "floating", "overlay", "spotlight", "band"], Some("mod+shift+h"), "comment-discussion"),
+    item!(
+        ToggleStatusbar,
+        Commands,
+        "Toggle status bar",
+        &["status", "bar", "show", "hide"],
+        Some("mod+shift+s"),
+        "layout-panel"
+    ),
+    item!(
+        Navigate(Screen::Pets),
+        Commands,
+        "Pet gallery",
+        &["pet", "adopt", "petdex", "mascot"],
+        None,
+        "smiley"
+    ),
+    item!(
+        TogglePet,
+        Commands,
+        "Toggle desktop pet",
+        &["pet", "mascot", "egg", "companion", "overlay"],
+        None,
+        "smiley"
+    ),
+    item!(
+        ToggleHud,
+        Commands,
+        "Toggle HUD mode",
+        &["hud", "floating", "overlay", "spotlight", "band"],
+        Some("mod+shift+h"),
+        "comment-discussion"
+    ),
     item!(
         FlipPanes,
         Commands,
@@ -336,7 +377,14 @@ const ITEMS: &[Item] = &[
         Welcome,
         Settings,
         "Welcome to Mercury",
-        &["onboarding", "welcome", "make it yours", "artwork", "accent", "theme"],
+        &[
+            "onboarding",
+            "welcome",
+            "make it yours",
+            "artwork",
+            "accent",
+            "theme"
+        ],
         None,
         "home"
     ),
@@ -559,10 +607,14 @@ impl Commands {
         let items = self.visible();
         if items.is_empty() {
             list = list.push(
-                container(text(tr("No matching results found.")).size(12).color(p.muted))
-                    .padding([24, 12])
-                    .width(Fill)
-                    .center_x(Fill),
+                container(
+                    text(tr("No matching results found."))
+                        .size(12)
+                        .color(p.muted),
+                )
+                .padding([24, 12])
+                .width(Fill)
+                .center_x(Fill),
             );
         }
         for (index, item) in items.iter().enumerate() {
@@ -614,7 +666,11 @@ impl Commands {
                 .map(|(_, combos)| combos.first().map(String::as_str))
                 .unwrap_or(item.combo);
             if let Some(combo) = combo {
-                contents = contents.push(text(crate::shortcuts::format_combo(combo)).size(10).color(p.muted));
+                contents = contents.push(
+                    text(crate::shortcuts::format_combo(combo))
+                        .size(10)
+                        .color(p.muted),
+                );
             }
             let action = button(contents)
                 .on_press(Message::Choose(command))
@@ -752,7 +808,10 @@ mod tests {
     #[test]
     fn both_scripts_and_english_find_the_same_command() {
         use crate::i18n::{Language, activate};
-        for (language, query) in [(Language::Simplified, "新建终端"), (Language::Traditional, "新增終端機")] {
+        for (language, query) in [
+            (Language::Simplified, "新建终端"),
+            (Language::Traditional, "新增終端機"),
+        ] {
             activate(Some(language));
             let mut palette = Commands::default();
             let _ = palette.open();
@@ -760,13 +819,21 @@ mod tests {
                 let _ = palette.update(Message::Query(term.to_owned()));
                 assert_eq!(palette.selected_command(), Some(Command::NewTerminal));
             }
-            palette.set_context(Context { can_attach: true, ..Context::default() });
+            palette.set_context(Context {
+                can_attach: true,
+                ..Context::default()
+            });
             for term in ["attach file", "upload", tr("Attach file…")] {
                 let _ = palette.update(Message::Query(term.into()));
                 assert_eq!(palette.selected_command(), Some(Command::AttachFile));
             }
             for item in ITEMS {
-                assert_ne!(tr(item.label), item.label, "missing translation for {}", item.label);
+                assert_ne!(
+                    tr(item.label),
+                    item.label,
+                    "missing translation for {}",
+                    item.label
+                );
             }
         }
     }
@@ -777,15 +844,41 @@ mod tests {
         let mut palette = Commands::default();
         let _ = palette.open();
         for (language, library, artifacts, routines, cron, map) in [
-            (Language::English, "Library", "Artifacts", "Routines", "Cron jobs", "Star map"),
-            (Language::Simplified, "资料库", "生成内容", "例行任务", "定时任务", "星图"),
-            (Language::Traditional, "資料庫", "產出內容", "例行工作", "排程工作", "星圖"),
+            (
+                Language::English,
+                "Library",
+                "Artifacts",
+                "Routines",
+                "Cron jobs",
+                "Star map",
+            ),
+            (
+                Language::Simplified,
+                "资料库",
+                "生成内容",
+                "例行任务",
+                "定时任务",
+                "星图",
+            ),
+            (
+                Language::Traditional,
+                "資料庫",
+                "產出內容",
+                "例行工作",
+                "排程工作",
+                "星圖",
+            ),
         ] {
             activate(Some(language));
             for (query, command, classic, portal) in [
                 (library, Command::Artifacts, artifacts, library),
                 (artifacts, Command::Artifacts, artifacts, library),
-                (routines, Command::Navigate(Screen::Cron), routines, routines),
+                (
+                    routines,
+                    Command::Navigate(Screen::Cron),
+                    routines,
+                    routines,
+                ),
                 (cron, Command::Navigate(Screen::Cron), routines, routines),
                 (map, Command::Navigate(Screen::Starmap), map, map),
             ] {
@@ -825,38 +918,79 @@ mod tests {
     #[test]
     fn palette_keeps_candidate_keys_in_the_ime_and_resumes_navigation_after_commit() {
         crate::interaction_tests::isolated_ui_test(|| {
-            use iced::advanced::{clipboard, input_method::Event as Ime, mouse, renderer::Headless, widget::operation::focusable};
-            use iced::keyboard::{Key, key::{Named, NativeCode, Physical}};
+            use iced::advanced::{
+                clipboard, input_method::Event as Ime, mouse, renderer::Headless,
+                widget::operation::focusable,
+            };
+            use iced::keyboard::{
+                Key,
+                key::{Named, NativeCode, Physical},
+            };
             use iced_runtime::{UserInterface, user_interface::Cache};
 
             let (mut app, _boot) = crate::Mercury::new();
             let _ = app.update(crate::Message::OpenCommands);
-            let mut renderer = iced::futures::executor::block_on(
-                iced::Renderer::new(crate::appearance::UI_FONT, 14.into(), Some("tiny-skia"))
-            ).unwrap();
-            let mut ui = UserInterface::build(app.commands.view(false, false), iced::Size::new(900., 620.), Cache::new(), &mut renderer);
-            ui.operate(&renderer, &mut focusable::focus(iced::advanced::widget::Id::new(INPUT_ID)));
-            let key = |name| iced::Event::Keyboard(keyboard::Event::KeyPressed {
-                key: Key::Named(name), modified_key: Key::Named(name),
-                physical_key: Physical::Unidentified(NativeCode::Unidentified),
-                location: keyboard::Location::Standard, modifiers: keyboard::Modifiers::empty(),
-                text: None, repeat: false,
-            });
+            let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+                crate::appearance::UI_FONT,
+                14.into(),
+                Some("tiny-skia"),
+            ))
+            .unwrap();
+            let mut ui = UserInterface::build(
+                app.commands.view(false, false),
+                iced::Size::new(900., 620.),
+                Cache::new(),
+                &mut renderer,
+            );
+            ui.operate(
+                &renderer,
+                &mut focusable::focus(iced::advanced::widget::Id::new(INPUT_ID)),
+            );
+            let key = |name| {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: Key::Named(name),
+                    modified_key: Key::Named(name),
+                    physical_key: Physical::Unidentified(NativeCode::Unidentified),
+                    location: keyboard::Location::Standard,
+                    modifiers: keyboard::Modifiers::empty(),
+                    text: None,
+                    repeat: false,
+                })
+            };
             let events = [
                 iced::Event::InputMethod(Ime::Preedit("zhong".into(), None)),
-                key(Named::ArrowDown), key(Named::ArrowUp), key(Named::Escape), key(Named::Enter),
+                key(Named::ArrowDown),
+                key(Named::ArrowUp),
+                key(Named::Escape),
+                key(Named::Enter),
                 iced::Event::InputMethod(Ime::Commit("中".into())),
-                key(Named::ArrowDown), key(Named::ArrowUp), key(Named::Enter), key(Named::Escape),
+                key(Named::ArrowDown),
+                key(Named::ArrowUp),
+                key(Named::Enter),
+                key(Named::Escape),
             ];
             let mut messages = Vec::new();
-            let (_, statuses) = ui.update(&events, mouse::Cursor::Unavailable, &mut renderer, &mut clipboard::Null, &mut messages);
+            let (_, statuses) = ui.update(
+                &events,
+                mouse::Cursor::Unavailable,
+                &mut renderer,
+                &mut clipboard::Null,
+                &mut messages,
+            );
             drop(ui);
-            assert!(matches!(messages.as_slice(), [Message::Query(q), Message::Activate, Message::Close] if q == "中"), "{messages:?}");
+            assert!(
+                matches!(messages.as_slice(), [Message::Query(q), Message::Activate, Message::Close] if q == "中"),
+                "{messages:?}"
+            );
 
             // The global keyboard listener also receives captured keys. Only the
             // two arrows after commit should move the selection through that path.
             app.voice.recording = true;
-            for ((event, status), index) in events.into_iter().zip(statuses).zip([0, 0, 0, 0, 0, 0, 1, 0, 0, 0]) {
+            for ((event, status), index) in events
+                .into_iter()
+                .zip(statuses)
+                .zip([0, 0, 0, 0, 0, 0, 1, 0, 0, 0])
+            {
                 if let iced::Event::Keyboard(event) = event {
                     let _ = app.dispatch_keyboard(event, status);
                     assert!(app.commands.is_open());
@@ -864,7 +998,9 @@ mod tests {
                     assert!(app.voice.recording);
                 }
             }
-            let iced::Event::Keyboard(escape) = key(Named::Escape) else { unreachable!() };
+            let iced::Event::Keyboard(escape) = key(Named::Escape) else {
+                unreachable!()
+            };
             let _ = app.dispatch_keyboard(escape, iced::event::Status::Ignored);
             assert!(!app.voice.recording);
         });
@@ -905,10 +1041,7 @@ mod tests {
             let _ = card.as_widget_mut().layout(
                 &mut tree,
                 &renderer,
-                &Limits::new(
-                    iced::Size::ZERO,
-                    iced::Size::new(1220.0, 800.0),
-                ),
+                &Limits::new(iced::Size::ZERO, iced::Size::new(1220.0, 800.0)),
             );
             let mut found = Vec::new();
             texts(&tree, &mut found);
@@ -950,7 +1083,10 @@ mod tests {
         let _ = palette.update(Message::Next);
         assert_eq!(palette.selected_command(), first);
         let _ = palette.update(Message::Query("import".into()));
-        assert_eq!(palette.selected_command(), Some(Command::Navigate(Screen::Import)));
+        assert_eq!(
+            palette.selected_command(),
+            Some(Command::Navigate(Screen::Import))
+        );
         let (_, action) = palette.update(Message::Activate);
         assert_eq!(action, Some(Command::Navigate(Screen::Import)));
         assert!(!palette.is_open());

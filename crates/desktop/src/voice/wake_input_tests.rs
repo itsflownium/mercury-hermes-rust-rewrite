@@ -170,7 +170,10 @@ fn the_watchdog_only_stops_the_current_listener_and_conversation_stop_is_final()
         assert!(app.voice.wake_listening && app.voice.wake_failure.is_none());
         let _ = app.voice_update(Action::CheckInputStream(42));
         assert!(!app.voice.wake_listening && app.voice.wake_failure.is_some());
-        assert_eq!(app.voice.wake_failure.as_deref(), Some("喚醒監聽已停止。麥克風已中斷連線。"));
+        assert_eq!(
+            app.voice.wake_failure.as_deref(),
+            Some("喚醒監聽已停止。麥克風已中斷連線。")
+        );
         crate::i18n::activate(Some(crate::i18n::Language::Simplified));
         app.running = true; // Retry without opening the microphone.
         let _ = app.voice_update(Action::Wake(true));

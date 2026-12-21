@@ -43,9 +43,17 @@ static APP_FONT: OnceLock<Mutex<Font>> = OnceLock::new();
 /// The redesign's UI face (--dt-font-sans): Mona Sans, bundled as static weights.
 pub(super) const UI_FONT: Font = Font::with_name("Mona Sans");
 /// The redesign's display face (--portal-font-display): Oswald Light, for page titles.
-pub(super) const DISPLAY_FONT: Font = Font { family: iced::font::Family::Name("Oswald"), weight: iced::font::Weight::Light, ..Font::DEFAULT };
-pub(super) const UI_FONT_FILES: [&[u8]; 4] = [include_bytes!("../assets/fonts/MonaSans-Regular.ttf"), include_bytes!("../assets/fonts/MonaSans-Medium.ttf"),
-    include_bytes!("../assets/fonts/MonaSans-SemiBold.ttf"), include_bytes!("../assets/fonts/Oswald-Light.ttf")];
+pub(super) const DISPLAY_FONT: Font = Font {
+    family: iced::font::Family::Name("Oswald"),
+    weight: iced::font::Weight::Light,
+    ..Font::DEFAULT
+};
+pub(super) const UI_FONT_FILES: [&[u8]; 4] = [
+    include_bytes!("../assets/fonts/MonaSans-Regular.ttf"),
+    include_bytes!("../assets/fonts/MonaSans-Medium.ttf"),
+    include_bytes!("../assets/fonts/MonaSans-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Oswald-Light.ttf"),
+];
 static TERMINAL_FONT: OnceLock<Mutex<Font>> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -158,9 +166,15 @@ pub(super) fn language_choices() -> [InterfaceLanguage; 4] {
 }
 
 pub(super) fn language_picker(app: &Mercury) -> Element<'_, Message> {
-    widget::pick_list(language_choices(), Some(app.appearance.preferences.language), |language| {
-        Message::Appearance(Action::Language(language))
-    }).font(font()).text_size(13).padding([6, 10]).into()
+    widget::pick_list(
+        language_choices(),
+        Some(app.appearance.preferences.language),
+        |language| Message::Appearance(Action::Language(language)),
+    )
+    .font(font())
+    .text_size(13)
+    .padding([6, 10])
+    .into()
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -205,7 +219,8 @@ pub(super) fn system_dark(portal: bool) -> bool {
 
 /// Whether this process runs inside a KDE session.
 pub(super) fn kde_session() -> bool {
-    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.to_ascii_lowercase().contains("kde"))
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|desktop| desktop.to_ascii_lowercase().contains("kde"))
         || std::env::var_os("KDE_FULL_SESSION").is_some()
 }
 
@@ -246,7 +261,10 @@ fn parse_kde_dark(contents: &str) -> Option<bool> {
             continue;
         }
 
-        if let Some(name) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
             section = name.trim();
             continue;
         }
@@ -257,9 +275,12 @@ fn parse_kde_dark(contents: &str) -> Option<bool> {
         let key = key.trim();
         let value = value.trim();
 
-        if section.eq_ignore_ascii_case("Colors:Window") && key.eq_ignore_ascii_case("BackgroundNormal") {
+        if section.eq_ignore_ascii_case("Colors:Window")
+            && key.eq_ignore_ascii_case("BackgroundNormal")
+        {
             background = Some(value);
-        } else if section.eq_ignore_ascii_case("General") && key.eq_ignore_ascii_case("ColorScheme") {
+        } else if section.eq_ignore_ascii_case("General") && key.eq_ignore_ascii_case("ColorScheme")
+        {
             scheme = Some(value);
         }
     }
@@ -286,7 +307,8 @@ fn parse_kde_color_dark(value: &str) -> Option<bool> {
         if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return None;
         }
-        let channel = |range: std::ops::Range<usize>| u8::from_str_radix(&hex[range], 16).ok().map(f32::from);
+        let channel =
+            |range: std::ops::Range<usize>| u8::from_str_radix(&hex[range], 16).ok().map(f32::from);
         (channel(0..2)?, channel(2..4)?, channel(4..6)?)
     } else {
         let mut channels = value.split(',').map(|part| part.trim().parse::<u8>().ok());
@@ -525,8 +547,24 @@ fn chinese_font(language: crate::i18n::Language) -> Option<Font> {
     static TC: OnceLock<Option<Font>> = OnceLock::new();
     let (cached, names) = match language {
         Language::English => return None,
-        Language::Simplified => (&SC, ["Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC"]),
-        Language::Traditional => (&TC, ["Microsoft JhengHei UI", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC"]),
+        Language::Simplified => (
+            &SC,
+            [
+                "Microsoft YaHei UI",
+                "PingFang SC",
+                "Noto Sans CJK SC",
+                "Noto Sans SC",
+            ],
+        ),
+        Language::Traditional => (
+            &TC,
+            [
+                "Microsoft JhengHei UI",
+                "PingFang TC",
+                "Noto Sans CJK TC",
+                "Noto Sans TC",
+            ],
+        ),
     };
     *cached.get_or_init(|| {
         let mut fonts = font_system().write().ok()?;
@@ -535,7 +573,8 @@ fn chinese_font(language: crate::i18n::Language) -> Option<Font> {
             db.query(&fontdb::Query {
                 families: &[fontdb::Family::Name(name)],
                 ..Default::default()
-            }).map(|_| Font::with_name(name))
+            })
+            .map(|_| Font::with_name(name))
         })
     })
 }
@@ -557,7 +596,9 @@ pub(super) fn text<'a>(value: impl widget::text::IntoFragment<'a>) -> widget::Te
     // Emoji (a bot's icon) likewise come from the color emoji face.
     if has_emoji(&value) {
         let face = emoji_font(&value).unwrap_or_else(font);
-        return widget::text(value).font(face).shaping(widget::text::Shaping::Advanced);
+        return widget::text(value)
+            .font(face)
+            .shaping(widget::text::Shaping::Advanced);
     }
     let face = if cfg!(target_os = "macos") && has_key_symbols(&value) {
         Font::with_name("Menlo")
@@ -576,8 +617,8 @@ const EMOJI_FAMILY: &str = if cfg!(target_os = "macos") {
 };
 
 fn system_emoji_face() -> Option<&'static iced::advanced::graphics::text::cosmic_text::Font> {
-    use iced::advanced::graphics::text::{cosmic_text, font_system};
     use cosmic_text::fontdb::{Family, Query, Weight};
+    use iced::advanced::graphics::text::{cosmic_text, font_system};
 
     static FACE: OnceLock<Option<Arc<cosmic_text::Font>>> = OnceLock::new();
     FACE.get_or_init(|| {
@@ -616,7 +657,9 @@ pub(super) fn emoji_font(value: &str) -> Option<Font> {
             return false;
         };
         // An unsupported tag sequence may degrade to a plain black flag.
-        let has_tags = cluster.chars().any(|c| matches!(c, '\u{e0020}'..='\u{e007f}'));
+        let has_tags = cluster
+            .chars()
+            .any(|c| matches!(c, '\u{e0020}'..='\u{e007f}'));
         glyph.glyph_id != 0 && (!has_tags || glyph.glyph_id != u32::from(glyphs.map(base)))
     });
     supported.then_some(Font::with_name(EMOJI_FAMILY))
@@ -630,24 +673,41 @@ fn a_swatch_is_painted_by_its_fill_or_the_custom_gradient_and_rung_when_selected
     // A preset swatch is a flat fill, not a gradient.
     let plain = swatch_style(fill, false, ring, hairline, false);
     match plain.background {
-        Some(iced::Background::Color(color)) => assert_eq!(color, fill, "the swatch wears its own colour"),
+        Some(iced::Background::Color(color)) => {
+            assert_eq!(color, fill, "the swatch wears its own colour")
+        }
         ref other => panic!("a preset swatch is a flat fill, got {other:?}"),
     }
     // The unset custom slot wears the multi-hue gradient instead of any single colour.
     let custom = swatch_style(fill, false, ring, hairline, true);
-    assert!(matches!(custom.background, Some(iced::Background::Gradient(_))), "the custom slot is a gradient");
-    assert_ne!(custom.background, plain.background, "the gradient is not the picked colour");
+    assert!(
+        matches!(custom.background, Some(iced::Background::Gradient(_))),
+        "the custom slot is a gradient"
+    );
+    assert_ne!(
+        custom.background, plain.background,
+        "the gradient is not the picked colour"
+    );
     // The border is always drawn: the ring when selected, else the hairline that keeps a pale swatch visible.
-    assert_eq!(plain.border.color, hairline, "an unselected swatch wears the hairline");
+    assert_eq!(
+        plain.border.color, hairline,
+        "an unselected swatch wears the hairline"
+    );
     assert_eq!(plain.border.width, 2.0);
     assert_eq!(plain.border.radius, iced::border::Radius::from(12.0));
     let selected = swatch_style(fill, true, ring, hairline, false);
-    assert_eq!(selected.border.color, ring, "the selected swatch wears its ring");
+    assert_eq!(
+        selected.border.color, ring,
+        "the selected swatch wears its ring"
+    );
     assert_ne!(selected.border.color, hairline);
     // A selected custom swatch keeps the ring and the gradient.
     let selected_custom = swatch_style(fill, true, ring, hairline, true);
     assert_eq!(selected_custom.border.color, ring);
-    assert!(matches!(selected_custom.background, Some(iced::Background::Gradient(_))));
+    assert!(matches!(
+        selected_custom.background,
+        Some(iced::Background::Gradient(_))
+    ));
 }
 
 #[test]
@@ -657,11 +717,17 @@ fn system_mode_follows_the_os_theme() {
     assert!(!preferences.dark(false));
     assert!(preferences.dark(true));
 
-    let light = Preferences { mode: Mode::Light, ..preferences.clone() };
+    let light = Preferences {
+        mode: Mode::Light,
+        ..preferences.clone()
+    };
     assert!(!light.dark(false));
     assert!(!light.dark(true));
 
-    let dark = Preferences { mode: Mode::Dark, ..preferences };
+    let dark = Preferences {
+        mode: Mode::Dark,
+        ..preferences
+    };
     assert!(dark.dark(false));
     assert!(dark.dark(true));
 }
@@ -676,22 +742,46 @@ fn isolated(run: impl FnOnce()) {
 #[test]
 fn kde_color_scheme_reports_dark_and_light() {
     assert_eq!(
-        parse_kde_dark("[General]\nColorScheme=BreezeDark\n[Colors:Window]\nBackgroundNormal=35,38,41\n"),
+        parse_kde_dark(
+            "[General]\nColorScheme=BreezeDark\n[Colors:Window]\nBackgroundNormal=35,38,41\n"
+        ),
         Some(true)
     );
     assert_eq!(
         parse_kde_dark("[Colors:Window]\nBackgroundNormal = 239, 240, 241\n"),
         Some(false)
     );
-    assert_eq!(parse_kde_dark("[General]\nColorScheme=MyDarkScheme\n"), Some(true));
-    assert_eq!(parse_kde_dark("[General]\nColorScheme=MyLightScheme\n"), Some(false));
-    assert_eq!(parse_kde_dark("[General]\nColorScheme=Breeze\n"), Some(false));
-    assert_eq!(parse_kde_dark("[General]\nColorScheme=Coffee\n"), None);
-    assert_eq!(parse_kde_dark("[Colors:Window]\nBackgroundNormal=#f0f1f2\n"), Some(false));
-    assert_eq!(parse_kde_dark("[General]\nBackgroundNormal=0,0,0\n"), None, "the background key in another section is not a scheme");
-    assert_eq!(parse_kde_dark("[Colors:Window]\nColorScheme=BreezeDark\n"), None, "a scheme key in the window section is not a background");
     assert_eq!(
-        parse_kde_dark("# [Colors:Window]\n# BackgroundNormal=0,0,0\n[General]\nColorScheme=Breeze\n"),
+        parse_kde_dark("[General]\nColorScheme=MyDarkScheme\n"),
+        Some(true)
+    );
+    assert_eq!(
+        parse_kde_dark("[General]\nColorScheme=MyLightScheme\n"),
+        Some(false)
+    );
+    assert_eq!(
+        parse_kde_dark("[General]\nColorScheme=Breeze\n"),
+        Some(false)
+    );
+    assert_eq!(parse_kde_dark("[General]\nColorScheme=Coffee\n"), None);
+    assert_eq!(
+        parse_kde_dark("[Colors:Window]\nBackgroundNormal=#f0f1f2\n"),
+        Some(false)
+    );
+    assert_eq!(
+        parse_kde_dark("[General]\nBackgroundNormal=0,0,0\n"),
+        None,
+        "the background key in another section is not a scheme"
+    );
+    assert_eq!(
+        parse_kde_dark("[Colors:Window]\nColorScheme=BreezeDark\n"),
+        None,
+        "a scheme key in the window section is not a background"
+    );
+    assert_eq!(
+        parse_kde_dark(
+            "# [Colors:Window]\n# BackgroundNormal=0,0,0\n[General]\nColorScheme=Breeze\n"
+        ),
         Some(false),
         "comments and blank lines do not change the scheme"
     );
@@ -700,10 +790,23 @@ fn kde_color_scheme_reports_dark_and_light() {
 
 #[test]
 fn kde_color_rejects_malformed_hex_instead_of_panicking() {
-    for value in ["#é12345", "#12é456", "#ab😀cd", "#", "#12345", "#1234567", "#gggggg", "#12 456"] {
+    for value in [
+        "#é12345",
+        "#12é456",
+        "#ab😀cd",
+        "#",
+        "#12345",
+        "#1234567",
+        "#gggggg",
+        "#12 456",
+    ] {
         assert_eq!(parse_kde_color_dark(value), None, "{value}");
     }
-    assert_eq!(parse_kde_color_dark("#ABCDEF"), Some(false), "uppercase hex still parses");
+    assert_eq!(
+        parse_kde_color_dark("#ABCDEF"),
+        Some(false),
+        "uppercase hex still parses"
+    );
 }
 
 #[test]
@@ -735,7 +838,10 @@ fn kde_session_recognizes_either_desktop_marker() {
 
         // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe { std::env::set_var("XDG_CURRENT_DESKTOP", "ubuntu:KDE") };
-        assert!(kde_session(), "the desktop name is matched regardless of case");
+        assert!(
+            kde_session(),
+            "the desktop name is matched regardless of case"
+        );
 
         // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
@@ -758,9 +864,17 @@ fn kde_dark_mode_reads_the_active_scheme_from_kdeglobals() {
         }
         assert_eq!(kde_dark_mode(), None, "a missing kdeglobals has no scheme");
 
-        std::fs::write(config.path().join("kdeglobals"), "[General]\nColorScheme=BreezeDark\n").unwrap();
+        std::fs::write(
+            config.path().join("kdeglobals"),
+            "[General]\nColorScheme=BreezeDark\n",
+        )
+        .unwrap();
         assert_eq!(kde_dark_mode(), Some(true));
-        std::fs::write(config.path().join("kdeglobals"), "[Colors:Window]\nBackgroundNormal=239,240,241\n").unwrap();
+        std::fs::write(
+            config.path().join("kdeglobals"),
+            "[Colors:Window]\nBackgroundNormal=239,240,241\n",
+        )
+        .unwrap();
         assert_eq!(kde_dark_mode(), Some(false));
 
         // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
@@ -769,7 +883,11 @@ fn kde_dark_mode_reads_the_active_scheme_from_kdeglobals() {
 
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir(home.path().join(".config")).unwrap();
-        std::fs::write(home.path().join(".config/kdeglobals"), "[General]\nColorScheme=BreezeDark\n").unwrap();
+        std::fs::write(
+            home.path().join(".config/kdeglobals"),
+            "[General]\nColorScheme=BreezeDark\n",
+        )
+        .unwrap();
         // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
             std::env::remove_var("XDG_CONFIG_HOME");
@@ -777,7 +895,11 @@ fn kde_dark_mode_reads_the_active_scheme_from_kdeglobals() {
             std::env::set_var("KDE_FULL_SESSION", "true");
             std::env::set_var("HOME", home.path());
         }
-        assert_eq!(kde_dark_mode(), Some(true), "HOME/.config is the fallback location");
+        assert_eq!(
+            kde_dark_mode(),
+            Some(true),
+            "HOME/.config is the fallback location"
+        );
     });
 }
 
@@ -786,7 +908,11 @@ fn kde_config_home_ignores_an_empty_or_relative_value() {
     isolated(|| {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir(home.path().join(".config")).unwrap();
-        std::fs::write(home.path().join(".config/kdeglobals"), "[General]\nColorScheme=BreezeDark\n").unwrap();
+        std::fs::write(
+            home.path().join(".config/kdeglobals"),
+            "[General]\nColorScheme=BreezeDark\n",
+        )
+        .unwrap();
         // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
             std::env::set_var("KDE_FULL_SESSION", "true");
@@ -797,14 +923,26 @@ fn kde_config_home_ignores_an_empty_or_relative_value() {
         for value in ["", "relative/config", "./also-relative"] {
             // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
             unsafe { std::env::set_var("XDG_CONFIG_HOME", value) };
-            assert_eq!(kde_dark_mode(), Some(true), "XDG_CONFIG_HOME={value:?} falls back to HOME/.config");
+            assert_eq!(
+                kde_dark_mode(),
+                Some(true),
+                "XDG_CONFIG_HOME={value:?} falls back to HOME/.config"
+            );
         }
 
         let config = tempfile::tempdir().unwrap();
-        std::fs::write(config.path().join("kdeglobals"), "[General]\nColorScheme=Breeze\n").unwrap();
+        std::fs::write(
+            config.path().join("kdeglobals"),
+            "[General]\nColorScheme=Breeze\n",
+        )
+        .unwrap();
         // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe { std::env::set_var("XDG_CONFIG_HOME", config.path()) };
-        assert_eq!(kde_dark_mode(), Some(false), "an absolute XDG_CONFIG_HOME is used as-is");
+        assert_eq!(
+            kde_dark_mode(),
+            Some(false),
+            "an absolute XDG_CONFIG_HOME is used as-is"
+        );
     });
 }
 
@@ -822,7 +960,11 @@ fn system_dark_prefers_the_kde_scheme_over_the_portal() {
 
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir(home.path().join(".config")).unwrap();
-        std::fs::write(home.path().join(".config/kdeglobals"), "[Colors:Window]\nBackgroundNormal=0,0,0\n").unwrap();
+        std::fs::write(
+            home.path().join(".config/kdeglobals"),
+            "[Colors:Window]\nBackgroundNormal=0,0,0\n",
+        )
+        .unwrap();
         // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
             std::env::set_var("XDG_CURRENT_DESKTOP", "KDE");
@@ -831,7 +973,10 @@ fn system_dark_prefers_the_kde_scheme_over_the_portal() {
         assert!(system_dark(false), "the KDE scheme wins over the portal");
 
         std::fs::remove_file(home.path().join(".config/kdeglobals")).unwrap();
-        assert!(!system_dark(false), "without the file the retained portal mode returns");
+        assert!(
+            !system_dark(false),
+            "without the file the retained portal mode returns"
+        );
         assert!(system_dark(true), "including the last dark portal choice");
     });
 }
@@ -848,11 +993,32 @@ fn emoji_font_requires_a_single_glyph_per_cluster() {
 }
 
 pub(super) fn has_key_symbols(value: &str) -> bool {
-    value.chars().any(|c| matches!(c, '⌘' | '⇧' | '⌥' | '⌃' | '⌄' | '↵' | '⌫' | '⎋' | '⇥' | '↪' | '▦' | '◇' | '↑' | '↓' | '←' | '→'))
+    value.chars().any(|c| {
+        matches!(
+            c,
+            '⌘' | '⇧'
+                | '⌥'
+                | '⌃'
+                | '⌄'
+                | '↵'
+                | '⌫'
+                | '⎋'
+                | '⇥'
+                | '↪'
+                | '▦'
+                | '◇'
+                | '↑'
+                | '↓'
+                | '←'
+                | '→'
+        )
+    })
 }
 
 fn has_emoji(value: &str) -> bool {
-    value.chars().any(|c| matches!(u32::from(c), 0x1F000..=0x1FAFF))
+    value
+        .chars()
+        .any(|c| matches!(u32::from(c), 0x1F000..=0x1FAFF))
 }
 fn family(value: &str, fallback: Font) -> Font {
     let name = value
@@ -904,11 +1070,19 @@ pub(super) fn palette(dark: bool) -> ui::Palette {
             .min(Skin::ALL.len() - 1)],
         dark,
     );
-    if dark { portal_dark(skin) } else { portal_light(skin) }
+    if dark {
+        portal_dark(skin)
+    } else {
+        portal_light(skin)
+    }
 }
 /// `ink` at `alpha` over `ground`, mixed in sRGB as CSS's color-mix does, and opaque.
 pub(super) fn srgb_mix(ground: Color, ink: Color, alpha: f32) -> Color {
-    Color::from_rgb(ground.r + (ink.r - ground.r) * alpha, ground.g + (ink.g - ground.g) * alpha, ground.b + (ink.b - ground.b) * alpha)
+    Color::from_rgb(
+        ground.r + (ink.r - ground.r) * alpha,
+        ground.g + (ink.g - ground.g) * alpha,
+        ground.b + (ink.b - ground.b) * alpha,
+    )
 }
 /// Light portal roles (color.css :not(.dark)): white stage and sidebar over the ground canvas,
 /// brand blue ink, the 80/72/64 text ladder.
@@ -916,8 +1090,14 @@ fn portal_light(skin: ui::Palette) -> ui::Palette {
     let ground = super::shell_art::ground(false);
     let ink = |a: f32| srgb_mix(ground.ink_ground, skin.foreground, a);
     ui::Palette {
-        background: ground.base, sidebar: ground.sidebar, card: ground.card, accent: super::shell_art::accent().ink(false),
-        foreground: skin.foreground, muted: ink(0.72), secondary: ink(0.05), border: ink(0.10),
+        background: ground.base,
+        sidebar: ground.sidebar,
+        card: ground.card,
+        accent: super::shell_art::accent().ink(false),
+        foreground: skin.foreground,
+        muted: ink(0.72),
+        secondary: ink(0.05),
+        border: ink(0.10),
     }
 }
 /// Dark mode is the redesign's portal shell: the ground's navy roles over the artwork,
@@ -927,8 +1107,14 @@ fn portal_dark(skin: ui::Palette) -> ui::Palette {
     // Opaque: iced blends translucent fills in linear light, where a 5% white reads near 25%.
     let ink = |a: f32| srgb_mix(ground.ink_ground, skin.foreground, a);
     ui::Palette {
-        background: ground.base, sidebar: ground.sidebar, card: ground.card, accent: super::shell_art::accent().ink(true),
-        foreground: skin.foreground, muted: ink(0.6), secondary: ink(0.05), border: ink(0.08),
+        background: ground.base,
+        sidebar: ground.sidebar,
+        card: ground.card,
+        accent: super::shell_art::accent().ink(true),
+        foreground: skin.foreground,
+        muted: ink(0.6),
+        secondary: ink(0.05),
+        border: ink(0.08),
     }
 }
 pub(super) fn palette_for(skin: Skin, dark: bool) -> ui::Palette {
@@ -965,17 +1151,11 @@ pub(super) fn palette_for(skin: Skin, dark: bool) -> ui::Palette {
 /// Stock `themes/context.tsx::synthLightColors` at 0284ce17, projected onto
 /// the native palette's roles. Previews and the shell share this light variant.
 fn synth_light_palette(seed: &serde_json::Value) -> ui::Palette {
-    let get = |name: &str, fallback: Color| {
-        seed[name].as_str().and_then(color).unwrap_or(fallback)
-    };
+    let get = |name: &str, fallback: Color| seed[name].as_str().and_then(color).unwrap_or(fallback);
     let accent = get("ring", get("primary", Color::BLACK));
     // The stock mix helper rounds each sRGB channel to a byte.
     let mix = |base: [u8; 3], amount| {
-        let mixed = srgb_mix(
-            Color::from_rgb8(base[0], base[1], base[2]),
-            accent,
-            amount,
-        );
+        let mixed = srgb_mix(Color::from_rgb8(base[0], base[1], base[2]), accent, amount);
         Color::from_rgb8(
             (mixed.r * 255.0).round() as u8,
             (mixed.g * 255.0).round() as u8,
@@ -1110,7 +1290,10 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
             .all(|skin| !skin.label().to_lowercase().contains(&query))
     {
         content = content.push(
-            text(crate::tr_format!("No installed themes match \"{}\".", "已安装的主题中没有匹配「{}」的项。", "已安裝的主題中沒有符合「{}」的項目。",
+            text(crate::tr_format!(
+                "No installed themes match \"{}\".",
+                "已安装的主题中没有匹配「{}」的项。",
+                "已安裝的主題中沒有符合「{}」的項目。",
                 app.appearance.query.trim()
             ))
             .size(12)
@@ -1131,7 +1314,11 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     .into()
 }
 /// One side of the layout switch; `classic_now` says which layout is showing.
-fn layout_button(label: &'static str, classic: bool, classic_now: bool) -> Element<'static, Message> {
+fn layout_button(
+    label: &'static str,
+    classic: bool,
+    classic_now: bool,
+) -> Element<'static, Message> {
     button(text(label).size(12))
         .on_press(Message::PortalLayout { classic })
         .padding([6, 10])
@@ -1140,14 +1327,22 @@ fn layout_button(label: &'static str, classic: bool, classic_now: bool) -> Eleme
 }
 
 /// Whether the button for `classic` stands for the layout showing.
-fn layout_showing(classic: bool, classic_now: bool) -> bool { classic == classic_now }
+fn layout_showing(classic: bool, classic_now: bool) -> bool {
+    classic == classic_now
+}
 
 /// A text button, tinted with the accent while its layout is the one showing.
 fn layout_style(selected: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |theme, status| {
         let mut s = button::text(theme, status);
         if selected {
-            s.background = Some(Color { a: 0.1, ..theme.palette().primary }.into());
+            s.background = Some(
+                Color {
+                    a: 0.1,
+                    ..theme.palette().primary
+                }
+                .into(),
+            );
         }
         s
     }
@@ -1195,10 +1390,7 @@ fn theme_card(skin: Skin, selected: Skin, dark: bool) -> Element<'static, Messag
                         }),
                         container(Space::new().height(3)).width(80).style(move |_| {
                             container::Style {
-                                background: Some(
-                                    p.ink(0.2)
-                                    .into(),
-                                ),
+                                background: Some(p.ink(0.2).into()),
                                 ..Default::default()
                             }
                         })
@@ -1289,7 +1481,9 @@ fn font_row(app: &Mercury, terminal: bool) -> Element<'_, Message> {
             &prefs.terminal_font_family,
             &app.appearance.terminal_options,
             tr("Terminal Font"),
-            tr("Choose an installed font for Desktop terminals. Nerd Fonts render Powerlevel10k and shell icons; leave blank to use bundled JetBrains Mono."),
+            tr(
+                "Choose an installed font for Desktop terminals. Nerd Fonts render Powerlevel10k and shell icons; leave blank to use bundled JetBrains Mono.",
+            ),
             tr("MesloLGS NF or a CSS font stack"),
             tr("Use default"),
         )
@@ -1298,7 +1492,9 @@ fn font_row(app: &Mercury, terminal: bool) -> Element<'_, Message> {
             &prefs.font_family,
             &app.appearance.font_options,
             tr("Chat Font"),
-            tr("Choose an installed font for chat and the rest of the app. Handy for readability faces such as OpenDyslexic; leave blank to use the theme's font."),
+            tr(
+                "Choose an installed font for chat and the rest of the app. Handy for readability faces such as OpenDyslexic; leave blank to use the theme's font.",
+            ),
             tr("OpenDyslexic or a CSS font stack"),
             tr("Use theme font"),
         )
@@ -1336,9 +1532,11 @@ fn font_row(app: &Mercury, terminal: bool) -> Element<'_, Message> {
         .align_y(Alignment::Center),
         row![
             text(tr("Preview")).size(11).color(p.muted),
-            text(tr("The quick brown fox jumps over the lazy dog. 0123456789"))
-                .size(14)
-                .font(if terminal { terminal_font() } else { font() })
+            text(tr(
+                "The quick brown fox jumps over the lazy dog. 0123456789"
+            ))
+            .size(14)
+            .font(if terminal { terminal_font() } else { font() })
         ]
         .spacing(8)
     ]
@@ -1347,29 +1545,58 @@ fn font_row(app: &Mercury, terminal: bool) -> Element<'_, Message> {
 }
 
 /// The swatch style: the gradient for the unset custom slot, else the given fill, plus its ring.
-fn swatch_style(fill: Color, selected: bool, ring: Color, hairline: Color, custom: bool) -> button::Style {
-    let border = iced::Border { color: if selected { ring } else { hairline }, width: 2.0, radius: 12.0.into() };
+fn swatch_style(
+    fill: Color,
+    selected: bool,
+    ring: Color,
+    hairline: Color,
+    custom: bool,
+) -> button::Style {
+    let border = iced::Border {
+        color: if selected { ring } else { hairline },
+        width: 2.0,
+        radius: 12.0.into(),
+    };
     button::Style {
         background: if custom {
-            Some(iced::Background::Gradient(iced::Gradient::Linear(iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_4))
-                .add_stop(0.0, Color::from_rgb8(0xb0, 0x12, 0x4f)).add_stop(0.33, Color::from_rgb8(0xf2, 0xf2, 0x00))
-                .add_stop(0.66, Color::from_rgb8(0x00, 0xf2, 0x79)).add_stop(1.0, Color::from_rgb8(0x00, 0x00, 0xf2)))))
-        } else { Some(fill.into()) },
-        border, ..Default::default()
+            Some(iced::Background::Gradient(iced::Gradient::Linear(
+                iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_4))
+                    .add_stop(0.0, Color::from_rgb8(0xb0, 0x12, 0x4f))
+                    .add_stop(0.33, Color::from_rgb8(0xf2, 0xf2, 0x00))
+                    .add_stop(0.66, Color::from_rgb8(0x00, 0xf2, 0x79))
+                    .add_stop(1.0, Color::from_rgb8(0x00, 0x00, 0xf2)),
+            )))
+        } else {
+            Some(fill.into())
+        },
+        border,
+        ..Default::default()
     }
 }
 
 /// A 22px colour swatch button. `fill` paints it; a `custom` one wears a multi-hue gradient.
 /// `hairline` draws an always-present outline so a pale swatch stays visible on a pale card.
 fn swatch(style: button::Style, on_press: Message) -> Element<'static, Message> {
-    button(Space::new().width(22).height(22)).padding(0)
+    button(Space::new().width(22).height(22))
+        .padding(0)
         .on_press(on_press)
         .style(move |_, _| style)
         .into()
 }
 
-fn preset_swatch_style<T: PartialEq>(fill: Color, choice: T, current: T, palette: ui::Palette) -> button::Style {
-    swatch_style(fill, choice == current, palette.foreground, palette.ink(0.18), false)
+fn preset_swatch_style<T: PartialEq>(
+    fill: Color,
+    choice: T,
+    current: T,
+    palette: ui::Palette,
+) -> button::Style {
+    swatch_style(
+        fill,
+        choice == current,
+        palette.foreground,
+        palette.ink(0.18),
+        false,
+    )
 }
 
 /// "Make it yours" (discovery/make-it-yours.tsx): accent, background, light or dark, artwork.
@@ -1384,55 +1611,153 @@ pub(super) fn make_it_yours(app: &Mercury) -> Element<'_, Message> {
     let hairline = p.ink(0.18);
     let mut swatches = row![].spacing(10);
     for choice in super::shell_art::ACCENTS {
-        swatches = swatches.push(widget::tooltip(swatch(preset_swatch_style(choice.fill(), choice, accent, p), Message::PortalAccent(choice)),
-            text(choice.label()).size(11), widget::tooltip::Position::Top));
+        swatches = swatches.push(widget::tooltip(
+            swatch(
+                preset_swatch_style(choice.fill(), choice, accent, p),
+                Message::PortalAccent(choice),
+            ),
+            text(choice.label()).size(11),
+            widget::tooltip::Position::Top,
+        ));
     }
     // The custom slot opens the picker and wears the current custom colour (or the rainbow when unset).
-    swatches = swatches.push(widget::tooltip(swatch(swatch_style(accent.fill(), accent.is_custom(), p.foreground, hairline, accent.shows_rainbow()), Message::ColorPicker(Picker::Open(Which::Accent))),
-        text(tr("Custom…")).size(11), widget::tooltip::Position::Top));
+    swatches = swatches.push(widget::tooltip(
+        swatch(
+            swatch_style(
+                accent.fill(),
+                accent.is_custom(),
+                p.foreground,
+                hairline,
+                accent.shows_rainbow(),
+            ),
+            Message::ColorPicker(Picker::Open(Which::Accent)),
+        ),
+        text(tr("Custom…")).size(11),
+        widget::tooltip::Position::Top,
+    ));
 
     let current = super::shell_art::chosen_ground();
     let mut grounds = row![].spacing(10);
     for choice in super::shell_art::GROUNDS {
         let fill = choice.colors(app.dark).base;
-        grounds = grounds.push(widget::tooltip(swatch(preset_swatch_style(fill, choice, current, p), Message::PortalBackground(choice)),
-            text(choice.label()).size(11), widget::tooltip::Position::Top));
+        grounds = grounds.push(widget::tooltip(
+            swatch(
+                preset_swatch_style(fill, choice, current, p),
+                Message::PortalBackground(choice),
+            ),
+            text(choice.label()).size(11),
+            widget::tooltip::Position::Top,
+        ));
     }
-    grounds = grounds.push(widget::tooltip(swatch(swatch_style(current.colors(app.dark).base, current.is_custom(), p.foreground, hairline, current.shows_rainbow()), Message::ColorPicker(Picker::Open(Which::Background))),
-        text(tr("Custom…")).size(11), widget::tooltip::Position::Top));
+    grounds = grounds.push(widget::tooltip(
+        swatch(
+            swatch_style(
+                current.colors(app.dark).base,
+                current.is_custom(),
+                p.foreground,
+                hairline,
+                current.shows_rainbow(),
+            ),
+            Message::ColorPicker(Picker::Open(Which::Background)),
+        ),
+        text(tr("Custom…")).size(11),
+        widget::tooltip::Position::Top,
+    ));
 
     let painted = app.artwork.map(|a| super::shell_art::for_mode(a, app.dark));
     let mut tiles = column![].spacing(10);
     for group in super::shell_art::artworks_for(app.dark).chunks(5) {
         let mut line = row![].spacing(10);
         for artwork in group {
-            let selected = painted == Some(*artwork); let accent_ink = p.accent;
-            let mut tile = column![super::shell_art::thumbnail::<Message>(*artwork, app.dark),
-                row![text(artwork.id()[..1].to_uppercase() + &artwork.id()[1..]).size(12), Space::new().width(Fill),
-                    text(if selected { tr("Selected") } else { "" }).size(11).color(accent_ink)].padding([6, 8])].spacing(0);
+            let selected = painted == Some(*artwork);
+            let accent_ink = p.accent;
+            let mut tile = column![
+                super::shell_art::thumbnail::<Message>(*artwork, app.dark),
+                row![
+                    text(artwork.id()[..1].to_uppercase() + &artwork.id()[1..]).size(12),
+                    Space::new().width(Fill),
+                    text(if selected { tr("Selected") } else { "" })
+                        .size(11)
+                        .color(accent_ink)
+                ]
+                .padding([6, 8])
+            ]
+            .spacing(0);
             tile = tile.width(Fill);
-            line = line.push(button(tile).padding(0).width(Fill).on_press(Message::PortalArtwork(*artwork)).style(move |_, status| button::Style {
-                background: Some(p.ink(0.03).into()),
-                border: iced::Border { color: if selected { accent_ink } else if status == button::Status::Hovered { p.ink(0.2) } else { p.ink(0.06) }, width: if selected { 2.0 } else { 1.0 }, radius: 4.0.into() },
-                ..Default::default() }));
+            line = line.push(
+                button(tile)
+                    .padding(0)
+                    .width(Fill)
+                    .on_press(Message::PortalArtwork(*artwork))
+                    .style(move |_, status| button::Style {
+                        background: Some(p.ink(0.03).into()),
+                        border: iced::Border {
+                            color: if selected {
+                                accent_ink
+                            } else if status == button::Status::Hovered {
+                                p.ink(0.2)
+                            } else {
+                                p.ink(0.06)
+                            },
+                            width: if selected { 2.0 } else { 1.0 },
+                            radius: 4.0.into(),
+                        },
+                        ..Default::default()
+                    }),
+            );
         }
-        for _ in group.len()..5 { line = line.push(Space::new().width(Fill)); }
+        for _ in group.len()..5 {
+            line = line.push(Space::new().width(Fill));
+        }
         tiles = tiles.push(line);
     }
     let mut content = column![
         super::settings::section_title(tr("Make it yours"), app.dark),
-        super::settings::card(vec![
-            super::settings::card_row(tr("Color"), tr("The accent for buttons, switches, links and selection."), swatches.into(), app.dark),
-            super::settings::card_row(tr("Background"), tr("The base colour behind the shell and artwork."), grounds.into(), app.dark),
-            super::settings::card_row(tr("Light or dark"), "", row![mode_button(Mode::Light, prefs.mode), mode_button(Mode::Dark, prefs.mode), mode_button(Mode::System, prefs.mode)].spacing(2).into(), app.dark),
-        ], app.dark),
-    ].spacing(10);
+        super::settings::card(
+            vec![
+                super::settings::card_row(
+                    tr("Color"),
+                    tr("The accent for buttons, switches, links and selection."),
+                    swatches.into(),
+                    app.dark
+                ),
+                super::settings::card_row(
+                    tr("Background"),
+                    tr("The base colour behind the shell and artwork."),
+                    grounds.into(),
+                    app.dark
+                ),
+                super::settings::card_row(
+                    tr("Light or dark"),
+                    "",
+                    row![
+                        mode_button(Mode::Light, prefs.mode),
+                        mode_button(Mode::Dark, prefs.mode),
+                        mode_button(Mode::System, prefs.mode)
+                    ]
+                    .spacing(2)
+                    .into(),
+                    app.dark
+                ),
+            ],
+            app.dark
+        ),
+    ]
+    .spacing(10);
     // The open custom picker sits directly under the card, for whichever slot opened it.
-    for which in [super::color_picker::Which::Accent, super::color_picker::Which::Background] {
-        if app.color_picker.is_open(which) { content = content.push(super::color_picker::view(app, which)); }
+    for which in [
+        super::color_picker::Which::Accent,
+        super::color_picker::Which::Background,
+    ] {
+        if app.color_picker.is_open(which) {
+            content = content.push(super::color_picker::view(app, which));
+        }
     }
     content = content.push(Space::new().height(6));
-    content = content.push(super::settings::section_title(tr("Make it beautiful"), app.dark));
+    content = content.push(super::settings::section_title(
+        tr("Make it beautiful"),
+        app.dark,
+    ));
     content = content.push(tiles);
     content.into()
 }

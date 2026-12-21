@@ -3,8 +3,8 @@
 //! app/settings/keybind-settings.tsx, app/hooks/use-keybinds.ts and i18n/en.ts.
 //! Only implemented native actions are registered. The reference is read-only.
 
-use crate::i18n::tr;
 use crate::appearance::text;
+use crate::i18n::tr;
 use crate::{Mercury, Message as AppMessage, commands, ui};
 use iced::{
     Alignment, Border, Element, Fill, Padding, Task, keyboard,
@@ -13,8 +13,7 @@ use iced::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt,
-    fs,
+    fmt, fs,
     io::Write,
     path::{Path, PathBuf},
 };
@@ -24,7 +23,11 @@ use tempfile::NamedTempFile;
 pub enum Action {
     FocusComposer,
     Models,
-    NewTab, NextSession, PreviousSession, CloseTab, ReopenTab,
+    NewTab,
+    NextSession,
+    PreviousSession,
+    CloseTab,
+    ReopenTab,
     NewSession,
     SearchSessions,
     PinSession,
@@ -96,11 +99,29 @@ const ACTIONS: &[Spec] = &[
         Composer,
         &["mod+shift+m"]
     ),
-    spec!(NewTab,"session.newTab","New tab",Session,&["mod+t"]),
-    spec!(NextSession,"session.next","Next session tab",Session,&["ctrl+tab","ctrl+pagedown"]),
-    spec!(PreviousSession,"session.prev","Previous session tab",Session,&["ctrl+shift+tab","ctrl+pageup"]),
-    spec!(CloseTab,"view.closeTab","Close tab",View,&["mod+w"]),
-    spec!(ReopenTab,"view.reopenTab","Reopen closed tab",View,&["mod+shift+t"]),
+    spec!(NewTab, "session.newTab", "New tab", Session, &["mod+t"]),
+    spec!(
+        NextSession,
+        "session.next",
+        "Next session tab",
+        Session,
+        &["ctrl+tab", "ctrl+pagedown"]
+    ),
+    spec!(
+        PreviousSession,
+        "session.prev",
+        "Previous session tab",
+        Session,
+        &["ctrl+shift+tab", "ctrl+pageup"]
+    ),
+    spec!(CloseTab, "view.closeTab", "Close tab", View, &["mod+w"]),
+    spec!(
+        ReopenTab,
+        "view.reopenTab",
+        "Reopen closed tab",
+        View,
+        &["mod+shift+t"]
+    ),
     spec!(
         NewSession,
         "session.new",
@@ -129,7 +150,13 @@ const ACTIONS: &[Spec] = &[
         Session,
         &[]
     ),
-    spec!(UndoArchive, "session.undoArchive", "Undo archive", Session, &["mod+z"]),
+    spec!(
+        UndoArchive,
+        "session.undoArchive",
+        "Undo archive",
+        Session,
+        &["mod+z"]
+    ),
     spec!(
         OpenFolder,
         "workspace.openFolder",
@@ -194,8 +221,20 @@ const ACTIONS: &[Spec] = &[
         View,
         &["ctrl+shift+`"]
     ),
-    spec!(ToggleStatusbar, "view.toggleStatusbar", "Toggle status bar", View, &["mod+shift+s"]),
-    spec!(Hud, "view.toggleHud", "Toggle HUD mode", View, &["mod+shift+h"]),
+    spec!(
+        ToggleStatusbar,
+        "view.toggleStatusbar",
+        "Toggle status bar",
+        View,
+        &["mod+shift+s"]
+    ),
+    spec!(
+        Hud,
+        "view.toggleHud",
+        "Toggle HUD mode",
+        View,
+        &["mod+shift+h"]
+    ),
     spec!(
         FlipPanes,
         "view.flipPanes",
@@ -244,8 +283,16 @@ impl Bindings {
     fn read(path: &Path) -> Result<Self, String> {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(error) => return Err(crate::tr_format!("Could not read keyboard shortcuts: {error}", "无法读取键盘快捷键。{error}", "無法讀取鍵盤快速鍵。{error}")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            Err(error) => {
+                return Err(crate::tr_format!(
+                    "Could not read keyboard shortcuts: {error}",
+                    "无法读取键盘快捷键。{error}",
+                    "無法讀取鍵盤快速鍵。{error}"
+                ));
+            }
         };
         if bytes.len() > 262144 {
             return Err(tr("The keyboard shortcut file is too large").into());
@@ -260,8 +307,13 @@ impl Bindings {
             if let Some(values) = value.as_array() {
                 bindings.overrides.insert(
                     id,
-                    values.iter().filter_map(Value::as_str).filter(|s| s.len() <= 128)
-                        .take(32).map(str::to_owned).collect(),
+                    values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|s| s.len() <= 128)
+                        .take(32)
+                        .map(str::to_owned)
+                        .collect(),
                 );
             }
         }
@@ -330,7 +382,13 @@ impl State {
         let path = state.path.as_ref().expect("assigned path");
         match Bindings::read(path) {
             Ok(bindings) => state.bindings = bindings,
-            Err(error) => state.error = Some(crate::tr_format!("{error}. Defaults are active.", "{error}。已启用默认设置。", "{error}。已啟用預設設定。")),
+            Err(error) => {
+                state.error = Some(crate::tr_format!(
+                    "{error}. Defaults are active.",
+                    "{error}。已启用默认设置。",
+                    "{error}。已啟用預設設定。"
+                ))
+            }
         }
         state
     }
@@ -415,12 +473,15 @@ impl State {
             }
             Message::Clear(action) => self.set(action, vec![]),
             Message::Reset(action) => {
-                self.commit(|next| { next.overrides.remove(spec_for(action).id); });
+                self.commit(|next| {
+                    next.overrides.remove(spec_for(action).id);
+                });
             }
             Message::ResetAll => {
                 self.capture = None;
                 self.commit(|next| {
-                    next.overrides.retain(|id, _| !ACTIONS.iter().any(|spec| spec.id == id));
+                    next.overrides
+                        .retain(|id, _| !ACTIONS.iter().any(|spec| spec.id == id));
                 });
             }
             Message::ToggleCategory(category) => {
@@ -434,7 +495,13 @@ impl State {
     fn set(&mut self, action: Action, combos: Vec<String>) {
         let spec = spec_for(action);
         self.commit(|next| {
-            if combos == spec.defaults.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>() {
+            if combos
+                == spec
+                    .defaults
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect::<Vec<_>>()
+            {
                 next.overrides.remove(spec.id);
             } else {
                 next.overrides.insert(spec.id.into(), combos);
@@ -449,8 +516,13 @@ impl State {
                 .ok_or(tr("Open the native library before saving shortcuts"))?;
             let parent = path.parent().ok_or(tr("Missing shortcut directory"))?;
             // The lock survives atomic replacement of the settings file.
-            let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
-                .open(parent.join("desktop-keybinds.lock")).map_err(|e| e.to_string())?;
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(parent.join("desktop-keybinds.lock"))
+                .map_err(|e| e.to_string())?;
             fs2::FileExt::lock_exclusive(&lock).map_err(|e| e.to_string())?;
             let mut next = Bindings::read(path)?;
             change(&mut next);
@@ -470,7 +542,13 @@ impl State {
                 self.bindings = next;
                 self.error = None;
             }
-            Err(error) => self.error = Some(crate::tr_format!("Could not save keyboard shortcuts: {error}", "无法保存键盘快捷键。{error}", "無法儲存鍵盤快速鍵。{error}")),
+            Err(error) => {
+                self.error = Some(crate::tr_format!(
+                    "Could not save keyboard shortcuts: {error}",
+                    "无法保存键盘快捷键。{error}",
+                    "無法儲存鍵盤快速鍵。{error}"
+                ))
+            }
         }
     }
     fn conflict(&self, action: Action) -> Option<&'static str> {
@@ -734,7 +812,10 @@ fn shortcut_search_matches_chinese_english_and_action_ids_but_displays_the_local
             for query in [local, "OPEN SETTINGS", "nav.settings"] {
                 let _ = app.shortcuts.update(Message::Query(query.into()));
                 let labels = element_texts(view(&app));
-                assert!(labels.iter().any(|label| label == expected), "{query}: {labels:?}");
+                assert!(
+                    labels.iter().any(|label| label == expected),
+                    "{query}: {labels:?}"
+                );
                 assert!(labels.iter().any(|label| label == local));
                 assert!(!labels.iter().any(|label| label == tr("Focus composer")));
                 assert!(!labels.iter().any(|label| label == send));
@@ -753,12 +834,18 @@ pub fn view(app: &Mercury) -> Element<'_, AppMessage> {
     let hint = if let Some(opener) = state.shortcut_label(Action::Shortcuts) {
         // Only the shortcut itself is set in the key-symbol face.
         row![
-            text(tr("Click a shortcut to rebind it · ")).size(11).color(p.muted),
+            text(tr("Click a shortcut to rebind it · "))
+                .size(11)
+                .color(p.muted),
             text(opener).size(11).color(p.muted),
             text(tr(" reopens this panel.")).size(11).color(p.muted),
         ]
     } else {
-        row![text(tr("Click a shortcut to rebind it.")).size(11).color(p.muted)]
+        row![
+            text(tr("Click a shortcut to rebind it."))
+                .size(11)
+                .color(p.muted)
+        ]
     };
     let header = row![
         hint.align_y(Alignment::Center),
@@ -807,7 +894,15 @@ pub fn view(app: &Mercury) -> Element<'_, AppMessage> {
             body = body.push(
                 button(
                     row![
-                        ui::icon(if expanded { "chevron-down" } else { "chevron-right" }, 12, p.muted),
+                        ui::icon(
+                            if expanded {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            },
+                            12,
+                            p.muted
+                        ),
                         text(category.label().to_uppercase())
                             .size(10)
                             .color(p.muted)
@@ -858,9 +953,13 @@ pub fn view(app: &Mercury) -> Element<'_, AppMessage> {
             let mut line = row![text(tr(spec.label)).size(13), Space::new().width(Fill)];
             if let Some(conflict) = state.conflict(spec.action) {
                 line = line.push(
-                    text(crate::tr_format!("Also bound to “{conflict}”", "也绑定到“{conflict}”", "也繫結到「{conflict}」"))
-                        .size(10)
-                        .color(p.muted),
+                    text(crate::tr_format!(
+                        "Also bound to “{conflict}”",
+                        "也绑定到“{conflict}”",
+                        "也繫結到「{conflict}」"
+                    ))
+                    .size(10)
+                    .color(p.muted),
                 );
             }
             line = line.push(shortcut);
@@ -892,7 +991,12 @@ pub fn view(app: &Mercury) -> Element<'_, AppMessage> {
     ];
     let rows = readonly
         .into_iter()
-        .filter(|(label, _)| !searching || [*label, tr(label)].iter().any(|s| s.to_lowercase().contains(&query)))
+        .filter(|(label, _)| {
+            !searching
+                || [*label, tr(label)]
+                    .iter()
+                    .any(|s| s.to_lowercase().contains(&query))
+        })
         .collect::<Vec<_>>();
     if !rows.is_empty() {
         body = body.push(text(tr("COMPOSER · FIXED")).size(10).color(p.muted));
@@ -939,7 +1043,10 @@ mod persistence_tests {
         assert!(first.error.is_none() && second.error.is_none());
 
         let _ = first.update(Message::Reset(Action::Sidebar));
-        assert_eq!(State::load(root.path()).combos(Action::Sidebar), vec!["mod+b"]);
+        assert_eq!(
+            State::load(root.path()).combos(Action::Sidebar),
+            vec!["mod+b"]
+        );
         first.set(Action::Terminal, vec!["f7".into()]);
         let _ = second.update(Message::Reset(Action::Models));
         let saved = State::load(root.path());
@@ -987,7 +1094,11 @@ mod persistence_tests {
         let root = tempfile::tempdir().unwrap();
         let start = std::sync::Arc::new(std::sync::Barrier::new(3));
         std::thread::scope(|scope| {
-            for (action, combo) in [(Action::Models, "f8"), (Action::Sidebar, "f9"), (Action::Terminal, "f7")] {
+            for (action, combo) in [
+                (Action::Models, "f8"),
+                (Action::Sidebar, "f9"),
+                (Action::Terminal, "f7"),
+            ] {
                 let start = start.clone();
                 let root = root.path();
                 scope.spawn(move || {
@@ -1012,7 +1123,12 @@ mod persistence_tests {
         state.set(Action::Models, vec!["f8".into()]);
         fs::write(&path, b"{unfinished").unwrap();
         state.set(Action::Sidebar, vec!["f9".into()]);
-        assert!(state.error.as_deref().is_some_and(|error| error.contains("Could not save keyboard shortcuts")));
+        assert!(
+            state
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("Could not save keyboard shortcuts"))
+        );
         assert_eq!(state.combos(Action::Models), vec!["f8"]);
         assert_eq!(state.combos(Action::Sidebar), vec!["mod+b"]);
         assert_eq!(fs::read(&path).unwrap(), b"{unfinished");
@@ -1044,7 +1160,12 @@ mod persistence_tests {
             fs::write(&path, &bytes).unwrap();
             let mut state = State::load(root.path());
             assert_eq!(state.combos(Action::Models), vec!["mod+shift+m"]);
-            assert!(state.error.as_deref().is_some_and(|error| error.contains("Defaults are active")));
+            assert!(
+                state
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("Defaults are active"))
+            );
             state.set(Action::Models, vec!["f8".into()]);
             assert!(state.error.is_some());
             assert_eq!(fs::read(&path).unwrap(), bytes);

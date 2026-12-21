@@ -1,12 +1,12 @@
-use crate::i18n::tr;
 use super::{Action as ModelAction, Mercury, Message};
 use crate::appearance::text;
-use mercury_engine::cliproxyapi::{
-    BillingGateway, CliproxyApiOptions, GroupOverride, Wire, valid_group,
-};
+use crate::i18n::tr;
 use iced::{
     Element, Fill,
     widget::{Space, button, column, pick_list, row, text_input},
+};
+use mercury_engine::cliproxyapi::{
+    BillingGateway, CliproxyApiOptions, GroupOverride, Wire, valid_group,
 };
 use std::sync::Arc;
 

@@ -147,7 +147,10 @@ fn settings_from_the_app_window_leave_the_floating_chat_closed() {
         app.onboarding.open = false;
         assert!(!app.hud.on);
         let _ = app.update(Message::SettingsView(settings::View::Shortcuts));
-        assert!(!app.hud.on && app.hud.window.is_none(), "only an open HUD is left for settings");
+        assert!(
+            !app.hud.on && app.hud.window.is_none(),
+            "only an open HUD is left for settings"
+        );
         assert_eq!(app.settings_view, settings::View::Shortcuts);
     });
 }

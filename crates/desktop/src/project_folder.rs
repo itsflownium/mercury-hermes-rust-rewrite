@@ -20,7 +20,10 @@ pub(super) struct Picker<Owner> {
 
 impl<Owner> Default for Picker<Owner> {
     fn default() -> Self {
-        Self { last: 0, open: None }
+        Self {
+            last: 0,
+            open: None,
+        }
     }
 }
 
@@ -36,7 +39,11 @@ impl<Owner: PartialEq> Picker<Owner> {
             return None;
         }
         self.last = self.last.wrapping_add(1);
-        self.open = Some(Request { id: self.last, owner, add });
+        self.open = Some(Request {
+            id: self.last,
+            owner,
+            add,
+        });
         Some(self.last)
     }
 
@@ -71,19 +78,31 @@ mod tests {
         assert!(picker.is_open(), "the same owner keeps its request");
         picker.retire_unless(&"work");
         assert!(!picker.is_open());
-        assert_eq!(picker.settle(left, &"home"), None, "returning to the owner does not revive it");
+        assert_eq!(
+            picker.settle(left, &"home"),
+            None,
+            "returning to the owner does not revive it"
+        );
         let first = picker.open("home", true).unwrap();
         assert_eq!(picker.open("home", false), None, "one picker at a time");
         assert_eq!(picker.open_request(), Some(first));
         assert_eq!(picker.settle(first.wrapping_add(1), &"home"), None);
-        assert_eq!(picker.open_request(), Some(first), "another request's reply closes nothing");
+        assert_eq!(
+            picker.open_request(),
+            Some(first),
+            "another request's reply closes nothing"
+        );
         assert_eq!(picker.settle(first, &"home"), Some(true));
         assert_eq!(picker.settle(first, &"home"), None, "a reply is used once");
 
         let second = picker.open("home", false).unwrap();
         assert_ne!(second, first);
         assert_eq!(picker.settle(second, &"away"), None, "the owner changed");
-        assert_eq!(picker.open_request(), None, "the stale request is closed all the same");
+        assert_eq!(
+            picker.open_request(),
+            None,
+            "the stale request is closed all the same"
+        );
         let third = picker.open("away", false).unwrap();
         assert_eq!(picker.settle(third, &"away"), Some(false));
     }

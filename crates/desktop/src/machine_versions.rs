@@ -8,10 +8,14 @@
 //! dials one, so a machine that is asleep, offline or not connected is left unknown instead of
 //! being woken to answer. An answer belongs to where its row led when the question went out: an
 //! edited or removed row drops the old answer, and a slower probe never overwrites a newer one.
-use super::{Mercury, Message, connections::{self, Mode}, remote, ui, updates};
+use super::{
+    Mercury, Message,
+    connections::{self, Mode},
+    remote, ui, updates,
+};
 use crate::appearance::text;
-use crate::i18n::{tr, tr_format};
 use crate::gateway_registry::Gateway;
+use crate::i18n::{tr, tr_format};
 use iced::{
     Alignment, Element, Fill, Task,
     widget::{button, column, row},
@@ -56,7 +60,12 @@ pub(super) enum Action {
     /// Ask every saved gateway that already holds a socket open. Never dials one.
     Refresh,
     /// The answer to one probe: its gateway id, ordinal, where the row led, and what it named.
-    Answered { id: String, probe: u64, target: String, result: Result<String, ()> },
+    Answered {
+        id: String,
+        probe: u64,
+        target: String,
+        result: Result<String, ()>,
+    },
 }
 
 /// One line of the About list: a machine, the version it reported and the note beside it.
@@ -114,7 +123,14 @@ impl State {
     /// Store an answer, or mark the row unknown when the machine named no version. `leads` is where
     /// the row leads now, or `None` when it was removed: an answer for a row that moved, or for a
     /// probe a newer one replaced, is dropped.
-    fn adopt(&mut self, id: &str, probe: u64, target: &str, leads: Option<&str>, result: Result<String, ()>) {
+    fn adopt(
+        &mut self,
+        id: &str,
+        probe: u64,
+        target: &str,
+        leads: Option<&str>,
+        result: Result<String, ()>,
+    ) {
         if leads != Some(target) || self.probes.get(id) != Some(&probe) {
             return;
         }
@@ -129,7 +145,9 @@ impl State {
     /// The answer for a row, only while it was asked of where the row leads now.
     fn version(&self, row: &Gateway) -> Option<&Version> {
         let target = self.targets.get(&row.id)?;
-        (*target == leads_to(row)).then(|| self.versions.get(&row.id)).flatten()
+        (*target == leads_to(row))
+            .then(|| self.versions.get(&row.id))
+            .flatten()
     }
 
     /// A removed row's answer, and its probe, go with it.
@@ -144,7 +162,11 @@ impl State {
 /// One tunnel exists at a time, so only the SSH row whose mode and exact SSH configuration the
 /// live connection selection names owns it (`connections::row_connected`). A sibling row never
 /// borrows the tunnel's origin, and therefore never its socket or its version.
-fn ssh_tunnel_origin(live: &connections::Config, tunnel: Option<&str>, row: &Gateway) -> Option<String> {
+fn ssh_tunnel_origin(
+    live: &connections::Config,
+    tunnel: Option<&str>,
+    row: &Gateway,
+) -> Option<String> {
     let url = tunnel?;
     (row.mode == Mode::Ssh && live.mode == Mode::Ssh && live.ssh == row.ssh)
         .then(|| url.trim().trim_end_matches('/').to_owned())
@@ -158,7 +180,10 @@ fn open_origin(app: &Mercury, row: &Gateway) -> Option<String> {
         Mode::Remote | Mode::Cloud => Some(row.url.trim().trim_end_matches('/').to_owned()),
         Mode::Ssh => ssh_tunnel_origin(
             &app.connections.config,
-            app.connections.tunnel.as_ref().map(|tunnel| tunnel.url.as_str()),
+            app.connections
+                .tunnel
+                .as_ref()
+                .map(|tunnel| tunnel.url.as_str()),
             row,
         ),
     }
@@ -174,7 +199,10 @@ fn socket(app: &Mercury, row: &Gateway) -> Option<Arc<remote::Connection>> {
         .chain(active.iter())
         .filter(|socket| socket.is_open())
         .find(|socket| {
-            socket.route.auth_origin().is_some_and(|found| found.trim_end_matches('/') == origin)
+            socket
+                .route
+                .auth_origin()
+                .is_some_and(|found| found.trim_end_matches('/') == origin)
         })
         .cloned()
 }
@@ -182,10 +210,13 @@ fn socket(app: &Mercury, row: &Gateway) -> Option<Arc<remote::Connection>> {
 /// A gateway names its own version in `rpc.discover`. A machine that refuses, names nothing usable
 /// or does not answer in time has not answered.
 async fn question(socket: Arc<remote::Connection>) -> Result<String, ()> {
-    let reply = tokio::time::timeout(ANSWER, socket.ask_open("rpc.discover", serde_json::json!({})))
-        .await
-        .map_err(|_| ())?
-        .map_err(|_| ())?;
+    let reply = tokio::time::timeout(
+        ANSWER,
+        socket.ask_open("rpc.discover", serde_json::json!({})),
+    )
+    .await
+    .map_err(|_| ())?
+    .map_err(|_| ())?;
     reported(&reply).ok_or(())
 }
 
@@ -204,12 +235,19 @@ fn ask(app: &mut Mercury) -> Task<Message> {
     app.machine_versions.forget(&rows);
     let mut asked = Vec::new();
     for row in rows {
-        let Some(socket) = socket(app, &row) else { continue };
+        let Some(socket) = socket(app, &row) else {
+            continue;
+        };
         let target = leads_to(&row);
         let probe = app.machine_versions.begin(&row.id, &target);
         let (id, led) = (row.id.clone(), target.clone());
         asked.push(Task::perform(question(socket), move |result| {
-            Message::MachineVersions(Action::Answered { id: id.clone(), probe, target: led.clone(), result })
+            Message::MachineVersions(Action::Answered {
+                id: id.clone(),
+                probe,
+                target: led.clone(),
+                result,
+            })
         }));
     }
     if asked.is_empty() {
@@ -221,9 +259,15 @@ fn ask(app: &mut Mercury) -> Task<Message> {
 pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
     match action {
         Action::Refresh => ask(app),
-        Action::Answered { id, probe, target, result } => {
+        Action::Answered {
+            id,
+            probe,
+            target,
+            result,
+        } => {
             let leads = app.connections.config.registry.get(&id).map(leads_to);
-            app.machine_versions.adopt(&id, probe, &target, leads.as_deref(), result);
+            app.machine_versions
+                .adopt(&id, probe, &target, leads.as_deref(), result);
             Task::none()
         }
     }
@@ -232,9 +276,19 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
 /// The saved row this window's chat is attached to, if any. `None` is this app's own runtime.
 fn attached(app: &Mercury) -> Option<&str> {
     let socket = app.chat.connection();
-    let origin = socket.as_ref()?.route.auth_origin()?.trim().trim_end_matches('/').to_owned();
+    let origin = socket
+        .as_ref()?
+        .route
+        .auth_origin()?
+        .trim()
+        .trim_end_matches('/')
+        .to_owned();
     let live = &app.connections.config;
-    let tunnel = app.connections.tunnel.as_ref().map(|tunnel| tunnel.url.as_str());
+    let tunnel = app
+        .connections
+        .tunnel
+        .as_ref()
+        .map(|tunnel| tunnel.url.as_str());
     app.connections
         .config
         .registry
@@ -285,7 +339,10 @@ fn machine_reading(app: &Mercury, row: &Gateway) -> Reading {
             tr("Version unknown").to_owned(),
             tr("The gateway did not answer within 8 seconds.").to_owned(),
         ),
-        None => (tr("Version unknown").to_owned(), tr("Not connected.").to_owned()),
+        None => (
+            tr("Version unknown").to_owned(),
+            tr("Not connected.").to_owned(),
+        ),
     };
     Reading {
         label: row.label.clone(),
@@ -316,20 +373,26 @@ pub(super) fn view(app: &Mercury) -> Element<'static, Message> {
     let p = ui::palette(app.dark);
     let mut body = column![].spacing(10);
     for reading in readings(app) {
-        let mut label = row![text(reading.label).size(13)].spacing(6).align_y(Alignment::Center);
+        let mut label = row![text(reading.label).size(13)]
+            .spacing(6)
+            .align_y(Alignment::Center);
         if reading.app {
             label = label.push(text(tr("This app")).size(11).color(p.muted));
         }
         if reading.window {
             label = label.push(text(tr("This window")).size(11).color(p.muted));
         }
-        let mut right = column![text(reading.version).size(12)].spacing(2).align_x(Alignment::End);
+        let mut right = column![text(reading.version).size(12)]
+            .spacing(2)
+            .align_x(Alignment::End);
         if !reading.note.is_empty() {
             right = right.push(text(reading.note).size(11).color(p.muted));
         }
         body = body.push(
             row![
-                column![label, text(reading.target).size(11).color(p.muted)].spacing(2).width(Fill),
+                column![label, text(reading.target).size(11).color(p.muted)]
+                    .spacing(2)
+                    .width(Fill),
                 right,
             ]
             .spacing(12)

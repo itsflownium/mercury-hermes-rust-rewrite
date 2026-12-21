@@ -2,10 +2,14 @@
 //! rail carries the standing Sign in (portal-free-tier-sign-in.tsx), the availability notice shows
 //! once, and a browser check the account service asks for opens in the user's browser.
 //! The engine (`mercury_engine::free_tier`) owns the identity; this is only its chrome.
-use crate::i18n::tr;
 use super::{Mercury, Message, Screen, settings};
-use mercury_engine::{Config, free_tier::{FreeTier, Install, Status}, portal};
+use crate::i18n::tr;
 use iced::{Subscription, Task};
+use mercury_engine::{
+    Config,
+    free_tier::{FreeTier, Install, Status},
+    portal,
+};
 use serde_json::{Value, json};
 use std::{fmt, time::Duration};
 
@@ -23,8 +27,11 @@ pub enum Action {
 impl fmt::Debug for Action {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Claimed(_) => "FreeTierClaimed", Self::Refresh => "FreeTierRefresh", Self::SignIn => "FreeTierSignIn",
-            Self::Poll => "FreeTierPoll", Self::Polled(_) => "FreeTierPolled",
+            Self::Claimed(_) => "FreeTierClaimed",
+            Self::Refresh => "FreeTierRefresh",
+            Self::SignIn => "FreeTierSignIn",
+            Self::Poll => "FreeTierPoll",
+            Self::Polled(_) => "FreeTierPolled",
         })
     }
 }
@@ -39,7 +46,11 @@ pub struct State {
 impl State {
     /// A signed-out user who should see the standing Sign in: the free tier carries inference, or an
     /// identity exists without it.
-    pub fn sign_in_open(&self) -> bool { self.status.as_ref().is_some_and(|status| status.available || status.has_guest) }
+    pub fn sign_in_open(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(|status| status.available || status.has_guest)
+    }
     pub fn subscription(&self, running: bool) -> Subscription<Message> {
         if running && self.status.as_ref().is_some_and(|status| status.available) {
             iced::time::every(Duration::from_secs(2)).map(|_| Message::FreeTier(Action::Poll))
@@ -51,15 +62,21 @@ impl State {
 
 /// What the free tier needs to know about this window's provider.
 pub fn install(config: &Config) -> Install {
-    Install { signed_in: portal::is_available(), provider_configured: !portal::is_portal(&config.base_url) || !config.api_key.is_empty() }
+    Install {
+        signed_in: portal::is_available(),
+        provider_configured: !portal::is_portal(&config.base_url) || !config.api_key.is_empty(),
+    }
 }
 
 /// This OS user's first launch (an empty data directory): reserve the trial before the app writes
 /// anything there.
 pub fn reserve_on_first_launch() {
-    let Ok(dir) = mercury_engine::Session::default_dir() else { return };
+    let Ok(dir) = mercury_engine::Session::default_dir() else {
+        return;
+    };
     if std::fs::read_dir(&dir).map_or(true, |mut entries| entries.next().is_none())
-        && let Ok(tier) = FreeTier::local() {
+        && let Ok(tier) = FreeTier::local()
+    {
         let _ = tier.reserve();
     }
 }
@@ -67,30 +84,54 @@ pub fn reserve_on_first_launch() {
 /// Read the status, and claim the trial when nothing blocks it. The claim is a task, so it runs
 /// only in the real app (never in a scripted capture, which must not reach the account service).
 pub fn boot(config: &Config) -> (State, Task<Message>) {
-    let Ok(tier) = FreeTier::local() else { return (State::default(), Task::none()) };
+    let Ok(tier) = FreeTier::local() else {
+        return (State::default(), Task::none());
+    };
     let install = install(config);
     let status = tier.status(install);
     let captured = cfg!(feature = "ui-test") && std::env::var_os("MERCURY_TEST_CAPTURE").is_some();
     let claim = if status.enabled && !status.has_guest && !captured {
-        Task::perform(async move {
-            let tier = FreeTier::local().map_err(|error| error.to_string())?;
-            tier.claim(install, false).await.map_err(|error| error.to_string())
-        }, |result| Message::FreeTier(Action::Claimed(result)))
+        Task::perform(
+            async move {
+                let tier = FreeTier::local().map_err(|error| error.to_string())?;
+                tier.claim(install, false)
+                    .await
+                    .map_err(|error| error.to_string())
+            },
+            |result| Message::FreeTier(Action::Claimed(result)),
+        )
     } else {
         Task::none()
     };
-    (State { status: Some(status), opened: None }, claim)
+    (
+        State {
+            status: Some(status),
+            opened: None,
+        },
+        claim,
+    )
 }
 
 #[test]
 fn capture_flag_only_suppresses_the_trial_in_ui_test_builds() {
-    if !crate::interaction_tests::in_profile_with(&[("MERCURY_TEST_CAPTURE", "1")]) { return; }
+    if !crate::interaction_tests::in_profile_with(&[("MERCURY_TEST_CAPTURE", "1")]) {
+        return;
+    }
     FreeTier::local().unwrap().reserve().unwrap();
-    let config = Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None,
-        base_url: portal::INFERENCE.into(), model: portal::AUTO_MODEL.into(), api_key: String::new() };
+    let config = Config {
+        kind: Default::default(),
+        commandcode_env_zdr: None,
+        cliproxyapi: None,
+        base_url: portal::INFERENCE.into(),
+        model: portal::AUTO_MODEL.into(),
+        api_key: String::new(),
+    };
     let (state, task) = boot(&config);
     assert!(state.status.unwrap().enabled);
-    assert_eq!(iced_runtime::task::into_stream(task).is_none(), cfg!(feature = "ui-test"));
+    assert_eq!(
+        iced_runtime::task::into_stream(task).is_none(),
+        cfg!(feature = "ui-test")
+    );
 }
 
 pub fn update(app: &mut Mercury, action: Action) -> Task<Message> {
@@ -107,16 +148,25 @@ pub fn update(app: &mut Mercury, action: Action) -> Task<Message> {
             app.update(Message::SettingsView(settings::View::Accounts))
         }
         Action::Poll => match app.chat_connection() {
-            Ok(conn) => Task::perform(async move { conn.request("free_tier.status", json!({})).await }, |result| Message::FreeTier(Action::Polled(result))),
+            Ok(conn) => Task::perform(
+                async move { conn.request("free_tier.status", json!({})).await },
+                |result| Message::FreeTier(Action::Polled(result)),
+            ),
             Err(_) => Task::none(),
         },
         Action::Polled(Ok(status)) => {
             let challenge = &status["challenge"];
-            if let (Some(url), Some(attempt)) = (challenge["url"].as_str(), challenge["attempt"].as_u64()) {
+            if let (Some(url), Some(attempt)) =
+                (challenge["url"].as_str(), challenge["attempt"].as_u64())
+            {
                 let key = (url.to_owned(), attempt as u32);
                 if app.free_tier.opened.as_ref() != Some(&key) {
                     app.free_tier.opened = Some(key);
-                    app.note(challenge["message"].as_str().unwrap_or(tr("Finish the quick check in your browser.")));
+                    app.note(
+                        challenge["message"]
+                            .as_str()
+                            .unwrap_or(tr("Finish the quick check in your browser.")),
+                    );
                     return app.update(Message::Link(url.to_owned()));
                 }
             }
@@ -128,9 +178,16 @@ pub fn update(app: &mut Mercury, action: Action) -> Task<Message> {
 
 /// Keep the answer, and show the availability notice once per identity.
 fn settle(app: &mut Mercury, status: Status) -> Task<Message> {
-    if status.notice_pending && FreeTier::local().and_then(|tier| tier.ack_notice()).unwrap_or(false) {
+    if status.notice_pending
+        && FreeTier::local()
+            .and_then(|tier| tier.ack_notice())
+            .unwrap_or(false)
+    {
         app.note(tr(NOTICE));
     }
-    app.free_tier.status = Some(Status { notice_pending: false, ..status });
+    app.free_tier.status = Some(Status {
+        notice_pending: false,
+        ..status
+    });
     Task::none()
 }

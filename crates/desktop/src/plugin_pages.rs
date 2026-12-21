@@ -7,7 +7,12 @@
 use crate::i18n::tr;
 use iced::Color;
 use regex::Regex;
-use std::{fmt::Write, fs, path::{Path, PathBuf}, sync::LazyLock};
+use std::{
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 const REACT: &str = include_str!("../assets/plugin-page/react.production.min.js");
 const REACT_DOM: &str = include_str!("../assets/plugin-page/react-dom.production.min.js");
@@ -21,19 +26,38 @@ pub(super) struct Page {
 }
 
 fn valid(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && !id.starts_with('.')
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    !id.is_empty()
+        && id.len() <= 64
+        && !id.starts_with('.')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 /// The profile's enabled plugins that have a desktop part.
 pub(super) fn discover(root: &Path, installed: &[mercury_engine::plugins::Installed]) -> Vec<Page> {
-    let mut pages: Vec<Page> = installed.iter().filter(|plugin| plugin.enabled && valid(&plugin.name))
-        .map(|plugin| Page { id: plugin.name.clone(), source: root.join("plugins").join(&plugin.name).join("desktop/plugin.js") })
+    let mut pages: Vec<Page> = installed
+        .iter()
+        .filter(|plugin| plugin.enabled && valid(&plugin.name))
+        .map(|plugin| Page {
+            id: plugin.name.clone(),
+            source: root
+                .join("plugins")
+                .join(&plugin.name)
+                .join("desktop/plugin.js"),
+        })
         .collect();
-    for entry in fs::read_dir(root.join("desktop-plugins")).into_iter().flatten().flatten() {
+    for entry in fs::read_dir(root.join("desktop-plugins"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         let id = entry.file_name().to_string_lossy().into_owned();
         if valid(&id) && !pages.iter().any(|page| page.id == id) {
-            pages.push(Page { source: entry.path().join("plugin.js"), id });
+            pages.push(Page {
+                source: entry.path().join("plugin.js"),
+                id,
+            });
         }
     }
     pages.retain(|page| page.source.is_file());
@@ -43,12 +67,23 @@ pub(super) fn discover(root: &Path, installed: &[mercury_engine::plugins::Instal
 
 /// Turn the plugin's module into a script: its three possible imports and its default export.
 fn script(source: &str) -> Result<String, String> {
-    static IMPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^[ \t]*import\s+(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:\*\s+as\s+([A-Za-z_$][\w$]*)\s*)?(?:\{([^}]*)\}\s*)?from\s*['"]([^'"]+)['"][ \t]*;?"#).unwrap());
-    static BARE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^[ \t]*import\s*['"]([^'"]+)['"]"#).unwrap());
-    static DEFAULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^[ \t]*export\s+default\s+").unwrap());
-    static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^[ \t]*export\s+(const|let|var|function|class|async)\b").unwrap());
+    static IMPORT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?m)^[ \t]*import\s+(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:\*\s+as\s+([A-Za-z_$][\w$]*)\s*)?(?:\{([^}]*)\}\s*)?from\s*['"]([^'"]+)['"][ \t]*;?"#).unwrap()
+    });
+    static BARE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?m)^[ \t]*import\s*['"]([^'"]+)['"]"#).unwrap());
+    static DEFAULT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^[ \t]*export\s+default\s+").unwrap());
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^[ \t]*export\s+(const|let|var|function|class|async)\b").unwrap()
+    });
     if let Some(found) = BARE.captures(source) {
-        return Err(crate::tr_format!("It imports {}, which desktop plugins cannot", "桌面插件无法导入 {}", "桌面外掛程式無法匯入 {}", &found[1]));
+        return Err(crate::tr_format!(
+            "It imports {}, which desktop plugins cannot",
+            "桌面插件无法导入 {}",
+            "桌面外掛程式無法匯入 {}",
+            &found[1]
+        ));
     }
     if DEFAULT.find_iter(source).count() != 1 {
         return Err(tr("It needs exactly one default export").into());
@@ -56,12 +91,26 @@ fn script(source: &str) -> Result<String, String> {
     let text = IMPORT.replace_all(source, |found: &regex::Captures| {
         let module = serde_json::to_string(&found[4]).unwrap_or_default();
         let mut out = String::new();
-        if let Some(name) = found.get(1) { let _ = write!(out, "const {} = __import({module}).default;", name.as_str()); }
-        if let Some(name) = found.get(2) { let _ = write!(out, "const {} = __import({module});", name.as_str()); }
+        if let Some(name) = found.get(1) {
+            let _ = write!(out, "const {} = __import({module}).default;", name.as_str());
+        }
+        if let Some(name) = found.get(2) {
+            let _ = write!(out, "const {} = __import({module});", name.as_str());
+        }
         if let Some(names) = found.get(3) {
-            let names = names.as_str().split(',').map(str::trim).filter(|name| !name.is_empty())
-                .map(|name| name.split_once(" as ").map_or_else(|| name.to_owned(), |(from, to)| format!("{}: {}", from.trim(), to.trim())))
-                .collect::<Vec<_>>().join(", ");
+            let names = names
+                .as_str()
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(|name| {
+                    name.split_once(" as ").map_or_else(
+                        || name.to_owned(),
+                        |(from, to)| format!("{}: {}", from.trim(), to.trim()),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
             let _ = write!(out, "const {{ {names} }} = __import({module});");
         }
         // Keep line numbers the same in error messages.
@@ -83,7 +132,13 @@ fn css(color: Color) -> String {
 
 /// Write the page's file and return it. `colors` are the background, foreground, muted and border.
 pub(super) fn build(data: &Path, page: &Page, colors: [Color; 4]) -> Result<PathBuf, String> {
-    let fail = |error: std::io::Error| crate::tr_format!("Could not open the plugin page: {error}", "无法打开插件页面。{error}", "無法開啟外掛程式頁面。{error}");
+    let fail = |error: std::io::Error| {
+        crate::tr_format!(
+            "Could not open the plugin page: {error}",
+            "无法打开插件页面。{error}",
+            "無法開啟外掛程式頁面。{error}"
+        )
+    };
     if fs::metadata(&page.source).map_err(fail)?.len() > MAX_SOURCE {
         return Err(tr("The plugin's page is too large").into());
     }
@@ -92,10 +147,17 @@ pub(super) fn build(data: &Path, page: &Page, colors: [Color; 4]) -> Result<Path
     let id = serde_json::to_string(&page.id).unwrap_or_default();
     let body = match script(&source) {
         // A plugin that fails to parse or run must not take the page's own code with it.
-        Ok(text) => format!("<script>window.onerror = message => {{ __fail(message); return true }}</script>\n<script>(() => {{\n{}\n;__start(__plugin)\n}})()</script>", inline(&text)),
-        Err(error) => format!("<script>__fail({})</script>", inline(&serde_json::to_string(&error).unwrap_or_default())),
+        Ok(text) => format!(
+            "<script>window.onerror = message => {{ __fail(message); return true }}</script>\n<script>(() => {{\n{}\n;__start(__plugin)\n}})()</script>",
+            inline(&text)
+        ),
+        Err(error) => format!(
+            "<script>__fail({})</script>",
+            inline(&serde_json::to_string(&error).unwrap_or_default())
+        ),
     };
-    let html = format!("<!doctype html><html><head><meta charset=\"utf-8\">\
+    let html = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\">\
 <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:\">\
 <style>:root{{--ui-text:{foreground};--ui-text-tertiary:{muted};--ui-border:{border}}}\
 body{{margin:0;padding:16px;background:{background};color:{foreground};font:14px system-ui,sans-serif}}\
@@ -104,7 +166,10 @@ button[aria-current=true]{{border-color:{foreground}}}.problem{{color:{muted}}}\
 #notice{{position:fixed;right:16px;bottom:16px;padding:8px 12px;border:1px solid {border};border-radius:8px;background:{background}}}</style></head>\
 <body><div id=\"page\"></div><div id=\"notice\" hidden></div>\
 <script>globalThis.__pluginId = {id}</script><script>{}</script><script>{}</script><script>{}</script>\n{body}</body></html>",
-        inline(REACT), inline(REACT_DOM), inline(HOST));
+        inline(REACT),
+        inline(REACT_DOM),
+        inline(HOST)
+    );
     // A folder of its own: the webview lets a page read its folder.
     let folder = data.join("plugin-pages").join(&page.id);
     fs::create_dir_all(&folder).map_err(fail)?;
@@ -136,10 +201,21 @@ export default {
     #[test]
     fn a_module_becomes_a_script_with_the_same_lines() {
         let text = script(PLUGIN).unwrap();
-        assert!(text.contains(r#"const { host, haptic: tap, useValue } = __import("@hermes/plugin-sdk");"#), "{text}");
-        assert!(text.contains(r#"const React = __import("react").default;const { useState } = __import("react");"#));
+        assert!(
+            text.contains(
+                r#"const { host, haptic: tap, useValue } = __import("@hermes/plugin-sdk");"#
+            ),
+            "{text}"
+        );
+        assert!(text.contains(
+            r#"const React = __import("react").default;const { useState } = __import("react");"#
+        ));
         assert!(text.contains(r#"const runtime = __import("react/jsx-runtime");"#));
-        assert!(text.contains("const __plugin = {") && text.contains("\nconst VERSION = 1") && !text.contains("export"));
+        assert!(
+            text.contains("const __plugin = {")
+                && text.contains("\nconst VERSION = 1")
+                && !text.contains("export")
+        );
         assert_eq!(text.lines().count(), PLUGIN.lines().count());
         assert!(script("import 'node:fs'\nexport default {}").is_err());
         assert!(script("const x = 1").is_err());
@@ -148,17 +224,47 @@ export default {
     #[test]
     fn pages_come_from_enabled_plugins_and_are_closed_off() {
         let root = tempfile::tempdir().unwrap();
-        for folder in ["plugins/on/desktop", "plugins/off/desktop", "desktop-plugins/hello", "desktop-plugins/..evil"] {
+        for folder in [
+            "plugins/on/desktop",
+            "plugins/off/desktop",
+            "desktop-plugins/hello",
+            "desktop-plugins/..evil",
+        ] {
             fs::create_dir_all(root.path().join(folder)).unwrap();
             fs::write(root.path().join(folder).join("plugin.js"), PLUGIN).unwrap();
         }
-        let plugin = |name: &str, enabled| mercury_engine::plugins::Installed { name: name.into(), enabled, ..Default::default() };
-        let pages = discover(root.path(), &[plugin("on", true), plugin("off", false), plugin("no-page", true)]);
-        assert_eq!(pages.iter().map(|page| page.id.as_str()).collect::<Vec<_>>(), ["hello", "on"]);
-        let file = build(root.path(), &pages[0], [Color::WHITE, Color::BLACK, Color::BLACK, Color::BLACK]).unwrap();
+        let plugin = |name: &str, enabled| mercury_engine::plugins::Installed {
+            name: name.into(),
+            enabled,
+            ..Default::default()
+        };
+        let pages = discover(
+            root.path(),
+            &[
+                plugin("on", true),
+                plugin("off", false),
+                plugin("no-page", true),
+            ],
+        );
+        assert_eq!(
+            pages
+                .iter()
+                .map(|page| page.id.as_str())
+                .collect::<Vec<_>>(),
+            ["hello", "on"]
+        );
+        let file = build(
+            root.path(),
+            &pages[0],
+            [Color::WHITE, Color::BLACK, Color::BLACK, Color::BLACK],
+        )
+        .unwrap();
         let html = fs::read_to_string(file).unwrap();
         assert!(html.contains("default-src 'none'") && !html.contains("connect-src"));
-        assert!(html.contains(r"'<\/script><\!--'"), "plugin text cannot end its script");
+        assert!(
+            html.contains(r"'<\/script><\!--'"),
+            "plugin text cannot end its script"
+        );
         // The id, React, React DOM, the host, the error handler and the plugin; React itself contains "<script>".
         assert_eq!(html.matches("</script>").count(), 6);
     }
@@ -181,7 +287,24 @@ function Counter() {
 export default { id: 'demo', register(ctx) { ctx.register({ id: 'p', area: 'routes', title: 'Counter', data: { path: '/c' }, render: () => jsx(Counter, {}) });
   ctx.register({ id: 'q', area: 'panes', title: 'Broken', render: () => { throw new Error('boom') } }) } }
 "#).unwrap();
-        let page = Page { id: "demo".into(), source };
-        println!("{}", build(&root, &page, [Color::WHITE, Color::BLACK, Color::from_rgb8(120, 120, 120), Color::from_rgb8(200, 200, 200)]).unwrap().display());
+        let page = Page {
+            id: "demo".into(),
+            source,
+        };
+        println!(
+            "{}",
+            build(
+                &root,
+                &page,
+                [
+                    Color::WHITE,
+                    Color::BLACK,
+                    Color::from_rgb8(120, 120, 120),
+                    Color::from_rgb8(200, 200, 200)
+                ]
+            )
+            .unwrap()
+            .display()
+        );
     }
 }

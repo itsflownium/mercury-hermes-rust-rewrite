@@ -1,8 +1,8 @@
 //! Mercury welcome screen for new conversations.
 
-use crate::i18n::tr;
-use crate::appearance::text;
 use super::{Mercury, Message, ui};
+use crate::appearance::text;
+use crate::i18n::tr;
 use iced::{
     Alignment, Element, Fill,
     widget::{Space, column, container, image, row},
@@ -59,9 +59,15 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     };
     let (size, gap) = wordmark_layout(app.intro_width);
     let wordmark = row![
-        image(ui::static_image(include_bytes!("../../../assets/icon.png").as_slice()))
-            .width(size).height(size),
-        text("Mercury").size(size).font(ui::medium()).color(wordmark_color),
+        image(ui::static_image(
+            include_bytes!("../../../assets/icon.png").as_slice()
+        ))
+        .width(size)
+        .height(size),
+        text("Mercury")
+            .size(size)
+            .font(ui::medium())
+            .color(wordmark_color),
     ]
     .spacing(gap)
     .align_y(Alignment::Center);
@@ -87,11 +93,15 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     // The official composer overlays its full-height thread. This native
     // surface gives the composer its own layout row, so restore half that
     // compact row's height when centering the intro inside the remaining space.
-    iced::widget::sensor(container(column![Space::new().height(48), intro])
-        .padding([24, 32])
-        .width(Fill)
-        .height(Fill)
-        .center_x(Fill)
-        .center_y(Fill)).on_show(Message::IntroSize).on_resize(Message::IntroSize)
-        .into()
+    iced::widget::sensor(
+        container(column![Space::new().height(48), intro])
+            .padding([24, 32])
+            .width(Fill)
+            .height(Fill)
+            .center_x(Fill)
+            .center_y(Fill),
+    )
+    .on_show(Message::IntroSize)
+    .on_resize(Message::IntroSize)
+    .into()
 }

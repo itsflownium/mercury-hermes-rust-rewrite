@@ -302,7 +302,9 @@ impl Mercury {
                 self.voice.discovery = Discovery::Failed(failure);
                 if self.voice.pending_speech.take().is_some() || self.voice.conversation {
                     self.voice.conversation = false;
-                    self.voice.error.get_or_insert_with(|| failure.message().into());
+                    self.voice
+                        .error
+                        .get_or_insert_with(|| failure.message().into());
                 }
                 return Task::none();
             }

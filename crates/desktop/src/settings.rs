@@ -4,9 +4,9 @@
 //! app/overlays/overlay-{view,split-layout,breadcrumb-header}.tsx,
 //! components/onboarding/{providers,flow}.tsx and i18n/en{,_onboarding}.ts.
 //! Tabler outline icon paths are from tabler/tabler-icons (MIT).
-use crate::i18n::tr;
-use crate::appearance::text;
 use super::{Mercury, Message, Screen, ui};
+use crate::appearance::text;
+use crate::i18n::tr;
 use iced::{
     Alignment, Border, Color, Element, Fill, Font, Length, Padding,
     widget::{
@@ -101,28 +101,48 @@ pub(super) fn imports(app: &Mercury) -> Element<'_, Message> {
     responsive(move |size| shell(app, size.width, true)).into()
 }
 
-pub(super) fn page(app: &Mercury, view: View, compact: bool) -> (&'static str, Element<'_, Message>) {
+pub(super) fn page(
+    app: &Mercury,
+    view: View,
+    compact: bool,
+) -> (&'static str, Element<'_, Message>) {
     match view {
         View::Models => (
             tr("Model"),
-            settings_content(column![
-                super::models::model_rows(app, compact),
-                super::models::fallbacks::view(app),
-            ].spacing(16).into()),
+            settings_content(
+                column![
+                    super::models::model_rows(app, compact),
+                    super::models::fallbacks::view(app),
+                ]
+                .spacing(16)
+                .into(),
+            ),
         ),
-        View::About=>(tr("About"),about(app)),
-        View::Billing=>(tr("Billing"),super::billing::view(app)),
-        View::Vault=>(tr("Credential Vault"),super::vault::view(app)),
-        View::Voice=>(tr("Voice"),super::voice::view(app)),
-        View::Notifications=>(tr("Notifications"),super::notifications::view(app)),
-        View::Gateways=>(tr("Gateways"),super::connections::view(app)),
-        View::Teams=>(tr("Teams"),super::teams::view(app)),
-        View::Backup=>(tr("Backup"),super::backup::view(app)),
-        View::Appearance=>(tr("Appearance"),super::appearance::view(app)),
-        View::Shortcuts=>(tr("Keyboard Shortcuts"),super::shortcuts::view(app)),
-        page @ (View::Chat|View::Workspace|View::Safety|View::Memory|View::Advanced|View::Sessions) =>{
-            let title=match page{View::Chat=>tr("Chat"),View::Workspace=>tr("Workspace"),View::Safety=>tr("Safety"),View::Memory=>tr("Memory & Context"),View::Advanced=>tr("Advanced"),_=>tr("Sessions")};
-            (title, super::profile_settings::view(app,page))
+        View::About => (tr("About"), about(app)),
+        View::Billing => (tr("Billing"), super::billing::view(app)),
+        View::Vault => (tr("Credential Vault"), super::vault::view(app)),
+        View::Voice => (tr("Voice"), super::voice::view(app)),
+        View::Notifications => (tr("Notifications"), super::notifications::view(app)),
+        View::Gateways => (tr("Gateways"), super::connections::view(app)),
+        View::Teams => (tr("Teams"), super::teams::view(app)),
+        View::Backup => (tr("Backup"), super::backup::view(app)),
+        View::Appearance => (tr("Appearance"), super::appearance::view(app)),
+        View::Shortcuts => (tr("Keyboard Shortcuts"), super::shortcuts::view(app)),
+        page @ (View::Chat
+        | View::Workspace
+        | View::Safety
+        | View::Memory
+        | View::Advanced
+        | View::Sessions) => {
+            let title = match page {
+                View::Chat => tr("Chat"),
+                View::Workspace => tr("Workspace"),
+                View::Safety => tr("Safety"),
+                View::Memory => tr("Memory & Context"),
+                View::Advanced => tr("Advanced"),
+                _ => tr("Sessions"),
+            };
+            (title, super::profile_settings::view(app, page))
         }
         View::Accounts => (tr("Accounts"), accounts(app)),
         View::ApiKeys => (tr("API keys"), api_keys(app)),
@@ -260,7 +280,10 @@ fn import_is_visible_under_sessions_and_searchable_from_other_settings() {
     use crate::interaction_tests::{element_texts, isolated_ui_test};
     isolated_ui_test(|| {
         let (mut app, _) = Mercury::new();
-        for (language, label) in [(Language::Simplified, "导入"), (Language::Traditional, "匯入")] {
+        for (language, label) in [
+            (Language::Simplified, "导入"),
+            (Language::Traditional, "匯入"),
+        ] {
             activate(Some(language));
             for (view, importing, search, visible) in [
                 (View::Appearance, false, "", false),
@@ -272,7 +295,11 @@ fn import_is_visible_under_sessions_and_searchable_from_other_settings() {
             ] {
                 app.settings_query = search.into();
                 let labels = element_texts(navigation(&app, view, importing));
-                assert_eq!(labels.iter().any(|s| s == label), visible, "{view:?} {search}");
+                assert_eq!(
+                    labels.iter().any(|s| s == label),
+                    visible,
+                    "{view:?} {search}"
+                );
             }
         }
     });
@@ -283,58 +310,251 @@ fn navigation<'a>(app: &'a Mercury, view: View, importing: bool) -> Element<'a, 
     let query = app.settings_query.trim().to_lowercase();
     let visible = |label: &str| query.is_empty() || label.to_lowercase().contains(&query);
     let mut nav = column![].spacing(4);
-    let push = |nav: iced::widget::Column<'a, Message>, glyph: &'static str, name: &'static str, keywords: &str, active: bool, nested: bool, message: Message| {
-        if [name, keywords, tr(name), tr(keywords)].into_iter().any(visible) {
+    let push = |nav: iced::widget::Column<'a, Message>,
+                glyph: &'static str,
+                name: &'static str,
+                keywords: &str,
+                active: bool,
+                nested: bool,
+                message: Message| {
+        if [name, keywords, tr(name), tr(keywords)]
+            .into_iter()
+            .any(visible)
+        {
             nav.push(nav_item(glyph, tr(name), active, nested, message, app.dark))
-        } else { nav }
+        } else {
+            nav
+        }
     };
     // Section order of SECTIONS + navGroups in settings/index.tsx.
-    nav = push(nav, "cpu", "Model", "models provider", !importing && view == View::Models, false, Message::SettingsView(View::Models));
+    nav = push(
+        nav,
+        "cpu",
+        "Model",
+        "models provider",
+        !importing && view == View::Models,
+        false,
+        Message::SettingsView(View::Models),
+    );
     for (page, name, glyph, keywords) in [
-        (View::Chat, "Chat", "comment", "behavior personality timezone"),
-        (View::Appearance, "Appearance", "palette", "display color light dark system theme typeface backdrop font size zoom reopen language"),
-        (View::Workspace, "Workspace", "folder", "files projects working directory"),
-        (View::Safety, "Safety", "shield", "approval timeout permissions"),
-        (View::Memory, "Memory & Context", "brain", "memory provider Reliquary Markdown notes external MCP user profile character limit"),
-        (View::Voice, "Voice", "mic", "dictation speech microphone read aloud"),
-        (View::Advanced, "Advanced", "settings", "runtime output keep awake"),
-        (View::Vault, "Credential Vault", "key", "password login credential domain"),
-        (View::Notifications, "Notifications", "bell", "approval needed response ready turn failed mute sounds"),
-        (View::Billing, "Billing", "card", "account credit balance spending payment method"),
-    ] { nav = push(nav, glyph, name, keywords, !importing && view == page, false, Message::SettingsView(page)); }
+        (
+            View::Chat,
+            "Chat",
+            "comment",
+            "behavior personality timezone",
+        ),
+        (
+            View::Appearance,
+            "Appearance",
+            "palette",
+            "display color light dark system theme typeface backdrop font size zoom reopen language",
+        ),
+        (
+            View::Workspace,
+            "Workspace",
+            "folder",
+            "files projects working directory",
+        ),
+        (
+            View::Safety,
+            "Safety",
+            "shield",
+            "approval timeout permissions",
+        ),
+        (
+            View::Memory,
+            "Memory & Context",
+            "brain",
+            "memory provider Reliquary Markdown notes external MCP user profile character limit",
+        ),
+        (
+            View::Voice,
+            "Voice",
+            "mic",
+            "dictation speech microphone read aloud",
+        ),
+        (
+            View::Advanced,
+            "Advanced",
+            "settings",
+            "runtime output keep awake",
+        ),
+        (
+            View::Vault,
+            "Credential Vault",
+            "key",
+            "password login credential domain",
+        ),
+        (
+            View::Notifications,
+            "Notifications",
+            "bell",
+            "approval needed response ready turn failed mute sounds",
+        ),
+        (
+            View::Billing,
+            "Billing",
+            "card",
+            "account credit balance spending payment method",
+        ),
+    ] {
+        nav = push(
+            nav,
+            glyph,
+            name,
+            keywords,
+            !importing && view == page,
+            false,
+            Message::SettingsView(page),
+        );
+    }
     let providers = matches!(view, View::Accounts | View::ApiKeys | View::CustomEndpoints);
     // While its pages are listed beneath it, the selected page carries the highlight, not the group.
-    nav = push(nav, "bolt", "Providers", "accounts api keys custom endpoints", false, false, Message::SettingsView(View::Accounts));
+    nav = push(
+        nav,
+        "bolt",
+        "Providers",
+        "accounts api keys custom endpoints",
+        false,
+        false,
+        Message::SettingsView(View::Accounts),
+    );
     if providers || !query.is_empty() {
-        for (glyph, name, page) in [("account", "Accounts", View::Accounts), ("key", "API keys", View::ApiKeys), ("globe", "Custom Endpoints", View::CustomEndpoints)] {
-            nav = push(nav, glyph, name, "providers", !importing && view == page, true, Message::SettingsView(page));
+        for (glyph, name, page) in [
+            ("account", "Accounts", View::Accounts),
+            ("key", "API keys", View::ApiKeys),
+            ("globe", "Custom Endpoints", View::CustomEndpoints),
+        ] {
+            nav = push(
+                nav,
+                glyph,
+                name,
+                "providers",
+                !importing && view == page,
+                true,
+                Message::SettingsView(page),
+            );
         }
     }
-    nav = push(nav, "globe", "Gateways", "local gateway connection", !importing && view == View::Gateways, false, Message::SettingsView(View::Gateways));
-    nav = push(nav, "account", "Teams", "members roles permissions audit", !importing && view == View::Teams, false, Message::SettingsView(View::Teams));
-    nav = push(nav, "keyboard", "Keyboard Shortcuts", "keybinds hotkeys", !importing && view == View::Shortcuts, false, Message::SettingsView(View::Shortcuts));
-    nav = push(nav, "archive", "Sessions", "archived import", !importing && view == View::Sessions, false, Message::SettingsView(View::Sessions));
+    nav = push(
+        nav,
+        "globe",
+        "Gateways",
+        "local gateway connection",
+        !importing && view == View::Gateways,
+        false,
+        Message::SettingsView(View::Gateways),
+    );
+    nav = push(
+        nav,
+        "account",
+        "Teams",
+        "members roles permissions audit",
+        !importing && view == View::Teams,
+        false,
+        Message::SettingsView(View::Teams),
+    );
+    nav = push(
+        nav,
+        "keyboard",
+        "Keyboard Shortcuts",
+        "keybinds hotkeys",
+        !importing && view == View::Shortcuts,
+        false,
+        Message::SettingsView(View::Shortcuts),
+    );
+    nav = push(
+        nav,
+        "archive",
+        "Sessions",
+        "archived import",
+        !importing && view == View::Sessions,
+        false,
+        Message::SettingsView(View::Sessions),
+    );
     if importing || view == View::Sessions || !query.is_empty() {
-        nav = push(nav, "archive", "Import", "sessions", importing, true, Message::Navigate(Screen::Import));
+        nav = push(
+            nav,
+            "archive",
+            "Import",
+            "sessions",
+            importing,
+            true,
+            Message::Navigate(Screen::Import),
+        );
     }
-    nav = push(nav, "archive", "Backup", "export restore data transfer", !importing && view == View::Backup, false, Message::SettingsView(View::Backup));
-    nav = push(nav, "info", "About", "version updates", !importing && view == View::About, false, Message::SettingsView(View::About));
+    nav = push(
+        nav,
+        "archive",
+        "Backup",
+        "export restore data transfer",
+        !importing && view == View::Backup,
+        false,
+        Message::SettingsView(View::Backup),
+    );
+    nav = push(
+        nav,
+        "info",
+        "About",
+        "version updates",
+        !importing && view == View::About,
+        false,
+        Message::SettingsView(View::About),
+    );
     let search = row![
         icon("search", 14.0, p.muted),
-        text_input(tr("Search settings..."), &app.settings_query).id(SEARCH_INPUT).on_input(Message::SettingsSearch).size(13).padding([6, 0])
-            .style(move |theme, status| { let mut style = text_input::default(theme, status); style.background = Color::TRANSPARENT.into();
-                style.border.width = 0.0; style.value = p.foreground; style.placeholder = p.muted; style }),
-    ].spacing(8).align_y(Alignment::Center);
+        text_input(tr("Search settings..."), &app.settings_query)
+            .id(SEARCH_INPUT)
+            .on_input(Message::SettingsSearch)
+            .size(13)
+            .padding([6, 0])
+            .style(move |theme, status| {
+                let mut style = text_input::default(theme, status);
+                style.background = Color::TRANSPARENT.into();
+                style.border.width = 0.0;
+                style.value = p.foreground;
+                style.placeholder = p.muted;
+                style
+            }),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
     // Title 30px in and down, rows on the 20px inset, 56px from the title row.
     let head = column![
-        container(text(tr("Settings")).size(30).font(super::appearance::DISPLAY_FONT).line_height(1.2)).padding(Padding { left: 10.0, ..Padding::ZERO }),
+        container(
+            text(tr("Settings"))
+                .size(30)
+                .font(super::appearance::DISPLAY_FONT)
+                .line_height(1.2)
+        )
+        .padding(Padding {
+            left: 10.0,
+            ..Padding::ZERO
+        }),
         container(search).padding([0, 12]),
-    ].spacing(14);
-    let nav = scrollable(nav).height(Fill).direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(3).scroller_width(3).margin(0)))
-        .style(move |theme, status| { let mut style = scrollable::default(theme, status);
-            style.vertical_rail.scroller.background = p.ink(0.12).into(); style.vertical_rail.background = None; style });
+    ]
+    .spacing(14);
+    let nav = scrollable(nav)
+        .height(Fill)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new()
+                .width(3)
+                .scroller_width(3)
+                .margin(0),
+        ))
+        .style(move |theme, status| {
+            let mut style = scrollable::default(theme, status);
+            style.vertical_rail.scroller.background = p.ink(0.12).into();
+            style.vertical_rail.background = None;
+            style
+        });
     container(column![head, Space::new().height(20), nav])
-        .padding(Padding { top: 30.0, right: 20.0, bottom: 16.0, left: 20.0 })
+        .padding(Padding {
+            top: 30.0,
+            right: 20.0,
+            bottom: 16.0,
+            left: 20.0,
+        })
         .width(Fill)
         .height(Fill)
         .into()
@@ -348,7 +568,13 @@ fn accounts(app: &Mercury) -> Element<'_, Message> {
         text(tr("Sign in with a subscription — no API key to copy. Mercury runs the browser sign-in for you, right here in the app.")).size(12).color(p.muted).line_height(1.5),
         Space::new().height(1),
     ].spacing(10);
-    if let Some(banner)=&app.banner{content=content.push(text(banner.text.as_str()).size(13).color(if banner.error{Color::from_rgb8(192,71,72)}else{p.muted}));}
+    if let Some(banner) = &app.banner {
+        content = content.push(text(banner.text.as_str()).size(13).color(if banner.error {
+            Color::from_rgb8(192, 71, 72)
+        } else {
+            p.muted
+        }));
+    }
     let badge = container(
         text(if connected {
             tr("✓ Connected")
@@ -388,10 +614,12 @@ fn accounts(app: &Mercury) -> Element<'_, Message> {
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
-                text(tr("One subscription, 300+ frontier models — the recommended way to run Mercury"))
-                    .size(12)
-                    .color(p.muted)
-                    .line_height(1.5),
+                text(tr(
+                    "One subscription, 300+ frontier models — the recommended way to run Mercury"
+                ))
+                .size(12)
+                .color(p.muted)
+                .line_height(1.5),
             ]
             .spacing(5)
             .width(Fill),
@@ -437,11 +665,17 @@ fn accounts(app: &Mercury) -> Element<'_, Message> {
     content = content.push(featured);
     if let Some(login) = &app.portal_login {
         content = content.push(Space::new().height(15));
-        content = content.push(text(tr("Sign in with Nous Portal")).size(14).font(semibold()));
         content = content.push(
-            text(tr("We opened Nous Portal in your browser. Enter this code there:"))
-                .size(13)
-                .color(p.muted),
+            text(tr("Sign in with Nous Portal"))
+                .size(14)
+                .font(semibold()),
+        );
+        content = content.push(
+            text(tr(
+                "We opened Nous Portal in your browser. Enter this code there:",
+            ))
+            .size(13)
+            .color(p.muted),
         );
         let mut cells = row![].spacing(6).align_y(Alignment::Center);
         for character in login.user_code.chars() {
@@ -516,33 +750,87 @@ fn accounts(app: &Mercury) -> Element<'_, Message> {
     content = content.push(Space::new().height(10));
     content = content.push(super::accounts::view(app));
     if connected {
-        content=content.push(button(text(if app.models.disconnecting {tr("Disconnecting…")} else {tr("Disconnect Nous Portal")}).size(12)).on_press_maybe((!app.running && !app.models.disconnecting).then_some(Message::Models(super::models::Action::Disconnect))).padding([7,10]).style(button::text));
+        content = content.push(
+            button(
+                text(if app.models.disconnecting {
+                    tr("Disconnecting…")
+                } else {
+                    tr("Disconnect Nous Portal")
+                })
+                .size(12),
+            )
+            .on_press_maybe(
+                (!app.running && !app.models.disconnecting)
+                    .then_some(Message::Models(super::models::Action::Disconnect)),
+            )
+            .padding([7, 10])
+            .style(button::text),
+        );
     }
-    if let Some(error)=&app.models.error {content=content.push(text(error).size(12).color(p.muted));}
+    if let Some(error) = &app.models.error {
+        content = content.push(text(error).size(12).color(p.muted));
+    }
     settings_content(content.into())
 }
 
 fn api_keys(app: &Mercury) -> Element<'_, Message> {
     use super::models::{Action, Preset};
-    let p=ui::palette(app.dark);
-    let mut content=column![section_heading("key",tr("API keys"),app.dark)].spacing(12);
-    for preset in [Preset::OpenRouter,Preset::OpenAi,Preset::Anthropic,Preset::OpenCodeGo,Preset::CommandCode] {
-        content=content.push(button(row![text(tr(preset.name())).size(14).font(semibold()),Space::new().width(Fill),icon("chevron",16.0,p.muted)].spacing(10)).on_press_maybe((!app.running).then_some(Message::Models(Action::Preset(preset)))).padding([10,12]).width(Fill).style(button::text));
+    let p = ui::palette(app.dark);
+    let mut content = column![section_heading("key", tr("API keys"), app.dark)].spacing(12);
+    for preset in [
+        Preset::OpenRouter,
+        Preset::OpenAi,
+        Preset::Anthropic,
+        Preset::OpenCodeGo,
+        Preset::CommandCode,
+    ] {
+        content = content.push(
+            button(
+                row![
+                    text(tr(preset.name())).size(14).font(semibold()),
+                    Space::new().width(Fill),
+                    icon("chevron", 16.0, p.muted)
+                ]
+                .spacing(10),
+            )
+            .on_press_maybe((!app.running).then_some(Message::Models(Action::Preset(preset))))
+            .padding([10, 12])
+            .width(Fill)
+            .style(button::text),
+        );
     }
-    content=content.push(super::models::endpoint_rows(app));
+    content = content.push(super::models::endpoint_rows(app));
     if !app.is_portal() {
-        let mut key=text_input(tr("Paste API key"),&app.config.api_key).id(PROVIDER_API_KEY_INPUT).secure(true).padding(9).size(13);
-        let mut model=text_input(tr("Model ID"),&app.config.model).id(PROVIDER_MODEL_INPUT).padding(9).size(13);
-        let mut name=text_input(tr("Endpoint name"),&app.models.endpoint_name).id(PROVIDER_ENDPOINT_NAME_INPUT).padding(9).size(13);
-        if !app.running {key=key.on_input(Message::ApiKey);model=model.on_input(Message::Model);name=name.on_input(|value|Message::Models(Action::Name(value)));}
+        let mut key = text_input(tr("Paste API key"), &app.config.api_key)
+            .id(PROVIDER_API_KEY_INPUT)
+            .secure(true)
+            .padding(9)
+            .size(13);
+        let mut model = text_input(tr("Model ID"), &app.config.model)
+            .id(PROVIDER_MODEL_INPUT)
+            .padding(9)
+            .size(13);
+        let mut name = text_input(tr("Endpoint name"), &app.models.endpoint_name)
+            .id(PROVIDER_ENDPOINT_NAME_INPUT)
+            .padding(9)
+            .size(13);
+        if !app.running {
+            key = key.on_input(Message::ApiKey);
+            model = model.on_input(Message::Model);
+            name = name.on_input(|value| Message::Models(Action::Name(value)));
+        }
         content=content.push(Space::new().height(8)).push(text(super::models::provider_label(app)).size(14).font(semibold())).push(name).push(key).push(model)
             .push(text(tr("Saved privately for this endpoint. Changing the endpoint never forwards this key to another host.")).size(12).color(p.muted))
             .push(row![button(text(tr("Discover models")).size(12)).on_press_maybe((!app.running && !app.models.loading).then_some(Message::Models(Action::Refresh))).padding([7,10]).style(button::secondary),
                 button(text(tr("Choose model")).size(12)).on_press_maybe((!app.running).then_some(Message::Models(Action::Open))).padding([7,10]).style(button::secondary),Space::new().width(Fill),
                 button(text(tr("Save")).size(13)).on_press_maybe((!app.running).then_some(Message::Models(Action::ApplyProvider(false)))).padding([7,14])].spacing(8));
     }
-    if let Some(error)=&app.models.error {content=content.push(text(error).size(12).color(p.muted));}
-    if app.models.loading {content=content.push(text(tr("Loading models…")).size(12).color(p.muted));}
+    if let Some(error) = &app.models.error {
+        content = content.push(text(error).size(12).color(p.muted));
+    }
+    if app.models.loading {
+        content = content.push(text(tr("Loading models…")).size(12).color(p.muted));
+    }
     settings_content(content.into())
 }
 
@@ -550,11 +838,17 @@ fn api_keys(app: &Mercury) -> Element<'_, Message> {
 /// endpoint is the one being edited. A plain custom endpoint has no such note.
 fn endpoint_note(kind: mercury_engine::ProviderKind) -> Option<&'static str> {
     if kind == mercury_engine::ProviderKind::CliProxyApi {
-        Some(tr("Enter the proxy URL and its client API key, then discover its models."))
+        Some(tr(
+            "Enter the proxy URL and its client API key, then discover its models.",
+        ))
     } else if kind == mercury_engine::ProviderKind::OpenCodeGo {
-        Some(tr("OpenCode Go uses Bearer auth and a stable session header. Paste your key, then discover models."))
+        Some(tr(
+            "OpenCode Go uses Bearer auth and a stable session header. Paste your key, then discover models.",
+        ))
     } else if kind.is_commandcode() {
-        Some(tr("Paste your Command Code API key, then discover models. Zero Data Retention is on by default; billing is in Command Code Studio."))
+        Some(tr(
+            "Paste your Command Code API key, then discover models. Zero Data Retention is on by default; billing is in Command Code Studio.",
+        ))
     } else {
         None
     }
@@ -567,12 +861,18 @@ fn key_is_optional(config: &mercury_engine::Config) -> bool {
     if config.kind != mercury_engine::ProviderKind::Auto {
         return false;
     }
-    let Ok(address) = url::Url::parse(config.base_url.trim()) else { return false };
+    let Ok(address) = url::Url::parse(config.base_url.trim()) else {
+        return false;
+    };
     match address.host() {
         // A name without a dot, `localhost` included, is a machine on this network.
-        Some(Host::Domain(name)) => name.ends_with(".localhost") || name.ends_with(".local") || !name.contains('.'),
+        Some(Host::Domain(name)) => {
+            name.ends_with(".localhost") || name.ends_with(".local") || !name.contains('.')
+        }
         Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+        Some(Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
+        }
         None => false,
     }
 }
@@ -592,7 +892,8 @@ fn missing_key_hint(config: &mercury_engine::Config) -> Option<&'static str> {
 /// What testing the address in the form found, once it has answered.
 fn connection_result(listed: Option<usize>) -> Option<String> {
     Some(match listed? {
-        0 => tr("Connected, but this endpoint lists no models. Type the model ID it serves.").to_owned(),
+        0 => tr("Connected, but this endpoint lists no models. Type the model ID it serves.")
+            .to_owned(),
         count => crate::tr_format!(
             "Connected. This endpoint lists {} models: choose one, then save.",
             "已连接。此端点列出了 {} 个模型：请选择一个，然后保存。",
@@ -603,22 +904,59 @@ fn connection_result(listed: Option<usize>) -> Option<String> {
 }
 
 /// The form and its buttons hold still while a turn is running.
-fn endpoint_inputs_editable(running: bool) -> bool { !running }
+fn endpoint_inputs_editable(running: bool) -> bool {
+    !running
+}
 
 /// One connection test at a time, and none while a turn is running.
-fn connection_testable(running: bool, loading: bool) -> bool { !running && !loading }
+fn connection_testable(running: bool, loading: bool) -> bool {
+    !running && !loading
+}
 
 fn endpoints(app: &Mercury) -> Element<'_, Message> {
-    use super::models::{Action,Preset};
-    let p=ui::palette(app.dark);
-    let optional_key=key_is_optional(&app.config);
-    let mut endpoint=text_input("https://example.com/v1",&app.config.base_url).id(PROVIDER_BASE_URL_INPUT).padding(9).size(13);
-    let mut model=text_input(tr("Model ID, or choose one after testing"),&app.config.model).id(PROVIDER_MODEL_INPUT).padding(9).size(13);
-    let mut key=text_input(if optional_key {tr("API key (optional for a local server)")} else {tr("API key")},&app.config.api_key).id(PROVIDER_API_KEY_INPUT).secure(true).padding(9).size(13);
-    let mut name=text_input(tr("Endpoint name"),&app.models.endpoint_name).id(PROVIDER_ENDPOINT_NAME_INPUT).padding(9).size(13);
-    let editable=endpoint_inputs_editable(app.running);
-    if editable {endpoint=endpoint.on_input(Message::BaseUrl);model=model.on_input(Message::Model);key=key.on_input(Message::ApiKey);name=name.on_input(|value|Message::Models(Action::Name(value)));}
-    let preset=|preset:Preset,label:&'static str| button(text(label).size(12)).on_press_maybe(editable.then_some(Message::Models(Action::Preset(preset)))).padding([6,10]).style(button::secondary);
+    use super::models::{Action, Preset};
+    let p = ui::palette(app.dark);
+    let optional_key = key_is_optional(&app.config);
+    let mut endpoint = text_input("https://example.com/v1", &app.config.base_url)
+        .id(PROVIDER_BASE_URL_INPUT)
+        .padding(9)
+        .size(13);
+    let mut model = text_input(
+        tr("Model ID, or choose one after testing"),
+        &app.config.model,
+    )
+    .id(PROVIDER_MODEL_INPUT)
+    .padding(9)
+    .size(13);
+    let mut key = text_input(
+        if optional_key {
+            tr("API key (optional for a local server)")
+        } else {
+            tr("API key")
+        },
+        &app.config.api_key,
+    )
+    .id(PROVIDER_API_KEY_INPUT)
+    .secure(true)
+    .padding(9)
+    .size(13);
+    let mut name = text_input(tr("Endpoint name"), &app.models.endpoint_name)
+        .id(PROVIDER_ENDPOINT_NAME_INPUT)
+        .padding(9)
+        .size(13);
+    let editable = endpoint_inputs_editable(app.running);
+    if editable {
+        endpoint = endpoint.on_input(Message::BaseUrl);
+        model = model.on_input(Message::Model);
+        key = key.on_input(Message::ApiKey);
+        name = name.on_input(|value| Message::Models(Action::Name(value)));
+    }
+    let preset = |preset: Preset, label: &'static str| {
+        button(text(label).size(12))
+            .on_press_maybe(editable.then_some(Message::Models(Action::Preset(preset))))
+            .padding([6, 10])
+            .style(button::secondary)
+    };
     let mut content=column![section_heading("globe",tr("Custom endpoints"),app.dark),
         text(tr("Connect Mercury to an OpenAI-compatible server, a native Anthropic Messages endpoint or a CLIProxyAPI proxy. Choose a saved endpoint to edit it, or add one.")).size(12).color(p.muted),
         super::models::endpoint_rows(app),
@@ -634,21 +972,47 @@ fn endpoints(app: &Mercury) -> Element<'_, Message> {
         Space::new().height(8),
         text(if app.models.selected_endpoint.is_some() {tr("Edit endpoint")} else {tr("New endpoint")}).size(14).font(semibold()),
     ].spacing(12);
-    if let Some(note)=endpoint_note(app.config.kind) {content=content.push(text(note).size(12).color(p.muted));}
-    content=content.push(text(tr("Name")).size(12)).push(name).push(text(tr("Base URL")).size(12)).push(endpoint);
-    if let Some(hint)=address_hint(app.config.kind) {content=content.push(text(hint).size(12).color(p.muted));}
-    content=content.push(text(tr("API key")).size(12)).push(key);
-    if let Some(hint)=missing_key_hint(&app.config) {content=content.push(text(hint).size(12).color(p.muted));}
-    content=content.push(text(tr("Model")).size(12)).push(model)
-        .push(row![button(text(tr("Test connection")).size(12)).on_press_maybe(connection_testable(app.running,app.models.loading).then_some(Message::Models(Action::Refresh))).padding([7,10]).style(button::secondary),
-            button(text(tr("Choose model")).size(12)).on_press_maybe(editable.then_some(Message::Models(Action::Open))).padding([7,10]).style(button::secondary),Space::new().width(Fill),
-            button(text(tr("Save")).size(13)).on_press_maybe(editable.then_some(Message::Models(Action::SaveEndpoint))).padding([7,14])].spacing(8));
+    if let Some(note) = endpoint_note(app.config.kind) {
+        content = content.push(text(note).size(12).color(p.muted));
+    }
+    content = content
+        .push(text(tr("Name")).size(12))
+        .push(name)
+        .push(text(tr("Base URL")).size(12))
+        .push(endpoint);
+    if let Some(hint) = address_hint(app.config.kind) {
+        content = content.push(text(hint).size(12).color(p.muted));
+    }
+    content = content.push(text(tr("API key")).size(12)).push(key);
+    if let Some(hint) = missing_key_hint(&app.config) {
+        content = content.push(text(hint).size(12).color(p.muted));
+    }
+    content = content.push(text(tr("Model")).size(12)).push(model).push(
+        row![
+            button(text(tr("Test connection")).size(12))
+                .on_press_maybe(
+                    connection_testable(app.running, app.models.loading)
+                        .then_some(Message::Models(Action::Refresh))
+                )
+                .padding([7, 10])
+                .style(button::secondary),
+            button(text(tr("Choose model")).size(12))
+                .on_press_maybe(editable.then_some(Message::Models(Action::Open)))
+                .padding([7, 10])
+                .style(button::secondary),
+            Space::new().width(Fill),
+            button(text(tr("Save")).size(13))
+                .on_press_maybe(editable.then_some(Message::Models(Action::SaveEndpoint)))
+                .padding([7, 14])
+        ]
+        .spacing(8),
+    );
     if app.models.loading {
-        content=content.push(text(tr("Testing the connection…")).size(12).color(p.muted));
-    } else if let Some(error)=&app.models.error {
-        content=content.push(text(error).size(12).color(p.muted));
-    } else if let Some(result)=connection_result(app.models.listed_models(&app.config)) {
-        content=content.push(text(result).size(12).color(p.muted));
+        content = content.push(text(tr("Testing the connection…")).size(12).color(p.muted));
+    } else if let Some(error) = &app.models.error {
+        content = content.push(text(error).size(12).color(p.muted));
+    } else if let Some(result) = connection_result(app.models.listed_models(&app.config)) {
+        content = content.push(text(result).size(12).color(p.muted));
     }
     if app.config.kind == mercury_engine::ProviderKind::CliProxyApi {
         content = content.push(super::models::cliproxyapi::view(app));
@@ -662,64 +1026,168 @@ pub(super) fn card<'a>(rows: Vec<Element<'a, Message>>, dark: bool) -> Element<'
     let p = ui::palette(dark);
     let mut body = column![];
     for (index, row_element) in rows.into_iter().enumerate() {
-        if index > 0 { body = body.push(container(Space::new().height(1).width(Fill)).style(move |_| container::Style { background: Some(p.ink(0.03).into()), ..Default::default() })); }
+        if index > 0 {
+            body = body.push(
+                container(Space::new().height(1).width(Fill)).style(move |_| container::Style {
+                    background: Some(p.ink(0.03).into()),
+                    ..Default::default()
+                }),
+            );
+        }
         body = body.push(row_element);
     }
-    container(body).width(Fill).style(move |_| container::Style {
-        background: Some(p.ink(0.02).into()),
-        border: Border { color: p.ink(0.05), width: 1.0, radius: 4.0.into() }, ..Default::default() }).into()
+    container(body)
+        .width(Fill)
+        .style(move |_| container::Style {
+            background: Some(p.ink(0.02).into()),
+            border: Border {
+                color: p.ink(0.05),
+                width: 1.0,
+                radius: 4.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
 }
 /// One settings row: 14px Medium title, 14px tertiary description, the control at the end.
-pub(super) fn card_row<'a>(title: &'a str, description: &'a str, control: Element<'a, Message>, dark: bool) -> Element<'a, Message> {
+pub(super) fn card_row<'a>(
+    title: &'a str,
+    description: &'a str,
+    control: Element<'a, Message>,
+    dark: bool,
+) -> Element<'a, Message> {
     let p = ui::palette(dark);
-    let mut label = column![text(title).size(14).font(medium())].spacing(2).width(Fill);
-    if !description.is_empty() { label = label.push(text(description).size(13).color(p.ink(0.6)).line_height(1.4)); }
-    container(row![label, control].spacing(24).align_y(Alignment::Center)).padding([12, 16]).width(Fill).height(Length::Shrink)
-        .style(|_| container::Style::default()).into()
+    let mut label = column![text(title).size(14).font(medium())]
+        .spacing(2)
+        .width(Fill);
+    if !description.is_empty() {
+        label = label.push(
+            text(description)
+                .size(13)
+                .color(p.ink(0.6))
+                .line_height(1.4),
+        );
+    }
+    container(row![label, control].spacing(24).align_y(Alignment::Center))
+        .padding([12, 16])
+        .width(Fill)
+        .height(Length::Shrink)
+        .style(|_| container::Style::default())
+        .into()
 }
 /// `card_row` for a control too wide to share a line with its description: the controls
 /// go on their own line below, aligned to the right edge like a single control would be.
-pub(super) fn card_row_stacked<'a>(title: &'a str, description: &'a str, control: Element<'a, Message>, dark: bool) -> Element<'a, Message> {
+pub(super) fn card_row_stacked<'a>(
+    title: &'a str,
+    description: &'a str,
+    control: Element<'a, Message>,
+    dark: bool,
+) -> Element<'a, Message> {
     let p = ui::palette(dark);
-    let mut label = column![text(title).size(14).font(medium())].spacing(2).width(Fill);
-    if !description.is_empty() { label = label.push(text(description).size(13).color(p.ink(0.6)).line_height(1.4)); }
-    container(column![label, row![Space::new().width(Fill), control]].spacing(10)).padding([12, 16]).width(Fill).into()
+    let mut label = column![text(title).size(14).font(medium())]
+        .spacing(2)
+        .width(Fill);
+    if !description.is_empty() {
+        label = label.push(
+            text(description)
+                .size(13)
+                .color(p.ink(0.6))
+                .line_height(1.4),
+        );
+    }
+    container(column![label, row![Space::new().width(Fill), control]].spacing(10))
+        .padding([12, 16])
+        .width(Fill)
+        .into()
 }
 /// `card_row` for titles built at runtime (saved connection names and details).
-pub(super) fn card_row_owned<'a>(title: String, description: String, control: Element<'a, Message>, dark: bool) -> Element<'a, Message> {
+pub(super) fn card_row_owned<'a>(
+    title: String,
+    description: String,
+    control: Element<'a, Message>,
+    dark: bool,
+) -> Element<'a, Message> {
     let p = ui::palette(dark);
-    let mut label = column![text(title).size(14).font(medium())].spacing(2).width(Fill);
-    if !description.is_empty() { label = label.push(text(description).size(13).color(p.ink(0.6))); }
-    container(row![label, control].spacing(24).align_y(Alignment::Center)).padding([12, 16]).width(Fill).into()
+    let mut label = column![text(title).size(14).font(medium())]
+        .spacing(2)
+        .width(Fill);
+    if !description.is_empty() {
+        label = label.push(text(description).size(13).color(p.ink(0.6)));
+    }
+    container(row![label, control].spacing(24).align_y(Alignment::Center))
+        .padding([12, 16])
+        .width(Fill)
+        .into()
 }
 /// Section head above a card: 14px at .8 ink.
 pub(super) fn section_title<'a>(title: &'a str, dark: bool) -> Element<'a, Message> {
     let p = ui::palette(dark);
-    container(text(title).size(14).font(medium()).color(p.ink(0.8))).padding(Padding { bottom: 4.0, ..Padding::ZERO }).into()
+    container(text(title).size(14).font(medium()).color(p.ink(0.8)))
+        .padding(Padding {
+            bottom: 4.0,
+            ..Padding::ZERO
+        })
+        .into()
 }
 /// Portal switch: the brand fill when on.
-pub(super) fn switch<'a>(on: bool, message: impl Fn(bool) -> Message + 'a, dark: bool) -> Element<'a, Message> {
+pub(super) fn switch<'a>(
+    on: bool,
+    message: impl Fn(bool) -> Message + 'a,
+    dark: bool,
+) -> Element<'a, Message> {
     let p = ui::palette(dark);
-    iced::widget::toggler(on).on_toggle(message).size(18).style(move |theme, status| {
-        let mut style = iced::widget::toggler::default(theme, status);
-        let toggled = matches!(status, iced::widget::toggler::Status::Active { is_toggled: true } | iced::widget::toggler::Status::Hovered { is_toggled: true });
-        style.background = if toggled || on { super::shell_art::accent().fill().into() } else { p.ink(0.12).into() };
-        style.foreground = if toggled || on { super::shell_art::accent().on().into() } else { Color::WHITE.into() };
-        style
-    }).into()
+    iced::widget::toggler(on)
+        .on_toggle(message)
+        .size(18)
+        .style(move |theme, status| {
+            let mut style = iced::widget::toggler::default(theme, status);
+            let toggled = matches!(
+                status,
+                iced::widget::toggler::Status::Active { is_toggled: true }
+                    | iced::widget::toggler::Status::Hovered { is_toggled: true }
+            );
+            style.background = if toggled || on {
+                super::shell_art::accent().fill().into()
+            } else {
+                p.ink(0.12).into()
+            };
+            style.foreground = if toggled || on {
+                super::shell_art::accent().on().into()
+            } else {
+                Color::WHITE.into()
+            };
+            style
+        })
+        .into()
 }
 /// Portal text field: a faint fill, hairline border, r3.
-pub(super) fn field_style(dark: bool) -> impl Fn(&iced::Theme, text_input::Status) -> text_input::Style {
+pub(super) fn field_style(
+    dark: bool,
+) -> impl Fn(&iced::Theme, text_input::Status) -> text_input::Style {
     let p = ui::palette(dark);
     move |theme, status| {
         let mut style = text_input::default(theme, status);
         style.background = p.ink(0.04).into();
-        style.border = Border { color: if matches!(status, text_input::Status::Focused { .. }) { p.accent } else { p.ink(0.1) }, width: 1.0, radius: 3.0.into() };
-        style.value = p.foreground; style.placeholder = p.ink(0.4);
+        style.border = Border {
+            color: if matches!(status, text_input::Status::Focused { .. }) {
+                p.accent
+            } else {
+                p.ink(0.1)
+            },
+            width: 1.0,
+            radius: 3.0.into(),
+        };
+        style.value = p.foreground;
+        style.placeholder = p.ink(0.4);
         style
     }
 }
-fn medium() -> Font { Font { weight: iced::font::Weight::Medium, ..super::appearance::font() } }
+fn medium() -> Font {
+    Font {
+        weight: iced::font::Weight::Medium,
+        ..super::appearance::font()
+    }
+}
 pub(super) fn settings_content(content: Element<'_, Message>) -> Element<'_, Message> {
     quiet_scroll(
         container(content)
@@ -757,26 +1225,48 @@ fn nav_item<'a>(
     let p = ui::palette(dark);
     // Top-level rows read at full ink with icons at .4; nested sub-pages stay quieter.
     let glyph = p.ink(if active { 1.0 } else { 0.4 });
-    let label = if nested && !active { p.muted } else { p.foreground };
+    let label = if nested && !active {
+        p.muted
+    } else {
+        p.foreground
+    };
     button(
         // A fixed-height button keeps its content at the top: center the row in it.
-        container(row![icon(name, if nested { 14.0 } else { 16.0 }, glyph), text(title).size(if nested { 13 } else { 14 }).font(semibold()).color(label)]
-            .spacing(12).align_y(Alignment::Center)).height(Fill).center_y(Fill),
+        container(
+            row![
+                icon(name, if nested { 14.0 } else { 16.0 }, glyph),
+                text(title)
+                    .size(if nested { 13 } else { 14 })
+                    .font(semibold())
+                    .color(label)
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        )
+        .height(Fill)
+        .center_y(Fill),
     )
     .on_press(message)
     .height(if nested { 34 } else { 40 })
     .width(Fill)
     .padding([0, if nested { 24 } else { 12 }])
     .style(move |_, status| button::Style {
-        background: if active { Some(p.ink(0.05).into()) }
-            else if status == button::Status::Hovered { Some(p.ink(0.03).into()) } else { None },
+        background: if active {
+            Some(p.ink(0.05).into())
+        } else if status == button::Status::Hovered {
+            Some(p.ink(0.03).into())
+        } else {
+            None
+        },
         text_color: label,
-        border: Border { radius: 3.0.into(), ..Default::default() },
+        border: Border {
+            radius: 3.0.into(),
+            ..Default::default()
+        },
         ..Default::default()
     })
     .into()
 }
-
 
 pub(super) fn semibold() -> Font {
     Font {
@@ -796,15 +1286,33 @@ pub(super) fn icon(name: &str, size: f32, color: Color) -> Element<'static, Mess
             .into();
     }
     let body = match name {
-        "palette"=>"<path d='M12 21a9 9 0 0 1 0 -18c4.97 0 9 3.582 9 8c0 1.06 -.474 2.078 -1.318 2.828c-.844 .75 -1.989 1.172 -3.182 1.172h-2.5a2 2 0 0 0 -1 3.75a1.3 1.3 0 0 1 -1 2.25'/><path d='M7.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0'/><path d='M11.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0'/><path d='M15.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0'/>",
-        "folder"=>"<path d='M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2'/>",
-        "comment"=>"<path d='M3 20l1.3 -3.9c-2.324 -3.437 -1.426 -7.872 2.1 -10.374c3.526 -2.501 8.59 -2.296 11.845 .48c3.255 2.777 3.695 7.266 1.029 10.501c-2.666 3.235 -7.615 4.215 -11.574 2.293l-4.7 1'/>",
-        "mic"=>"<path d='M9 5a3 3 0 0 1 3 -3a3 3 0 0 1 3 3v5a3 3 0 0 1 -3 3a3 3 0 0 1 -3 -3l0 -5'/><path d='M5 10a7 7 0 0 0 14 0'/><path d='M8 21l8 0'/><path d='M12 17l0 4'/>",
-        "shield"=>"<path d='M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6'/><path d='M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0'/><path d='M8 11v-4a4 4 0 1 1 8 0v4'/>",
-        "brain"=>"<path d='M15.5 13a3.5 3.5 0 0 0 -3.5 3.5v1a3.5 3.5 0 0 0 7 0v-1.8'/><path d='M8.5 13a3.5 3.5 0 0 1 3.5 3.5v1a3.5 3.5 0 0 1 -7 0v-1.8'/><path d='M17.5 16a3.5 3.5 0 0 0 0 -7h-.5'/><path d='M19 9.3v-2.8a3.5 3.5 0 0 0 -7 0'/><path d='M6.5 16a3.5 3.5 0 0 1 0 -7h.5'/><path d='M5 9.3v-2.8a3.5 3.5 0 0 1 7 0v10'/>",
-        "settings"=>"<path d='M7 10h3v-3l-3.5 -3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1 -3 3l-6 -6a6 6 0 0 1 -8 -8l3.5 3.5'/>",
-        "keyboard"=>"<path d='M2 8a2 2 0 0 1 2 -2h16a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2l0 -8'/><path d='M6 10l0 .01'/><path d='M10 10l0 .01'/><path d='M14 10l0 .01'/><path d='M18 10l0 .01'/><path d='M6 14l0 .01'/><path d='M18 14l0 .01'/><path d='M10 14l4 .01'/>",
-        "bell"=>"<path d='M10 5a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3a4 4 0 0 0 2 3h-16a4 4 0 0 0 2 -3v-3a7 7 0 0 1 4 -6'/><path d='M9 17v1a3 3 0 0 0 6 0v-1'/>",
+        "palette" => {
+            "<path d='M12 21a9 9 0 0 1 0 -18c4.97 0 9 3.582 9 8c0 1.06 -.474 2.078 -1.318 2.828c-.844 .75 -1.989 1.172 -3.182 1.172h-2.5a2 2 0 0 0 -1 3.75a1.3 1.3 0 0 1 -1 2.25'/><path d='M7.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0'/><path d='M11.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0'/><path d='M15.5 10.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0'/>"
+        }
+        "folder" => {
+            "<path d='M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2'/>"
+        }
+        "comment" => {
+            "<path d='M3 20l1.3 -3.9c-2.324 -3.437 -1.426 -7.872 2.1 -10.374c3.526 -2.501 8.59 -2.296 11.845 .48c3.255 2.777 3.695 7.266 1.029 10.501c-2.666 3.235 -7.615 4.215 -11.574 2.293l-4.7 1'/>"
+        }
+        "mic" => {
+            "<path d='M9 5a3 3 0 0 1 3 -3a3 3 0 0 1 3 3v5a3 3 0 0 1 -3 3a3 3 0 0 1 -3 -3l0 -5'/><path d='M5 10a7 7 0 0 0 14 0'/><path d='M8 21l8 0'/><path d='M12 17l0 4'/>"
+        }
+        "shield" => {
+            "<path d='M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6'/><path d='M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0'/><path d='M8 11v-4a4 4 0 1 1 8 0v4'/>"
+        }
+        "brain" => {
+            "<path d='M15.5 13a3.5 3.5 0 0 0 -3.5 3.5v1a3.5 3.5 0 0 0 7 0v-1.8'/><path d='M8.5 13a3.5 3.5 0 0 1 3.5 3.5v1a3.5 3.5 0 0 1 -7 0v-1.8'/><path d='M17.5 16a3.5 3.5 0 0 0 0 -7h-.5'/><path d='M19 9.3v-2.8a3.5 3.5 0 0 0 -7 0'/><path d='M6.5 16a3.5 3.5 0 0 1 0 -7h.5'/><path d='M5 9.3v-2.8a3.5 3.5 0 0 1 7 0v10'/>"
+        }
+        "settings" => {
+            "<path d='M7 10h3v-3l-3.5 -3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1 -3 3l-6 -6a6 6 0 0 1 -8 -8l3.5 3.5'/>"
+        }
+        "keyboard" => {
+            "<path d='M2 8a2 2 0 0 1 2 -2h16a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2l0 -8'/><path d='M6 10l0 .01'/><path d='M10 10l0 .01'/><path d='M14 10l0 .01'/><path d='M18 10l0 .01'/><path d='M6 14l0 .01'/><path d='M18 14l0 .01'/><path d='M10 14l4 .01'/>"
+        }
+        "bell" => {
+            "<path d='M10 5a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3a4 4 0 0 0 2 3h-16a4 4 0 0 0 2 -3v-3a7 7 0 0 1 4 -6'/><path d='M9 17v1a3 3 0 0 0 6 0v-1'/>"
+        }
         "cpu" => {
             "<path d='M5 6a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1l0 -12'/><path d='M9 9h6v6h-6l0 -6M3 10h2M3 14h2M10 3v2M14 3v2M21 10h-2M21 14h-2M14 21v-2M10 21v-2'/>"
         }
@@ -821,8 +1329,12 @@ pub(super) fn icon(name: &str, size: f32, color: Color) -> Element<'static, Mess
         "search" => "<path d='M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0M21 21l-6 -6'/>",
         "x" => "<path d='M18 6l-12 12M6 6l12 12'/>",
         "chevron" => "<path d='M9 6l6 6l-6 6'/>",
-        "refresh" => "<path d='M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4'/><path d='M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4'/>",
-        "copy" => "<path d='M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667z'/><path d='M4.012 16.737a2 2 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1'/>",
+        "refresh" => {
+            "<path d='M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4'/><path d='M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4'/>"
+        }
+        "copy" => {
+            "<path d='M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667z'/><path d='M4.012 16.737a2 2 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1'/>"
+        }
         "chevron-down" => "<path d='M6 9l6 6l6 -6'/>",
         _ => "<path d='M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0M12 9h.01M11 12h1v4h1'/>",
     };
@@ -841,50 +1353,189 @@ pub(super) fn icon(name: &str, size: f32, color: Color) -> Element<'static, Mess
 
 /// Port of about-settings.tsx: VersionHero (BrandMark, app name, version ·
 /// channel), the Updates section, and the VersionDetails card.
-fn about(app:&Mercury)->Element<'_,Message>{
-    let p=ui::palette(app.dark);
-    let revision=super::statusbar::source_revision();
-    let version=crate::updates::current();
-    let brand=iced::widget::image(ui::static_image(include_bytes!("../../../assets/icon.png").as_slice()))
-        .width(Length::Fixed(64.0)).height(Length::Fixed(64.0));
-    let hero=column![brand,
-        column![text("Mercury").size(18).font(ui::medium()),text(crate::tr_format!("Version {version} · Native (Rust)", "版本 {version} · 原生（Rust）", "版本 {version} · 原生（Rust）")).size(12).color(p.muted)].spacing(4).align_x(Alignment::Center)]
-        .spacing(12).align_x(Alignment::Center).width(Fill).padding(Padding{top:24.0,bottom:8.0,..Padding::ZERO});
-    let card=|content:Element<'static,Message>|container(content).padding([12,12]).width(Fill)
-        // The card surface every other settings page uses, so text and links keep their contrast.
-        .style(move|_|container::Style{background:Some(p.card.into()),border:Border{radius:8.0.into(),width:1.0,color:p.border},..Default::default()});
-    let heading=|label:&'static str,glyph:&'static str|row![icon(glyph,16.0,p.muted),text(label).size(14).font(ui::medium())].spacing(8).align_y(Alignment::Center);
-    let state=&app.updates;
-    let act=|action|Message::Updates(action);
-    let mut buttons=row![].spacing(8);
-    if state.update.is_some()&&state.saved.is_none() {buttons=buttons.push(button(text(tr("Download update")).size(12)).padding([5,10]).on_press_maybe((!state.busy).then(||act(super::updates::Action::Download))));}
-    if state.saved.is_some() {buttons=buttons.push(button(text(if cfg!(target_os="linux") {tr("Show in folder")} else {tr("Quit and install")}).size(12)).padding([5,10]).on_press_maybe((!state.busy).then(||act(super::updates::Action::Install))));}
-    buttons=buttons.push(button(text(if state.busy {tr("Working…")} else {tr("Check for updates")}).size(12)).padding([5,10]).style(ui::quiet_button).on_press_maybe((!state.busy).then(||act(super::updates::Action::Check))))
-        .push(button(text(tr("Release notes")).size(12)).padding([5,10]).style(ui::quiet_button).on_press(Message::Link(super::updates::RELEASES.into())));
-    let updates=card(column![
-        row![text(state.note.clone().unwrap_or_else(||tr("Check GitHub for a newer Mercury release.").into())).size(13).width(Fill),buttons].spacing(12).align_y(Alignment::Center),
-        iced::widget::checkbox(state.at_startup).label(tr("Check when Mercury starts")).on_toggle(move|on|act(super::updates::Action::AtStartup(on))).size(14).text_size(12),
-    ].spacing(10).into());
-    let row_item=|label:&'static str,value:Element<'static,Message>|row![text(label).size(13).color(p.muted),Space::new().width(Fill),value].spacing(16).align_y(Alignment::Center);
-    let plain=|value:String|->Element<'static,Message>{text(value).size(13).into()};
-    let commit:Element<'static,Message>=if let Some(revision)=revision {
-        let repo=super::updates::RELEASES.trim_end_matches("/releases");
-        button(text(revision[..revision.len().min(14)].to_owned()).size(12).font(iced::Font::MONOSPACE).color(p.accent))
-            .padding(0).style(ui::quiet_button).on_press(Message::Link(format!("{repo}/commit/{revision}"))).into()
-    } else { plain(tr("Unavailable").into()) };
-    let revision=revision.unwrap_or(tr("Unavailable"));
-    let mut details=column![
-        row_item(tr("Version"),plain(format!("v{version}"))),
-        row_item(tr("Commit"),commit),
-        row_item(tr("Distribution"),plain(if cfg!(target_os="macos"){tr("Desktop app (macOS)").into()}else{tr("Desktop app").into()})),
-        row_item(tr("Runtime"),plain(tr("Embedded runtime (Rust)").into())),
-        row_item(tr("Platform"),plain(format!("{} · {}",std::env::consts::OS,std::env::consts::ARCH))),
-    ].spacing(8);
-    let mut copy=format!("Mercury v{version} (native Rust)\nCommit {revision}\n{} / {}",std::env::consts::OS,std::env::consts::ARCH);
-    if let Some(library)=&app.library{
-        let folder=library.root().display().to_string();
+fn about(app: &Mercury) -> Element<'_, Message> {
+    let p = ui::palette(app.dark);
+    let revision = super::statusbar::source_revision();
+    let version = crate::updates::current();
+    let brand = iced::widget::image(ui::static_image(
+        include_bytes!("../../../assets/icon.png").as_slice(),
+    ))
+    .width(Length::Fixed(64.0))
+    .height(Length::Fixed(64.0));
+    let hero = column![
+        brand,
+        column![
+            text("Mercury").size(18).font(ui::medium()),
+            text(crate::tr_format!(
+                "Version {version} · Native (Rust)",
+                "版本 {version} · 原生（Rust）",
+                "版本 {version} · 原生（Rust）"
+            ))
+            .size(12)
+            .color(p.muted)
+        ]
+        .spacing(4)
+        .align_x(Alignment::Center)
+    ]
+    .spacing(12)
+    .align_x(Alignment::Center)
+    .width(Fill)
+    .padding(Padding {
+        top: 24.0,
+        bottom: 8.0,
+        ..Padding::ZERO
+    });
+    let card = |content: Element<'static, Message>| {
+        container(content)
+            .padding([12, 12])
+            .width(Fill)
+            // The card surface every other settings page uses, so text and links keep their contrast.
+            .style(move |_| container::Style {
+                background: Some(p.card.into()),
+                border: Border {
+                    radius: 8.0.into(),
+                    width: 1.0,
+                    color: p.border,
+                },
+                ..Default::default()
+            })
+    };
+    let heading = |label: &'static str, glyph: &'static str| {
+        row![
+            icon(glyph, 16.0, p.muted),
+            text(label).size(14).font(ui::medium())
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+    };
+    let state = &app.updates;
+    let act = |action| Message::Updates(action);
+    let mut buttons = row![].spacing(8);
+    if state.update.is_some() && state.saved.is_none() {
+        buttons = buttons.push(
+            button(text(tr("Download update")).size(12))
+                .padding([5, 10])
+                .on_press_maybe((!state.busy).then(|| act(super::updates::Action::Download))),
+        );
+    }
+    if state.saved.is_some() {
+        buttons = buttons.push(
+            button(
+                text(if cfg!(target_os = "linux") {
+                    tr("Show in folder")
+                } else {
+                    tr("Quit and install")
+                })
+                .size(12),
+            )
+            .padding([5, 10])
+            .on_press_maybe((!state.busy).then(|| act(super::updates::Action::Install))),
+        );
+    }
+    buttons = buttons
+        .push(
+            button(
+                text(if state.busy {
+                    tr("Working…")
+                } else {
+                    tr("Check for updates")
+                })
+                .size(12),
+            )
+            .padding([5, 10])
+            .style(ui::quiet_button)
+            .on_press_maybe((!state.busy).then(|| act(super::updates::Action::Check))),
+        )
+        .push(
+            button(text(tr("Release notes")).size(12))
+                .padding([5, 10])
+                .style(ui::quiet_button)
+                .on_press(Message::Link(super::updates::RELEASES.into())),
+        );
+    let updates = card(
+        column![
+            row![
+                text(
+                    state
+                        .note
+                        .clone()
+                        .unwrap_or_else(|| tr("Check GitHub for a newer Mercury release.").into())
+                )
+                .size(13)
+                .width(Fill),
+                buttons
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+            iced::widget::checkbox(state.at_startup)
+                .label(tr("Check when Mercury starts"))
+                .on_toggle(move |on| act(super::updates::Action::AtStartup(on)))
+                .size(14)
+                .text_size(12),
+        ]
+        .spacing(10)
+        .into(),
+    );
+    let row_item = |label: &'static str, value: Element<'static, Message>| {
+        row![
+            text(label).size(13).color(p.muted),
+            Space::new().width(Fill),
+            value
+        ]
+        .spacing(16)
+        .align_y(Alignment::Center)
+    };
+    let plain = |value: String| -> Element<'static, Message> { text(value).size(13).into() };
+    let commit: Element<'static, Message> = if let Some(revision) = revision {
+        let repo = super::updates::RELEASES.trim_end_matches("/releases");
+        button(
+            text(revision[..revision.len().min(14)].to_owned())
+                .size(12)
+                .font(iced::Font::MONOSPACE)
+                .color(p.accent),
+        )
+        .padding(0)
+        .style(ui::quiet_button)
+        .on_press(Message::Link(format!("{repo}/commit/{revision}")))
+        .into()
+    } else {
+        plain(tr("Unavailable").into())
+    };
+    let revision = revision.unwrap_or(tr("Unavailable"));
+    let mut details = column![
+        row_item(tr("Version"), plain(format!("v{version}"))),
+        row_item(tr("Commit"), commit),
+        row_item(
+            tr("Distribution"),
+            plain(if cfg!(target_os = "macos") {
+                tr("Desktop app (macOS)").into()
+            } else {
+                tr("Desktop app").into()
+            })
+        ),
+        row_item(tr("Runtime"), plain(tr("Embedded runtime (Rust)").into())),
+        row_item(
+            tr("Platform"),
+            plain(format!(
+                "{} · {}",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            ))
+        ),
+    ]
+    .spacing(8);
+    let mut copy = format!(
+        "Mercury v{version} (native Rust)\nCommit {revision}\n{} / {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    if let Some(library) = &app.library {
+        let folder = library.root().display().to_string();
         copy.push_str(&format!("\nData {folder}"));
-        details=details.push(row_item(tr("Data folder"),text(folder).size(12).color(p.muted).into()));
+        details = details.push(row_item(
+            tr("Data folder"),
+            text(folder).size(12).color(p.muted).into(),
+        ));
     }
     let body=column![
         hero,
@@ -904,10 +1555,26 @@ fn about(app:&Mercury)->Element<'_,Message>{
 }
 
 /// The redesign's thin scrollbar: a 3px faint thumb and no track.
-pub(super) fn quiet_scroll<'a>(content: impl Into<Element<'a, Message>>) -> scrollable::Scrollable<'a, Message> {
-    scrollable(content).direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(3).scroller_width(3).margin(2)))
-        .style(|theme: &iced::Theme, status| { let mut style = scrollable::default(theme, status);
-            style.vertical_rail.scroller.background = Color { a: 0.14, ..theme.palette().text }.into(); style.vertical_rail.background = None; style })
+pub(super) fn quiet_scroll<'a>(
+    content: impl Into<Element<'a, Message>>,
+) -> scrollable::Scrollable<'a, Message> {
+    scrollable(content)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new()
+                .width(3)
+                .scroller_width(3)
+                .margin(2),
+        ))
+        .style(|theme: &iced::Theme, status| {
+            let mut style = scrollable::default(theme, status);
+            style.vertical_rail.scroller.background = Color {
+                a: 0.14,
+                ..theme.palette().text
+            }
+            .into();
+            style.vertical_rail.background = None;
+            style
+        })
 }
 
 #[cfg(test)]
@@ -918,33 +1585,92 @@ mod endpoint_text_tests {
     fn endpoint_inputs_are_editable_only_when_no_turn_is_running() {
         assert!(endpoint_inputs_editable(false));
         assert!(!endpoint_inputs_editable(true));
-        for (running, loading, testable) in [(false, false, true), (true, false, false), (false, true, false), (true, true, false)] {
-            assert_eq!(connection_testable(running, loading), testable, "running {running}, loading {loading}");
+        for (running, loading, testable) in [
+            (false, false, true),
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+        ] {
+            assert_eq!(
+                connection_testable(running, loading),
+                testable,
+                "running {running}, loading {loading}"
+            );
         }
     }
 
     #[test]
     fn only_a_vendors_endpoint_carries_that_vendors_note() {
         use mercury_engine::ProviderKind;
-        assert_eq!(endpoint_note(ProviderKind::CliProxyApi), Some("Enter the proxy URL and its client API key, then discover its models."));
-        assert!(endpoint_note(ProviderKind::OpenCodeGo).unwrap().contains("Bearer auth"));
-        assert!(endpoint_note(ProviderKind::CommandCode).unwrap().contains("Zero Data Retention"));
-        assert_eq!(endpoint_note(ProviderKind::Auto), None, "a custom endpoint is not described as a vendor's");
+        assert_eq!(
+            endpoint_note(ProviderKind::CliProxyApi),
+            Some("Enter the proxy URL and its client API key, then discover its models.")
+        );
+        assert!(
+            endpoint_note(ProviderKind::OpenCodeGo)
+                .unwrap()
+                .contains("Bearer auth")
+        );
+        assert!(
+            endpoint_note(ProviderKind::CommandCode)
+                .unwrap()
+                .contains("Zero Data Retention")
+        );
+        assert_eq!(
+            endpoint_note(ProviderKind::Auto),
+            None,
+            "a custom endpoint is not described as a vendor's"
+        );
     }
 
     #[test]
     fn a_key_is_optional_only_for_a_plain_endpoint_on_this_computer_or_network() {
         use mercury_engine::{Config, ProviderKind};
-        let at = |kind, base: &str| Config { kind, base_url: base.into(), ..Default::default() };
-        for local in ["http://localhost:11434/v1", "http://127.0.0.1:8317/", "http://[::1]:8080/v1", "http://192.168.1.20:8000/v1", "http://10.0.0.5/v1", "http://workstation:1234/v1", "http://nas.local/v1", " http://localhost:1234/v1 ", "http://app.localhost/v1", "http://169.254.10.2/v1", "http://[fd00::1]:8080/v1", "http://[fe80::1]:8080/v1"] {
+        let at = |kind, base: &str| Config {
+            kind,
+            base_url: base.into(),
+            ..Default::default()
+        };
+        for local in [
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:8317/",
+            "http://[::1]:8080/v1",
+            "http://192.168.1.20:8000/v1",
+            "http://10.0.0.5/v1",
+            "http://workstation:1234/v1",
+            "http://nas.local/v1",
+            " http://localhost:1234/v1 ",
+            "http://app.localhost/v1",
+            "http://169.254.10.2/v1",
+            "http://[fd00::1]:8080/v1",
+            "http://[fe80::1]:8080/v1",
+        ] {
             assert!(key_is_optional(&at(ProviderKind::Auto, local)), "{local}");
         }
-        for hosted in ["https://api.deepseek.com/v1", "https://llm.example.com/v1", "http://8.8.8.8/v1", "http://[2001:4860:4860::8888]/v1", "", "not a url", "localhost:11434"] {
-            assert!(!key_is_optional(&at(ProviderKind::Auto, hosted)), "{hosted}");
+        for hosted in [
+            "https://api.deepseek.com/v1",
+            "https://llm.example.com/v1",
+            "http://8.8.8.8/v1",
+            "http://[2001:4860:4860::8888]/v1",
+            "",
+            "not a url",
+            "localhost:11434",
+        ] {
+            assert!(
+                !key_is_optional(&at(ProviderKind::Auto, hosted)),
+                "{hosted}"
+            );
         }
         // A vendor's route decides for itself, wherever it is served from.
-        for kind in [ProviderKind::CliProxyApi, ProviderKind::OpenCodeGo, ProviderKind::CommandCode] {
-            assert!(!key_is_optional(&at(kind, "http://127.0.0.1:8317/")), "{kind:?}");
+        for kind in [
+            ProviderKind::CliProxyApi,
+            ProviderKind::OpenCodeGo,
+            ProviderKind::CommandCode,
+        ] {
+            assert!(
+                !key_is_optional(&at(kind, "http://127.0.0.1:8317/")),
+                "{kind:?}"
+            );
         }
     }
 
@@ -952,13 +1678,36 @@ mod endpoint_text_tests {
     fn the_form_explains_the_address_and_a_missing_key_only_for_a_plain_endpoint() {
         use mercury_engine::{Config, ProviderKind};
         assert!(address_hint(ProviderKind::Auto).unwrap().contains("/v1"));
-        let at = |kind, base: &str, key: &str| Config { kind, base_url: base.into(), api_key: key.into(), ..Default::default() };
+        let at = |kind, base: &str, key: &str| Config {
+            kind,
+            base_url: base.into(),
+            api_key: key.into(),
+            ..Default::default()
+        };
         let hosted = "https://llm.example.com/v1";
-        assert!(missing_key_hint(&at(ProviderKind::Auto, hosted, "")).unwrap().contains("reject requests without a key"));
-        assert!(missing_key_hint(&at(ProviderKind::Auto, hosted, "  ")).is_some(), "spaces are not a key");
-        assert_eq!(missing_key_hint(&at(ProviderKind::Auto, hosted, "sk-fixture")), None);
-        assert_eq!(missing_key_hint(&at(ProviderKind::Auto, "http://localhost:11434/v1", "")), None, "a local server needs none");
-        for kind in [ProviderKind::CliProxyApi, ProviderKind::OpenCodeGo, ProviderKind::CommandCode] {
+        assert!(
+            missing_key_hint(&at(ProviderKind::Auto, hosted, ""))
+                .unwrap()
+                .contains("reject requests without a key")
+        );
+        assert!(
+            missing_key_hint(&at(ProviderKind::Auto, hosted, "  ")).is_some(),
+            "spaces are not a key"
+        );
+        assert_eq!(
+            missing_key_hint(&at(ProviderKind::Auto, hosted, "sk-fixture")),
+            None
+        );
+        assert_eq!(
+            missing_key_hint(&at(ProviderKind::Auto, "http://localhost:11434/v1", "")),
+            None,
+            "a local server needs none"
+        );
+        for kind in [
+            ProviderKind::CliProxyApi,
+            ProviderKind::OpenCodeGo,
+            ProviderKind::CommandCode,
+        ] {
             assert_eq!(address_hint(kind), None, "{kind:?}");
             assert_eq!(missing_key_hint(&at(kind, hosted, "")), None, "{kind:?}");
         }
@@ -966,8 +1715,19 @@ mod endpoint_text_tests {
 
     #[test]
     fn a_tested_connection_says_what_the_endpoint_listed() {
-        assert_eq!(connection_result(None), None, "nothing is claimed before the address answers");
-        assert!(connection_result(Some(0)).unwrap().contains("lists no models"));
-        assert_eq!(connection_result(Some(12)).unwrap(), "Connected. This endpoint lists 12 models: choose one, then save.");
+        assert_eq!(
+            connection_result(None),
+            None,
+            "nothing is claimed before the address answers"
+        );
+        assert!(
+            connection_result(Some(0))
+                .unwrap()
+                .contains("lists no models")
+        );
+        assert_eq!(
+            connection_result(Some(12)).unwrap(),
+            "Connected. This endpoint lists 12 models: choose one, then save."
+        );
     }
 }

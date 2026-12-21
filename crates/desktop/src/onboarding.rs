@@ -7,12 +7,15 @@ mod keys;
 #[cfg(feature = "onboarding-guide")]
 use mercury_onboarding_plugin::{Action as Reply, Guide};
 
-use crate::i18n::tr;
 use super::{Mercury, Message, ui};
 use crate::appearance::{self, DISPLAY_FONT, Mode, text};
 use crate::color_picker::Which;
+use crate::i18n::tr;
 use iced::keyboard;
-use iced::{Alignment, Color, Element, Fill, Padding, widget::{Space, button, column, container, opaque, row}};
+use iced::{
+    Alignment, Color, Element, Fill, Padding,
+    widget::{Space, button, column, container, opaque, row},
+};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,17 +24,32 @@ pub(super) enum Action {
     Guide(Reply),
     #[cfg(feature = "onboarding-guide")]
     GuideSaved(uuid::Uuid, Result<Guide, ()>),
-    Next, Back, Close, /** A rename row: go to its new home. */ Go(super::Screen) }
+    Next,
+    Back,
+    Close,
+    /** A rename row: go to its new home. */
+    Go(super::Screen),
+}
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Step { #[default] Places, Style }
+enum Step {
+    #[default]
+    Places,
+    Style,
+}
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Kind { #[default] Welcome, Rename }
+pub(super) enum Kind {
+    #[default]
+    Welcome,
+    Rename,
+}
 
 #[derive(Default)]
 pub(super) struct State {
-    pub open: bool, step: Step, pub(super) kind: Kind,
+    pub open: bool,
+    step: Step,
+    pub(super) kind: Kind,
     #[cfg(feature = "onboarding-guide")]
     pub(super) guide: Guide,
     #[cfg(feature = "onboarding-guide")]
@@ -47,9 +65,15 @@ impl State {
     /// holds chats from before.
     pub fn load(root: &Path, had_chats: bool) -> Self {
         let done = root.join(DONE).exists();
-        let kind = if root.join(RENAMED).exists() || (!done && had_chats) { Kind::Rename } else { Kind::Welcome };
+        let kind = if root.join(RENAMED).exists() || (!done && had_chats) {
+            Kind::Rename
+        } else {
+            Kind::Welcome
+        };
         Self {
-            open: !done, step: Step::Places, kind,
+            open: !done,
+            step: Step::Places,
+            kind,
             #[cfg(feature = "onboarding-guide")]
             guide: Guide::load(root).unwrap_or_default(),
             #[cfg(feature = "onboarding-guide")]
@@ -59,10 +83,16 @@ impl State {
 }
 
 /// The splash was seen to its end on this library, so the tray offers it again.
-pub(super) fn completed(app: &Mercury) -> bool { app.library.as_ref().is_some_and(|library| library.root().join(DONE).exists()) }
+pub(super) fn completed(app: &Mercury) -> bool {
+    app.library
+        .as_ref()
+        .is_some_and(|library| library.root().join(DONE).exists())
+}
 
 /// Someone the first-time splash welcomed (not one the rename splash met), once it is done.
-pub(super) fn newcomer(app: &Mercury) -> bool { completed(app) && app.onboarding.kind == Kind::Welcome }
+pub(super) fn newcomer(app: &Mercury) -> bool {
+    completed(app) && app.onboarding.kind == Kind::Welcome
+}
 
 pub(super) fn update(app: &mut Mercury, action: Action) -> iced::Task<Message> {
     match action {
@@ -85,14 +115,19 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> iced::Task<Message> {
         }
         Action::Close => {
             close_picker(app);
-            app.onboarding.open = false; app.onboarding.step = Step::Places;
+            app.onboarding.open = false;
+            app.onboarding.step = Step::Places;
             if let Some(library) = &app.library {
                 let saved = library.with_profile_write(|root| {
                     std::fs::write(root.join(DONE), b"1\n")?;
-                    if app.onboarding.kind == Kind::Rename { std::fs::write(root.join(RENAMED), b"1\n")?; }
+                    if app.onboarding.kind == Kind::Rename {
+                        std::fs::write(root.join(RENAMED), b"1\n")?;
+                    }
                     Ok(())
                 });
-                if saved.is_err() { app.error(tr("Could not save guide progress. Try again.")); }
+                if saved.is_err() {
+                    app.error(tr("Could not save guide progress. Try again."));
+                }
             }
             if app.screen == super::Screen::Chat {
                 return iced::widget::operation::focus(super::COMPOSER_ID);
@@ -103,7 +138,9 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> iced::Task<Message> {
             let navigate = app.update(Message::Navigate(screen));
             return if screen == super::Screen::Chat {
                 navigate.chain(iced::widget::operation::focus(super::COMPOSER_ID))
-            } else { navigate };
+            } else {
+                navigate
+            };
         }
     }
     iced::Task::none()
@@ -111,11 +148,41 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> iced::Task<Message> {
 
 /// OLD_NAME_ALIASES: glyph, classic name, new name, its line, where it lives.
 const RENAMED_PLACES: [(&str, &str, &str, &str, super::Screen); 5] = [
-    ("comment-discussion", "Sessions", "Chats", "Each chat sits under the agent that ran it", super::Screen::Chat),
-    ("robot", "Profiles", "Agents", "Your experts, with their settings and memory", super::Screen::Profiles),
-    ("files", "Artifacts", "Library", "Everything your agents make", super::Screen::Artifacts),
-    ("clock", "Cron jobs", "Routines", "Tasks that keep running on a schedule", super::Screen::Cron),
-    ("remote", "Gateways", "Machines", "Where your agents run", super::Screen::Messaging),
+    (
+        "comment-discussion",
+        "Sessions",
+        "Chats",
+        "Each chat sits under the agent that ran it",
+        super::Screen::Chat,
+    ),
+    (
+        "robot",
+        "Profiles",
+        "Agents",
+        "Your experts, with their settings and memory",
+        super::Screen::Profiles,
+    ),
+    (
+        "files",
+        "Artifacts",
+        "Library",
+        "Everything your agents make",
+        super::Screen::Artifacts,
+    ),
+    (
+        "clock",
+        "Cron jobs",
+        "Routines",
+        "Tasks that keep running on a schedule",
+        super::Screen::Cron,
+    ),
+    (
+        "remote",
+        "Gateways",
+        "Machines",
+        "Where your agents run",
+        super::Screen::Messaging,
+    ),
 ];
 
 /// Each renamed place's count, where the app knows it.
@@ -133,41 +200,130 @@ fn rename_body(app: &Mercury) -> Element<'_, Message> {
     let p = ui::palette(app.dark);
     let mut rows = column![].spacing(0);
     for (index, (glyph, classic, current, line, screen)) in RENAMED_PLACES.into_iter().enumerate() {
-        if index > 0 { rows = rows.push(container(Space::new().height(1).width(Fill)).style(move |_| ui::panel(p.ink(0.05), 0.0, None))); }
-        let mut label = row![text(tr(classic)).size(14).font(ui::medium()), ui::icon("arrow-right", 12, p.muted), text(tr(current)).size(14).font(ui::medium())].spacing(8).align_y(Alignment::Center);
-        if let Some(count) = renamed_count(app, index) { label = label.push(Space::new().width(Fill)).push(text(count.to_string()).size(12).color(p.ink(0.5))); }
-        rows = rows.push(button(row![text((index + 1).to_string()).size(13).color(p.muted), ui::icon(glyph, 16, p.muted), column![label, text(tr(line)).size(13).color(p.muted)].spacing(2).width(Fill)].spacing(14).align_y(Alignment::Center))
-            .width(Fill).padding([12, 16]).on_press(Message::Onboarding(Action::Go(screen)))
-            .style(move |_, status| button::Style { background: matches!(status, button::Status::Hovered).then(|| p.ink(0.04).into()), text_color: p.foreground, ..Default::default() }));
+        if index > 0 {
+            rows = rows.push(
+                container(Space::new().height(1).width(Fill))
+                    .style(move |_| ui::panel(p.ink(0.05), 0.0, None)),
+            );
+        }
+        let mut label = row![
+            text(tr(classic)).size(14).font(ui::medium()),
+            ui::icon("arrow-right", 12, p.muted),
+            text(tr(current)).size(14).font(ui::medium())
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if let Some(count) = renamed_count(app, index) {
+            label = label
+                .push(Space::new().width(Fill))
+                .push(text(count.to_string()).size(12).color(p.ink(0.5)));
+        }
+        rows = rows.push(
+            button(
+                row![
+                    text((index + 1).to_string()).size(13).color(p.muted),
+                    ui::icon(glyph, 16, p.muted),
+                    column![label, text(tr(line)).size(13).color(p.muted)]
+                        .spacing(2)
+                        .width(Fill)
+                ]
+                .spacing(14)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .padding([12, 16])
+            .on_press(Message::Onboarding(Action::Go(screen)))
+            .style(move |_, status| button::Style {
+                background: matches!(status, button::Status::Hovered).then(|| p.ink(0.04).into()),
+                text_color: p.foreground,
+                ..Default::default()
+            }),
+        );
     }
     column![
-        row![text(tr("WELCOME BACK / WHAT MOVED")).size(11).font(ui::medium()).color(p.ink(0.6)),
-            Space::new().width(Fill), super::appearance::language_picker(app)].align_y(Alignment::Center),
-        column![text(tr("Mercury got a new look")).size(40).font(DISPLAY_FONT).line_height(1.1),
-            text(tr("New names, familiar concepts. Select a row to find its new home.")).size(14).color(p.muted)].spacing(8),
-        container(rows).width(Fill).style(move |_| ui::panel(p.ink(0.04), 4.0, Some(p.ink(0.06)))),
-        text(tr("1–5 to open a row · ← → language · Enter or Esc to close")).size(12).color(p.ink(0.5)),
-        row![Space::new().width(Fill), button(text(tr("Let’s get to work")).size(14).font(ui::medium())).padding([10, 18]).on_press(Message::Onboarding(Action::Close))],
-    ].spacing(20).into()
+        row![
+            text(tr("WELCOME BACK / WHAT MOVED"))
+                .size(11)
+                .font(ui::medium())
+                .color(p.ink(0.6)),
+            Space::new().width(Fill),
+            super::appearance::language_picker(app)
+        ]
+        .align_y(Alignment::Center),
+        column![
+            text(tr("Mercury got a new look"))
+                .size(40)
+                .font(DISPLAY_FONT)
+                .line_height(1.1),
+            text(tr(
+                "New names, familiar concepts. Select a row to find its new home."
+            ))
+            .size(14)
+            .color(p.muted)
+        ]
+        .spacing(8),
+        container(rows)
+            .width(Fill)
+            .style(move |_| ui::panel(p.ink(0.04), 4.0, Some(p.ink(0.06)))),
+        text(tr(
+            "1–5 to open a row · ← → language · Enter or Esc to close"
+        ))
+        .size(12)
+        .color(p.ink(0.5)),
+        row![
+            Space::new().width(Fill),
+            button(text(tr("Let’s get to work")).size(14).font(ui::medium()))
+                .padding([10, 18])
+                .on_press(Message::Onboarding(Action::Close))
+        ],
+    ]
+    .spacing(20)
+    .into()
 }
 
 /// FIRST_TIME_PLACES with their renamed nav names and copy.lines.
 const PLACES: [(&str, &str, &str, &str); 4] = [
-    ("comment-discussion", "Chats", "Don’t just ask, assign.", "e.g. “research my 5 biggest competitors, compare their pricing, cite sources”"),
-    ("hubot", "Agents", "A team of experts. Each one gets smarter over time.", "e.g. a research agent that knows your industry"),
-    ("watch", "Scheduled jobs", "Set it once. Mercury keeps checking.", "e.g. a table for 2 opening up, a sold-out item back in stock"),
-    ("files", "Library", "Everything your agents make, in one place.", "e.g. every brief, report and doc it made, from every chat"),
+    (
+        "comment-discussion",
+        "Chats",
+        "Don’t just ask, assign.",
+        "e.g. “research my 5 biggest competitors, compare their pricing, cite sources”",
+    ),
+    (
+        "hubot",
+        "Agents",
+        "A team of experts. Each one gets smarter over time.",
+        "e.g. a research agent that knows your industry",
+    ),
+    (
+        "watch",
+        "Scheduled jobs",
+        "Set it once. Mercury keeps checking.",
+        "e.g. a table for 2 opening up, a sold-out item back in stock",
+    ),
+    (
+        "files",
+        "Library",
+        "Everything your agents make, in one place.",
+        "e.g. every brief, report and doc it made, from every chat",
+    ),
 ];
 
 #[cfg(feature = "onboarding-guide")]
 fn guide_available(app: &Mercury) -> bool {
-    app.library.is_some() && !app.chat.is_remote() && app.connections.config.mode == crate::connections::Mode::Local
+    app.library.is_some()
+        && !app.chat.is_remote()
+        && app.connections.config.mode == crate::connections::Mode::Local
 }
 
 #[cfg(feature = "onboarding-guide")]
 fn reply_to_guide(app: &mut Mercury, reply: Reply) -> iced::Task<Message> {
-    let Some(library) = app.library.as_ref() else { return iced::Task::none() };
-    if !guide_available(app) || app.onboarding.saving.is_some() { return iced::Task::none(); }
+    let Some(library) = app.library.as_ref() else {
+        return iced::Task::none();
+    };
+    if !guide_available(app) || app.onboarding.saving.is_some() {
+        return iced::Task::none();
+    }
     let library = library.clone();
     let guide = app.onboarding.guide;
     let request = uuid::Uuid::new_v4();
@@ -175,47 +331,118 @@ fn reply_to_guide(app: &mut Mercury, reply: Reply) -> iced::Task<Message> {
     let focus = if reply == Reply::Start {
         app.screen = super::Screen::Chat;
         update(app, Action::Close)
-    } else { iced::Task::none() };
-    let save = iced::Task::perform(async move {
-        tokio::task::spawn_blocking(move || library.with_profile_write(|root| Ok(guide.apply(root, reply)?)))
-            .await.map_err(|_| ())?.map_err(|_| ())
-    }, move |result| Message::Onboarding(Action::GuideSaved(request, result)));
+    } else {
+        iced::Task::none()
+    };
+    let save = iced::Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                library.with_profile_write(|root| Ok(guide.apply(root, reply)?))
+            })
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())
+        },
+        move |result| Message::Onboarding(Action::GuideSaved(request, result)),
+    );
     iced::Task::batch([focus, save])
 }
 
 #[cfg(feature = "onboarding-guide")]
 pub(super) fn guide_panel(app: &Mercury) -> Option<Element<'_, Message>> {
-    if !guide_available(app) { return None; }
+    if !guide_available(app) {
+        return None;
+    }
     let line = app.onboarding.guide.line()?;
     let p = ui::palette(app.dark);
     let mut replies = row![].spacing(6);
-    for (index, &(label, action)) in line.replies.iter().chain(&[("Skip guide", Reply::Skip)]).enumerate() {
-        let shortcut = if action == Reply::Skip { "S" } else if index == 0 { "A" } else { "B" };
-        let caption = if app.onboarding.open { format!("{shortcut} · {}", tr(label)) } else { tr(label).to_owned() };
-        replies = replies.push(button(text(caption).size(12))
-            .on_press_maybe(app.onboarding.saving.is_none().then_some(Message::Onboarding(Action::Guide(action)))));
+    for (index, &(label, action)) in line
+        .replies
+        .iter()
+        .chain(&[("Skip guide", Reply::Skip)])
+        .enumerate()
+    {
+        let shortcut = if action == Reply::Skip {
+            "S"
+        } else if index == 0 {
+            "A"
+        } else {
+            "B"
+        };
+        let caption = if app.onboarding.open {
+            format!("{shortcut} · {}", tr(label))
+        } else {
+            tr(label).to_owned()
+        };
+        replies = replies.push(
+            button(text(caption).size(12)).on_press_maybe(
+                app.onboarding
+                    .saving
+                    .is_none()
+                    .then_some(Message::Onboarding(Action::Guide(action))),
+            ),
+        );
     }
-    Some(container(column![text(tr(line.text)).size(14), replies].spacing(8)).width(Fill).padding(12)
-        .style(move |_| ui::panel(p.ink(0.04), 6.0, Some(p.border))).into())
+    Some(
+        container(column![text(tr(line.text)).size(14), replies].spacing(8))
+            .width(Fill)
+            .padding(12)
+            .style(move |_| ui::panel(p.ink(0.04), 6.0, Some(p.border)))
+            .into(),
+    )
 }
 
 pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     let p = ui::palette(app.dark);
-    let eyebrow = |label: &'static str| text(label.to_uppercase()).size(11).font(ui::medium()).color(p.ink(0.6));
+    let eyebrow = |label: &'static str| {
+        text(label.to_uppercase())
+            .size(11)
+            .font(ui::medium())
+            .color(p.ink(0.6))
+    };
     let title = |label: &'static str| text(label).size(40).font(DISPLAY_FONT).line_height(1.1);
     let subtitle = |label: &'static str| text(label).size(14).color(p.muted);
-    let action = |label: &'static str, message: Message| button(text(label).size(14).font(ui::medium())).padding([10, 18]).on_press(message);
-    let card = |content: Element<'static, Message>| container(content).width(Fill).style(move |_| ui::panel(p.ink(0.04), 4.0, Some(p.ink(0.06))));
-    let body: Element<'_, Message> = if app.onboarding.kind == Kind::Rename { rename_body(app) } else { match app.onboarding.step {
-        Step::Places => {
-            let mut places = column![].spacing(0);
-            for (index, (glyph, name, line, example)) in PLACES.iter().enumerate() {
-                if index > 0 { places = places.push(container(Space::new().height(1).width(Fill)).style(move |_| ui::panel(p.ink(0.05), 0.0, None))); }
-                places = places.push(container(row![ui::icon(glyph, 16, p.muted),
-                    column![text(tr(*name)).size(14).font(ui::medium()), text(tr(*line)).size(13).color(p.muted), text(tr(*example)).size(12).color(p.ink(0.5))].spacing(2)]
-                    .spacing(14).align_y(Alignment::Start)).padding([12, 16]));
-            }
-            column![
+    let action = |label: &'static str, message: Message| {
+        button(text(label).size(14).font(ui::medium()))
+            .padding([10, 18])
+            .on_press(message)
+    };
+    let card = |content: Element<'static, Message>| {
+        container(content)
+            .width(Fill)
+            .style(move |_| ui::panel(p.ink(0.04), 4.0, Some(p.ink(0.06))))
+    };
+    let body: Element<'_, Message> = if app.onboarding.kind == Kind::Rename {
+        rename_body(app)
+    } else {
+        match app.onboarding.step {
+            Step::Places => {
+                let mut places = column![].spacing(0);
+                for (index, (glyph, name, line, example)) in PLACES.iter().enumerate() {
+                    if index > 0 {
+                        places = places.push(
+                            container(Space::new().height(1).width(Fill))
+                                .style(move |_| ui::panel(p.ink(0.05), 0.0, None)),
+                        );
+                    }
+                    places = places.push(
+                        container(
+                            row![
+                                ui::icon(glyph, 16, p.muted),
+                                column![
+                                    text(tr(*name)).size(14).font(ui::medium()),
+                                    text(tr(*line)).size(13).color(p.muted),
+                                    text(tr(*example)).size(12).color(p.ink(0.5))
+                                ]
+                                .spacing(2)
+                            ]
+                            .spacing(14)
+                            .align_y(Alignment::Start),
+                        )
+                        .padding([12, 16]),
+                    );
+                }
+                column![
                 row![eyebrow("Mercury"), Space::new().width(Fill), super::appearance::language_picker(app)]
                     .align_y(Alignment::Center),
                 column![title(tr("Welcome to Mercury")), subtitle(tr("Give it a task. It learns how you work and keeps going while you’re away."))].spacing(8),
@@ -223,42 +450,123 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                 column![text(tr("Select your style")).size(15).font(ui::medium()), text(tr("Theme and choose your Mercury artwork.")).size(13).color(p.muted)].spacing(4),
                 row![text(tr("← → language · Enter to continue")).size(12).color(p.muted), Space::new().width(Fill), action(tr("Make it yours"), Message::Onboarding(Action::Next))],
             ].spacing(20).into()
+            }
+            Step::Style => column![
+                row![
+                    eyebrow(tr("Your Mercury")),
+                    Space::new().width(Fill),
+                    button(
+                        row![
+                            ui::icon("arrow-left", 12, p.muted),
+                            text(tr("Back")).size(12).color(p.muted)
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center)
+                    )
+                    .padding([2, 4])
+                    .style(ui::quiet_button)
+                    .on_press(Message::Onboarding(Action::Back))
+                ]
+                .align_y(Alignment::Center),
+                column![
+                    title(tr("Make it yours")),
+                    subtitle(tr(
+                        "Give it a task. It learns how you work and keeps going while you’re away."
+                    ))
+                ]
+                .spacing(8),
+                super::appearance::make_it_yours(app),
+                column![
+                    text(tr("Ready to get started?"))
+                        .size(15)
+                        .font(ui::medium()),
+                    text(tr("Find this again in the command palette."))
+                        .size(13)
+                        .color(p.muted)
+                ]
+                .spacing(4),
+                row![
+                    text(tr("← → theme · Backspace to go back · Enter to finish"))
+                        .size(12)
+                        .color(p.muted),
+                    Space::new().width(Fill),
+                    action(tr("Let’s get to work"), Message::Onboarding(Action::Close))
+                ],
+            ]
+            .spacing(20)
+            .into(),
         }
-        Step::Style => column![
-            row![eyebrow(tr("Your Mercury")), Space::new().width(Fill),
-                button(row![ui::icon("arrow-left", 12, p.muted), text(tr("Back")).size(12).color(p.muted)].spacing(4).align_y(Alignment::Center))
-                    .padding([2, 4]).style(ui::quiet_button).on_press(Message::Onboarding(Action::Back))].align_y(Alignment::Center),
-            column![title(tr("Make it yours")), subtitle(tr("Give it a task. It learns how you work and keeps going while you’re away."))].spacing(8),
-            super::appearance::make_it_yours(app),
-            column![text(tr("Ready to get started?")).size(15).font(ui::medium()), text(tr("Find this again in the command palette.")).size(13).color(p.muted)].spacing(4),
-            row![text(tr("← → theme · Backspace to go back · Enter to finish")).size(12).color(p.muted), Space::new().width(Fill), action(tr("Let’s get to work"), Message::Onboarding(Action::Close))],
-        ].spacing(20).into(),
-    } };
+    };
     #[cfg(feature = "onboarding-guide")]
-    let body: Element<'_, Message> = if !guide_available(app) { body } else if let Some(panel) = guide_panel(app) {
+    let body: Element<'_, Message> = if !guide_available(app) {
+        body
+    } else if let Some(panel) = guide_panel(app) {
         column![panel, body].spacing(8).into()
     } else {
         let caption = format!("G · {}", tr(app.onboarding.guide.start_label()));
-        column![body, button(text(caption).size(13)).style(ui::quiet_button)
-            .on_press_maybe(app.onboarding.saving.is_none().then_some(Message::Onboarding(Action::Guide(Reply::Start))))].spacing(8).into()
+        column![
+            body,
+            button(text(caption).size(13))
+                .style(ui::quiet_button)
+                .on_press_maybe(
+                    app.onboarding
+                        .saving
+                        .is_none()
+                        .then_some(Message::Onboarding(Action::Guide(Reply::Start)))
+                )
+        ]
+        .spacing(8)
+        .into()
     };
-    let panel = container(super::settings::quiet_scroll(container(body).padding(Padding { top: 40.0, right: 40.0, bottom: 40.0, left: 40.0 }).max_width(640)))
-        .max_width(640).max_height(720)
-        .style(move |_| ui::panel(p.background, 8.0, Some(p.ink(0.08))));
-    let card = opaque(container(panel).center_x(Fill).center_y(Fill).width(Fill).height(Fill)
-        .style(|_| iced::widget::container::Style { background: Some(Color { a: 0.45, ..Color::BLACK }.into()), ..Default::default() }));
+    let panel = container(super::settings::quiet_scroll(
+        container(body)
+            .padding(Padding {
+                top: 40.0,
+                right: 40.0,
+                bottom: 40.0,
+                left: 40.0,
+            })
+            .max_width(640),
+    ))
+    .max_width(640)
+    .max_height(720)
+    .style(move |_| ui::panel(p.background, 8.0, Some(p.ink(0.08))));
+    let card = opaque(
+        container(panel)
+            .center_x(Fill)
+            .center_y(Fill)
+            .width(Fill)
+            .height(Fill)
+            .style(|_| iced::widget::container::Style {
+                background: Some(
+                    Color {
+                        a: 0.45,
+                        ..Color::BLACK
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            }),
+    );
     with_keys(app, card)
 }
 
 fn with_keys<'a>(app: &'a Mercury, card: Element<'a, Message>) -> Element<'a, Message> {
     // These overlays handle uncaptured navigation keys through the window listener.
-    if keyboard_overlay(app) { return card; }
-    let keys = keys::Keys { active: !dialog_open(app), action: |key: &keyboard::Key| shortcut(app, key.as_ref()) };
+    if keyboard_overlay(app) {
+        return card;
+    }
+    let keys = keys::Keys {
+        active: !dialog_open(app),
+        action: |key: &keyboard::Key| shortcut(app, key.as_ref()),
+    };
     iced::widget::stack![Element::new(keys), card].into()
 }
 
 fn keyboard_overlay(app: &Mercury) -> bool {
-    app.commands.is_open() || app.models.picker || app.reasoning.anchor.is_some()
+    app.commands.is_open()
+        || app.models.picker
+        || app.reasoning.anchor.is_some()
         || (app.screen == crate::Screen::Artifacts && app.artifacts.portal_lightbox().is_some())
 }
 
@@ -267,7 +575,10 @@ pub(super) fn blocks_chat_shortcuts(app: &Mercury) -> bool {
 }
 
 fn dialog_open(app: &Mercury) -> bool {
-    app.tray.open || app.usage_stats.dialog || app.bot_screen.live_open() || app.tls_prompt.is_some()
+    app.tray.open
+        || app.usage_stats.dialog
+        || app.bot_screen.live_open()
+        || app.tls_prompt.is_some()
 }
 
 pub(super) fn unobstructed(app: &Mercury) -> bool {
@@ -275,7 +586,8 @@ pub(super) fn unobstructed(app: &Mercury) -> bool {
 }
 
 fn editing_color(app: &Mercury) -> bool {
-    app.onboarding.step == Step::Style && (app.color_picker.is_open(Which::Accent) || app.color_picker.is_open(Which::Background))
+    app.onboarding.step == Step::Style
+        && (app.color_picker.is_open(Which::Accent) || app.color_picker.is_open(Which::Background))
 }
 
 fn close_picker(app: &mut Mercury) {
@@ -303,7 +615,10 @@ fn shortcut(app: &Mercury, key: keyboard::Key<&str>) -> Option<Message> {
         return None;
     }
     #[cfg(feature = "onboarding-guide")]
-    if let Key::Character(c) = &key && guide_available(app) && app.onboarding.saving.is_none() {
+    if let Key::Character(c) = &key
+        && guide_available(app)
+        && app.onboarding.saving.is_none()
+    {
         let line = app.onboarding.guide.line();
         let action = match (c.to_ascii_lowercase().as_str(), line.as_ref()) {
             ("g", None) => Some(Reply::Start),
@@ -312,10 +627,16 @@ fn shortcut(app: &Mercury, key: keyboard::Key<&str>) -> Option<Message> {
             ("b", Some(line)) => line.replies.get(1).map(|r| r.1),
             _ => None,
         };
-        if let Some(reply) = action { return Some(Message::Onboarding(Action::Guide(reply))); }
+        if let Some(reply) = action {
+            return Some(Message::Onboarding(Action::Guide(reply)));
+        }
     }
     match key {
-        Key::Named(Named::Enter) => Some(Message::Onboarding(if style || rename { Action::Close } else { Action::Next })),
+        Key::Named(Named::Enter) => Some(Message::Onboarding(if style || rename {
+            Action::Close
+        } else {
+            Action::Next
+        })),
         Key::Named(Named::Backspace) if style => Some(Message::Onboarding(Action::Back)),
         Key::Character(digit) if rename => {
             let index = digit.parse::<usize>().ok()?.checked_sub(1)?;
@@ -326,9 +647,17 @@ fn shortcut(app: &Mercury, key: keyboard::Key<&str>) -> Option<Message> {
             let prefs = &app.appearance.preferences;
             let forward = direction == Named::ArrowRight;
             let change = if style {
-                appearance::Action::Mode(adjacent(&[Mode::Light, Mode::Dark, Mode::System], prefs.mode, forward))
+                appearance::Action::Mode(adjacent(
+                    &[Mode::Light, Mode::Dark, Mode::System],
+                    prefs.mode,
+                    forward,
+                ))
             } else {
-                appearance::Action::Language(adjacent(&appearance::language_choices(), prefs.language, forward))
+                appearance::Action::Language(adjacent(
+                    &appearance::language_choices(),
+                    prefs.language,
+                    forward,
+                ))
             };
             Some(Message::Appearance(change))
         }
@@ -337,7 +666,10 @@ fn shortcut(app: &Mercury, key: keyboard::Key<&str>) -> Option<Message> {
 }
 
 fn adjacent<T: Copy + Eq>(choices: &[T], current: T, forward: bool) -> T {
-    let at = choices.iter().position(|&item| item == current).unwrap_or_default();
+    let at = choices
+        .iter()
+        .position(|&item| item == current)
+        .unwrap_or_default();
     let offset = if forward { 1 } else { choices.len() - 1 };
     choices[(at + offset) % choices.len()]
 }
@@ -346,33 +678,63 @@ fn adjacent<T: Copy + Eq>(choices: &[T], current: T, forward: bool) -> T {
 mod tests {
     use super::*;
     use iced::widget::stack;
-    use iced_core::{Event, Point, Rectangle, clipboard, mouse, renderer::Headless, widget::{Id, Operation}};
+    use iced_core::{
+        Event, Point, Rectangle, clipboard, mouse,
+        renderer::Headless,
+        widget::{Id, Operation},
+    };
 
-    struct LabelBounds<'a> { label: &'a str, bounds: Option<Rectangle> }
+    struct LabelBounds<'a> {
+        label: &'a str,
+        bounds: Option<Rectangle>,
+    }
     impl Operation for LabelBounds<'_> {
-        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) { operate(self) }
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+            operate(self)
+        }
         fn text(&mut self, _id: Option<&Id>, bounds: Rectangle, value: &str) {
-            if value == self.label { self.bounds = Some(bounds); }
+            if value == self.label {
+                self.bounds = Some(bounds);
+            }
         }
     }
 
     fn click(app: &Mercury, renderer: &mut iced::Renderer, label: Option<&str>) -> Vec<Message> {
-        let background = button(Space::new()).width(Fill).height(Fill)
+        let background = button(Space::new())
+            .width(Fill)
+            .height(Fill)
             .on_press(Message::Navigate(super::super::Screen::Provider));
         let mut layers = stack![background].width(Fill).height(Fill);
-        if app.onboarding.open { layers = layers.push(view(app)); }
-        let mut ui = iced_runtime::UserInterface::build(layers, iced::Size::new(1220.0, 800.0),
-            iced_runtime::user_interface::Cache::new(), renderer);
+        if app.onboarding.open {
+            layers = layers.push(view(app));
+        }
+        let mut ui = iced_runtime::UserInterface::build(
+            layers,
+            iced::Size::new(1220.0, 800.0),
+            iced_runtime::user_interface::Cache::new(),
+            renderer,
+        );
         let point = if let Some(label) = label {
-            let mut found = LabelBounds { label, bounds: None };
+            let mut found = LabelBounds {
+                label,
+                bounds: None,
+            };
             ui.operate(renderer, &mut found);
             found.bounds.expect("the splash action is visible").center()
-        } else { Point::new(12.0, 12.0) };
+        } else {
+            Point::new(12.0, 12.0)
+        };
         let mut messages = Vec::new();
-        let _ = ui.update(&[
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
-        ], mouse::Cursor::Available(point), renderer, &mut clipboard::Null, &mut messages);
+        let _ = ui.update(
+            &[
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ],
+            mouse::Cursor::Available(point),
+            renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
         messages
     }
 
@@ -380,12 +742,13 @@ mod tests {
     fn splash_dims_the_background_without_hiding_it() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (app, _boot) = Mercury::new();
-            let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
-                super::super::appearance::UI_FONT,
-                16.into(),
-                None,
-            ))
-            .unwrap();
+            let mut renderer =
+                iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+                    super::super::appearance::UI_FONT,
+                    16.into(),
+                    None,
+                ))
+                .unwrap();
             let mut tree = iced_runtime::UserInterface::build(
                 view(&app),
                 iced::Size::new(1220.0, 800.0),
@@ -412,38 +775,77 @@ mod tests {
 
     #[test]
     fn language_switch_changes_live_splash_and_keeps_draft_and_command_ids() {
-        use crate::{appearance::{Action as Appearance, InterfaceLanguage}, i18n::Language};
+        use crate::{
+            appearance::{Action as Appearance, InterfaceLanguage},
+            i18n::Language,
+        };
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _boot) = Mercury::new();
-            let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
-                crate::appearance::UI_FONT, 16.into(), Some("tiny-skia"))).unwrap();
+            let mut renderer =
+                iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+                    crate::appearance::UI_FONT,
+                    16.into(),
+                    Some("tiny-skia"),
+                ))
+                .unwrap();
             app.onboarding.kind = Kind::Welcome;
             app.onboarding.open = true;
             app.composer = iced::widget::text_editor::Content::with_text("Settings 简体 繁體");
             for (language, button, search, description) in [
-                (Language::Simplified, "个性化设置", "/压缩", "压缩当前对话的上下文"),
-                (Language::Traditional, "個人化設定", "/壓縮", "壓縮目前對話的上下文"),
-                (Language::English, "Make it yours", "/compact", "Compress this conversation context"),
+                (
+                    Language::Simplified,
+                    "个性化设置",
+                    "/压缩",
+                    "压缩当前对话的上下文",
+                ),
+                (
+                    Language::Traditional,
+                    "個人化設定",
+                    "/壓縮",
+                    "壓縮目前對話的上下文",
+                ),
+                (
+                    Language::English,
+                    "Make it yours",
+                    "/compact",
+                    "Compress this conversation context",
+                ),
             ] {
                 let draft = app.composer.text();
                 app.voice.wake_listening = true;
                 app.voice.preferences.wake_word = true;
-                app.voice.preferences.locale = if language == Language::Traditional { "zh-CN".into() } else { String::new() };
-                let _ = app.update(Message::Appearance(Appearance::Language(InterfaceLanguage(Some(language)))));
+                app.voice.preferences.locale = if language == Language::Traditional {
+                    "zh-CN".into()
+                } else {
+                    String::new()
+                };
+                let _ = app.update(Message::Appearance(Appearance::Language(
+                    InterfaceLanguage(Some(language)),
+                )));
                 assert_eq!(app.voice.wake_listening, language == Language::Traditional);
-                assert!(app.voice.preferences.wake_word, "changing language must preserve the wake preference");
+                assert!(
+                    app.voice.preferences.wake_word,
+                    "changing language must preserve the wake preference"
+                );
                 assert_eq!(app.composer.text(), draft);
-                assert!(matches!(click(&app, &mut renderer, Some(button)).as_slice(),
-                    [Message::Onboarding(Action::Next)]));
+                assert!(matches!(
+                    click(&app, &mut renderer, Some(button)).as_slice(),
+                    [Message::Onboarding(Action::Next)]
+                ));
                 app.composer = iced::widget::text_editor::Content::with_text(search);
-                let labels = crate::interaction_tests::element_texts(crate::slash::popup(&app).unwrap());
+                let labels =
+                    crate::interaction_tests::element_texts(crate::slash::popup(&app).unwrap());
                 assert!(labels.iter().any(|s| s == "/compress"));
                 assert!(labels.iter().any(|s| s == description));
                 assert!(!labels.iter().any(|s| s == "/agents"));
             }
             // ASCII prefixes only match command names and aliases.
             app.composer = iced::widget::text_editor::Content::with_text("/context");
-            assert!(!crate::slash::items(&app).iter().any(|item| item.name == "/compress"));
+            assert!(
+                !crate::slash::items(&app)
+                    .iter()
+                    .any(|item| item.name == "/compress")
+            );
         });
     }
 
@@ -451,29 +853,49 @@ mod tests {
     fn splash_blocks_background_clicks_and_keeps_its_own_actions() {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _boot) = Mercury::new();
-            let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
-                super::super::appearance::UI_FONT, 16.into(), None)).unwrap();
+            let mut renderer =
+                iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+                    super::super::appearance::UI_FONT,
+                    16.into(),
+                    None,
+                ))
+                .unwrap();
             app.onboarding.open = false;
-            assert!(matches!(click(&app, &mut renderer, None).as_slice(),
-                [Message::Navigate(super::super::Screen::Provider)]));
+            assert!(matches!(
+                click(&app, &mut renderer, None).as_slice(),
+                [Message::Navigate(super::super::Screen::Provider)]
+            ));
             app.onboarding.open = true;
             for kind in [Kind::Welcome, Kind::Rename] {
                 app.onboarding.kind = kind;
-                assert!(click(&app, &mut renderer, None).is_empty(), "the backdrop consumes the click");
-                let action = if kind == Kind::Welcome { "Make it yours" } else { "Let’s get to work" };
+                assert!(
+                    click(&app, &mut renderer, None).is_empty(),
+                    "the backdrop consumes the click"
+                );
+                let action = if kind == Kind::Welcome {
+                    "Make it yours"
+                } else {
+                    "Let’s get to work"
+                };
                 let messages = click(&app, &mut renderer, Some(action));
                 assert!(matches!(messages.as_slice(), [Message::Onboarding(_)]));
             }
             app.onboarding.kind = Kind::Welcome;
             let _ = update(&mut app, Action::Next);
             assert!(click(&app, &mut renderer, None).is_empty());
-            assert!(matches!(click(&app, &mut renderer, Some("Back")).as_slice(),
-                [Message::Onboarding(Action::Back)]));
-            assert!(matches!(click(&app, &mut renderer, Some("Let’s get to work")).as_slice(),
-                [Message::Onboarding(Action::Close)]));
+            assert!(matches!(
+                click(&app, &mut renderer, Some("Back")).as_slice(),
+                [Message::Onboarding(Action::Back)]
+            ));
+            assert!(matches!(
+                click(&app, &mut renderer, Some("Let’s get to work")).as_slice(),
+                [Message::Onboarding(Action::Close)]
+            ));
             let _ = update(&mut app, Action::Close);
-            assert!(matches!(click(&app, &mut renderer, None).as_slice(),
-                [Message::Navigate(super::super::Screen::Provider)]));
+            assert!(matches!(
+                click(&app, &mut renderer, None).as_slice(),
+                [Message::Navigate(super::super::Screen::Provider)]
+            ));
         });
     }
 }
@@ -482,13 +904,29 @@ mod tests {
 mod keyboard_tests {
     use super::*;
     use crate::{COMPOSER_ID, Screen, appearance::InterfaceLanguage, i18n::Language, onboarding};
-    use iced::{Event, Renderer, Size, mouse, advanced::{clipboard, input_method, renderer::Headless, widget::{Id, operation::focusable}},
-        keyboard::{Key, key::{Named, NativeCode, Physical}}};
+    use iced::{
+        Event, Renderer, Size,
+        advanced::{
+            clipboard, input_method,
+            renderer::Headless,
+            widget::{Id, operation::focusable},
+        },
+        keyboard::{
+            Key,
+            key::{Named, NativeCode, Physical},
+        },
+        mouse,
+    };
 
     fn press(key: Key) -> Event {
         Event::Keyboard(keyboard::Event::KeyPressed {
-            key: key.clone(), modified_key: key, physical_key: Physical::Unidentified(NativeCode::Unidentified),
-            location: keyboard::Location::Standard, modifiers: keyboard::Modifiers::empty(), text: None, repeat: false,
+            key: key.clone(),
+            modified_key: key,
+            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
         })
     }
 
@@ -500,37 +938,69 @@ mod keyboard_tests {
             app.onboarding.kind = Kind::Welcome;
             app.onboarding.step = Step::Style;
             app.composer = iced::widget::text_editor::Content::with_text("Unsent");
-            let mut renderer = iced::futures::executor::block_on(
-                Renderer::new(appearance::UI_FONT, 14.into(), Some("tiny-skia"))
-            ).unwrap();
+            let mut renderer = iced::futures::executor::block_on(Renderer::new(
+                appearance::UI_FONT,
+                14.into(),
+                Some("tiny-skia"),
+            ))
+            .unwrap();
             let release = Event::Keyboard(keyboard::Event::KeyReleased {
-                key: Key::Named(Named::Enter), modified_key: Key::Named(Named::Enter),
+                key: Key::Named(Named::Enter),
+                modified_key: Key::Named(Named::Enter),
                 physical_key: Physical::Unidentified(NativeCode::Unidentified),
-                location: keyboard::Location::Standard, modifiers: keyboard::Modifiers::empty(),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::empty(),
             });
             let mut repeat = press(Key::Named(Named::Enter));
-            if let Event::Keyboard(keyboard::Event::KeyPressed { repeat, .. }) = &mut repeat { *repeat = true; }
+            if let Event::Keyboard(keyboard::Event::KeyPressed { repeat, .. }) = &mut repeat {
+                *repeat = true;
+            }
             let mut typed = press(Key::Character("a".into()));
-            if let Event::Keyboard(keyboard::Event::KeyPressed { text, .. }) = &mut typed { *text = Some("a".into()); }
+            if let Event::Keyboard(keyboard::Event::KeyPressed { text, .. }) = &mut typed {
+                *text = Some("a".into());
+            }
             let events = [
-                Event::InputMethod(input_method::Event::Commit("中文".into())), typed,
-                release.clone(), press(Key::Named(Named::Enter)), repeat,
+                Event::InputMethod(input_method::Event::Commit("中文".into())),
+                typed,
+                release.clone(),
+                press(Key::Named(Named::Enter)),
+                repeat,
             ];
             for covered in [false, true] {
                 app.usage_stats.dialog = covered;
                 let mut messages = Vec::new();
                 let mut ui = iced_runtime::UserInterface::build(
                     iced::widget::stack![app.composer_view(), onboarding::view(&app)],
-                    Size::new(1200.0, 800.0), Default::default(), &mut renderer,
+                    Size::new(1200.0, 800.0),
+                    Default::default(),
+                    &mut renderer,
                 );
                 ui.operate(&renderer, &mut focusable::focus(Id::new(COMPOSER_ID)));
-                let _ = ui.update(&events, mouse::Cursor::Unavailable, &mut renderer, &mut clipboard::Null, &mut messages);
-                assert!(messages.is_empty(), "held Enter must not dismiss the card or submit a draft");
-                let _ = ui.update(std::slice::from_ref(&release), mouse::Cursor::Unavailable, &mut renderer, &mut clipboard::Null, &mut messages);
+                let _ = ui.update(
+                    &events,
+                    mouse::Cursor::Unavailable,
+                    &mut renderer,
+                    &mut clipboard::Null,
+                    &mut messages,
+                );
+                assert!(
+                    messages.is_empty(),
+                    "held Enter must not dismiss the card or submit a draft"
+                );
+                let _ = ui.update(
+                    std::slice::from_ref(&release),
+                    mouse::Cursor::Unavailable,
+                    &mut renderer,
+                    &mut clipboard::Null,
+                    &mut messages,
+                );
                 if covered {
                     assert!(messages.is_empty(), "the higher dialog owns the keyboard");
                 } else {
-                    assert!(matches!(messages.as_slice(), [Message::Onboarding(Action::Close)]), "{messages:?}");
+                    assert!(
+                        matches!(messages.as_slice(), [Message::Onboarding(Action::Close)]),
+                        "{messages:?}"
+                    );
                 }
             }
         });
@@ -542,7 +1012,9 @@ mod keyboard_tests {
             let (mut app, _boot) = Mercury::new();
             app.voice.recording = true;
             app.onboarding.open = true;
-            let Event::Keyboard(esc) = press(Key::Named(Named::Escape)) else { unreachable!() };
+            let Event::Keyboard(esc) = press(Key::Named(Named::Escape)) else {
+                unreachable!()
+            };
             let _ = app.dispatch_keyboard(esc, iced::event::Status::Captured);
             assert!(!app.onboarding.open);
             assert!(app.voice.recording);
@@ -550,7 +1022,9 @@ mod keyboard_tests {
     }
 
     fn press_escape(app: &mut Mercury) {
-        let Event::Keyboard(esc) = press(Key::Named(Named::Escape)) else { unreachable!() };
+        let Event::Keyboard(esc) = press(Key::Named(Named::Escape)) else {
+            unreachable!()
+        };
         let _ = app.dispatch_keyboard(esc, iced::event::Status::Ignored);
     }
 
@@ -586,7 +1060,9 @@ mod keyboard_tests {
             crate::tls_trust::save_pending(root.path(), origin, "ab:cd", &[1, 2, 3, 4]).unwrap();
             app.tls_prompt = crate::tls_prompt::load(root.path(), origin);
             assert!(app.tls_prompt.is_some());
-            let Event::Keyboard(esc) = press(Key::Named(Named::Escape)) else { unreachable!() };
+            let Event::Keyboard(esc) = press(Key::Named(Named::Escape)) else {
+                unreachable!()
+            };
             let _ = app.dispatch_keyboard(esc, iced::event::Status::Captured);
             assert!(app.onboarding.open);
         });
@@ -629,7 +1105,9 @@ mod keyboard_tests {
             app.onboarding.open = true;
             app.onboarding.kind = Kind::Welcome;
             let _ = update(&mut app, Action::Next);
-            let _ = app.update(Message::ColorPicker(crate::color_picker::Action::Open(Which::Background)));
+            let _ = app.update(Message::ColorPicker(crate::color_picker::Action::Open(
+                Which::Background,
+            )));
             assert!(app.color_picker.is_open(Which::Background));
             let _ = update(&mut app, Action::Back);
             assert!(!app.color_picker.is_open(Which::Background));
@@ -650,18 +1128,27 @@ mod keyboard_tests {
             app.onboarding.open = true;
             app.composer = iced::widget::text_editor::Content::with_text("Draft");
             let key = |app: &Mercury, c| shortcut(app, Key::Character(c));
-            assert!(matches!(key(&app, "g"), Some(Message::Onboarding(Action::Guide(Reply::Start)))));
+            assert!(matches!(
+                key(&app, "g"),
+                Some(Message::Onboarding(Action::Guide(Reply::Start)))
+            ));
             let labels = |app: &Mercury| crate::interaction_tests::element_texts(view(app));
             let start = format!("G · {}", tr("Start guide"));
             assert!(labels(&app).contains(&start));
             let root = app.library.as_ref().unwrap().root();
             app.onboarding.guide = Guide::default().apply(root, Reply::Start).unwrap();
             let visible = labels(&app);
-            for (key, label) in [("A", "Ask a question"), ("B", "Work with a file"), ("S", "Skip guide")] {
+            for (key, label) in [
+                ("A", "Ask a question"),
+                ("B", "Work with a file"),
+                ("S", "Skip guide"),
+            ] {
                 assert!(visible.contains(&format!("{key} · {}", tr(label))));
             }
             for (c, expected) in [("A", Reply::Chat), ("b", Reply::Files), ("s", Reply::Skip)] {
-                assert!(matches!(key(&app, c), Some(Message::Onboarding(Action::Guide(action))) if action == expected));
+                assert!(
+                    matches!(key(&app, c), Some(Message::Onboarding(Action::Guide(action))) if action == expected)
+                );
             }
             let _ = reply_to_guide(&mut app, Reply::Chat);
             let pending = app.onboarding.saving.unwrap();
@@ -706,7 +1193,9 @@ mod keyboard_tests {
             app.appearance.preferences.mode = Mode::System;
             app.composer = iced::widget::text_editor::Content::with_text("Unsent");
             app.usage_stats.dialog = true;
-            let Event::Keyboard(mut esc) = press(Key::Named(Named::Escape)) else { unreachable!() };
+            let Event::Keyboard(mut esc) = press(Key::Named(Named::Escape)) else {
+                unreachable!()
+            };
             let _ = app.dispatch_keyboard(esc.clone(), iced::event::Status::Captured);
             assert!(!app.usage_stats.dialog && app.onboarding.open);
             assert!(shortcut(&app, Key::Named(Named::Backspace)).is_none());
@@ -716,16 +1205,23 @@ mod keyboard_tests {
                 let _ = app.update(message);
             };
             key(&mut app, Named::ArrowLeft);
-            assert_eq!(app.appearance.preferences.language.0, Some(Language::Traditional));
+            assert_eq!(
+                app.appearance.preferences.language.0,
+                Some(Language::Traditional)
+            );
             key(&mut app, Named::ArrowRight);
             assert_eq!(app.appearance.preferences.language.0, None);
             key(&mut app, Named::Enter);
             key(&mut app, Named::ArrowRight);
             assert_eq!(app.appearance.preferences.mode, Mode::Light);
-            let _ = app.update(Message::ColorPicker(crate::color_picker::Action::Open(Which::Accent)));
+            let _ = app.update(Message::ColorPicker(crate::color_picker::Action::Open(
+                Which::Accent,
+            )));
             assert!(shortcut(&app, Key::Named(Named::Enter)).is_none());
             let _ = app.dispatch_keyboard(esc.clone(), iced::event::Status::Captured);
-            if let keyboard::Event::KeyPressed { repeat, .. } = &mut esc { *repeat = true; }
+            if let keyboard::Event::KeyPressed { repeat, .. } = &mut esc {
+                *repeat = true;
+            }
             let _ = app.dispatch_keyboard(esc, iced::event::Status::Captured);
             assert!(app.onboarding.open && !editing_color(&app));
             key(&mut app, Named::Backspace);
@@ -736,7 +1232,10 @@ mod keyboard_tests {
             assert_eq!(app.composer.text(), "Unsent");
             app.onboarding.kind = Kind::Rename;
             app.onboarding.open = true;
-            assert!(matches!(shortcut(&app, Key::Character("4")), Some(Message::Onboarding(Action::Go(Screen::Cron)))));
+            assert!(matches!(
+                shortcut(&app, Key::Character("4")),
+                Some(Message::Onboarding(Action::Go(Screen::Cron)))
+            ));
             assert!(shortcut(&app, Key::Character("0")).is_none());
             assert!(shortcut(&app, Key::Character("6")).is_none());
             let task = update(&mut app, Action::Go(Screen::Chat));

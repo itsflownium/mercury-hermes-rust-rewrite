@@ -1,18 +1,42 @@
 use super::*;
 
 fn item(kind: Kind, value: &str) -> Artifact {
-    Artifact { id: value.into(), kind, value: value.into(), label: "x".into(), session_id: "s".into(), session_title: "Chat".into(), timestamp: 0.0, base_dir: PathBuf::new() }
+    Artifact {
+        id: value.into(),
+        kind,
+        value: value.into(),
+        label: "x".into(),
+        session_id: "s".into(),
+        session_title: "Chat".into(),
+        timestamp: 0.0,
+        base_dir: PathBuf::new(),
+    }
 }
 
 #[test]
 fn a_link_is_named_from_its_readable_slug_else_its_host_and_path() {
-    assert_eq!(slug_title("https://example.com/guides/getting-started.html"), "Getting Started");
+    assert_eq!(
+        slug_title("https://example.com/guides/getting-started.html"),
+        "Getting Started"
+    );
     // An identifier keeps its exact casing; a pure id segment is skipped for the one before it.
-    assert_eq!(slug_title("https://github.com/org/repo/releases/tag/v1.0.1"), "v1.0.1");
-    assert_eq!(slug_title("https://news.example.com/world/story-about-tides/12345"), "Story About Tides");
+    assert_eq!(
+        slug_title("https://github.com/org/repo/releases/tag/v1.0.1"),
+        "v1.0.1"
+    );
+    assert_eq!(
+        slug_title("https://news.example.com/world/story-about-tides/12345"),
+        "Story About Tides"
+    );
     assert_eq!(slug_title("https://www.example.com/a/"), "example.com/a");
-    assert_eq!(slug_title("https://docs.example.com/caf%C3%A9_menu"), "Café Menu");
-    assert_eq!(host_path_label("https://www.example.com/path/"), "example.com/path");
+    assert_eq!(
+        slug_title("https://docs.example.com/caf%C3%A9_menu"),
+        "Café Menu"
+    );
+    assert_eq!(
+        host_path_label("https://www.example.com/path/"),
+        "example.com/path"
+    );
     assert_eq!(host_path_label("not a url"), "not a url");
 }
 
@@ -20,9 +44,15 @@ fn a_link_is_named_from_its_readable_slug_else_its_host_and_path() {
 fn a_row_wears_its_extension_else_its_kind() {
     assert_eq!(type_tag(&item(Kind::File, "/tmp/report.md")), "md");
     assert_eq!(type_tag(&item(Kind::Image, "/tmp/photo.png?v=2")), "png");
-    assert_eq!(type_tag(&item(Kind::Image, "data:image/webp;base64,AAAA")), "webp");
+    assert_eq!(
+        type_tag(&item(Kind::Image, "data:image/webp;base64,AAAA")),
+        "webp"
+    );
     assert_eq!(type_tag(&item(Kind::File, "/tmp/Makefile")), "file");
-    assert_eq!(type_tag(&item(Kind::Link, "https://example.com/a.pdf")), "link");
+    assert_eq!(
+        type_tag(&item(Kind::Link, "https://example.com/a.pdf")),
+        "link"
+    );
 }
 
 #[test]
@@ -31,21 +61,43 @@ fn the_lightbox_localizes_actions_and_source_but_keeps_the_chat_title() {
     use crate::interaction_tests::element_texts;
 
     let images = vec![item(Kind::Image, "first.png"), item(Kind::Image, "風景")];
-    let index = model::Index { artifacts: images, ..Default::default() };
-    let mut library = Artifacts { index: Some(index.into()), ..Default::default() };
+    let index = model::Index {
+        artifacts: images,
+        ..Default::default()
+    };
+    let mut library = Artifacts {
+        index: Some(index.into()),
+        ..Default::default()
+    };
     let _ = update(&mut library, Msg::View("風景".into()));
     assert!(lightbox(&library).is_none());
     let _ = update(&mut library, Msg::Enlarge);
     for (language, open, download, source) in [
-        (Language::Simplified, "打开聊天", "下载", "图片 · 来自“Chat” · "),
-        (Language::Traditional, "開啟聊天", "下載", "圖片 · 來自「Chat」 · "),
+        (
+            Language::Simplified,
+            "打开聊天",
+            "下载",
+            "图片 · 来自“Chat” · ",
+        ),
+        (
+            Language::Traditional,
+            "開啟聊天",
+            "下載",
+            "圖片 · 來自「Chat」 · ",
+        ),
     ] {
         activate(Some(language));
         let labels = element_texts(lightbox(&library).unwrap().map(crate::Message::Artifacts));
         for expected in [open, download, "2 / 2"] {
-            assert!(labels.iter().any(|label| label == expected), "{expected} missing from {labels:?}");
+            assert!(
+                labels.iter().any(|label| label == expected),
+                "{expected} missing from {labels:?}"
+            );
         }
-        assert!(labels.iter().any(|label| label.starts_with(source)), "{labels:?}");
+        assert!(
+            labels.iter().any(|label| label.starts_with(source)),
+            "{labels:?}"
+        );
     }
     let _ = update(&mut library, Msg::CloseLightbox);
     assert!(lightbox(&library).is_none());
@@ -61,12 +113,16 @@ fn chinese_badges_keep_file_extensions_and_download_names_intact() {
     ] {
         activate(Some(language));
         assert_eq!(type_badge(&item(Kind::File, "草稿")), file);
-        assert_eq!(type_badge(&item(Kind::Link, "https://example.com/a.pdf")), link);
+        assert_eq!(
+            type_badge(&item(Kind::Link, "https://example.com/a.pdf")),
+            link
+        );
         assert_eq!(type_badge(&inline), "WEBP");
         let saved = save_with(&inline, |_, name| {
             assert_eq!(name, "image.webp");
             Ok(None)
-        }).unwrap();
+        })
+        .unwrap();
         assert!(saved.is_none());
     }
 }
@@ -74,9 +130,17 @@ fn chinese_badges_keep_file_extensions_and_download_names_intact() {
 #[test]
 fn a_long_path_keeps_its_start_and_its_file_name_on_one_line() {
     assert_eq!(path_label("/tmp/a.md", 34), "/tmp/a.md");
-    let long = path_label("/var/folders/xy/some/deeply/nested/output/folder/itinerary.md", 34);
+    let long = path_label(
+        "/var/folders/xy/some/deeply/nested/output/folder/itinerary.md",
+        34,
+    );
     assert_eq!(long.chars().count(), 34);
-    assert!(long.starts_with("/var/folder") && long.ends_with("folder/itinerary.md") && long.contains('…'), "{long}");
+    assert!(
+        long.starts_with("/var/folder")
+            && long.ends_with("folder/itinerary.md")
+            && long.contains('…'),
+        "{long}"
+    );
 }
 
 #[test]
@@ -248,11 +312,19 @@ fn a_sensitive_file_is_neither_opened_decoded_nor_downloaded_but_an_ordinary_one
     let directory = tempfile::tempdir().unwrap();
     let secret = directory.path().join(".env");
     let ordinary = directory.path().join("render.png");
-    for path in [&secret, &ordinary] { std::fs::write(path, b"fixture").unwrap(); }
+    for path in [&secret, &ordinary] {
+        std::fs::write(path, b"fixture").unwrap();
+    }
     let refused = item(Kind::File, secret.to_str().unwrap());
     let allowed = item(Kind::File, ordinary.to_str().unwrap());
-    let index = model::Index { artifacts: vec![refused.clone(), allowed.clone()], ..Default::default() };
-    let mut library = Artifacts { index: Some(index.into()), ..Default::default() };
+    let index = model::Index {
+        artifacts: vec![refused.clone(), allowed.clone()],
+        ..Default::default()
+    };
+    let mut library = Artifacts {
+        index: Some(index.into()),
+        ..Default::default()
+    };
     let blocked = ".env files are blocked because they commonly contain secrets.";
 
     match update(&mut library, Msg::OpenItem(refused.id.clone())).1 {
@@ -260,12 +332,24 @@ fn a_sensitive_file_is_neither_opened_decoded_nor_downloaded_but_an_ordinary_one
         _ => panic!("a sensitive file must not be opened"),
     }
     match update(&mut library, Msg::OpenItem(allowed.id.clone())).1 {
-        Some(Effect::OpenFile(path)) => assert_eq!(path.canonicalize().unwrap(), ordinary.canonicalize().unwrap()),
+        Some(Effect::OpenFile(path)) => assert_eq!(
+            path.canonicalize().unwrap(),
+            ordinary.canonicalize().unwrap()
+        ),
         _ => panic!("an ordinary file opens"),
     }
-    assert_eq!(image_bytes(&item(Kind::Image, secret.to_str().unwrap())).unwrap_err(), blocked);
-    assert_eq!(image_bytes(&item(Kind::Image, ordinary.to_str().unwrap())).unwrap(), b"fixture");
-    assert_eq!(save_with(&refused, |_, _| panic!("no save dialog for a refused file")).unwrap_err(), blocked);
+    assert_eq!(
+        image_bytes(&item(Kind::Image, secret.to_str().unwrap())).unwrap_err(),
+        blocked
+    );
+    assert_eq!(
+        image_bytes(&item(Kind::Image, ordinary.to_str().unwrap())).unwrap(),
+        b"fixture"
+    );
+    assert_eq!(
+        save_with(&refused, |_, _| panic!("no save dialog for a refused file")).unwrap_err(),
+        blocked
+    );
 }
 
 #[test]
@@ -278,16 +362,28 @@ fn an_unresolved_data_root_blocks_open_thumbnails_download_and_preview_alike() {
     let ordinary = directory.path().join("render.png");
     std::fs::write(&ordinary, b"fixture").unwrap();
     let file = item(Kind::File, ordinary.to_str().unwrap());
-    let index = model::Index { artifacts: vec![file.clone()], ..Default::default() };
-    let mut library = Artifacts { index: Some(index.into()), ..Default::default() };
+    let index = model::Index {
+        artifacts: vec![file.clone()],
+        ..Default::default()
+    };
+    let mut library = Artifacts {
+        index: Some(index.into()),
+        ..Default::default()
+    };
     let unchecked = "Protected locations could not be checked, so this file is blocked.";
 
     match update(&mut library, Msg::OpenItem(file.id.clone())).1 {
         Some(Effect::Notice(text, true)) => assert_eq!(text, format!("Open failed: {unchecked}")),
         _ => panic!("no file opens while the protected locations are unknown"),
     }
-    assert_eq!(image_bytes(&item(Kind::Image, ordinary.to_str().unwrap())).unwrap_err(), unchecked);
-    assert_eq!(save_with(&file, |_, _| panic!("no save dialog for a blocked file")).unwrap_err(), unchecked);
+    assert_eq!(
+        image_bytes(&item(Kind::Image, ordinary.to_str().unwrap())).unwrap_err(),
+        unchecked
+    );
+    assert_eq!(
+        save_with(&file, |_, _| panic!("no save dialog for a blocked file")).unwrap_err(),
+        unchecked
+    );
     assert_eq!(super::super::preview(&file).err().unwrap(), unchecked);
 }
 
@@ -311,7 +407,10 @@ fn downloading_an_inline_image_writes_its_decoded_bytes() {
     let directory = tempfile::tempdir().unwrap();
     let destination = directory.path().join("picked.png");
     let bytes = b"inline png bytes";
-    let value = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
+    let value = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    );
     let artifact = item(Kind::Image, &value);
 
     let saved = save_with(&artifact, |_, name| {
@@ -339,7 +438,10 @@ fn an_unreadable_existing_destination_is_reported_not_replaced() {
     let result = save_with(&artifact, |_, _| Ok(Some(destination.clone())));
 
     std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(result.is_err(), "comparing against the existing file failed, so nothing is replaced");
+    assert!(
+        result.is_err(),
+        "comparing against the existing file failed, so nothing is replaced"
+    );
     assert_eq!(std::fs::read(destination).unwrap(), b"kept bytes");
 }
 
@@ -356,7 +458,10 @@ fn a_bare_file_name_downloads_into_the_working_folder() {
 
         save_with(&artifact, |_, _| Ok(Some(PathBuf::from("saved.png")))).unwrap();
 
-        assert_eq!(std::fs::read(folder.join("saved.png")).unwrap(), b"bare name bytes");
+        assert_eq!(
+            std::fs::read(folder.join("saved.png")).unwrap(),
+            b"bare name bytes"
+        );
     });
 }
 
@@ -364,8 +469,16 @@ fn a_bare_file_name_downloads_into_the_working_folder() {
 fn a_download_is_staged_beside_its_destination() {
     let folder = tempfile::tempdir().unwrap();
     let destination = folder.path().join("report.pdf");
-    assert_eq!(staging_dir(&destination), folder.path(), "an explicit folder stages on its own filesystem");
-    assert_eq!(staging_dir(Path::new("report.pdf")), Path::new("."), "a bare filename stages in the working directory");
+    assert_eq!(
+        staging_dir(&destination),
+        folder.path(),
+        "an explicit folder stages on its own filesystem"
+    );
+    assert_eq!(
+        staging_dir(Path::new("report.pdf")),
+        Path::new("."),
+        "a bare filename stages in the working directory"
+    );
     let staged = stage_download(&destination).unwrap();
     assert_eq!(staged.path().parent(), Some(folder.path()));
 }

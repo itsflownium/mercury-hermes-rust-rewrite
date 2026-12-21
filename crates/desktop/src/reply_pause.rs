@@ -94,7 +94,10 @@ mod tests {
         assert!(poll!(&mut held).is_pending());
         pause.started();
         pause.completed(false, Some(2));
-        tokio::time::timeout(Duration::from_secs(5), held).await.expect("the continuation finished").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), held)
+            .await
+            .expect("the continuation finished")
+            .unwrap();
         assert!(!pause.active());
         pause.completed(true, Some(1));
         let abandoned = pause.hold(detach.clone());
@@ -135,9 +138,15 @@ mod tests {
         pause.completed(true, Some(1));
         pause.snapshot(1, true);
         pause.completed(false, None);
-        assert!(pause.active(), "the paused run itself is not its continuation");
+        assert!(
+            pause.active(),
+            "the paused run itself is not its continuation"
+        );
         pause.snapshot(2, true);
         pause.completed(false, None);
-        assert!(!pause.active(), "a newer running generation is the continuation");
+        assert!(
+            !pause.active(),
+            "a newer running generation is the continuation"
+        );
     }
 }

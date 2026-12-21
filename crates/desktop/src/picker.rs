@@ -41,7 +41,11 @@ pub(super) fn choose(prompt: &'static str, directories: bool) -> Result<Option<P
 }
 
 pub(super) fn save(prompt: &str, filename: &str) -> Result<Option<PathBuf>, String> {
-    fn show(mtm: MainThreadMarker, prompt: &str, filename: &str) -> Result<Option<PathBuf>, String> {
+    fn show(
+        mtm: MainThreadMarker,
+        prompt: &str,
+        filename: &str,
+    ) -> Result<Option<PathBuf>, String> {
         // As the open panel: AppKit confines the panel to the main thread.
         // SAFETY: The main-thread panel and its retained URL outlive the borrowed file-system representation.
         unsafe {
@@ -61,7 +65,8 @@ pub(super) fn save(prompt: &str, filename: &str) -> Result<Option<PathBuf>, Stri
     }
     let (prompt, filename) = (prompt.to_owned(), filename.to_owned());
     dispatch::Queue::main().exec_sync(move || {
-        let main = MainThreadMarker::new().ok_or("Could not open the save panel on the main thread")?;
+        let main =
+            MainThreadMarker::new().ok_or("Could not open the save panel on the main thread")?;
         show(main, &prompt, &filename)
     })
 }

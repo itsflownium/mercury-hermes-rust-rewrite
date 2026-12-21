@@ -14,14 +14,24 @@ fn appearance_marks_only_the_selected_accent_and_background_swatch() {
         let palette = ui::palette(app.dark);
 
         for choice in [Accent::Green, Accent::Blue] {
-            let style = preset_swatch_style(choice.fill(), choice, crate::shell_art::accent(), palette);
-            let expected = if choice == Accent::Green { palette.foreground } else { palette.ink(0.18) };
+            let style =
+                preset_swatch_style(choice.fill(), choice, crate::shell_art::accent(), palette);
+            let expected = if choice == Accent::Green {
+                palette.foreground
+            } else {
+                palette.ink(0.18)
+            };
             assert_eq!(style.border.color, expected, "accent swatch {choice:?}");
         }
         for choice in [Ground::Espresso, Ground::Slate] {
             let fill = choice.colors(app.dark).base;
-            let style = preset_swatch_style(fill, choice, crate::shell_art::chosen_ground(), palette);
-            let expected = if choice == Ground::Espresso { palette.foreground } else { palette.ink(0.18) };
+            let style =
+                preset_swatch_style(fill, choice, crate::shell_art::chosen_ground(), palette);
+            let expected = if choice == Ground::Espresso {
+                palette.foreground
+            } else {
+                palette.ink(0.18)
+            };
             assert_eq!(style.border.color, expected, "background swatch {choice:?}");
         }
     });
@@ -174,21 +184,39 @@ fn appearance_switches_between_the_current_and_classic_layouts() {
         let (mut app, _) = Mercury::new();
         assert!(app.artwork.is_some(), "the current layout is the default");
         let texts = |element| crate::interaction_tests::element_texts(element);
-        assert!(texts(super::view(&app)).iter().any(|line| line == "Classic"), "Appearance offers the layouts");
-        assert!(!texts(super::make_it_yours(&app)).iter().any(|line| line == "Classic"), "onboarding keeps its own panel");
+        assert!(
+            texts(super::view(&app))
+                .iter()
+                .any(|line| line == "Classic"),
+            "Appearance offers the layouts"
+        );
+        assert!(
+            !texts(super::make_it_yours(&app))
+                .iter()
+                .any(|line| line == "Classic"),
+            "onboarding keeps its own panel"
+        );
         let _ = app.update(Message::PortalLayout { classic: true });
         assert_eq!(app.artwork, None, "the classic layout draws no artwork");
         let (reopened, _) = Mercury::new();
         assert_eq!(reopened.artwork, None, "the classic layout is remembered");
 
         let _ = app.update(Message::PortalArtwork(crate::shell_art::Artwork::Ascend));
-        assert_eq!(app.artwork, Some(crate::shell_art::Artwork::Ascend), "an artwork returns to the current layout");
+        assert_eq!(
+            app.artwork,
+            Some(crate::shell_art::Artwork::Ascend),
+            "an artwork returns to the current layout"
+        );
         let (reopened, _) = Mercury::new();
         assert!(reopened.artwork.is_some());
 
         let _ = app.update(Message::PortalLayout { classic: true });
         let _ = app.update(Message::PortalLayout { classic: false });
-        assert_eq!(app.artwork, Some(crate::shell_art::Artwork::Ascend), "the chosen artwork comes back");
+        assert_eq!(
+            app.artwork,
+            Some(crate::shell_art::Artwork::Ascend),
+            "the chosen artwork comes back"
+        );
     });
 }
 
@@ -197,8 +225,20 @@ fn only_the_showing_layout_is_tinted() {
     let theme = iced::Theme::Light;
     let active = iced::widget::button::Status::Active;
     let tinted = super::layout_style(true)(&theme, active).background;
-    assert_eq!(tinted, Some(Color { a: 0.1, ..theme.palette().primary }.into()));
-    assert_eq!(super::layout_style(false)(&theme, active).background, iced::widget::button::text(&theme, active).background);
+    assert_eq!(
+        tinted,
+        Some(
+            Color {
+                a: 0.1,
+                ..theme.palette().primary
+            }
+            .into()
+        )
+    );
+    assert_eq!(
+        super::layout_style(false)(&theme, active).background,
+        iced::widget::button::text(&theme, active).background
+    );
     // Only the button for the layout showing is tinted.
     assert!(super::layout_showing(false, false) && super::layout_showing(true, true));
     assert!(!super::layout_showing(true, false) && !super::layout_showing(false, true));
@@ -209,7 +249,10 @@ fn text_outside_the_bundled_fonts_falls_back_to_system_fonts() {
     // Mona Sans has no CJK, Cyrillic or Arabic glyphs. Basic shaping never looks past the chosen
     // font, so such text would render as empty boxes. The default must choose per string: cheap
     // shaping for ASCII, shaping with font fallback for anything else.
-    assert_eq!(iced::widget::text::Shaping::default(), iced::widget::text::Shaping::Auto);
+    assert_eq!(
+        iced::widget::text::Shaping::default(),
+        iced::widget::text::Shaping::Auto
+    );
 }
 
 #[test]
@@ -222,9 +265,18 @@ fn language_choices_keep_their_own_names_and_localize_system_default() {
         i18n::activate(Some(language));
         assert_eq!(InterfaceLanguage(None).to_string(), system);
         assert_eq!(Mode::System.to_string(), mode);
-        assert_eq!(InterfaceLanguage(Some(Language::English)).to_string(), "English");
-        assert_eq!(InterfaceLanguage(Some(Language::Simplified)).to_string(), "简体中文");
-        assert_eq!(InterfaceLanguage(Some(Language::Traditional)).to_string(), "繁體中文");
+        assert_eq!(
+            InterfaceLanguage(Some(Language::English)).to_string(),
+            "English"
+        );
+        assert_eq!(
+            InterfaceLanguage(Some(Language::Simplified)).to_string(),
+            "简体中文"
+        );
+        assert_eq!(
+            InterfaceLanguage(Some(Language::Traditional)).to_string(),
+            "繁體中文"
+        );
     }
 }
 
@@ -248,7 +300,10 @@ fn regional_fonts_follow_the_ui_language_unless_the_user_chose_a_font() {
         let mut state = State::default();
         for (language, expected) in [
             (Language::Simplified, Font::with_name("Microsoft YaHei UI")),
-            (Language::Traditional, Font::with_name("Microsoft JhengHei UI")),
+            (
+                Language::Traditional,
+                Font::with_name("Microsoft JhengHei UI"),
+            ),
             (Language::English, UI_FONT),
         ] {
             state.preferences.language = InterfaceLanguage(Some(language));
@@ -265,19 +320,38 @@ fn regional_fonts_follow_the_ui_language_unless_the_user_chose_a_font() {
 #[test]
 fn installed_chinese_ui_fonts_shape_both_scripts_without_missing_glyphs() {
     use crate::i18n::Language;
-    use iced::advanced::graphics::text::{cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping}, font_system};
+    use iced::advanced::graphics::text::{
+        cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping},
+        font_system,
+    };
 
     assert_eq!(chinese_font(Language::English), None);
-    for (language, sample) in [(Language::Simplified, "简体中文，设置。"), (Language::Traditional, "繁體中文，設定。")] {
+    for (language, sample) in [
+        (Language::Simplified, "简体中文，设置。"),
+        (Language::Traditional, "繁體中文，設定。"),
+    ] {
         // CI hosts without an installed regional font still use Iced's regular fallback.
-        let Some(font) = chinese_font(language) else { continue };
-        let iced::font::Family::Name(name) = font.family else { panic!("expected a named family") };
+        let Some(font) = chinese_font(language) else {
+            continue;
+        };
+        let iced::font::Family::Name(name) = font.family else {
+            panic!("expected a named family")
+        };
         let mut system = font_system().write().unwrap();
         let fonts = system.raw();
         let mut buffer = Buffer::new(fonts, Metrics::new(14., 20.));
-        buffer.set_text(fonts, sample, &Attrs::new().family(Family::Name(name)), Shaping::Advanced, None);
+        buffer.set_text(
+            fonts,
+            sample,
+            &Attrs::new().family(Family::Name(name)),
+            Shaping::Advanced,
+            None,
+        );
         buffer.shape_until_scroll(fonts, false);
         let glyphs: Vec<_> = buffer.layout_runs().flat_map(|run| run.glyphs).collect();
-        assert!(!glyphs.is_empty() && glyphs.iter().all(|glyph| glyph.glyph_id != 0), "{name}: {sample}");
+        assert!(
+            !glyphs.is_empty() && glyphs.iter().all(|glyph| glyph.glyph_id != 0),
+            "{name}: {sample}"
+        );
     }
 }

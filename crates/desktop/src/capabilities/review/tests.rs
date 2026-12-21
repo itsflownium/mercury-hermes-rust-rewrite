@@ -1,14 +1,23 @@
 use crate::interaction_tests::{click_label, isolated_ui_test};
 use crate::*;
-use mercury_engine::managed_skills::{FileEdit, Operation, SkillAction, Store};
 use iced::Color;
+use mercury_engine::managed_skills::{FileEdit, Operation, SkillAction, Store};
 
 const SKILL: &str = "---\nname: release-notes\ndescription: House release notes.\n---\nStart with a one-line summary.";
 
 fn propose(app: &Mercury) -> Store {
     let store = Store::new(app.library.as_ref().unwrap().root());
-    store.propose(vec![Operation { name: "release-notes".into(), action: SkillAction::Create, expected_revision: None,
-        files: vec![FileEdit::Put { path: "SKILL.md".into(), content: SKILL.into() }] }]).unwrap();
+    store
+        .propose(vec![Operation {
+            name: "release-notes".into(),
+            action: SkillAction::Create,
+            expected_revision: None,
+            files: vec![FileEdit::Put {
+                path: "SKILL.md".into(),
+                content: SKILL.into(),
+            }],
+        }])
+        .unwrap();
     store
 }
 
@@ -20,10 +29,14 @@ fn skills_page() -> Mercury {
 
 /// Click a control on the Capabilities page and run what it sends.
 fn click(app: &mut Mercury, label: &str) {
-    for message in click_label(capabilities::view(app), label) { let _ = app.update(message); }
+    for message in click_label(capabilities::view(app), label) {
+        let _ = app.update(message);
+    }
 }
 
-fn page_text(app: &Mercury) -> String { crate::interaction_tests::element_texts(capabilities::view(app)).join("\n") }
+fn page_text(app: &Mercury) -> String {
+    crate::interaction_tests::element_texts(capabilities::view(app)).join("\n")
+}
 
 #[test]
 fn refreshing_keeps_the_same_review_open_and_returns_a_replacement_to_the_shelf() {
@@ -35,15 +48,24 @@ fn refreshing_keeps_the_same_review_open_and_returns_a_replacement_to_the_shelf(
         let root = app.library.as_ref().unwrap().root().to_owned();
         super::refresh(&mut app.capabilities, Some(&root));
         let shown = page_text(&app);
-        assert!(shown.contains(SKILL) && shown.lines().any(|line| line == "Approve"), "{shown}");
+        assert!(
+            shown.contains(SKILL) && shown.lines().any(|line| line == "Approve"),
+            "{shown}"
+        );
 
         let original = store.reviews().unwrap().remove(0);
-        store.resolve(&original.id, &original.revision, false).unwrap();
+        store
+            .resolve(&original.id, &original.revision, false)
+            .unwrap();
         propose(&app);
         assert_ne!(store.reviews().unwrap()[0].id, original.id);
         super::refresh(&mut app.capabilities, Some(&root));
         let shown = page_text(&app);
-        assert!(shown.contains("Waiting for your review") && !shown.lines().any(|line| line == "Approve"), "{shown}");
+        assert!(
+            shown.contains("Waiting for your review")
+                && !shown.lines().any(|line| line == "Approve"),
+            "{shown}"
+        );
     });
 }
 
@@ -53,16 +75,32 @@ fn imported_guide_shows_its_origin_beside_the_exact_review() {
     isolated_ui_test(|| {
         let mut app = skills_page();
         let store = Store::new(app.library.as_ref().unwrap().root());
-        let proposal = store.propose_from(vec![Operation {
-            name: "release-notes".into(), action: SkillAction::Create, expected_revision: None,
-            files: vec![FileEdit::Put { path: "SKILL.md".into(), content: SKILL.into() }],
-        }], ProposalSource { origin: ProposalOrigin::ProfileImport, session_id: None }).unwrap();
+        let proposal = store
+            .propose_from(
+                vec![Operation {
+                    name: "release-notes".into(),
+                    action: SkillAction::Create,
+                    expected_revision: None,
+                    files: vec![FileEdit::Put {
+                        path: "SKILL.md".into(),
+                        content: SKILL.into(),
+                    }],
+                }],
+                ProposalSource {
+                    origin: ProposalOrigin::ProfileImport,
+                    session_id: None,
+                },
+            )
+            .unwrap();
         let _ = capabilities::open(&mut app);
         click(&mut app, "Review");
         let shown = page_text(&app);
         assert!(shown.contains("Profile import · release-notes") && shown.contains(SKILL));
         click(&mut app, "Approve");
-        assert_eq!(store.review(&proposal.id).unwrap().status, mercury_engine::managed_skills::ReviewStatus::Approved);
+        assert_eq!(
+            store.review(&proposal.id).unwrap().status,
+            mercury_engine::managed_skills::ReviewStatus::Approved
+        );
         assert_eq!(store.list(false).unwrap()[0].origin, "profile_import");
     });
 }
@@ -74,7 +112,10 @@ fn review_shelf_keeps_the_tint_subtle_and_the_action_readable() {
         let panel = super::shelf_panel(accent);
         assert_eq!(panel.background, Some(Color { a: 0.06, ..accent }.into()));
         assert_eq!(panel.border.color, Color { a: 0.3, ..accent });
-        for (status, alpha) in [(iced::widget::button::Status::Active, 1.0), (iced::widget::button::Status::Hovered, 0.85)] {
+        for (status, alpha) in [
+            (iced::widget::button::Status::Active, 1.0),
+            (iced::widget::button::Status::Hovered, 0.85),
+        ] {
             let style = super::review_button(accent, status);
             assert_eq!(style.background, Some(Color { a: alpha, ..accent }.into()));
             assert_eq!(style.text_color, Color::WHITE);
@@ -93,14 +134,27 @@ fn a_proposed_skill_is_read_and_approved_on_the_skills_page() {
 
         click(&mut app, "Review");
         let shown = page_text(&app);
-        assert!(shown.contains("New skill") && shown.contains(SKILL), "the whole proposed file is shown before approval:\n{shown}");
-        assert!(store.list(false).unwrap().is_empty(), "opening a proposal does not activate it");
+        assert!(
+            shown.contains("New skill") && shown.contains(SKILL),
+            "the whole proposed file is shown before approval:\n{shown}"
+        );
+        assert!(
+            store.list(false).unwrap().is_empty(),
+            "opening a proposal does not activate it"
+        );
 
         click(&mut app, "Approve");
         assert!(store.reviews().unwrap().is_empty());
-        assert_eq!(store.list(false).unwrap().len(), 1, "the approved skill is active");
+        assert_eq!(
+            store.list(false).unwrap().len(),
+            1,
+            "the approved skill is active"
+        );
         let after = page_text(&app);
-        assert!(after.contains("Approved release-notes") && !after.contains("Waiting for your review"), "{after}");
+        assert!(
+            after.contains("Approved release-notes") && !after.contains("Waiting for your review"),
+            "{after}"
+        );
     });
 }
 
@@ -134,19 +188,31 @@ fn reviews_show_edits_archiving_and_restoring_an_existing_skill() {
         ] {
             let current = store.list(true).unwrap().remove(0);
             let files = if matches!(action, SkillAction::Edit) {
-                vec![FileEdit::Put { path: "SKILL.md".into(), content: edited.clone() }]
+                vec![FileEdit::Put {
+                    path: "SKILL.md".into(),
+                    content: edited.clone(),
+                }]
             } else {
                 vec![]
             };
-            store.propose(vec![Operation {
-                name: current.name, action, expected_revision: Some(current.revision), files,
-            }]).unwrap();
+            store
+                .propose(vec![Operation {
+                    name: current.name,
+                    action,
+                    expected_revision: Some(current.revision),
+                    files,
+                }])
+                .unwrap();
             let _ = capabilities::open(&mut app);
             click(&mut app, "Review");
             let shown = page_text(&app);
             assert!(shown.lines().any(|line| line == label), "{shown}");
             if label == "Update" {
-                assert!(shown.contains(&format!("Before\n{SKILL}")) && shown.contains(&format!("After\n{edited}")), "{shown}");
+                assert!(
+                    shown.contains(&format!("Before\n{SKILL}"))
+                        && shown.contains(&format!("After\n{edited}")),
+                    "{shown}"
+                );
             }
             click(&mut app, "Approve");
             let settled = store.list(true).unwrap().remove(0);
@@ -165,12 +231,21 @@ fn a_proposal_settled_elsewhere_is_not_approved_again() {
         click(&mut app, "Review");
         // The gateway command line settles it while the page is open.
         let pending = store.reviews().unwrap().remove(0);
-        store.resolve(&pending.id, &pending.revision, false).unwrap();
+        store
+            .resolve(&pending.id, &pending.revision, false)
+            .unwrap();
 
         click(&mut app, "Approve");
-        assert!(store.list(false).unwrap().is_empty(), "a rejected proposal stays rejected");
+        assert!(
+            store.list(false).unwrap().is_empty(),
+            "a rejected proposal stays rejected"
+        );
         let shown = page_text(&app);
-        assert!(shown.contains("Could not approve release-notes") && !shown.contains("Waiting for your review"), "{shown}");
+        assert!(
+            shown.contains("Could not approve release-notes")
+                && !shown.contains("Waiting for your review"),
+            "{shown}"
+        );
     });
 }
 
@@ -200,11 +275,16 @@ fn a_proposal_settled_before_opening_has_no_review_actions() {
         let store = propose(&app);
         let _ = capabilities::open(&mut app);
         let pending = store.reviews().unwrap().remove(0);
-        store.resolve(&pending.id, &pending.revision, false).unwrap();
+        store
+            .resolve(&pending.id, &pending.revision, false)
+            .unwrap();
 
         click(&mut app, "Review");
         let shown = page_text(&app);
-        assert!(shown.contains("already settled") && !shown.contains("Waiting for your review"), "{shown}");
+        assert!(
+            shown.contains("already settled") && !shown.contains("Waiting for your review"),
+            "{shown}"
+        );
         assert!(!shown.contains("Approve") && !shown.contains("Reject"));
     });
 }
@@ -219,7 +299,9 @@ fn an_approval_from_a_closed_review_is_ignored() {
         let actions = click_label(capabilities::view(&app), "Approve");
         assert_eq!(actions.len(), 1);
         click(&mut app, "Skills");
-        for message in actions { let _ = app.update(message); }
+        for message in actions {
+            let _ = app.update(message);
+        }
         assert_eq!(store.reviews().unwrap().len(), 1);
     });
 }
@@ -235,7 +317,9 @@ fn leaving_skills_for_chat_ignores_an_approval_from_the_previous_view() {
         assert_eq!(actions.len(), 1);
 
         let _ = app.update(Message::Navigate(Screen::Chat));
-        for message in actions { let _ = app.update(message); }
+        for message in actions {
+            let _ = app.update(message);
+        }
         assert!(app.screen == Screen::Chat);
         assert_eq!(store.reviews().unwrap().len(), 1);
         assert!(store.list(false).unwrap().is_empty());
@@ -256,14 +340,23 @@ fn a_remote_view_and_other_profile_do_not_show_local_review_choices() {
 
         app.connections.config.mode = connections::Mode::Remote;
         assert!(!page_text(&app).contains("Approve"));
-        for message in actions.clone() { let _ = app.update(message); }
+        for message in actions.clone() {
+            let _ = app.update(message);
+        }
         assert_eq!(store.reviews().unwrap().len(), 1);
 
         app.connections.config.mode = connections::Mode::Local;
-        let profile = app.library.as_ref().unwrap().create_profile("writing").unwrap();
+        let profile = app
+            .library
+            .as_ref()
+            .unwrap()
+            .create_profile("writing")
+            .unwrap();
         app.library = Some(mercury_library::Library::open(&profile.path).unwrap());
         assert!(!page_text(&app).contains("Approve"));
-        for message in actions { let _ = app.update(message); }
+        for message in actions {
+            let _ = app.update(message);
+        }
         assert_eq!(store.reviews().unwrap().len(), 1);
     });
 }
@@ -272,8 +365,14 @@ fn a_remote_view_and_other_profile_do_not_show_local_review_choices() {
 fn review_actions_only_work_on_the_skills_list() {
     isolated_ui_test(|| {
         let open = |app: &mut Mercury| {
-            let id = Store::new(app.library.as_ref().unwrap().root()).reviews().unwrap().remove(0).id;
-            let _ = app.update(Message::Capability(capabilities::Action::Review(super::Action::Open(id))));
+            let id = Store::new(app.library.as_ref().unwrap().root())
+                .reviews()
+                .unwrap()
+                .remove(0)
+                .id;
+            let _ = app.update(Message::Capability(capabilities::Action::Review(
+                super::Action::Open(id),
+            )));
             super::is_open(app)
         };
         let mut app = skills_page();
@@ -283,7 +382,9 @@ fn review_actions_only_work_on_the_skills_list() {
             let _ = app.update(Message::Capability(capabilities::Action::Show(page)));
             assert!(!open(&mut app));
         }
-        let _ = app.update(Message::Capability(capabilities::Action::Show(capabilities::Page::Skills)));
+        let _ = app.update(Message::Capability(capabilities::Action::Show(
+            capabilities::Page::Skills,
+        )));
         app.screen = Screen::Chat;
         assert!(!open(&mut app), "the Skills page is not on screen");
         app.screen = Screen::Tools;
@@ -302,16 +403,30 @@ fn a_review_whose_revision_moved_on_is_closed_and_cannot_be_approved() {
         let _ = capabilities::open(&mut app);
         click(&mut app, "Review");
         let pending = store.reviews().unwrap().remove(0);
-        let resolve = super::Action::Resolve { id: pending.id.clone(), revision: "an older revision".into(), approve: true };
+        let resolve = super::Action::Resolve {
+            id: pending.id.clone(),
+            revision: "an older revision".into(),
+            approve: true,
+        };
         let _ = app.update(Message::Capability(capabilities::Action::Review(resolve)));
-        assert_eq!(store.reviews().unwrap().len(), 1, "only the revision on screen can be approved");
+        assert_eq!(
+            store.reviews().unwrap().len(),
+            1,
+            "only the revision on screen can be approved"
+        );
         assert!(store.list(false).unwrap().is_empty());
-        assert!(!page_text(&app).contains("Could not"), "a stale click is ignored, not reported as a failed approval");
+        assert!(
+            !page_text(&app).contains("Could not"),
+            "a stale click is ignored, not reported as a failed approval"
+        );
 
         app.capabilities.review.open.as_mut().unwrap().revision = "an older revision".into();
         let root = app.library.as_ref().unwrap().root().to_owned();
         super::refresh(&mut app.capabilities, Some(&root));
-        assert!(!super::is_open(&app), "the proposal on screen is no longer the pending one");
+        assert!(
+            !super::is_open(&app),
+            "the proposal on screen is no longer the pending one"
+        );
     });
 }
 
@@ -319,7 +434,11 @@ fn a_review_whose_revision_moved_on_is_closed_and_cannot_be_approved() {
 fn page_commands_next_to_skills_still_open_their_pages() {
     isolated_ui_test(|| {
         let mut app = skills_page();
-        for (command, screen) in [("/tools", Screen::Tools), ("/agents", Screen::Agents), ("/tasks", Screen::Agents)] {
+        for (command, screen) in [
+            ("/tools", Screen::Tools),
+            ("/agents", Screen::Agents),
+            ("/tasks", Screen::Agents),
+        ] {
             app.screen = Screen::Chat;
             let _ = slash::run(&mut app, command).unwrap();
             assert!(app.screen == screen, "{command}");

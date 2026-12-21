@@ -4,8 +4,8 @@
 //! this library's metadata index. Agent consumption, browser filling, OTP code
 //! generation and third-party password managers are not connected to this vault.
 
-use crate::i18n::tr;
 use crate::appearance::text;
+use crate::i18n::tr;
 use crate::{Mercury, Message as AppMessage, ui};
 use chrono::Utc;
 use fs2::FileExt;
@@ -227,10 +227,10 @@ impl Form {
                 && url.password().is_none()
         });
         if !valid || origin.len() > 4_096 {
-            return Err(
-                tr("Enter a valid URL like https://example.com. Do not include a password in the URL.")
-                    .into(),
-            );
+            return Err(tr(
+                "Enter a valid URL like https://example.com. Do not include a password in the URL.",
+            )
+            .into());
         }
         if self.kind == Kind::Login
             && (self.value(Field::Identifier).trim().is_empty()
@@ -586,7 +586,9 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(operation)
         .await
-        .unwrap_or_else(|_| Err(tr("Credential Vault operation could not finish. Try again.").into()))
+        .unwrap_or_else(|_| {
+            Err(tr("Credential Vault operation could not finish. Try again.").into())
+        })
 }
 fn new_id() -> String {
     Uuid::new_v4().simple().to_string()
@@ -605,10 +607,10 @@ fn read_index(root: &Path) -> Result<Option<Index>, String> {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => {
-            return Err(
-                tr("Could not read the local vault index. Check this library's file permissions.")
-                    .into(),
-            );
+            return Err(tr(
+                "Could not read the local vault index. Check this library's file permissions.",
+            )
+            .into());
         }
     };
     let mut bytes = Vec::new();
@@ -645,8 +647,8 @@ fn load_index(root: &Path) -> Result<Index, String> {
 }
 fn write_index(root: &Path, index: &Index) -> Result<(), String> {
     index.validate()?;
-    let bytes =
-        serde_json::to_vec_pretty(index).map_err(|_| tr("Could not encode the local vault index."))?;
+    let bytes = serde_json::to_vec_pretty(index)
+        .map_err(|_| tr("Could not encode the local vault index."))?;
     if bytes.len() as u64 > MAX_INDEX_BYTES {
         return Err(tr("The local vault index has reached its size limit.").into());
     }
@@ -660,7 +662,9 @@ fn write_index(root: &Path, index: &Index) -> Result<(), String> {
     #[cfg(unix)]
     File::open(root)
         .and_then(|dir| dir.sync_all())
-        .map_err(|_| tr("The vault index was written, but its disk sync could not be confirmed."))?;
+        .map_err(|_| {
+            tr("The vault index was written, but its disk sync could not be confirmed.")
+        })?;
     Ok(())
 }
 fn current_index(root: &Path, namespace: &str) -> Result<Index, String> {
@@ -690,13 +694,16 @@ fn read_credential(
     if let Some(bytes) = read(KEYCHAIN_SERVICE, name)? {
         return Ok((bytes, false));
     }
-    let bytes = read(LEGACY_SERVICE, name)?
-        .ok_or(tr("The saved credential is missing. Remove its listing and add it again."))?;
+    let bytes = read(LEGACY_SERVICE, name)?.ok_or(tr(
+        "The saved credential is missing. Remove its listing and add it again.",
+    ))?;
     Ok((bytes, true))
 }
 
 fn open_item(
-    root: &Path, namespace: &str, item: &Item,
+    root: &Path,
+    namespace: &str,
+    item: &Item,
     read: impl Fn(&str, &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>,
 ) -> Result<Form, String> {
     let _lock = lock_index(root)?;
@@ -719,7 +726,11 @@ fn decode_item(item: &Item, bytes: &[u8]) -> Result<Form, String> {
     if secret.version != 1 || secret.kind != item.kind {
         return Err(tr("This saved item has an unsupported credential format.").into());
     }
-    if secret.fields.values().any(|value| value.chars().nth(8_192).is_some()) {
+    if secret
+        .fields
+        .values()
+        .any(|value| value.chars().nth(8_192).is_some())
+    {
         return Err(tr("This credential contains a field too large to edit safely.").into());
     }
     let mut form = Form::default();
@@ -808,11 +819,17 @@ fn save_item(
     // Persist only metadata before touching Keychain so a crash never strands an
     // undiscoverable secret. The lock hides the provisional index from this app.
     write_index(root, &after)?;
-    let service = if form.legacy { LEGACY_SERVICE } else { KEYCHAIN_SERVICE };
+    let service = if form.legacy {
+        LEGACY_SERVICE
+    } else {
+        KEYCHAIN_SERVICE
+    };
     if let Err(error) = write(service, &name, &secret, editing.is_some()) {
         if write_index(root, &before).is_err() {
             return Err(crate::tr_format!(
-                "{error} The local index could not be restored; refresh before retrying.", "{error} 无法恢复本地索引，请刷新后重试。", "{error} 無法還原本機索引，請重新整理後重試。"
+                "{error} The local index could not be restored; refresh before retrying.",
+                "{error} 无法恢复本地索引，请刷新后重试。",
+                "{error} 無法還原本機索引，請重新整理後重試。"
             ));
         }
         return Err(error);
@@ -820,7 +837,9 @@ fn save_item(
     Ok(after)
 }
 fn remove_item(
-    root: &Path, namespace: &str, expected: &Item,
+    root: &Path,
+    namespace: &str,
+    expected: &Item,
     mut remove: impl FnMut(&str, &str) -> Result<(), String>,
 ) -> Result<Index, String> {
     let _lock = lock_index(root)?;
@@ -861,9 +880,11 @@ pub fn view(app: &Mercury) -> Element<'_, AppMessage> {
         target_os = "linux"
     )) {
         body = body.push(
-            text(tr("Credential Vault is available on macOS, Windows and Linux."))
-                .size(12)
-                .color(p.muted),
+            text(tr(
+                "Credential Vault is available on macOS, Windows and Linux.",
+            ))
+            .size(12)
+            .color(p.muted),
         );
     }
     if cfg!(target_os = "linux") {
@@ -887,7 +908,9 @@ pub fn view(app: &Mercury) -> Element<'_, AppMessage> {
                 column![
                     text(tr("Delete this item?")).size(15),
                     text(crate::tr_format!(
-                        "“{}” will be removed. This cannot be undone.", "将移除“{}”。此操作无法撤销。", "將移除「{}」。此操作無法撤銷。",
+                        "“{}” will be removed. This cannot be undone.",
+                        "将移除“{}”。此操作无法撤销。",
+                        "將移除「{}」。此操作無法撤銷。",
                         item.label
                     ))
                     .size(12),
@@ -966,7 +989,13 @@ pub fn view(app: &Mercury) -> Element<'_, AppMessage> {
                         column![
                             title,
                             text(detail).size(11).color(p.muted),
-                            text(crate::tr_format!("Added {date}", "添加于 {date}", "新增於 {date}")).size(10).color(p.muted)
+                            text(crate::tr_format!(
+                                "Added {date}",
+                                "添加于 {date}",
+                                "新增於 {date}"
+                            ))
+                            .size(10)
+                            .color(p.muted)
                         ]
                         .spacing(4)
                         .width(Fill),
@@ -996,7 +1025,9 @@ fn editor(app: &Mercury) -> Element<'_, AppMessage> {
     let mut body = column![
         text(title).size(15),
         text(crate::tr_format!(
-            "Stored encrypted in this app’s {store_name} entries.", "加密存储在本应用的{store_name}条目中。", "加密儲存在本應用程式的{store_name}項目中。"
+            "Stored encrypted in this app’s {store_name} entries.",
+            "加密存储在本应用的{store_name}条目中。",
+            "加密儲存在本應用程式的{store_name}項目中。"
         ))
         .size(11)
         .color(p.muted)
@@ -1096,7 +1127,13 @@ fn editor(app: &Mercury) -> Element<'_, AppMessage> {
                 body = body.push(
                     row![
                         input(form, Field::City, tr("City"), "", false),
-                        input(form, Field::State, tr("State / region (optional)"), "", false)
+                        input(
+                            form,
+                            Field::State,
+                            tr("State / region (optional)"),
+                            "",
+                            false
+                        )
                     ]
                     .spacing(12),
                 );
@@ -1177,8 +1214,8 @@ fn input<'a>(
 
 #[cfg(target_os = "macos")]
 mod keychain {
-    use crate::i18n::tr;
     use super::MAX_SECRET_BYTES;
+    use crate::i18n::tr;
     use core_foundation::{
         base::{CFType, CFTypeRef, TCFType},
         boolean::CFBoolean,
@@ -1235,7 +1272,12 @@ mod keychain {
     pub(super) fn assert_scope(service: &str, account: &str) {
         let pairs = query(service, account);
         let field = |key| {
-            let value = pairs.iter().find(|(name, _)| *name == string(key)).unwrap().1.clone();
+            let value = pairs
+                .iter()
+                .find(|(name, _)| *name == string(key))
+                .unwrap()
+                .1
+                .clone();
             value.downcast_into::<CFString>().unwrap().to_string()
         };
         // SAFETY: Both field selectors are process-lifetime CFString constants from Security.
@@ -1274,7 +1316,9 @@ mod keychain {
         // Even unexpected error results must release the framework-owned object.
         // SAFETY: A non-null Copy result transfers exactly one owned CF reference.
         let result = (!result.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(result) });
-        if code == NOT_FOUND { return Ok(None); }
+        if code == NOT_FOUND {
+            return Ok(None);
+        }
         status(code)?;
         let data = result
             .and_then(|value| value.downcast_into::<CFData>())
@@ -1331,8 +1375,8 @@ mod keychain {
 
 #[cfg(target_os = "windows")]
 mod keychain {
-    use crate::i18n::tr;
     use super::MAX_SECRET_BYTES;
+    use crate::i18n::tr;
     use std::{ptr, slice};
     use windows_sys::Win32::{
         Foundation::{
@@ -1357,7 +1401,10 @@ mod keychain {
     #[cfg(test)]
     pub(super) fn assert_scope(service: &str, account: &str) {
         let encoded = target(service, account);
-        assert_eq!(String::from_utf16(&encoded).unwrap(), format!("{service}/{account}\0"));
+        assert_eq!(
+            String::from_utf16(&encoded).unwrap(),
+            format!("{service}/{account}\0")
+        );
     }
 
     fn error(code: u32) -> String {
@@ -1408,7 +1455,9 @@ mod keychain {
     }
     pub fn read(namespace: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         let target = target(namespace, account);
-        let Some(credential) = lookup(&target)? else { return Ok(None) };
+        let Some(credential) = lookup(&target)? else {
+            return Ok(None);
+        };
         // SAFETY: Lookup rejects null. The credential guard keeps the allocation live while borrowed.
         let value = unsafe { &*credential.0 };
         if value.CredentialBlobSize as usize > MAX_SECRET_BYTES {
@@ -1431,9 +1480,10 @@ mod keychain {
     }
     pub fn write(namespace: &str, account: &str, secret: &[u8], edit: bool) -> Result<(), String> {
         if secret.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
-            return Err(
-                tr("This credential exceeds Windows Credential Manager's 2,560-byte limit.").into(),
-            );
+            return Err(tr(
+                "This credential exceeds Windows Credential Manager's 2,560-byte limit.",
+            )
+            .into());
         }
         let mut target = target(namespace, account);
         let exists = lookup(&target)?.is_some();
@@ -1485,8 +1535,8 @@ mod keychain {
 
 #[cfg(target_os = "linux")]
 mod keychain {
-    use crate::i18n::tr;
     use super::MAX_SECRET_BYTES;
+    use crate::i18n::tr;
     use secret_service::{
         EncryptionType,
         blocking::{Item, SecretService},
@@ -1535,7 +1585,9 @@ mod keychain {
     }
     pub fn read(namespace: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         let service = connect()?;
-        let Some(item) = named(&service, namespace, account)? else { return Ok(None) };
+        let Some(item) = named(&service, namespace, account)? else {
+            return Ok(None);
+        };
         unlock(&item)?;
         let secret = Zeroizing::new(
             item.get_secret()
@@ -1604,10 +1656,16 @@ mod upgrade_tests {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _) = Mercury::new();
             let library = app.library.as_ref().unwrap().clone();
-            let agent = library.registry().unwrap().create_profile("writer").unwrap();
+            let agent = library
+                .registry()
+                .unwrap()
+                .create_profile("writer")
+                .unwrap();
             app.screen = crate::Screen::Profiles;
             let _ = app.update(AppMessage::Profile(Action::Select(agent.name)));
-            let refresh = app.update(AppMessage::Profile(Action::Settings(Some(Section::Browser))));
+            let refresh = app.update(AppMessage::Profile(Action::Settings(Some(
+                Section::Browser,
+            ))));
             assert!(iced_runtime::task::into_stream(refresh).is_some());
             assert_eq!(app.vault.root.as_ref(), Some(&agent.path));
             assert!(app.vault.pending == Some(Pending::Load));
@@ -1641,9 +1699,15 @@ mod upgrade_tests {
 
     fn login() -> Item {
         Item {
-            id: "a".repeat(32), kind: Kind::Login, label: "Test".into(),
-            origin: "https://example.com".into(), created_at: String::new(),
-            updated_at: String::new(), identifier: None, identifier_type: None, has_otp: false,
+            id: "a".repeat(32),
+            kind: Kind::Login,
+            label: "Test".into(),
+            origin: "https://example.com".into(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            identifier: None,
+            identifier_type: None,
+            has_otp: false,
         }
     }
 
@@ -1674,32 +1738,48 @@ mod upgrade_tests {
             let name = format!("{namespace}:{}", item.id);
             let check = |key: &str| {
                 assert_eq!(key, name);
-                let lock = OpenOptions::new().read(true).write(true).open(dir.path().join(LOCK_FILE)).unwrap();
+                let lock = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(dir.path().join(LOCK_FILE))
+                    .unwrap();
                 let busy = FileExt::try_lock_exclusive(&lock).unwrap_err();
-                assert_eq!(busy.raw_os_error(), fs2::lock_contended_error().raw_os_error());
+                assert_eq!(
+                    busy.raw_os_error(),
+                    fs2::lock_contended_error().raw_os_error()
+                );
             };
             let mut form = open_item(dir.path(), &namespace, &item, |service, key| {
                 check(key);
                 Ok((service == expected).then(|| Zeroizing::new(LOGIN.to_vec())))
-            }).unwrap();
+            })
+            .unwrap();
             assert_eq!(form.value(Field::Password), "fixture");
             assert_eq!(form.value(Field::Label), item.label);
             assert_eq!(form.identifier_type, IdentifierType::Username);
             form.set(Field::Password, "updated".into());
             let written = Cell::new(false);
-            let saved = save_item(dir.path(), &namespace, Some(&item), &form, |service, key| {
-                check(key);
-                assert_eq!(expected, LEGACY_SERVICE);
-                assert_eq!(service, KEYCHAIN_SERVICE);
-                Ok(None)
-            }, |service, key, bytes, edit| {
-                check(key);
-                assert_eq!(service, expected);
-                assert!(edit);
-                assert_eq!(decode_item(&item, bytes)?.value(Field::Password), "updated");
-                written.set(true);
-                Ok(())
-            }).unwrap();
+            let saved = save_item(
+                dir.path(),
+                &namespace,
+                Some(&item),
+                &form,
+                |service, key| {
+                    check(key);
+                    assert_eq!(expected, LEGACY_SERVICE);
+                    assert_eq!(service, KEYCHAIN_SERVICE);
+                    Ok(None)
+                },
+                |service, key, bytes, edit| {
+                    check(key);
+                    assert_eq!(service, expected);
+                    assert!(edit);
+                    assert_eq!(decode_item(&item, bytes)?.value(Field::Password), "updated");
+                    written.set(true);
+                    Ok(())
+                },
+            )
+            .unwrap();
             assert!(written.get());
             assert_eq!(saved.items.len(), 1);
             assert_eq!(saved.items[0].id, item.id);
@@ -1712,7 +1792,11 @@ mod upgrade_tests {
         for denied in [false, true] {
             let result = open_item(dir.path(), &namespace, &item, |service, _| {
                 assert_eq!(service, KEYCHAIN_SERVICE);
-                if denied { Err("locked".into()) } else { Ok(Some(Zeroizing::new(LOGIN.to_vec()))) }
+                if denied {
+                    Err("locked".into())
+                } else {
+                    Ok(Some(Zeroizing::new(LOGIN.to_vec())))
+                }
             });
             if denied {
                 assert_eq!(result.err().unwrap(), "locked");
@@ -1727,33 +1811,58 @@ mod upgrade_tests {
         let (dir, namespace, item) = indexed_login();
         let mut form = open_item(dir.path(), &namespace, &item, |service, _| {
             Ok((service == LEGACY_SERVICE).then(|| Zeroizing::new(LOGIN.to_vec())))
-        }).unwrap();
+        })
+        .unwrap();
         form.set(Field::Label, "Changed".into());
-        for current in [Ok(Some(Zeroizing::new(LOGIN.to_vec()))), Err("locked".into())] {
-            let failed = save_item(dir.path(), &namespace, Some(&item), &form, |_, _| current,
-                |_, _, _, _| panic!("a masked edit must not change the legacy credential"));
+        for current in [
+            Ok(Some(Zeroizing::new(LOGIN.to_vec()))),
+            Err("locked".into()),
+        ] {
+            let failed = save_item(
+                dir.path(),
+                &namespace,
+                Some(&item),
+                &form,
+                |_, _| current,
+                |_, _, _, _| panic!("a masked edit must not change the legacy credential"),
+            );
             assert!(failed.is_err());
             assert_eq!(load_index(dir.path()).unwrap().items[0].label, item.label);
         }
-        let failed = save_item(dir.path(), &namespace, Some(&item), &form, |_, _| Ok(None), |service, _, _, edit| {
-            assert!(edit);
-            assert_eq!(service, LEGACY_SERVICE);
-            Err("denied".into())
-        });
+        let failed = save_item(
+            dir.path(),
+            &namespace,
+            Some(&item),
+            &form,
+            |_, _| Ok(None),
+            |service, _, _, edit| {
+                assert!(edit);
+                assert_eq!(service, LEGACY_SERVICE);
+                Err("denied".into())
+            },
+        );
         assert_eq!(failed.err().unwrap(), "denied");
         let index = load_index(dir.path()).unwrap();
         assert_eq!(index.items[0].label, item.label);
         assert_eq!(index.items[0].updated_at, item.updated_at);
         let new = decode_item(&item, LOGIN).unwrap();
         let written = Cell::new(false);
-        let saved = save_item(dir.path(), &namespace, None, &new, |_, _| panic!("new account"), |service, key, _, edit| {
-            assert!(!edit);
-            assert_eq!(service, KEYCHAIN_SERVICE);
-            assert!(key.starts_with(&format!("{namespace}:")));
-            assert_ne!(key, format!("{namespace}:{}", item.id));
-            written.set(true);
-            Ok(())
-        }).unwrap();
+        let saved = save_item(
+            dir.path(),
+            &namespace,
+            None,
+            &new,
+            |_, _| panic!("new account"),
+            |service, key, _, edit| {
+                assert!(!edit);
+                assert_eq!(service, KEYCHAIN_SERVICE);
+                assert!(key.starts_with(&format!("{namespace}:")));
+                assert_ne!(key, format!("{namespace}:{}", item.id));
+                written.set(true);
+                Ok(())
+            },
+        )
+        .unwrap();
         assert!(written.get());
         assert_eq!(saved.items.len(), 2);
     }
@@ -1761,10 +1870,20 @@ mod upgrade_tests {
     #[test]
     fn stale_or_foreign_index_stops_before_any_credential_operation() {
         let (dir, namespace, item) = indexed_login();
-        let stale = Item { updated_at: "changed".into(), ..item.clone() };
-        let missing = Item { id: "b".repeat(32), ..item.clone() };
+        let stale = Item {
+            updated_at: "changed".into(),
+            ..item.clone()
+        };
+        let missing = Item {
+            id: "b".repeat(32),
+            ..item.clone()
+        };
         let foreign = new_id();
-        for (owner, expected) in [(&namespace, &stale), (&namespace, &missing), (&foreign, &item)] {
+        for (owner, expected) in [
+            (&namespace, &stale),
+            (&namespace, &missing),
+            (&foreign, &item),
+        ] {
             assert!(open_item(dir.path(), owner, expected, |_, _| panic!("read")).is_err());
             assert!(remove_item(dir.path(), owner, expected, |_, _| panic!("delete")).is_err());
         }
@@ -1779,7 +1898,11 @@ mod upgrade_tests {
             let result = remove_item(dir.path(), &namespace, &item, |service, key| {
                 assert_eq!(key, name);
                 calls.push(service.to_owned());
-                if Some(service) == fail { Err("denied".into()) } else { Ok(()) }
+                if Some(service) == fail {
+                    Err("denied".into())
+                } else {
+                    Ok(())
+                }
             });
             assert_eq!(result.is_err(), fail.is_some());
             assert_eq!(calls.first().unwrap(), LEGACY_SERVICE);
@@ -1788,7 +1911,10 @@ mod upgrade_tests {
             } else {
                 assert_eq!(calls, [LEGACY_SERVICE, KEYCHAIN_SERVICE]);
             }
-            assert_eq!(load_index(dir.path()).unwrap().items.is_empty(), fail.is_none());
+            assert_eq!(
+                load_index(dir.path()).unwrap().items.is_empty(),
+                fail.is_none()
+            );
         }
     }
 
@@ -1798,7 +1924,10 @@ mod upgrade_tests {
         let mut index = Index::empty();
         index.items.push(item.clone());
         assert!(index.validate().is_ok());
-        index.items.push(Item { id: item.id.to_ascii_uppercase(), ..item.clone() });
+        index.items.push(Item {
+            id: item.id.to_ascii_uppercase(),
+            ..item.clone()
+        });
         assert!(index.validate().is_err());
         let mut form = Form::default();
         form.kind = Kind::Login;
@@ -1809,14 +1938,23 @@ mod upgrade_tests {
         secret.fields.insert("password".into(), "x".repeat(8_193));
         assert!(decode_item(&item, &serde_json::to_vec(&secret).unwrap()).is_err());
         secret.fields.insert("password".into(), "fixture".into());
-        assert!(decode_item(&item, &serde_json::to_vec(&secret).unwrap()).unwrap().validate().is_ok());
+        assert!(
+            decode_item(&item, &serde_json::to_vec(&secret).unwrap())
+                .unwrap()
+                .validate()
+                .is_ok()
+        );
     }
 
     #[test]
     fn legacy_vault_is_only_read_after_confirmed_absence_for_same_account() {
         let (dir, namespace, item) = indexed_login();
         let name = format!("{namespace}:{}", item.id);
-        for legacy in [None, Some("broken"), Some(r#"{"version":1,"kind":"login","fields":{}}"#)] {
+        for legacy in [
+            None,
+            Some("broken"),
+            Some(r#"{"version":1,"kind":"login","fields":{}}"#),
+        ] {
             let first = Cell::new(true);
             let result = open_item(dir.path(), &namespace, &item, |service, key| {
                 assert_eq!(key, name);

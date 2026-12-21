@@ -1,8 +1,8 @@
 //! Settings › About › Updates. Mercury looks for a newer release when asked, or, if that was turned
 //! on, at startup and every few hours while it runs. It downloads when asked. Nothing is installed
 //! by itself.
-use crate::i18n::tr;
 use super::{Mercury, Message, Session};
+use crate::i18n::tr;
 use iced::Task;
 use serde::{Deserialize, Serialize};
 use std::{io::Write, path::PathBuf, time::Duration};
@@ -11,7 +11,8 @@ use std::{io::Write, path::PathBuf, time::Duration};
 /// current name. The list includes the daily `v<version>-main.<run>` prereleases offered as updates.
 const LIST: &str = "https://api.github.com/repositories/1468454330/releases?per_page=30";
 const OWNER: &str = "https://github.com/itsflownium/";
-pub(super) const RELEASES: &str = "https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases";
+pub(super) const RELEASES: &str =
+    "https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases";
 const MAX_DOWNLOAD: u64 = 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
@@ -40,14 +41,24 @@ pub(super) struct Update {
 
 impl Update {
     fn same_download(&self, other: &Self) -> bool {
-        self.version == other.version && self.name == other.name
-            && self.url == other.url && self.sha256 == other.sha256
+        self.version == other.version
+            && self.name == other.name
+            && self.url == other.url
+            && self.sha256 == other.sha256
     }
 }
 
 #[cfg(test)]
 impl Update {
-    pub(super) fn for_test(version: &str) -> Self { Self { version: version.into(), page: String::new(), name: String::new(), url: String::new(), sha256: String::new() } }
+    pub(super) fn for_test(version: &str) -> Self {
+        Self {
+            version: version.into(),
+            page: String::new(),
+            name: String::new(),
+            url: String::new(),
+            sha256: String::new(),
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -69,22 +80,35 @@ pub(super) struct State {
 }
 
 fn path() -> Option<PathBuf> {
-    Session::default_dir().ok().map(|dir| dir.join("update-settings.json"))
+    Session::default_dir()
+        .ok()
+        .map(|dir| dir.join("update-settings.json"))
 }
 
 impl State {
     pub fn open() -> Self {
-        let saved: Preferences = path().and_then(|path| std::fs::read(path).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-        Self { at_startup: saved.at_startup, ..Self::default() }
+        let saved: Preferences = path()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            at_startup: saved.at_startup,
+            ..Self::default()
+        }
     }
 }
 
 /// The build number CI stamps into a build of main (its run number); 0 for any other build.
-fn build_number(value: Option<&str>) -> u64 { value.and_then(|build| build.parse().ok()).unwrap_or(0) }
+fn build_number(value: Option<&str>) -> u64 {
+    value.and_then(|build| build.parse().ok()).unwrap_or(0)
+}
 
 /// This app's version as its release is tagged: `0.2.0`, or `0.2.0-main.57` for a build of main.
 pub(super) fn current() -> String {
-    match build_number(option_env!("MERCURY_BUILD")) { 0 => env!("CARGO_PKG_VERSION").to_owned(), build => format!("{}-main.{build}", env!("CARGO_PKG_VERSION")) }
+    match build_number(option_env!("MERCURY_BUILD")) {
+        0 => env!("CARGO_PKG_VERSION").to_owned(),
+        build => format!("{}-main.{build}", env!("CARGO_PKG_VERSION")),
+    }
 }
 
 /// `(1, 2, 3, 0)` from `v1.2.3`, `(1, 2, 3, 57)` from `v1.2.3-main.57`: a build of main orders by
@@ -92,12 +116,20 @@ pub(super) fn current() -> String {
 fn version(text: &str) -> Option<(u64, u64, u64, u64)> {
     // The selected tag is also part of a local filename. Check the full
     // tag before dropping build metadata for version comparisons.
-    if !text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+')) {
+    if !text
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'))
+    {
         return None;
     }
     let text = text.trim_start_matches('v').split('+').next()?;
-    let (core, suffix) = text.split_once('-').map_or((text, None), |(core, suffix)| (core, Some(suffix)));
-    let build = match suffix { None => 0, Some(suffix) => suffix.strip_prefix("main.")?.parse().ok()? };
+    let (core, suffix) = text
+        .split_once('-')
+        .map_or((text, None), |(core, suffix)| (core, Some(suffix)));
+    let build = match suffix {
+        None => 0,
+        Some(suffix) => suffix.strip_prefix("main.")?.parse().ok()?,
+    };
     let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
     let found = (parts.next()??, parts.next()??, parts.next()??, build);
     parts.next().is_none().then_some(found)
@@ -140,7 +172,9 @@ fn release_root(page: &str, tag: &str) -> Option<String> {
     let path = page.strip_prefix(OWNER)?;
     let (repo, rest) = path.split_once('/')?;
     if matches!(repo, "" | "." | "..")
-        || !repo.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        || !repo
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         || rest != format!("releases/tag/{tag}")
     {
         return None;
@@ -153,52 +187,111 @@ fn newer(release: Release, current: &str, wanted: &str) -> Option<Update> {
     if version(&release.tag_name)? <= version(current)? {
         return None;
     }
-    let legacy = wanted.strip_prefix("Mercury-").map(|suffix| format!("Hermes-{suffix}"));
-    let (name, url, sha256) = [Some(wanted), legacy.as_deref()].into_iter().flatten().find_map(|name| {
-        let asset = release.assets.iter().find(|asset| asset.name == name)?;
-        let sha256 = asset.digest.as_deref()?.strip_prefix("sha256:")?.to_ascii_lowercase();
-        let valid = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit())
-            && asset.browser_download_url == format!("{root}/download/{}/{name}", release.tag_name);
-        valid.then(|| (asset.name.clone(), asset.browser_download_url.clone(), sha256))
-    }).unwrap_or_default();
-    Some(Update { version: release.tag_name.trim_start_matches('v').to_owned(), page: release.html_url, name, url, sha256 })
+    let legacy = wanted
+        .strip_prefix("Mercury-")
+        .map(|suffix| format!("Hermes-{suffix}"));
+    let (name, url, sha256) = [Some(wanted), legacy.as_deref()]
+        .into_iter()
+        .flatten()
+        .find_map(|name| {
+            let asset = release.assets.iter().find(|asset| asset.name == name)?;
+            let sha256 = asset
+                .digest
+                .as_deref()?
+                .strip_prefix("sha256:")?
+                .to_ascii_lowercase();
+            let valid = sha256.len() == 64
+                && sha256.bytes().all(|b| b.is_ascii_hexdigit())
+                && asset.browser_download_url
+                    == format!("{root}/download/{}/{name}", release.tag_name);
+            valid.then(|| {
+                (
+                    asset.name.clone(),
+                    asset.browser_download_url.clone(),
+                    sha256,
+                )
+            })
+        })
+        .unwrap_or_default();
+    Some(Update {
+        version: release.tag_name.trim_start_matches('v').to_owned(),
+        page: release.html_url,
+        name,
+        url,
+        sha256,
+    })
 }
 
 fn client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder().user_agent(concat!("Mercury/", env!("CARGO_PKG_VERSION"))).connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(60)).build()
+    reqwest::Client::builder()
+        .user_agent(concat!("Mercury/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(60))
+        .build()
 }
 
 async fn check() -> Result<Option<Update>, String> {
-    let response = client().map_err(|e| e.to_string())?.get(LIST).header("accept", "application/vnd.github+json").send().await
+    let response = client()
+        .map_err(|e| e.to_string())?
+        .get(LIST)
+        .header("accept", "application/vnd.github+json")
+        .send()
+        .await
         .map_err(|_| tr("Could not reach GitHub to look for updates.").to_owned())?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if !response.status().is_success() {
-        return Err(crate::tr_format!("GitHub answered {} when asked for updates.", "检查更新时 GitHub 返回了 {}。", "檢查更新時 GitHub 傳回了 {}。", response.status()));
+        return Err(crate::tr_format!(
+            "GitHub answered {} when asked for updates.",
+            "检查更新时 GitHub 返回了 {}。",
+            "檢查更新時 GitHub 傳回了 {}。",
+            response.status()
+        ));
     }
-    let releases: Vec<Release> = response.json().await.map_err(|_| tr("The release information could not be read.").to_owned())?;
-    Ok(newest(releases).and_then(|release| newer(release, &current(), asset_name().unwrap_or_default())))
+    let releases: Vec<Release> = response
+        .json()
+        .await
+        .map_err(|_| tr("The release information could not be read.").to_owned())?;
+    Ok(newest(releases)
+        .and_then(|release| newer(release, &current(), asset_name().unwrap_or_default())))
 }
 
 /// The newest published release, by version and then build.
 fn newest(releases: Vec<Release>) -> Option<Release> {
-    releases.into_iter().filter(|release| !release.draft).filter_map(|release| Some((version(&release.tag_name)?, release))).max_by_key(|(key, _)| *key).map(|(_, release)| release)
+    releases
+        .into_iter()
+        .filter(|release| !release.draft)
+        .filter_map(|release| Some((version(&release.tag_name)?, release)))
+        .max_by_key(|(key, _)| *key)
+        .map(|(_, release)| release)
 }
 
 /// Where downloaded updates are saved: the person's Downloads folder, else their home folder.
 fn downloads() -> Result<PathBuf, String> {
     let dirs = directories::UserDirs::new().ok_or(tr("No Downloads folder was found."))?;
-    Ok(dirs.download_dir().unwrap_or_else(|| dirs.home_dir()).to_path_buf())
+    Ok(dirs
+        .download_dir()
+        .unwrap_or_else(|| dirs.home_dir())
+        .to_path_buf())
 }
 
 async fn download(update: Update, folder: PathBuf) -> Result<PathBuf, String> {
-    let mut response = client().map_err(|e| e.to_string())?.get(&update.url).send().await.and_then(reqwest::Response::error_for_status)
+    let mut response = client()
+        .map_err(|e| e.to_string())?
+        .get(&update.url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
         .map_err(|_| tr("The update could not be downloaded.").to_owned())?;
     let mut file = tempfile::NamedTempFile::new_in(&folder).map_err(|e| e.to_string())?;
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
     let mut size = 0;
-    while let Some(chunk) = response.chunk().await.map_err(|_| tr("The download was interrupted.").to_owned())? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| tr("The download was interrupted.").to_owned())?
+    {
         size += chunk.len() as u64;
         if size > MAX_DOWNLOAD {
             return Err(tr("The download is larger than expected.").into());
@@ -206,9 +299,16 @@ async fn download(update: Update, folder: PathBuf) -> Result<PathBuf, String> {
         hash.update(&chunk);
         file.write_all(&chunk).map_err(|e| e.to_string())?;
     }
-    let found: String = hash.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+    let found: String = hash
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     if found != update.sha256 {
-        return Err(tr("The download does not match the published checksum, so it was discarded.").into());
+        return Err(
+            tr("The download does not match the published checksum, so it was discarded.").into(),
+        );
     }
     let target = folder.join(format!("{}-{}", update.version, update.name));
     file.persist(&target).map_err(|e| e.error.to_string())?;
@@ -248,17 +348,30 @@ impl VerifiedInstaller {
         let mut reader = (&mut file).take(initial.len());
         loop {
             let bytes = reader.read(&mut buffer).ok()?;
-            if bytes == 0 { break; }
+            if bytes == 0 {
+                break;
+            }
             hash.update(&buffer[..bytes]);
         }
-        let found: String = hash.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
-        if found != update.sha256 { return None; }
+        let found: String = hash
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        if found != update.sha256 {
+            return None;
+        }
         Some(Self { file, initial })
     }
 
     fn still_selected(&self, path: &std::path::Path) -> bool {
-        let Ok(current) = std::fs::symlink_metadata(path) else { return false };
-        let Ok(handle) = self.file.metadata() else { return false };
+        let Ok(current) = std::fs::symlink_metadata(path) else {
+            return false;
+        };
+        let Ok(handle) = self.file.metadata() else {
+            return false;
+        };
         [handle, current].iter().all(|entry| {
             #[cfg(unix)]
             {
@@ -267,7 +380,8 @@ impl VerifiedInstaller {
                     return false;
                 }
             }
-            entry.is_file() && entry.len() == self.initial.len()
+            entry.is_file()
+                && entry.len() == self.initial.len()
                 && entry.modified().ok() == self.initial.modified().ok()
         })
     }
@@ -279,17 +393,26 @@ fn install(app: &mut Mercury) -> Task<Message> {
         return Task::none();
     };
     if app.running || !app.approvals.is_empty() {
-        state.note = Some(tr("Wait for the current response, or stop it, before installing.").into());
+        state.note =
+            Some(tr("Wait for the current response, or stop it, before installing.").into());
         return Task::none();
     }
     state.busy = true;
-    Task::perform(async move {
-        let candidate = selected.clone();
-        let input = path.clone();
-        let verified = tokio::task::spawn_blocking(move || VerifiedInstaller::read(&input, &candidate, MAX_DOWNLOAD))
-            .await.ok().flatten().map(std::sync::Arc::new);
-        Action::Verified(selected, path, verified)
-    }, Message::Updates)
+    Task::perform(
+        async move {
+            let candidate = selected.clone();
+            let input = path.clone();
+            let verified = tokio::task::spawn_blocking(move || {
+                VerifiedInstaller::read(&input, &candidate, MAX_DOWNLOAD)
+            })
+            .await
+            .ok()
+            .flatten()
+            .map(std::sync::Arc::new);
+            Action::Verified(selected, path, verified)
+        },
+        Message::Updates,
+    )
 }
 
 fn finish_install(
@@ -301,7 +424,10 @@ fn finish_install(
 ) -> Task<Message> {
     let state = &mut app.updates;
     if state.saved.as_ref() != Some(&path)
-        || !state.update.as_ref().is_some_and(|known| known.same_download(&selected))
+        || !state
+            .update
+            .as_ref()
+            .is_some_and(|known| known.same_download(&selected))
     {
         return Task::none();
     }
@@ -317,14 +443,23 @@ fn finish_install(
     };
     // A response or approval may have started while hashing a large file.
     if app.running || !app.approvals.is_empty() {
-        state.note = Some(tr("Wait for the current response, or stop it, before installing.").into());
+        state.note =
+            Some(tr("Wait for the current response, or stop it, before installing.").into());
         return Task::none();
     }
     match open(&path) {
-        Ok(true) => { app.finish_recovery(); iced::exit() }
+        Ok(true) => {
+            app.finish_recovery();
+            iced::exit()
+        }
         Ok(false) => Task::none(),
         Err(error) => {
-            state.note = Some(crate::tr_format!("Could not open {}: {error}", "无法打开 {}：{error}", "無法開啟 {}：{error}", path.display()));
+            state.note = Some(crate::tr_format!(
+                "Could not open {}: {error}",
+                "无法打开 {}：{error}",
+                "無法開啟 {}：{error}",
+                path.display()
+            ));
             Task::none()
         }
     }
@@ -345,7 +480,9 @@ fn open_installer(path: &std::path::Path) -> std::io::Result<bool> {
         return Ok(true);
     }
     // An archive has to be unpacked over the old folder; show where it is.
-    Command::new("xdg-open").arg(path.parent().unwrap_or(path)).spawn()?;
+    Command::new("xdg-open")
+        .arg(path.parent().unwrap_or(path))
+        .spawn()?;
     Ok(false)
 }
 
@@ -361,11 +498,15 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
     match action {
         Action::Check if !state.busy => {
             (state.busy, state.note) = (true, None);
-            return Task::perform(check(), |result| Message::Updates(Action::Checked(true, result)));
+            return Task::perform(check(), |result| {
+                Message::Updates(Action::Checked(true, result))
+            });
         }
         Action::Recheck if state.at_startup && !state.busy && state.saved.is_none() => {
             state.busy = true;
-            return Task::perform(check(), |result| Message::Updates(Action::Checked(false, result)));
+            return Task::perform(check(), |result| {
+                Message::Updates(Action::Checked(false, result))
+            });
         }
         Action::Checked(asked, result) => {
             state.busy = false;
@@ -374,60 +515,109 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
             state.checked = result.is_ok();
             match result {
                 Ok(Some(update)) => {
-                    let text = crate::tr_format!("Mercury {} is available.", "Mercury {} 已发布。", "Mercury {} 已發佈。", update.version);
+                    let text = crate::tr_format!(
+                        "Mercury {} is available.",
+                        "Mercury {} 已发布。",
+                        "Mercury {} 已發佈。",
+                        update.version
+                    );
                     // A periodic look that finds the same release again says nothing new.
-                    let fresh = state.update.as_ref().is_none_or(|known| known.version != update.version);
-                    if !state.update.as_ref().is_some_and(|known| known.same_download(&update)) {
+                    let fresh = state
+                        .update
+                        .as_ref()
+                        .is_none_or(|known| known.version != update.version);
+                    if !state
+                        .update
+                        .as_ref()
+                        .is_some_and(|known| known.same_download(&update))
+                    {
                         state.saved = None;
                     }
                     state.note = Some(text.clone());
                     state.update = Some(update);
-                    if !asked && fresh { app.note(crate::tr_format!("{text} See Settings › About.", "{text} 请查看设置 › 关于。", "{text} 請查看設定 › 關於。")); }
+                    if !asked && fresh {
+                        app.note(crate::tr_format!(
+                            "{text} See Settings › About.",
+                            "{text} 请查看设置 › 关于。",
+                            "{text} 請查看設定 › 關於。"
+                        ));
+                    }
                 }
                 Ok(None) => {
                     state.update = None;
                     state.saved = None;
-                    if asked { state.note = Some(tr("You have the latest release.").into()); }
+                    if asked {
+                        state.note = Some(tr("You have the latest release.").into());
+                    }
                 }
                 Err(error) if asked => state.note = Some(error),
                 _ => {}
             }
         }
         Action::Download if !state.busy => {
-            let Some(found) = state.update.clone() else { return Task::none() };
+            let Some(found) = state.update.clone() else {
+                return Task::none();
+            };
             if found.url.is_empty() {
                 return Task::done(Message::Link(found.page));
             }
             (state.busy, state.note) = (true, Some(tr("Downloading…").into()));
-            let folder = match downloads() { Ok(folder) => folder, Err(error) => { (state.busy, state.note) = (false, Some(error)); return Task::none(); } };
+            let folder = match downloads() {
+                Ok(folder) => folder,
+                Err(error) => {
+                    (state.busy, state.note) = (false, Some(error));
+                    return Task::none();
+                }
+            };
             let selected = found.clone();
-            return Task::perform(download(found, folder), move |result| Message::Updates(Action::Downloaded(selected.clone(), result)));
+            return Task::perform(download(found, folder), move |result| {
+                Message::Updates(Action::Downloaded(selected.clone(), result))
+            });
         }
         Action::Downloaded(selected, result) => {
-            if !state.update.as_ref().is_some_and(|known| known.same_download(&selected)) {
+            if !state
+                .update
+                .as_ref()
+                .is_some_and(|known| known.same_download(&selected))
+            {
                 return Task::none();
             }
             state.busy = false;
             match result {
                 Ok(path) => {
-                    state.note = Some(crate::tr_format!("Saved and verified: {}.", "已保存并验证：{}。", "已儲存並驗證：{}。", path.display()));
+                    state.note = Some(crate::tr_format!(
+                        "Saved and verified: {}.",
+                        "已保存并验证：{}。",
+                        "已儲存並驗證：{}。",
+                        path.display()
+                    ));
                     state.saved = Some(path);
                 }
                 Err(error) => state.note = Some(error),
             }
         }
         Action::Install if !state.busy => return install(app),
-        Action::Verified(selected, path, verified) => return finish_install(app, selected, path, verified, open_installer),
+        Action::Verified(selected, path, verified) => {
+            return finish_install(app, selected, path, verified, open_installer);
+        }
         Action::AtStartup(on) => {
             state.at_startup = on;
-            let saved = path().ok_or(tr("No data folder").to_owned()).and_then(|path| {
-                let folder = path.parent().ok_or(tr("No data folder"))?;
-                std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-                let file = tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
-                serde_json::to_writer(file.as_file(), &Preferences { at_startup: on }).map_err(|e| e.to_string())?;
-                file.persist(path).map(|_| ()).map_err(|e| e.error.to_string())
-            });
-            if let Err(error) = saved { state.note = Some(error); }
+            let saved = path()
+                .ok_or(tr("No data folder").to_owned())
+                .and_then(|path| {
+                    let folder = path.parent().ok_or(tr("No data folder"))?;
+                    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+                    let file =
+                        tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
+                    serde_json::to_writer(file.as_file(), &Preferences { at_startup: on })
+                        .map_err(|e| e.to_string())?;
+                    file.persist(path)
+                        .map(|_| ())
+                        .map_err(|e| e.error.to_string())
+                });
+            if let Err(error) = saved {
+                state.note = Some(error);
+            }
         }
         _ => {}
     }
@@ -463,7 +653,10 @@ mod tests {
     fn downloaded(folder: &std::path::Path, bytes: &[u8]) -> (Update, PathBuf) {
         let mut selected = offered_update();
         selected.sha256 = ring::digest::digest(&ring::digest::SHA256, bytes)
-            .as_ref().iter().map(|b| format!("{b:02x}")).collect();
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let path = folder.join(format!("{}-{}", selected.version, selected.name));
         std::fs::write(&path, bytes).unwrap();
         (selected, path)
@@ -511,7 +704,8 @@ mod tests {
         file.set_modified(original_time).unwrap();
         assert!(!first.still_selected(&path));
         std::fs::write(&path, b"replaced").unwrap();
-        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(100)).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(100))
+            .unwrap();
         assert!(!first.still_selected(&path));
     }
 
@@ -545,7 +739,10 @@ mod tests {
         for entry in [&handle, &replacement] {
             assert!(entry.is_file());
             assert_eq!(entry.len(), checked.initial.len());
-            assert_eq!(entry.modified().unwrap(), checked.initial.modified().unwrap());
+            assert_eq!(
+                entry.modified().unwrap(),
+                checked.initial.modified().unwrap()
+            );
             assert_eq!(entry.dev(), checked.initial.dev());
         }
         assert_eq!(handle.ino(), checked.initial.ino());
@@ -560,14 +757,20 @@ mod tests {
             let (mut app, _) = Mercury::new();
             let folder = tempfile::tempdir().unwrap();
             let (selected, path) = downloaded(folder.path(), b"candidate");
-            let verified = std::sync::Arc::new(VerifiedInstaller::read(&path, &selected, MAX_DOWNLOAD).unwrap());
+            let verified = std::sync::Arc::new(
+                VerifiedInstaller::read(&path, &selected, MAX_DOWNLOAD).unwrap(),
+            );
             app.updates.update = Some(selected.clone());
             app.updates.saved = Some(path.clone());
             let root = app.library.as_ref().unwrap().root().to_owned();
             crate::HANDOFF_PRIMARY.store(true, std::sync::atomic::Ordering::Relaxed);
             crate::recovery::begin(&root);
             let _ = finish_install(&mut app, selected, path, Some(verified), |_| Ok(true));
-            assert_eq!(crate::recovery::begin(&root), None, "the installer handoff clears the running record");
+            assert_eq!(
+                crate::recovery::begin(&root),
+                None,
+                "the installer handoff clears the running record"
+            );
             crate::recovery::noticed(&root);
             crate::recovery::finished(&root);
             crate::HANDOFF_PRIMARY.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -580,12 +783,20 @@ mod tests {
             let (mut app, _) = Mercury::new();
             let folder = tempfile::tempdir().unwrap();
             let (selected, path) = downloaded(folder.path(), b"candidate");
-            let verify = || std::sync::Arc::new(VerifiedInstaller::read(&path, &selected, MAX_DOWNLOAD).unwrap());
+            let verify = || {
+                std::sync::Arc::new(
+                    VerifiedInstaller::read(&path, &selected, MAX_DOWNLOAD).unwrap(),
+                )
+            };
             let refuse = |_: &std::path::Path| panic!("an unapproved installer was opened");
             app.updates.update = Some(selected.clone());
             app.updates.saved = Some(path.clone());
             app.approvals.push(crate::Approval {
-                call: mercury_engine::ToolCall { id: "one".into(), name: "read_file".into(), arguments: "{}".into() },
+                call: mercury_engine::ToolCall {
+                    id: "one".into(),
+                    name: "read_file".into(),
+                    arguments: "{}".into(),
+                },
                 generation: 1,
             });
             assert!(iced_runtime::task::into_stream(install(&mut app)).is_none());
@@ -598,10 +809,18 @@ mod tests {
 
             // Exercise the blocking checksum task without launching an installer.
             use iced::futures::StreamExt;
-            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
             let Some(iced_runtime::Action::Output(Message::Updates(Action::Verified(
-                offered, saved, Some(file)
-            )))) = runtime.block_on(stream.next()) else { panic!("missing verification result") };
+                offered,
+                saved,
+                Some(file),
+            )))) = runtime.block_on(stream.next())
+            else {
+                panic!("missing verification result")
+            };
             assert_eq!(offered, selected);
             assert_eq!(saved, path);
 
@@ -609,28 +828,58 @@ mod tests {
             old.sha256 = "b".repeat(64);
             let _ = finish_install(&mut app, old, path.clone(), None, refuse);
             assert!(app.updates.busy);
-            let _ = finish_install(&mut app, selected.clone(), folder.path().join("different"), None, refuse);
+            let _ = finish_install(
+                &mut app,
+                selected.clone(),
+                folder.path().join("different"),
+                None,
+                refuse,
+            );
             assert!(app.updates.busy);
             app.approvals = pending;
             let _ = finish_install(&mut app, offered, saved, Some(file), refuse);
             assert!(!app.updates.busy && app.updates.saved.is_some());
-            assert!(app.updates.note.as_deref().unwrap().contains("Wait for the current response"));
+            assert!(
+                app.updates
+                    .note
+                    .as_deref()
+                    .unwrap()
+                    .contains("Wait for the current response")
+            );
             app.approvals.clear();
             app.running = true;
-            let _ = finish_install(&mut app, selected.clone(), path.clone(), Some(verify()), refuse);
+            let _ = finish_install(
+                &mut app,
+                selected.clone(),
+                path.clone(),
+                Some(verify()),
+                refuse,
+            );
             assert!(!app.updates.busy && app.updates.saved.is_some());
             app.running = false;
 
             let mut opened = false;
-            let _ = finish_install(&mut app, selected.clone(), path.clone(), Some(verify()), |chosen| {
-                assert_eq!(chosen, path);
-                opened = true;
-                Ok(false)
-            });
+            let _ = finish_install(
+                &mut app,
+                selected.clone(),
+                path.clone(),
+                Some(verify()),
+                |chosen| {
+                    assert_eq!(chosen, path);
+                    opened = true;
+                    Ok(false)
+                },
+            );
             assert!(opened);
             let _ = update(&mut app, Action::Verified(selected, path.clone(), None));
             assert!(app.updates.saved.is_none() && !app.updates.busy);
-            assert!(app.updates.note.as_deref().unwrap().contains("Download it again"));
+            assert!(
+                app.updates
+                    .note
+                    .as_deref()
+                    .unwrap()
+                    .contains("Download it again")
+            );
             assert!(path.is_file());
         });
     }
@@ -640,37 +889,67 @@ mod tests {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _boot) = Mercury::new();
             let offered = offered_update();
-            let file = tempfile::NamedTempFile::new_in(app.library.as_ref().unwrap().root()).unwrap();
+            let file =
+                tempfile::NamedTempFile::new_in(app.library.as_ref().unwrap().root()).unwrap();
             let saved = file.path().to_owned();
             app.updates.at_startup = true;
             let _ = at_startup(&mut app);
-            assert!(app.updates.busy, "an automatic check reserves the update state");
+            assert!(
+                app.updates.busy,
+                "an automatic check reserves the update state"
+            );
             let _ = update(&mut app, Action::Checked(true, Ok(Some(offered.clone()))));
-            let _ = update(&mut app, Action::Downloaded(offered.clone(), Ok(saved.clone())));
+            let _ = update(
+                &mut app,
+                Action::Downloaded(offered.clone(), Ok(saved.clone())),
+            );
 
             let _ = update(&mut app, Action::Check);
             assert!(app.updates.busy);
-            assert_eq!(app.updates.saved.as_ref(), Some(&saved), "checking retains the installer");
+            assert_eq!(
+                app.updates.saved.as_ref(),
+                Some(&saved),
+                "checking retains the installer"
+            );
             let _ = update(&mut app, Action::Checked(true, Err("offline".into())));
             assert_eq!(app.updates.saved.as_ref(), Some(&saved));
             assert_eq!(app.updates.note.as_deref(), Some("offline"));
 
             let _ = update(&mut app, Action::Check);
             let _ = update(&mut app, Action::Checked(true, Ok(Some(offered.clone()))));
-            assert_eq!(app.updates.saved.as_ref(), Some(&saved), "the same release needs no new download");
+            assert_eq!(
+                app.updates.saved.as_ref(),
+                Some(&saved),
+                "the same release needs no new download"
+            );
             let mut new_page = offered;
             new_page.page.push_str("/notes");
             let _ = update(&mut app, Action::Checked(true, Ok(Some(new_page))));
-            assert_eq!(app.updates.saved.as_ref(), Some(&saved), "release notes do not change the verified file");
+            assert_eq!(
+                app.updates.saved.as_ref(),
+                Some(&saved),
+                "release notes do not change the verified file"
+            );
             app.running = true;
             let _ = update(&mut app, Action::Install);
-            assert!(app.updates.note.as_deref().unwrap().contains("Wait for the current response"),
-                "the retained installer still reaches the normal installation guard");
+            assert!(
+                app.updates
+                    .note
+                    .as_deref()
+                    .unwrap()
+                    .contains("Wait for the current response"),
+                "the retained installer still reaches the normal installation guard"
+            );
             assert!(file.path().exists());
             let _ = update(&mut app, Action::Checked(true, Ok(None)));
-            assert!(app.updates.update.is_none() && app.updates.saved.is_none(),
-                "a release that is no longer offered must not remain installable");
-            assert!(file.path().exists(), "rechecking never deletes a downloaded file");
+            assert!(
+                app.updates.update.is_none() && app.updates.saved.is_none(),
+                "a release that is no longer offered must not remain installable"
+            );
+            assert!(
+                file.path().exists(),
+                "rechecking never deletes a downloaded file"
+            );
         });
     }
 
@@ -683,22 +962,49 @@ mod tests {
             let old_path = folder.path().join("old-installer");
             let new_path = folder.path().join("new-installer");
             for changed in [
-                Update { version: "0.2.0-main.59".into(), ..offered.clone() },
-                Update { name: "other-installer.bin".into(), ..offered.clone() },
-                Update { url: format!("{}/replacement", offered.url), ..offered.clone() },
-                Update { sha256: "b".repeat(64), ..offered.clone() },
+                Update {
+                    version: "0.2.0-main.59".into(),
+                    ..offered.clone()
+                },
+                Update {
+                    name: "other-installer.bin".into(),
+                    ..offered.clone()
+                },
+                Update {
+                    url: format!("{}/replacement", offered.url),
+                    ..offered.clone()
+                },
+                Update {
+                    sha256: "b".repeat(64),
+                    ..offered.clone()
+                },
             ] {
                 app.updates = State::default();
                 let _ = update(&mut app, Action::Checked(true, Ok(Some(offered.clone()))));
-                let _ = update(&mut app, Action::Downloaded(offered.clone(), Ok(old_path.clone())));
+                let _ = update(
+                    &mut app,
+                    Action::Downloaded(offered.clone(), Ok(old_path.clone())),
+                );
                 let _ = update(&mut app, Action::Check);
                 let _ = update(&mut app, Action::Checked(true, Ok(Some(changed.clone()))));
-                assert!(app.updates.saved.is_none(), "a changed download cannot reuse the old installer");
+                assert!(
+                    app.updates.saved.is_none(),
+                    "a changed download cannot reuse the old installer"
+                );
 
                 app.updates.busy = true;
-                let _ = update(&mut app, Action::Downloaded(offered.clone(), Ok(old_path.clone())));
-                assert!(app.updates.saved.is_none(), "a late old download cannot restore the stale installer");
-                assert!(app.updates.busy, "the old result does not unlock a newer download");
+                let _ = update(
+                    &mut app,
+                    Action::Downloaded(offered.clone(), Ok(old_path.clone())),
+                );
+                assert!(
+                    app.updates.saved.is_none(),
+                    "a late old download cannot restore the stale installer"
+                );
+                assert!(
+                    app.updates.busy,
+                    "the old result does not unlock a newer download"
+                );
                 let _ = update(&mut app, Action::Downloaded(changed, Ok(new_path.clone())));
                 assert_eq!(app.updates.saved.as_ref(), Some(&new_path));
                 assert!(!app.updates.busy);
@@ -717,9 +1023,18 @@ mod tests {
 
     #[test]
     fn select_the_exact_installer_for_each_supported_platform() {
-        assert_eq!(platform_asset("macos", "aarch64"), Some("Mercury-macOS.dmg"));
-        assert_eq!(platform_asset("windows", "x86_64"), Some("Mercury-windows-AMD64-setup.exe"));
-        assert_eq!(platform_asset("linux", "x86_64"), Some("Mercury-linux-x86_64.tar.gz"));
+        assert_eq!(
+            platform_asset("macos", "aarch64"),
+            Some("Mercury-macOS.dmg")
+        );
+        assert_eq!(
+            platform_asset("windows", "x86_64"),
+            Some("Mercury-windows-AMD64-setup.exe")
+        );
+        assert_eq!(
+            platform_asset("linux", "x86_64"),
+            Some("Mercury-linux-x86_64.tar.gz")
+        );
         assert_eq!(platform_asset("macos", "x86_64"), None);
         assert_eq!(platform_asset("freebsd", "x86_64"), None);
     }
@@ -727,10 +1042,18 @@ mod tests {
     #[test]
     fn a_release_only_offers_the_installer_for_this_machine() {
         let digest = "b".repeat(64);
-        let mut build = release("v0.2.0", &format!("sha256:{digest}"), &format!("{RELEASES}/download/v0.2.0/Mercury-macOS.dmg"));
-        for name in ["Mercury-windows-AMD64-setup.exe", "Mercury-linux-x86_64.tar.gz"] {
+        let mut build = release(
+            "v0.2.0",
+            &format!("sha256:{digest}"),
+            &format!("{RELEASES}/download/v0.2.0/Mercury-macOS.dmg"),
+        );
+        for name in [
+            "Mercury-windows-AMD64-setup.exe",
+            "Mercury-linux-x86_64.tar.gz",
+        ] {
             build.assets.push(Asset {
-                name: name.into(), digest: Some(format!("sha256:{digest}")),
+                name: name.into(),
+                digest: Some(format!("sha256:{digest}")),
                 browser_download_url: format!("{RELEASES}/download/v0.2.0/{name}"),
             });
         }
@@ -746,8 +1069,11 @@ mod tests {
     }
 
     fn release(tag: &str, digest: &str, url: &str) -> Release {
-        serde_json::from_value(serde_json::json!({"tag_name":tag,"html_url":format!("{RELEASES}/tag/{tag}"),"assets":[
-            {"name":"Mercury-macOS.dmg","browser_download_url":url,"digest":digest}]})).unwrap()
+        serde_json::from_value(
+            serde_json::json!({"tag_name":tag,"html_url":format!("{RELEASES}/tag/{tag}"),"assets":[
+            {"name":"Mercury-macOS.dmg","browser_download_url":url,"digest":digest}]}),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -758,10 +1084,14 @@ mod tests {
         let url = format!("{RELEASES}/download/v0.2.0/{current}");
         let bridge = || {
             let mut build = release("v0.2.0", &digest, &url);
-            build.assets.insert(0, Asset {
-                name: legacy.into(), digest: Some(digest.clone()),
-                browser_download_url: format!("{RELEASES}/download/v0.2.0/{legacy}"),
-            });
+            build.assets.insert(
+                0,
+                Asset {
+                    name: legacy.into(),
+                    digest: Some(digest.clone()),
+                    browser_download_url: format!("{RELEASES}/download/v0.2.0/{legacy}"),
+                },
+            );
             build
         };
         let selected = |build| newer(build, "0.1.0", current).unwrap().name;
@@ -787,29 +1117,89 @@ mod tests {
     fn only_newer_verifiable_releases_are_offered() {
         let digest = format!("sha256:{}", "a".repeat(64));
         let url = format!("{RELEASES}/download/v0.2.0/Mercury-macOS.dmg");
-        let found = newer(release("v0.2.0", &digest, &url), "0.1.0", "Mercury-macOS.dmg").unwrap();
+        let found = newer(
+            release("v0.2.0", &digest, &url),
+            "0.1.0",
+            "Mercury-macOS.dmg",
+        )
+        .unwrap();
         assert_eq!((found.version.as_str(), found.sha256.len()), ("0.2.0", 64));
-        assert!(newer(release("v0.1.0", &digest, &url), "0.1.0", "Mercury-macOS.dmg").is_none());
-        assert!(newer(release("v0.0.9", &digest, &url), "0.1.0", "Mercury-macOS.dmg").is_none());
-        assert!(newer(release("nightly", &digest, &url), "0.1.0", "Mercury-macOS.dmg").is_none());
+        assert!(
+            newer(
+                release("v0.1.0", &digest, &url),
+                "0.1.0",
+                "Mercury-macOS.dmg"
+            )
+            .is_none()
+        );
+        assert!(
+            newer(
+                release("v0.0.9", &digest, &url),
+                "0.1.0",
+                "Mercury-macOS.dmg"
+            )
+            .is_none()
+        );
+        assert!(
+            newer(
+                release("nightly", &digest, &url),
+                "0.1.0",
+                "Mercury-macOS.dmg"
+            )
+            .is_none()
+        );
         // Without a checksum, or from another address, only the release page is offered.
-        for (digest, url) in [("", url.as_str()), ("sha256:zz", &url), (&digest, "https://example.com/Mercury-macOS.dmg")] {
-            assert!(newer(release("v0.2.0", digest, url), "0.1.0", "Mercury-macOS.dmg").unwrap().url.is_empty());
+        for (digest, url) in [
+            ("", url.as_str()),
+            ("sha256:zz", &url),
+            (&digest, "https://example.com/Mercury-macOS.dmg"),
+        ] {
+            assert!(
+                newer(release("v0.2.0", digest, url), "0.1.0", "Mercury-macOS.dmg")
+                    .unwrap()
+                    .url
+                    .is_empty()
+            );
         }
         for invalid in ["sha256:ab".to_owned(), format!("sha256:{}", "z".repeat(64))] {
-            assert!(newer(release("v0.2.0", &invalid, &url), "0.1.0", "Mercury-macOS.dmg").unwrap().url.is_empty());
+            assert!(
+                newer(
+                    release("v0.2.0", &invalid, &url),
+                    "0.1.0",
+                    "Mercury-macOS.dmg"
+                )
+                .unwrap()
+                .url
+                .is_empty()
+            );
         }
         let renamed = "https://github.com/itsflownium/renamed-again/releases";
-        let mut moved = release("v0.2.0", &digest, &format!("{renamed}/download/v0.2.0/Mercury-macOS.dmg"));
+        let mut moved = release(
+            "v0.2.0",
+            &digest,
+            &format!("{renamed}/download/v0.2.0/Mercury-macOS.dmg"),
+        );
         moved.html_url = format!("{renamed}/tag/v0.2.0");
-        assert_eq!(newer(moved, "0.1.0", "Mercury-macOS.dmg").unwrap().name, "Mercury-macOS.dmg");
+        assert_eq!(
+            newer(moved, "0.1.0", "Mercury-macOS.dmg").unwrap().name,
+            "Mercury-macOS.dmg"
+        );
         for url in [
             format!("{renamed}/download/v0.2.0/Mercury-macOS.dmg"),
             format!("{RELEASES}/download/v0.1.0/Mercury-macOS.dmg"),
             format!("{RELEASES}/download/v0.2.0/Mercury-linux-x86_64.tar.gz"),
             format!("{RELEASES}/download/v0.2.0/Mercury-macOS.dmg?other"),
         ] {
-            assert!(newer(release("v0.2.0", &digest, &url), "0.1.0", "Mercury-macOS.dmg").unwrap().url.is_empty());
+            assert!(
+                newer(
+                    release("v0.2.0", &digest, &url),
+                    "0.1.0",
+                    "Mercury-macOS.dmg"
+                )
+                .unwrap()
+                .url
+                .is_empty()
+            );
         }
         for page in [
             "https://github.com/someone/mercury/releases/tag/v1.0.0",
@@ -825,7 +1215,12 @@ mod tests {
         assert!(version("0.10.0") > version("0.9.9"));
         assert_eq!(version("1.2"), None);
         assert_eq!(version("v1.2.3+build.5"), Some((1, 2, 3, 0)));
-        for bad in ["v1.2.3+../other", "v1.2.3+..\\other", "v1.2.3+file:stream", "v1.2.3+file%2fother"] {
+        for bad in [
+            "v1.2.3+../other",
+            "v1.2.3+..\\other",
+            "v1.2.3+file:stream",
+            "v1.2.3+file%2fother",
+        ] {
             assert!(version(bad).is_none());
         }
     }
@@ -833,19 +1228,46 @@ mod tests {
     #[test]
     fn every_merge_to_main_is_an_update_and_the_newest_build_wins() {
         let digest = format!("sha256:{}", "a".repeat(64));
-        let at = |tag: &str| release(tag, &digest, &format!("{RELEASES}/download/{tag}/Mercury-macOS.dmg"));
+        let at = |tag: &str| {
+            release(
+                tag,
+                &digest,
+                &format!("{RELEASES}/download/{tag}/Mercury-macOS.dmg"),
+            )
+        };
         // Builds of main order by run number, after the release they build on.
         assert!(version("v0.2.0-main.58") > version("v0.2.0-main.57"));
         assert!(version("v0.2.0-main.1") > version("v0.2.0"));
         assert!(version("v0.3.0") > version("v0.2.0-main.900"));
-        assert_eq!((version("v0.3.0-rc.1"), version("linux-v0.2.0")), (None, None));
-        let mut draft = at("v9.0.0"); draft.draft = true;
-        let pick = newest(vec![at("v0.2.0"), at("v0.2.0-main.58"), at("v0.3.0-rc.1"), draft, at("v0.2.0-main.57"), at("linux-v0.2.0")]).unwrap();
+        assert_eq!(
+            (version("v0.3.0-rc.1"), version("linux-v0.2.0")),
+            (None, None)
+        );
+        let mut draft = at("v9.0.0");
+        draft.draft = true;
+        let pick = newest(vec![
+            at("v0.2.0"),
+            at("v0.2.0-main.58"),
+            at("v0.3.0-rc.1"),
+            draft,
+            at("v0.2.0-main.57"),
+            at("linux-v0.2.0"),
+        ])
+        .unwrap();
         assert_eq!(pick.tag_name, "v0.2.0-main.58");
         let found = newer(pick, "0.2.0-main.57", "Mercury-macOS.dmg").unwrap();
-        assert_eq!((found.version.as_str(), found.url.is_empty()), ("0.2.0-main.58", false));
-        assert!(newer(at("v0.2.0-main.57"), "0.2.0-main.57", "Mercury-macOS.dmg").is_none(), "the build already installed");
-        assert!(newer(at("v0.2.0-main.3"), "0.2.0", "Mercury-macOS.dmg").is_some(), "a release install takes later merges");
+        assert_eq!(
+            (found.version.as_str(), found.url.is_empty()),
+            ("0.2.0-main.58", false)
+        );
+        assert!(
+            newer(at("v0.2.0-main.57"), "0.2.0-main.57", "Mercury-macOS.dmg").is_none(),
+            "the build already installed"
+        );
+        assert!(
+            newer(at("v0.2.0-main.3"), "0.2.0", "Mercury-macOS.dmg").is_some(),
+            "a release install takes later merges"
+        );
     }
 
     /// A published file is fetched, checked against its SHA-256 and kept; a file that does not match
@@ -857,27 +1279,62 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let served = body.clone();
-        std::thread::spawn(move || for stream in listener.incoming().take(2) {
-            let mut stream = stream.unwrap();
-            let headers: Vec<_> = BufReader::new(&stream).lines().map_while(Result::ok)
-                .take_while(|line| !line.is_empty()).collect();
-            let agent = concat!("user-agent: Mercury/", env!("CARGO_PKG_VERSION"));
-            assert!(headers.iter().any(|line| line.eq_ignore_ascii_case(agent)), "{headers:?}");
-            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", served.len());
-            let _ = stream.write_all(&served);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let headers: Vec<_> = BufReader::new(&stream)
+                    .lines()
+                    .map_while(Result::ok)
+                    .take_while(|line| !line.is_empty())
+                    .collect();
+                let agent = concat!("user-agent: Mercury/", env!("CARGO_PKG_VERSION"));
+                assert!(
+                    headers.iter().any(|line| line.eq_ignore_ascii_case(agent)),
+                    "{headers:?}"
+                );
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    served.len()
+                );
+                let _ = stream.write_all(&served);
+            }
         });
-        let digest: String = ring::digest::digest(&ring::digest::SHA256, &body).as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        let digest: String = ring::digest::digest(&ring::digest::SHA256, &body)
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let folder = tempfile::tempdir().unwrap();
-        let update = |sha256: String| Update { version: "0.2.0-main.58".into(), page: String::new(), name: "Mercury-macOS.dmg".into(), url: format!("http://{address}/Mercury-macOS.dmg"), sha256 };
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let update = |sha256: String| Update {
+            version: "0.2.0-main.58".into(),
+            page: String::new(),
+            name: "Mercury-macOS.dmg".into(),
+            url: format!("http://{address}/Mercury-macOS.dmg"),
+            sha256,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
 
-        let saved = runtime.block_on(download(update(digest), folder.path().to_owned())).unwrap();
+        let saved = runtime
+            .block_on(download(update(digest), folder.path().to_owned()))
+            .unwrap();
         assert_eq!(saved, folder.path().join("0.2.0-main.58-Mercury-macOS.dmg"));
-        assert_eq!(std::fs::read(&saved).unwrap(), body, "the whole file is kept");
+        assert_eq!(
+            std::fs::read(&saved).unwrap(),
+            body,
+            "the whole file is kept"
+        );
 
         std::fs::remove_file(&saved).unwrap();
         let refused = runtime.block_on(download(update("0".repeat(64)), folder.path().to_owned()));
         assert!(refused.unwrap_err().contains("does not match"));
-        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0, "nothing is left behind");
+        assert_eq!(
+            std::fs::read_dir(folder.path()).unwrap().count(),
+            0,
+            "nothing is left behind"
+        );
     }
 }

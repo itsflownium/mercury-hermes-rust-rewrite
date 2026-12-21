@@ -31,7 +31,9 @@ fn connected_pane() -> (TerminalPane, async_channel::Receiver<Command>) {
 #[test]
 fn moving_the_cursor_without_a_selection_keeps_the_requested_position() {
     let (mut pane, _input) = connected_pane();
-    let _ = pane.update(Action::Display(text_editor::Action::Move(text_editor::Motion::Left)));
+    let _ = pane.update(Action::Display(text_editor::Action::Move(
+        text_editor::Motion::Left,
+    )));
     assert_eq!(pane.tabs[&1].editor.cursor().position.column, 4);
 }
 
@@ -211,7 +213,9 @@ async fn ime_commit_sends_utf8_without_editing_the_terminal_projection() {
     for action in messages {
         let _ = pane.update(action);
     }
-    assert!(matches!(input.try_recv(), Ok(Command::Input(bytes)) if bytes == "简体中文／繁體中文／日本".as_bytes()));
+    assert!(
+        matches!(input.try_recv(), Ok(Command::Input(bytes)) if bytes == "简体中文／繁體中文／日本".as_bytes())
+    );
     assert!(input.try_recv().is_err());
     let tab = pane.current_mut().unwrap();
     assert_eq!(tab.editor.text(), contents);
@@ -293,20 +297,42 @@ fn only_a_local_gateway_can_run_a_provider_sign_in() {
     assert!(!pane.local(), "no selected gateway is not local");
     pane.bind(Some(Target {
         root: root.clone(),
-        scope: Scope { route: "local".into(), workspace: None },
-        access: Access::Local { root: root.clone(), provider: mercury_engine::Config::default() },
+        scope: Scope {
+            route: "local".into(),
+            workspace: None,
+        },
+        access: Access::Local {
+            root: root.clone(),
+            provider: mercury_engine::Config::default(),
+        },
     }));
     assert!(pane.local(), "a local gateway hosts the provider CLI");
     pane.bind(Some(Target {
         root: root.clone(),
-        scope: Scope { route: "remote".into(), workspace: None },
+        scope: Scope {
+            route: "remote".into(),
+            workspace: None,
+        },
         access: Access::Remote {
-            root, url: "https://example.invalid".into(), auth_origin: "https://example.invalid".into(),
-            token: "fixture-token".into(), profile: None, tls_ca: None, tls_pin: None,
+            root,
+            url: "https://example.invalid".into(),
+            auth_origin: "https://example.invalid".into(),
+            token: "fixture-token".into(),
+            profile: None,
+            tls_ca: None,
+            tls_pin: None,
         },
     }));
-    assert!(!pane.local(), "a remote viewer must not run (or inherit) a local sign-in");
+    assert!(
+        !pane.local(),
+        "a remote viewer must not run (or inherit) a local sign-in"
+    );
     let _ = pane.account_shell("provider-fixture".into());
     assert!(pane.tabs.is_empty());
-    assert_eq!(pane.error.as_deref(), Some(tr("Select the local gateway to sign in to a local provider CLI.")));
+    assert_eq!(
+        pane.error.as_deref(),
+        Some(tr(
+            "Select the local gateway to sign in to a local provider CLI."
+        ))
+    );
 }

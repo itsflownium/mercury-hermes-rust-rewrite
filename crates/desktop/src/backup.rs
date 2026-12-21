@@ -3,18 +3,18 @@
 //! backups and Cloud transfer. No cloud login or service request is made here.
 use crate::i18n::tr;
 use crate::{Mercury, Message, appearance::text, ui};
-use mercury_library::{
-    Library, NativeBackupSummary, NativeRestoreReport, NativeRestoreRequest, NativeRestoreTarget,
-};
 use iced::{
     Alignment, Element, Fill, Font, Padding, Task,
     widget::{Space, button, column, container, row, scrollable, text_input},
 };
+use mercury_library::{
+    Library, NativeBackupSummary, NativeRestoreReport, NativeRestoreRequest, NativeRestoreTarget,
+};
 use std::{fmt, path::PathBuf, sync::Arc};
 
-mod storage;
 #[cfg(test)]
 mod restore_tests;
+mod storage;
 
 #[derive(Clone)]
 pub(super) enum Action {
@@ -29,9 +29,15 @@ pub(super) enum Action {
     Export,
     Exported(Result<NativeBackupSummary, String>),
     Inspect,
-    Inspected(Arc<NativeRestoreTarget>, Result<Arc<NativeRestoreRequest>, String>),
+    Inspected(
+        Arc<NativeRestoreTarget>,
+        Result<Arc<NativeRestoreRequest>, String>,
+    ),
     Import,
-    Imported(Arc<NativeRestoreTarget>, Result<NativeRestoreReport, String>),
+    Imported(
+        Arc<NativeRestoreTarget>,
+        Result<NativeRestoreReport, String>,
+    ),
 }
 impl fmt::Debug for Action {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -92,13 +98,14 @@ impl State {
                 return Task::perform(
                     async {
                         tokio::task::spawn_blocking(|| {
-                            let date = cfg!(target_os = "macos").then(|| chrono::Utc::now().date_naive());
+                            let date =
+                                cfg!(target_os = "macos").then(|| chrono::Utc::now().date_naive());
                             let (title, name) = backup_destination(date);
                             crate::picker::save(title, &name)
                         })
-                            .await
-                            .map_err(|_| tr("Could not open the backup save panel").to_owned())
-                            .and_then(|result| result)
+                        .await
+                        .map_err(|_| tr("Could not open the backup save panel").to_owned())
+                        .and_then(|result| result)
                     },
                     Action::ExportChosen,
                 );
@@ -106,10 +113,15 @@ impl State {
             Action::BrowseSource if !self.busy => {
                 return Task::perform(
                     async {
-                        tokio::task::spawn_blocking(|| crate::picker::choose(tr("Select a native Mercury backup to inspect"), false))
-                            .await
-                            .map_err(|_| tr("Could not open the backup file picker").to_owned())
-                            .and_then(|result| result)
+                        tokio::task::spawn_blocking(|| {
+                            crate::picker::choose(
+                                tr("Select a native Mercury backup to inspect"),
+                                false,
+                            )
+                        })
+                        .await
+                        .map_err(|_| tr("Could not open the backup file picker").to_owned())
+                        .and_then(|result| result)
                     },
                     Action::SourceChosen,
                 );
@@ -166,8 +178,12 @@ impl State {
                 match result {
                     Ok(summary) => {
                         self.result = Some(crate::tr_format!(
-                            "Saved {} conversations and {} files to {}.", "已将 {} 条对话和 {} 个文件保存到 {}。", "已將 {} 條對話和 {} 個檔案儲存到 {}。",
-                            summary.sessions, summary.files, self.export_path
+                            "Saved {} conversations and {} files to {}.",
+                            "已将 {} 条对话和 {} 个文件保存到 {}。",
+                            "已將 {} 條對話和 {} 個檔案儲存到 {}。",
+                            summary.sessions,
+                            summary.files,
+                            self.export_path
                         ))
                     }
                     Err(error) => self.error = Some(error),
@@ -179,26 +195,30 @@ impl State {
                 Err(error) => self.error = Some(error),
             },
             Action::Import if !self.busy => return self.import(library, running),
-            Action::Imported(_, result) => {
-                match result {
-                    Ok(report) => {
-                        self.storage = storage::State::default();
-                        self.plan = None;
-                        self.result = Some(crate::tr_format!(
-                            "Imported {} conversations as new copies. Recovery files: {}. Your current chat and workspace selection were retained.", "已将 {} 条对话作为新副本导入。恢复文件位于 {}。当前聊天和工作区选择均已保留。", "已將 {} 條對話作為新複本匯入。還原檔案位於 {}。目前聊天和工作區選取均已保留。",
-                            report.sessions,
-                            report.recovery_directory.display()
-                        ));
-                    }
-                    Err(error) => self.error = Some(error),
+            Action::Imported(_, result) => match result {
+                Ok(report) => {
+                    self.storage = storage::State::default();
+                    self.plan = None;
+                    self.result = Some(crate::tr_format!(
+                        "Imported {} conversations as new copies. Recovery files: {}. Your current chat and workspace selection were retained.",
+                        "已将 {} 条对话作为新副本导入。恢复文件位于 {}。当前聊天和工作区选择均已保留。",
+                        "已將 {} 條對話作為新複本匯入。還原檔案位於 {}。目前聊天和工作區選取均已保留。",
+                        report.sessions,
+                        report.recovery_directory.display()
+                    ));
                 }
-            }
+                Err(error) => self.error = Some(error),
+            },
             _ => {}
         }
         Task::none()
     }
 
-    fn start(&mut self, library: &Library, operation: &'static str) -> Option<Arc<NativeRestoreTarget>> {
+    fn start(
+        &mut self,
+        library: &Library,
+        operation: &'static str,
+    ) -> Option<Arc<NativeRestoreTarget>> {
         let Ok(target) = NativeRestoreTarget::capture(library) else {
             self.plan = None;
             self.result = None;
@@ -211,8 +231,14 @@ impl State {
         Some(request)
     }
 
-    fn matches_request(&self, request: &Arc<NativeRestoreTarget>, library: Option<&Library>) -> bool {
-        self.request.as_ref().is_some_and(|active| Arc::ptr_eq(active, request))
+    fn matches_request(
+        &self,
+        request: &Arc<NativeRestoreTarget>,
+        library: Option<&Library>,
+    ) -> bool {
+        self.request
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, request))
             && library.is_some_and(|current| request.matches(current))
     }
 
@@ -225,7 +251,11 @@ impl State {
             return true;
         };
         let accept = self.matches_request(request, library);
-        if self.request.as_ref().is_some_and(|active| Arc::ptr_eq(active, request)) {
+        if self
+            .request
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, request))
+        {
             self.request = None;
             self.busy = false;
             if !accept {
@@ -245,11 +275,14 @@ impl State {
             return Task::none();
         };
         let path = PathBuf::from(self.source_path.trim());
-        let Some(request) = self.start(&library, "Inspecting backup…") else { return Task::none() };
+        let Some(request) = self.start(&library, "Inspecting backup…") else {
+            return Task::none();
+        };
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    library.review_native_backup(&path)
+                    library
+                        .review_native_backup(&path)
                         .map(Arc::new)
                         .map_err(|error| format!("{error:#}"))
                 })
@@ -264,22 +297,28 @@ impl State {
     fn import(&mut self, library: Option<Library>, running: bool) -> Task<Action> {
         if running {
             self.error = Some(
-                tr("Stop the current response and scheduled runs before importing a backup.").into(),
+                tr("Stop the current response and scheduled runs before importing a backup.")
+                    .into(),
             );
             return Task::none();
         }
-        let Some((library, plan)) = library.zip(self.plan.clone())
+        let Some((library, plan)) = library
+            .zip(self.plan.clone())
             .filter(|(library, plan)| plan.is_for(library))
         else {
             self.plan = None;
             self.error = Some(tr("Inspect a native backup first").into());
             return Task::none();
         };
-        let Some(request) = self.start(&library, "Importing backup…") else { return Task::none() };
+        let Some(request) = self.start(&library, "Importing backup…") else {
+            return Task::none();
+        };
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    library.restore_native_backup(&plan).map_err(|error| format!("{error:#}"))
+                    library
+                        .restore_native_backup(&plan)
+                        .map_err(|error| format!("{error:#}"))
                 })
                 .await
                 .map_err(|_| tr("Could not import native backup").to_owned())
@@ -319,13 +358,19 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
             button(text(tr("Inspect")).size(12)).on_press_maybe((!state.busy).then_some(Message::Backup(Action::Inspect))).padding([7,10]).style(button::secondary)
         ].spacing(8),
     ].spacing(12);
-    if let Some(plan) = state.plan.as_ref().filter(|plan| app.library.as_ref().is_some_and(|library| plan.is_for(library))) {
+    if let Some(plan) = state.plan.as_ref().filter(|plan| {
+        app.library
+            .as_ref()
+            .is_some_and(|library| plan.is_for(library))
+    }) {
         let summary = plan.summary();
         content = content.push(
             row![
                 column![
                     text(crate::tr_format!(
-                        "{} conversations · {} files · {:.1} MiB", "{} 条对话 · {} 个文件 · {:.1} MiB", "{} 條對話 · {} 個檔案 · {:.1} MiB",
+                        "{} conversations · {} files · {:.1} MiB",
+                        "{} 条对话 · {} 个文件 · {:.1} MiB",
+                        "{} 條對話 · {} 個檔案 · {:.1} MiB",
                         summary.sessions,
                         summary.files,
                         summary.content_bytes as f64 / (1024.0 * 1024.0)
@@ -333,8 +378,11 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
                     .size(13)
                     .font(semibold()),
                     text(crate::tr_format!(
-                        "Created {} · {} project references", "创建于 {} · 引用了 {} 个项目", "建立於 {} · 參照了 {} 個專案",
-                        summary.created_at, summary.projects
+                        "Created {} · {} project references",
+                        "创建于 {} · 引用了 {} 个项目",
+                        "建立於 {} · 參照了 {} 個專案",
+                        summary.created_at,
+                        summary.projects
                     ))
                     .size(12)
                     .color(p.muted)
@@ -365,9 +413,13 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
         content = content.push(text(result).size(12).color(p.muted));
     }
     content=content.push(Space::new().height(12)).push(text(tr("Native archive v1 (.mercury-native.json). This covers the files listed above; it is distinct from the upstream whole-profile backup and Hermes Cloud transfer formats.")).size(11).color(p.muted));
-    content = content.push(Space::new().height(12)).push(
-        state.storage.view(app.library.as_ref(), app.dark, state.busy)
-    );
+    content = content
+        .push(Space::new().height(12))
+        .push(
+            state
+                .storage
+                .view(app.library.as_ref(), app.dark, state.busy),
+        );
     scrollable(
         container(content)
             .padding(Padding {
@@ -400,7 +452,10 @@ fn semibold() -> Font {
 
 fn backup_destination(date: Option<chrono::NaiveDate>) -> (&'static str, String) {
     match date {
-        Some(date) => (tr("Save a native Mercury profile backup to a new file"), format!("mercury-{date}.mercury-native.json")),
+        Some(date) => (
+            tr("Save a native Mercury profile backup to a new file"),
+            format!("mercury-{date}.mercury-native.json"),
+        ),
         None => (tr("Back up Mercury"), "Mercury.mercury-native.json".into()),
     }
 }
@@ -408,6 +463,9 @@ fn backup_destination(date: Option<chrono::NaiveDate>) -> (&'static str, String)
 #[test]
 fn backup_dialog_preserves_the_native_extension_and_mac_date() {
     let date = chrono::NaiveDate::from_ymd_opt(2026, 1, 4).unwrap();
-    assert_eq!(backup_destination(Some(date)).1, "mercury-2026-01-04.mercury-native.json");
+    assert_eq!(
+        backup_destination(Some(date)).1,
+        "mercury-2026-01-04.mercury-native.json"
+    );
     assert_eq!(backup_destination(None).1, "Mercury.mercury-native.json");
 }

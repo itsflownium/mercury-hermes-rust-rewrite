@@ -1,4 +1,7 @@
-use super::{Action, CatalogRequest, Config, Mercury, Message, Model, ProviderKind, Session, State, portal, scope_for};
+use super::{
+    Action, CatalogRequest, Config, Mercury, Message, Model, ProviderKind, Session, State, portal,
+    scope_for,
+};
 use mercury_engine::{
     cliproxyapi::{BillingGateway, CliproxyApiOptions, ImportedProfile, ImportedSelection},
     models::ModelMetadata,
@@ -27,13 +30,18 @@ fn text_only_catalog(config: &Config) -> State {
 }
 
 fn verdict(state: &State, config: &Config) -> Option<bool> {
-    state.selected_image_support(config).map(|(_, supported)| supported)
+    state
+        .selected_image_support(config)
+        .map(|(_, supported)| supported)
 }
 
 #[test]
 fn a_cached_proxy_catalog_restores_its_endpoint_scope() {
     crate::interaction_tests::isolated_ui_test(|| {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         runtime.block_on(async {
             mercury_cliproxyapi_plugin::register();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -43,12 +51,19 @@ fn a_cached_proxy_catalog_restores_its_endpoint_scope() {
                 api_key: "fixture-key".into(),
                 ..config()
             };
-            let app = axum::Router::new().route("/v1/models", axum::routing::get(|| async {
-                axum::Json(serde_json::json!({"data":[{"id":"shared","name":"Cached model",
-                    "architecture":{"input_modalities":["text"]}}]}))
-            }));
+            let app = axum::Router::new().route(
+                "/v1/models",
+                axum::routing::get(|| async {
+                    axum::Json(
+                        serde_json::json!({"data":[{"id":"shared","name":"Cached model",
+                    "architecture":{"input_modalities":["text"]}}]}),
+                    )
+                }),
+            );
             let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            mercury_engine::models::discover(config.clone()).await.unwrap();
+            mercury_engine::models::discover(config.clone())
+                .await
+                .unwrap();
             server.abort();
             let _ = server.await;
 
@@ -67,13 +82,26 @@ fn image_support_uses_the_selected_groups_own_verdict() {
     let config = config();
     let mut state = text_only_catalog(&config);
     let model = &mut state.catalog[0];
-    for (group, supports_vision) in [("image", Some(true)), ("text", Some(false)), ("unknown", None)] {
+    for (group, supports_vision) in [
+        ("image", Some(true)),
+        ("text", Some(false)),
+        ("unknown", None),
+    ] {
         model.provider_groups.push(group.into());
-        model.group_metadata.insert(group.into(), ModelMetadata { supports_vision, ..Default::default() });
+        model.group_metadata.insert(
+            group.into(),
+            ModelMetadata {
+                supports_vision,
+                ..Default::default()
+            },
+        );
     }
     for (group, expected) in [
-        (Some("image"), Some(true)), (Some("text"), Some(false)),
-        (Some("unknown"), None), (Some("other"), None), (None, None),
+        (Some("image"), Some(true)),
+        (Some("text"), Some(false)),
+        (Some("unknown"), None),
+        (Some("other"), None),
+        (None, None),
     ] {
         state.options.provider_group = group.map(str::to_owned);
         assert_eq!(verdict(&state, &config), expected, "{group:?}");
@@ -83,11 +111,19 @@ fn image_support_uses_the_selected_groups_own_verdict() {
     state.options.provider_group = Some("image".into());
     assert_eq!(verdict(&state, &config), Some(true));
     state.options.provider_group = Some("text".into());
-    assert_eq!(verdict(&state, &config), None, "metadata cannot substitute for group membership");
+    assert_eq!(
+        verdict(&state, &config),
+        None,
+        "metadata cannot substitute for group membership"
+    );
 
     state.catalog[0].group_metadata.clear();
     state.options.provider_group = None;
-    assert_eq!(verdict(&state, &config), None, "a grouped model needs a selected group for an image verdict");
+    assert_eq!(
+        verdict(&state, &config),
+        None,
+        "a grouped model needs a selected group for an image verdict"
+    );
 }
 
 #[test]
@@ -98,24 +134,41 @@ fn a_catalog_from_the_previous_endpoint_never_decides_image_support() {
         app.models = text_only_catalog(&app.config);
         let first = scope_for(&app.config.base_url, app.config.kind).unwrap();
         let first_generation = app.models.generation;
-        let mut model = Model { id: app.config.model.clone(), supports_vision: Some(true), ..Default::default() };
+        let mut model = Model {
+            id: app.config.model.clone(),
+            supports_vision: Some(true),
+            ..Default::default()
+        };
         app.config.base_url = "https://second.example.test/v1".into();
         app.models.invalidate();
         assert_ne!(app.models.generation, first_generation);
         assert!(app.models.catalog.is_empty());
         assert!(app.models.catalog_scope.is_none() && app.models.catalog_endpoint.is_none());
         for generation in [first_generation, app.models.generation] {
-            let request = CatalogRequest { generation, scope: first.clone(), owner: app.catalog_owner() };
+            let request = CatalogRequest {
+                generation,
+                scope: first.clone(),
+                owner: app.catalog_owner(),
+            };
             let _ = app.update(Message::Models(Action::Loaded(
-                request, Ok((first.clone(), vec![model.clone()])),
+                request,
+                Ok((first.clone(), vec![model.clone()])),
             )));
-            assert!(app.models.catalog.is_empty(), "generation {generation} leaked the first endpoint's catalog");
+            assert!(
+                app.models.catalog.is_empty(),
+                "generation {generation} leaked the first endpoint's catalog"
+            );
         }
         let second = scope_for(&app.config.base_url, app.config.kind).unwrap();
         model.supports_vision = Some(false);
-        let request = CatalogRequest { generation: app.models.generation, scope: second.clone(), owner: app.catalog_owner() };
+        let request = CatalogRequest {
+            generation: app.models.generation,
+            scope: second.clone(),
+            owner: app.catalog_owner(),
+        };
         let _ = app.update(Message::Models(Action::Loaded(
-            request, Ok((second, vec![model])),
+            request,
+            Ok((second, vec![model])),
         )));
         assert_eq!(verdict(&app.models, &app.config), Some(false));
     });
@@ -129,9 +182,14 @@ fn a_failed_refresh_leaves_picker_rows_without_an_attachment_verdict() {
         app.models = text_only_catalog(&app.config);
         assert_eq!(verdict(&app.models, &app.config), Some(false));
         let source = scope_for(&app.config.base_url, app.config.kind).unwrap();
-        let request = CatalogRequest { generation: app.models.generation, scope: source, owner: app.catalog_owner() };
+        let request = CatalogRequest {
+            generation: app.models.generation,
+            scope: source,
+            owner: app.catalog_owner(),
+        };
         let _ = app.update(Message::Models(Action::Loaded(
-            request, Err("Catalog temporarily unavailable".into()),
+            request,
+            Err("Catalog temporarily unavailable".into()),
         )));
         assert_eq!(app.models.catalog[0].id, app.config.model);
         assert_eq!(verdict(&app.models, &app.config), None);
@@ -175,7 +233,10 @@ fn duplicate_model_ids_have_no_attachment_verdict() {
 
 #[test]
 fn proxy_imported_and_billing_routes_have_no_attachment_verdict() {
-    let mut config = Config { kind: ProviderKind::CliProxyApi, ..config() };
+    let mut config = Config {
+        kind: ProviderKind::CliProxyApi,
+        ..config()
+    };
     let state = text_only_catalog(&config);
     config.cliproxyapi = Some(CliproxyApiOptions::default().into());
     assert_eq!(verdict(&state, &config), Some(false));
@@ -203,7 +264,10 @@ fn proxy_imported_and_billing_routes_have_no_attachment_verdict() {
 #[test]
 fn only_a_fixed_portal_model_route_can_use_the_catalog_verdict() {
     crate::interaction_tests::isolated_ui_test(|| {
-        let mut config = Config { base_url: portal::INFERENCE.into(), ..config() };
+        let mut config = Config {
+            base_url: portal::INFERENCE.into(),
+            ..config()
+        };
         let mut state = text_only_catalog(&config);
         let path = Session::default_dir().unwrap().join("portal-oauth.json");
         let save_cached_session = |endpoint| {
@@ -220,7 +284,10 @@ fn only_a_fixed_portal_model_route_can_use_the_catalog_verdict() {
         assert_eq!(verdict(&state, &config), Some(false));
         for kind in [ProviderKind::CliProxyApi, ProviderKind::OpenCodeGo] {
             config.kind = kind;
-            assert_eq!(scope_for(&config.base_url, kind).unwrap(), portal::INFERENCE);
+            assert_eq!(
+                scope_for(&config.base_url, kind).unwrap(),
+                portal::INFERENCE
+            );
             assert_eq!(verdict(&state, &config), None, "{kind:?}");
         }
         config.kind = ProviderKind::Auto;

@@ -3,8 +3,15 @@
 use super::{Action, Mercury, Message, State, settings, ui};
 use crate::appearance::text;
 use crate::i18n::tr;
-use mercury_engine::{CancellationToken, accounts::{self, Outcome, Start, Step}};
-use iced::{Alignment, Color, Element, Fill, Task, futures::{Stream, stream}, widget::{button, column, row, text_input}};
+use iced::{
+    Alignment, Color, Element, Fill, Task,
+    futures::{Stream, stream},
+    widget::{button, column, row, text_input},
+};
+use mercury_engine::{
+    CancellationToken,
+    accounts::{self, Outcome, Start, Step},
+};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -17,7 +24,11 @@ impl std::fmt::Debug for Code {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Phase { Starting, Running, Failed }
+pub(super) enum Phase {
+    Starting,
+    Running,
+    Failed,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) enum Progress {
@@ -48,7 +59,9 @@ impl Attempt {
     /// Whether a reply with this generation still belongs to the attempt on screen. A reply for an
     /// attempt that another click replaced, or for a profile this window no longer shows, must
     /// never be applied: it would name one account and change another.
-    fn owns(&self, profile: &Path, generation: u64) -> bool { self.generation == generation && self.profile == profile }
+    fn owns(&self, profile: &Path, generation: u64) -> bool {
+        self.generation == generation && self.profile == profile
+    }
 }
 pub(super) fn local(app: &Mercury) -> Option<&Path> {
     if app.connections.config.mode != crate::connections::Mode::Local || app.chat.is_remote() {
@@ -58,33 +71,67 @@ pub(super) fn local(app: &Mercury) -> Option<&Path> {
 }
 
 pub(super) fn status(app: &Mercury, provider: &accounts::Provider) -> accounts::Status {
-    if provider.login.is_none() { return accounts::status(provider.id); }
-    if app.accounts.cli_account.as_ref().is_some_and(|(root, id)| *id == provider.id && local(app) == Some(root)) {
-        return accounts::Status { logged_in: true, source: tr("CLI sign-in").to_owned() };
+    if provider.login.is_none() {
+        return accounts::status(provider.id);
+    }
+    if app
+        .accounts
+        .cli_account
+        .as_ref()
+        .is_some_and(|(root, id)| *id == provider.id && local(app) == Some(root))
+    {
+        return accounts::Status {
+            logged_in: true,
+            source: tr("CLI sign-in").to_owned(),
+        };
     }
     accounts::Status::default()
 }
 
 // Only Claude Code currently declares a CLI login. Never use the global account file for this card.
 pub(crate) fn refresh(app: &mut Mercury, logout: Option<&'static str>) -> Task<Message> {
-    let Some(profile) = local(app).map(Path::to_owned) else { return Task::none() };
-    let Some(provider) = accounts::CATALOG.iter().find(|p| p.login.is_some()) else { return Task::none() };
-    if app.accounts.attempt.is_some() || app.accounts.signing_out { return Task::none(); }
+    let Some(profile) = local(app).map(Path::to_owned) else {
+        return Task::none();
+    };
+    let Some(provider) = accounts::CATALOG.iter().find(|p| p.login.is_some()) else {
+        return Task::none();
+    };
+    if app.accounts.attempt.is_some() || app.accounts.signing_out {
+        return Task::none();
+    }
     if let Some(id) = logout {
-        if id != provider.id || !status(app, provider).logged_in { return Task::none(); }
+        if id != provider.id || !status(app, provider).logged_in {
+            return Task::none();
+        }
         app.accounts.signing_out = true;
         app.accounts.run += 1;
     }
     let run = app.accounts.run;
-    Task::perform(async move {
-        let result = if logout.is_some() { Some(accounts::cli_disconnect(&profile, provider).await) } else { None };
-        let connected = accounts::cli_connected(&profile, provider).await;
-        Action::Checked(run, profile, provider.id, connected, result)
-    }, Message::Account)
+    Task::perform(
+        async move {
+            let result = if logout.is_some() {
+                Some(accounts::cli_disconnect(&profile, provider).await)
+            } else {
+                None
+            };
+            let connected = accounts::cli_connected(&profile, provider).await;
+            Action::Checked(run, profile, provider.id, connected, result)
+        },
+        Message::Account,
+    )
 }
 
-pub(super) fn checked(app: &mut Mercury, run: u64, profile: PathBuf, id: &'static str, connected: bool, logout: Option<bool>) {
-    if app.accounts.run != run || local(app) != Some(&profile) { return; }
+pub(super) fn checked(
+    app: &mut Mercury,
+    run: u64,
+    profile: PathBuf,
+    id: &'static str,
+    connected: bool,
+    logout: Option<bool>,
+) {
+    if app.accounts.run != run || local(app) != Some(&profile) {
+        return;
+    }
     let state = &mut app.accounts;
     state.signing_out = false;
     state.cli_account = connected.then_some((profile, id));
@@ -92,16 +139,25 @@ pub(super) fn checked(app: &mut Mercury, run: u64, profile: PathBuf, id: &'stati
         if !ok || connected {
             state.error = Some(tr("Could not confirm sign-out. Try again.").into());
         } else {
-            state.notice = Some(crate::tr_format!("{} was removed.", "已移除 {}。", "已移除 {}。", name(id)));
+            state.notice = Some(crate::tr_format!(
+                "{} was removed.",
+                "已移除 {}。",
+                "已移除 {}。",
+                name(id)
+            ));
         }
     }
 }
 
 pub(crate) fn retain_local(app: &mut Mercury) {
-    if let Some(attempt) = &app.accounts.attempt && local(app) != Some(&attempt.profile) {
+    if let Some(attempt) = &app.accounts.attempt
+        && local(app) != Some(&attempt.profile)
+    {
         stop(&mut app.accounts.attempt);
     }
-    if let Some((profile, _)) = &app.accounts.cli_account && local(app) != Some(profile) {
+    if let Some((profile, _)) = &app.accounts.cli_account
+        && local(app) != Some(profile)
+    {
         app.accounts.cli_account = None;
         app.accounts.signing_out = false;
     }
@@ -109,17 +165,29 @@ pub(crate) fn retain_local(app: &mut Mercury) {
 
 /// Start (or restart) the sign-in of `id`, replacing whatever attempt was on screen.
 pub(super) fn begin(app: &mut Mercury, id: &'static str) -> Task<Message> {
-    if app.accounts.login.is_some() || app.accounts.starting.is_some() { return Task::none(); }
+    if app.accounts.login.is_some() || app.accounts.starting.is_some() {
+        return Task::none();
+    }
     app.sync_terminal_context();
-    if !app.terminal.local() { return Task::none(); }
-    let Some(profile) = local(app).map(Path::to_owned) else { return Task::none() };
+    if !app.terminal.local() {
+        return Task::none();
+    }
+    let Some(profile) = local(app).map(Path::to_owned) else {
+        return Task::none();
+    };
     let (generation, cancel, codes) = replace(&mut app.accounts, profile.clone(), id);
-    Task::run(drive(profile, id, cancel, codes), move |progress| Message::Account(Action::Progress(generation, progress)))
+    Task::run(drive(profile, id, cancel, codes), move |progress| {
+        Message::Account(Action::Progress(generation, progress))
+    })
 }
 
 /// Replace whatever attempt there was, stopping its CLI, and return the new attempt's generation,
 /// the token that stops it, and the channel its pasted codes arrive on.
-fn replace(state: &mut State, profile: PathBuf, id: &'static str) -> (u64, CancellationToken, async_channel::Receiver<String>) {
+fn replace(
+    state: &mut State,
+    profile: PathBuf,
+    id: &'static str,
+) -> (u64, CancellationToken, async_channel::Receiver<String>) {
     stop(&mut state.attempt);
     state.run += 1;
     let generation = state.run;
@@ -128,15 +196,25 @@ fn replace(state: &mut State, profile: PathBuf, id: &'static str) -> (u64, Cance
     let cancel = CancellationToken::new();
     let (codes, code_input) = async_channel::bounded(1);
     state.attempt = Some(Attempt {
-        profile, provider: id, generation, phase: Phase::Starting,
-        url: None, code: String::new(), error: None, notice: None, cancel: cancel.clone(), codes,
+        profile,
+        provider: id,
+        generation,
+        phase: Phase::Starting,
+        url: None,
+        code: String::new(),
+        error: None,
+        notice: None,
+        cancel: cancel.clone(),
+        codes,
     });
     (generation, cancel, code_input)
 }
 
 /// End the attempt on screen, if any, and stop the CLI it started.
 pub(super) fn stop(attempt: &mut Option<Attempt>) {
-    if let Some(attempt) = attempt.take() { attempt.cancel.cancel(); }
+    if let Some(attempt) = attempt.take() {
+        attempt.cancel.cancel();
+    }
 }
 
 pub(crate) fn gateway_down(app: &mut Mercury) {
@@ -144,15 +222,26 @@ pub(crate) fn gateway_down(app: &mut Mercury) {
 }
 
 pub(super) fn current(state: &mut State, run: u64) -> Option<&mut Attempt> {
-    state.attempt.as_mut().filter(|attempt| attempt.generation == run)
+    state
+        .attempt
+        .as_mut()
+        .filter(|attempt| attempt.generation == run)
 }
 
 /// Apply one progress report from the running CLI. Reports that belong to another profile or to a
 /// replaced attempt are dropped silently.
 pub(super) fn progress(app: &mut Mercury, generation: u64, progress: Progress) -> Task<Message> {
-    let Some(profile) = local(app).map(Path::to_owned) else { return Task::none() };
+    let Some(profile) = local(app).map(Path::to_owned) else {
+        return Task::none();
+    };
     let state = &mut app.accounts;
-    if !state.attempt.as_ref().is_some_and(|attempt| attempt.owns(&profile, generation)) { return Task::none(); }
+    if !state
+        .attempt
+        .as_ref()
+        .is_some_and(|attempt| attempt.owns(&profile, generation))
+    {
+        return Task::none();
+    }
     if let Progress::Done(outcome) = progress {
         let attempt = state.attempt.as_mut().expect("owned above");
         attempt.phase = Phase::Failed;
@@ -167,10 +256,14 @@ pub(super) fn progress(app: &mut Mercury, generation: u64, progress: Progress) -
             }
             Outcome::Cancelled => stop(&mut state.attempt),
             Outcome::Failed(code) => attempt.error = Some(stopped(attempt.provider, code)),
-            Outcome::Unconfirmed => attempt.error = Some(crate::tr_format!(
-                "The {} CLI finished but no account was saved. Try again.",
-                "{} CLI 已结束，但没有保存任何账户。请重试。",
-                "{} CLI 已結束，但沒有儲存任何帳戶。請重試。", name(attempt.provider))),
+            Outcome::Unconfirmed => {
+                attempt.error = Some(crate::tr_format!(
+                    "The {} CLI finished but no account was saved. Try again.",
+                    "{} CLI 已结束，但没有保存任何账户。请重试。",
+                    "{} CLI 已結束，但沒有儲存任何帳戶。請重試。",
+                    name(attempt.provider)
+                ))
+            }
         }
         return Task::none();
     }
@@ -184,7 +277,9 @@ pub(super) fn progress(app: &mut Mercury, generation: u64, progress: Progress) -
                 Start::Missing => crate::tr_format!(
                     "The {} CLI is not installed. Install it, then sign in again.",
                     "未安装 {} CLI。请先安装，然后重新登录。",
-                    "未安裝 {} CLI。請先安裝，然後重新登入。", name(attempt.provider)),
+                    "未安裝 {} CLI。請先安裝，然後重新登入。",
+                    name(attempt.provider)
+                ),
                 Start::Unsupported => tr("This provider signs in from its own terminal.").into(),
                 Start::Failed(reason) => reason,
             });
@@ -198,36 +293,69 @@ pub(super) fn progress(app: &mut Mercury, generation: u64, progress: Progress) -
 pub(super) fn submit(state: &mut State, run: u64) {
     if let Some(attempt) = current(state, run)
         && !attempt.code.trim().is_empty()
-        && attempt.codes.try_send(attempt.code.trim().to_owned()).is_ok()
+        && attempt
+            .codes
+            .try_send(attempt.code.trim().to_owned())
+            .is_ok()
     {
         attempt.code.clear();
     }
 }
 
-fn name(id: &str) -> &'static str { accounts::provider(id).map_or("", |provider| tr(provider.name)) }
+fn name(id: &str) -> &'static str {
+    accounts::provider(id).map_or("", |provider| tr(provider.name))
+}
 
 fn connected(id: &str, status: &accounts::Status) -> String {
     match status.source.is_empty() {
         true => crate::tr_format!("{} connected.", "已连接 {}。", "已連線 {}。", name(id)),
-        false => crate::tr_format!("{} connected · {}.", "已连接 {} · {}。", "已連線 {} · {}。", name(id), tr(&status.source)),
+        false => crate::tr_format!(
+            "{} connected · {}.",
+            "已连接 {} · {}。",
+            "已連線 {} · {}。",
+            name(id),
+            tr(&status.source)
+        ),
     }
 }
 
 fn stopped(id: &str, code: Option<i32>) -> String {
     match code {
-        Some(code) => crate::tr_format!("The {} CLI stopped (exit {}).", "{} CLI 已停止（退出码 {}）。", "{} CLI 已停止（結束碼 {}）。", name(id), code),
-        None => crate::tr_format!("The {} CLI was stopped.", "{} CLI 已被停止。", "{} CLI 已被停止。", name(id)),
+        Some(code) => crate::tr_format!(
+            "The {} CLI stopped (exit {}).",
+            "{} CLI 已停止（退出码 {}）。",
+            "{} CLI 已停止（結束碼 {}）。",
+            name(id),
+            code
+        ),
+        None => crate::tr_format!(
+            "The {} CLI was stopped.",
+            "{} CLI 已被停止。",
+            "{} CLI 已被停止。",
+            name(id)
+        ),
     }
 }
 /// The CLI's progress as a stream the app can run: one attempt, ending when the CLI exits.
-fn drive(profile: PathBuf, id: &'static str, cancel: CancellationToken, codes: async_channel::Receiver<String>) -> impl Stream<Item = Progress> {
-    enum Drive { Start, Run(accounts::SignIn), Done }
+fn drive(
+    profile: PathBuf,
+    id: &'static str,
+    cancel: CancellationToken,
+    codes: async_channel::Receiver<String>,
+) -> impl Stream<Item = Progress> {
+    enum Drive {
+        Start,
+        Run(accounts::SignIn),
+        Done,
+    }
     stream::unfold(Drive::Start, move |state| {
         let profile = profile.clone();
         let cancel = cancel.clone();
         let codes = codes.clone();
         async move {
-            if cancel.is_cancelled() { return None; }
+            if cancel.is_cancelled() {
+                return None;
+            }
             match state {
                 Drive::Start => match accounts::SignIn::start(&profile, id).await {
                     Ok(sign_in) => Some((Progress::Started, Drive::Run(sign_in))),
@@ -264,31 +392,94 @@ pub(super) fn card<'a>(attempt: &'a Attempt, dark: bool) -> Element<'a, Message>
     let run = attempt.generation;
     let provider = name(attempt.provider);
     let mut col = column![
-        iced::widget::text(crate::tr_format!("Sign in with {name}", "使用 {name} 登录", "使用 {name} 登入", name = provider)).size(14).font(settings::semibold()),
-    ].spacing(8);
+        iced::widget::text(crate::tr_format!(
+            "Sign in with {name}",
+            "使用 {name} 登录",
+            "使用 {name} 登入",
+            name = provider
+        ))
+        .size(14)
+        .font(settings::semibold()),
+    ]
+    .spacing(8);
     match attempt.phase {
-        Phase::Starting => col = col.push(text(crate::tr_format!("Starting sign-in for {}…", "正在启动 {} 登录…", "正在啟動 {} 登入…", provider)).size(13).color(p.muted)),
-        Phase::Running => col = col.push(text(tr("Waiting for the sign-in to finish…")).size(13).color(p.muted)),
-        Phase::Failed => col = col.push(text(attempt.error.clone().unwrap_or_else(|| tr("The sign-in stopped.").into())).size(13).color(Color::from_rgb8(192, 71, 72))),
+        Phase::Starting => {
+            col = col.push(
+                text(crate::tr_format!(
+                    "Starting sign-in for {}…",
+                    "正在启动 {} 登录…",
+                    "正在啟動 {} 登入…",
+                    provider
+                ))
+                .size(13)
+                .color(p.muted),
+            )
+        }
+        Phase::Running => {
+            col = col.push(
+                text(tr("Waiting for the sign-in to finish…"))
+                    .size(13)
+                    .color(p.muted),
+            )
+        }
+        Phase::Failed => {
+            col = col.push(
+                text(
+                    attempt
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| tr("The sign-in stopped.").into()),
+                )
+                .size(13)
+                .color(Color::from_rgb8(192, 71, 72)),
+            )
+        }
     }
     if attempt.url.is_some() {
-        col = col.push(row![button(text(tr("Open sign-in page")).size(12)).style(button::text).on_press(Message::Account(Action::Open(run)))].spacing(8).align_y(Alignment::Center));
+        col = col.push(
+            row![
+                button(text(tr("Open sign-in page")).size(12))
+                    .style(button::text)
+                    .on_press(Message::Account(Action::Open(run)))
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
     }
     if attempt.phase != Phase::Failed {
-        col = col.push(row![
-            text_input(tr("Paste the code the sign-in page shows"), &attempt.code).secure(true).on_input(move |value| Message::Account(Action::Code(run, Code(value))))
-                .on_submit(Message::Account(Action::Submit(run))).size(13).padding(6).width(Fill),
-            button(text(tr("Submit code")).size(12)).padding([5, 12]).on_press(Message::Account(Action::Submit(run))),
-        ].spacing(6).align_y(Alignment::Center));
+        col = col.push(
+            row![
+                text_input(tr("Paste the code the sign-in page shows"), &attempt.code)
+                    .secure(true)
+                    .on_input(move |value| Message::Account(Action::Code(run, Code(value))))
+                    .on_submit(Message::Account(Action::Submit(run)))
+                    .size(13)
+                    .padding(6)
+                    .width(Fill),
+                button(text(tr("Submit code")).size(12))
+                    .padding([5, 12])
+                    .on_press(Message::Account(Action::Submit(run))),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
     }
     if let Some(notice) = &attempt.notice {
         col = col.push(text(notice.clone()).size(12).color(p.muted));
     }
     let mut actions = row![];
     if attempt.phase == Phase::Failed {
-        actions = actions.push(button(text(tr("Try again")).size(12)).padding([5, 12]).on_press(Message::Account(Action::Retry(run))));
+        actions = actions.push(
+            button(text(tr("Try again")).size(12))
+                .padding([5, 12])
+                .on_press(Message::Account(Action::Retry(run))),
+        );
     }
-    actions = actions.push(button(text(tr("Cancel sign-in")).size(12)).style(button::text).on_press(Message::Account(Action::CancelAttempt(run))));
+    actions = actions.push(
+        button(text(tr("Cancel sign-in")).size(12))
+            .style(button::text)
+            .on_press(Message::Account(Action::CancelAttempt(run))),
+    );
     col.push(actions).into()
 }
 

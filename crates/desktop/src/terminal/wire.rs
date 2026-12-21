@@ -1,12 +1,14 @@
 //! A native viewer of Mercury's authenticated /api/host-terminal socket.
-use crate::i18n::tr;
 use super::{Action, Bookmark, Scope};
-use mercury_engine::Config;
+use crate::i18n::tr;
 use iced::futures::{SinkExt, StreamExt, channel::mpsc::Sender};
+use mercury_engine::Config;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Duration};
 use tokio::net::TcpStream;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_tls_with_config, tungstenite::Message};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async_tls_with_config, tungstenite::Message,
+};
 
 #[derive(Clone)]
 pub(super) enum Access {
@@ -43,7 +45,11 @@ pub(super) struct SocketQuery<'a> {
 
 /// The launch key a terminal request carries: a local, unattached session launches from its
 /// bookmark, and anything else names a terminal instead.
-fn launch_key(attach: Option<&str>, local: bool, bookmark: &std::path::Path) -> Result<Option<uuid::Uuid>, String> {
+fn launch_key(
+    attach: Option<&str>,
+    local: bool,
+    bookmark: &std::path::Path,
+) -> Result<Option<uuid::Uuid>, String> {
     if attach.is_some() || !local {
         return Ok(None);
     }
@@ -124,11 +130,25 @@ impl Access {
             Self::Local { root, provider } => {
                 let owner = mercury_gateway::owner::ensure_local(root, provider)
                     .await
-                    .map_err(|e| crate::tr_format!("Could not reach the profile gateway: {e}", "无法连接配置的网关：{e}", "無法連線設定檔的閘道：{e}"))?;
+                    .map_err(|e| {
+                        crate::tr_format!(
+                            "Could not reach the profile gateway: {e}",
+                            "无法连接配置的网关：{e}",
+                            "無法連線設定檔的閘道：{e}"
+                        )
+                    })?;
                 let (http, ticket) = owner.terminal_ticket().await.map_err(|e| e.to_string())?;
                 Ok((origin(&http)?, ticket))
             }
-            Self::Remote { root, url, auth_origin, token, profile: _, tls_ca, tls_pin } => {
+            Self::Remote {
+                root,
+                url,
+                auth_origin,
+                token,
+                profile: _,
+                tls_ca,
+                tls_pin,
+            } => {
                 let base = origin(url)?;
                 let mut endpoint = base.clone();
                 endpoint.set_path(&format!(
@@ -152,14 +172,21 @@ impl Access {
                             .map_err(|_| tr("Could not configure terminal TLS"))?,
                     );
                 } else if let Some(ca) = tls_ca {
-                    let pem = std::fs::read(ca).map_err(|e| crate::tr_format!("Could not read the CA certificate: {e}", "无法读取 CA 证书：{e}", "無法讀取 CA 憑證：{e}"))?;
+                    let pem = std::fs::read(ca).map_err(|e| {
+                        crate::tr_format!(
+                            "Could not read the CA certificate: {e}",
+                            "无法读取 CA 证书：{e}",
+                            "無法讀取 CA 憑證：{e}"
+                        )
+                    })?;
                     for cert in reqwest::Certificate::from_pem_bundle(&pem)
                         .map_err(|_| tr("Could not parse the CA certificate").to_owned())?
                     {
                         builder = builder.add_root_certificate(cert);
                     }
                 }
-                let client = builder.build()
+                let client = builder
+                    .build()
                     .map_err(|_| tr("Could not initialize terminal authentication"))?;
                 let response = client
                     .post(endpoint)
@@ -168,7 +195,12 @@ impl Access {
                     .await
                     .map_err(|_| tr("Terminal ticket service unavailable"))?;
                 if !response.status().is_success() {
-                    return Err(crate::tr_format!("Terminal ticket refused ({})", "终端票据被拒绝（{}）", "終端機票據被拒絕（{}）", response.status()));
+                    return Err(crate::tr_format!(
+                        "Terminal ticket refused ({})",
+                        "终端票据被拒绝（{}）",
+                        "終端機票據被拒絕（{}）",
+                        response.status()
+                    ));
                 }
                 #[derive(Deserialize)]
                 struct Ticket {
@@ -215,19 +247,24 @@ impl Request {
             Access::Local { .. } => None,
             Access::Remote { profile, .. } => profile.as_deref(),
         };
-        let url = terminal_url(url, &SocketQuery {
-            ticket: &ticket,
-            attach: self.attach.as_deref(),
-            launch_key,
-            cwd: self.scope.workspace.as_deref(),
-            cols: self.cols,
-            rows: self.rows,
-            close,
-            profile,
-        });
+        let url = terminal_url(
+            url,
+            &SocketQuery {
+                ticket: &ticket,
+                attach: self.attach.as_deref(),
+                launch_key,
+                cwd: self.scope.workspace.as_deref(),
+                cols: self.cols,
+                rows: self.rows,
+                close,
+                profile,
+            },
+        );
         let (tls_ca, tls_pin) = match &self.access {
             Access::Local { .. } => (None, None),
-            Access::Remote { tls_ca, tls_pin, .. } => (tls_ca.as_deref(), tls_pin.as_deref()),
+            Access::Remote {
+                tls_ca, tls_pin, ..
+            } => (tls_ca.as_deref(), tls_pin.as_deref()),
         };
         let connector = mercury_gateway::client::tls_connector(tls_ca, tls_pin)
             .map_err(|_| tr("Could not configure terminal TLS"))?;
@@ -244,7 +281,8 @@ impl Request {
                 match frame.map_err(|_| tr("Terminal connection lost during attach"))? {
                     Message::Text(text) => {
                         return serde_json::from_str::<Metadata>(
-                            text.strip_prefix(META).ok_or(tr("Terminal metadata missing"))?,
+                            text.strip_prefix(META)
+                                .ok_or(tr("Terminal metadata missing"))?,
                         )
                         .map_err(|_| tr("Invalid terminal metadata").to_owned());
                     }
@@ -278,7 +316,9 @@ impl Request {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(crate::tr_format!(
-                "Terminal ended, but its bookmark could not be removed: {e}", "终端已结束，但无法移除书签：{e}", "終端機已結束，但無法移除書籤：{e}"
+                "Terminal ended, but its bookmark could not be removed: {e}",
+                "终端已结束，但无法移除书签：{e}",
+                "終端機已結束，但無法移除書籤：{e}"
             )),
         }
     }
@@ -331,9 +371,17 @@ impl Request {
             if let Err(e) = saved {
                 let cleanup = self.end().await;
                 return Err(match cleanup {
-                    Ok(()) => crate::tr_format!("Could not save terminal for reattachment: {e}", "无法保存终端以供重新连接：{e}", "無法儲存終端機以供重新連線：{e}"),
+                    Ok(()) => crate::tr_format!(
+                        "Could not save terminal for reattachment: {e}",
+                        "无法保存终端以供重新连接：{e}",
+                        "無法儲存終端機以供重新連線：{e}"
+                    ),
                     Err(error) => {
-                        crate::tr_format!("Could not save terminal or confirm its closure: {e}; {error}", "无法保存终端或确认其已关闭：{e}；{error}", "無法儲存終端機或確認其已關閉：{e}；{error}")
+                        crate::tr_format!(
+                            "Could not save terminal or confirm its closure: {e}; {error}",
+                            "无法保存终端或确认其已关闭：{e}；{error}",
+                            "無法儲存終端機或確認其已關閉：{e}；{error}"
+                        )
                     }
                 });
             }
@@ -377,7 +425,11 @@ impl Request {
 
 // Keep the canonical expiry reason until end() has finished bookmark cleanup.
 fn display_reason(error: String) -> String {
-    if error == EXPIRED { tr(EXPIRED).to_owned() } else { error }
+    if error == EXPIRED {
+        tr(EXPIRED).to_owned()
+    } else {
+        error
+    }
 }
 
 fn close_reason(frame: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame>) -> String {
@@ -401,11 +453,22 @@ mod tests {
 
         let request = Request {
             access: Access::Remote {
-                root: Default::default(), url: "invalid".into(), auth_origin: String::new(),
-                token: String::new(), profile: None, tls_ca: None, tls_pin: None,
+                root: Default::default(),
+                url: "invalid".into(),
+                auth_origin: String::new(),
+                token: String::new(),
+                profile: None,
+                tls_ca: None,
+                tls_pin: None,
             },
-            scope: Scope { route: "remote".into(), workspace: None },
-            bookmark: Default::default(), attach: Some("A1B2".into()), cols: 80, rows: 24,
+            scope: Scope {
+                route: "remote".into(),
+                workspace: None,
+            },
+            bookmark: Default::default(),
+            attach: Some("A1B2".into()),
+            cols: 80,
+            rows: 24,
         };
         let (_commands, input) = async_channel::bounded(1);
         let (ui, mut events) = mpsc::channel(1);
@@ -421,7 +484,10 @@ mod tests {
     fn expiry_is_localized_only_for_display() {
         use crate::i18n::{Language, activate};
         use tokio_tungstenite::tungstenite::protocol::CloseFrame;
-        let frame = CloseFrame { code: 4410.into(), reason: "".into() };
+        let frame = CloseFrame {
+            code: 4410.into(),
+            reason: "".into(),
+        };
         for (language, message) in [
             (Language::Simplified, "终端已退出或过期"),
             (Language::Traditional, "終端機已退出或過期"),
@@ -448,20 +514,55 @@ mod tests {
 fn only_a_local_unattached_session_reads_its_bookmark() {
     let id = uuid::Uuid::new_v4();
     let bookmark = std::path::PathBuf::from(format!("{}.json", id));
-    assert_eq!(launch_key(None, true, &bookmark).unwrap(), Some(id), "a new local session launches from it");
-    assert_eq!(launch_key(Some("A1B2"), true, &bookmark).unwrap(), None, "an attach names the terminal");
-    assert_eq!(launch_key(None, false, &bookmark).unwrap(), None, "a remote session has no local bookmark");
+    assert_eq!(
+        launch_key(None, true, &bookmark).unwrap(),
+        Some(id),
+        "a new local session launches from it"
+    );
+    assert_eq!(
+        launch_key(Some("A1B2"), true, &bookmark).unwrap(),
+        None,
+        "an attach names the terminal"
+    );
+    assert_eq!(
+        launch_key(None, false, &bookmark).unwrap(),
+        None,
+        "a remote session has no local bookmark"
+    );
     assert_eq!(launch_key(Some("A1B2"), false, &bookmark).unwrap(), None);
     let broken = std::path::PathBuf::from("not-a-key.json");
-    assert!(launch_key(None, true, &broken).is_err(), "a local bookmark that is not a key is a refusal");
+    assert!(
+        launch_key(None, true, &broken).is_err(),
+        "a local bookmark that is not a key is a refusal"
+    );
 }
 
 #[cfg(test)]
 #[test]
 fn a_named_profile_rides_the_terminal_socket() {
     let base = url::Url::parse("wss://host/api/host-terminal").unwrap();
-    let named = terminal_url(base.clone(), &SocketQuery { ticket: "t", profile: Some("worker"), ..Default::default() });
-    assert!(named.query().unwrap().contains("profile=worker"), "the host needs the profile to pick the home: {named}");
-    let plain = terminal_url(base, &SocketQuery { ticket: "t", profile: None, ..Default::default() });
-    assert!(!plain.query().unwrap().contains("profile="), "a default route asks for no profile: {plain}");
+    let named = terminal_url(
+        base.clone(),
+        &SocketQuery {
+            ticket: "t",
+            profile: Some("worker"),
+            ..Default::default()
+        },
+    );
+    assert!(
+        named.query().unwrap().contains("profile=worker"),
+        "the host needs the profile to pick the home: {named}"
+    );
+    let plain = terminal_url(
+        base,
+        &SocketQuery {
+            ticket: "t",
+            profile: None,
+            ..Default::default()
+        },
+    );
+    assert!(
+        !plain.query().unwrap().contains("profile="),
+        "a default route asks for no profile: {plain}"
+    );
 }

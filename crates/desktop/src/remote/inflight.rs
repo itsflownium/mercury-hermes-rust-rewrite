@@ -132,7 +132,11 @@ pub(super) fn restore(
     {
         // After a correction the producer opens the next round with a paragraph separator, which
         // the saved rounds do not have.
-        let live_text = if segment > 0 { live_text.strip_prefix("\n\n").unwrap_or(live_text) } else { live_text };
+        let live_text = if segment > 0 {
+            live_text.strip_prefix("\n\n").unwrap_or(live_text)
+        } else {
+            live_text
+        };
         let start = turn.entries.len();
         while let Some(entry) = saved.next_if(|e| !matches!(e, Entry::User { .. })) {
             turn.entries.push(entry);
@@ -251,17 +255,26 @@ mod tests {
             "inflight":{"user":"hello","display_metadata":{"submission_id":"id"},
                 "assistant":"First\n\nChecking\n\nResult","corrections":["redirect"],"correction_offsets":[5]}})).unwrap();
         assert_eq!(history.turns.len(), 1);
-        let texts: Vec<&str> = history.turns[0].entries.iter().map(|entry| match entry {
-            Entry::Assistant { text, .. } | Entry::User { text } => text.as_str(),
-            Entry::Tool { .. } => "<tool>",
-        }).collect();
-        assert_eq!(texts, ["First", "redirect", "Checking", "<tool>", "Result"], "the saved round is not drawn again under itself");
+        let texts: Vec<&str> = history.turns[0]
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Assistant { text, .. } | Entry::User { text } => text.as_str(),
+                Entry::Tool { .. } => "<tool>",
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            ["First", "redirect", "Checking", "<tool>", "Result"],
+            "the saved round is not drawn again under itself"
+        );
     }
 
     #[test]
     fn the_first_live_round_keeps_its_leading_paragraph_break() {
         let history = super::super::history(&json!({"running":true, "messages":[],
-            "inflight":{"user":"hello","assistant":"\n\nFirst"}})).unwrap();
+            "inflight":{"user":"hello","assistant":"\n\nFirst"}}))
+        .unwrap();
         assert!(matches!(history.turns[0].entries.as_slice(),
             [Entry::Assistant { text, .. }] if text == "\n\nFirst"));
     }

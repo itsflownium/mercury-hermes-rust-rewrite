@@ -7,8 +7,8 @@
 //! Last turn scopes, per-file line counts, syntax highlighting, stage/revert,
 //! and the commit/push/PR ship bar. These are absent rather than inert controls.
 
-use crate::i18n::tr;
 use crate::appearance::text;
+use crate::i18n::tr;
 use iced::widget::text as text_widget;
 use iced::{
     Color, Element, Font, Length, Task, Theme,
@@ -112,7 +112,13 @@ impl GitPanel {
                     async move {
                         tokio::task::spawn_blocking(move || load_snapshot(&workspace).map(Arc::new))
                             .await
-                            .unwrap_or_else(|error| Err(crate::tr_format!("Git worker stopped: {error}", "Git 工作线程已停止：{error}", "Git 背景執行緒已停止：{error}")))
+                            .unwrap_or_else(|error| {
+                                Err(crate::tr_format!(
+                                    "Git worker stopped: {error}",
+                                    "Git 工作线程已停止：{error}",
+                                    "Git 背景執行緒已停止：{error}"
+                                ))
+                            })
                     },
                     move |result| GitMessage::Loaded(generation, result),
                 );
@@ -181,7 +187,11 @@ impl GitPanel {
     /// The diff-source toggles: their label, whether they are the source shown, and what pressing
     /// them sends (nothing while a refresh is running).
     fn source_buttons(&self) -> [(&'static str, bool, Option<GitMessage>); 2] {
-        [(DiffMode::Staged, tr("Staged")), (DiffMode::WorkingTree, tr("Unstaged"))].map(|(mode, title)| {
+        [
+            (DiffMode::Staged, tr("Staged")),
+            (DiffMode::WorkingTree, tr("Unstaged")),
+        ]
+        .map(|(mode, title)| {
             (
                 title,
                 self.mode == mode,
@@ -214,7 +224,13 @@ impl GitPanel {
             async move {
                 tokio::task::spawn_blocking(move || load_diff(&snapshot, selected, mode))
                     .await
-                    .unwrap_or_else(|error| Err(crate::tr_format!("Git worker stopped: {error}", "Git 工作线程已停止：{error}", "Git 背景執行緒已停止：{error}")))
+                    .unwrap_or_else(|error| {
+                        Err(crate::tr_format!(
+                            "Git worker stopped: {error}",
+                            "Git 工作线程已停止：{error}",
+                            "Git 背景執行緒已停止：{error}"
+                        ))
+                    })
             },
             move |result| GitMessage::DiffLoaded(generation, request, result),
         )
@@ -224,14 +240,18 @@ impl GitPanel {
     /// file's diff. The shell supplies its right-hand placement and close action.
     pub fn view(&self) -> Element<'_, GitMessage> {
         let refresh = tooltip(
-            button(text("\u{eb37}").font(iced::Font::with_name("codicon")).size(14))
-                .width(20)
-                .height(20)
-                .padding(0)
-                .style(icon_button)
-                .on_press_maybe(
-                    (!self.loading && self.workspace.is_some()).then_some(GitMessage::Refresh),
-                ),
+            button(
+                text("\u{eb37}")
+                    .font(iced::Font::with_name("codicon"))
+                    .size(14),
+            )
+            .width(20)
+            .height(20)
+            .padding(0)
+            .style(icon_button)
+            .on_press_maybe(
+                (!self.loading && self.workspace.is_some()).then_some(GitMessage::Refresh),
+            ),
             text(tr("Refresh tree")).size(11),
             tooltip::Position::Bottom,
         );
@@ -294,7 +314,9 @@ impl GitPanel {
             content = content.push(
                 container(
                     text(crate::tr_format!(
-                        "Showing up to {MAX_FILES} files; {} omitted.", "最多显示 {MAX_FILES} 个文件，已省略 {} 个。", "最多顯示 {MAX_FILES} 個檔案，已省略 {} 個。",
+                        "Showing up to {MAX_FILES} files; {} omitted.",
+                        "最多显示 {MAX_FILES} 个文件，已省略 {} 个。",
+                        "最多顯示 {MAX_FILES} 個檔案，已省略 {} 個。",
                         snapshot.omitted
                     ))
                     .size(10),
@@ -663,9 +685,21 @@ fn git_input(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| crate::tr_format!("Could not start system Git: {error}", "无法启动系统 Git：{error}", "無法啟動系統 Git：{error}"))?;
-    let stdout = child.stdout.take().ok_or(tr("Git stdout was unavailable"))?;
-    let stderr = child.stderr.take().ok_or(tr("Git stderr was unavailable"))?;
+        .map_err(|error| {
+            crate::tr_format!(
+                "Could not start system Git: {error}",
+                "无法启动系统 Git：{error}",
+                "無法啟動系統 Git：{error}"
+            )
+        })?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or(tr("Git stdout was unavailable"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or(tr("Git stderr was unavailable"))?;
     let input_writer = input.map(|bytes| {
         let stdin = child.stdin.take();
         std::thread::spawn(move || {
@@ -691,7 +725,11 @@ fn git_input(
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break Err(crate::tr_format!("Could not wait for Git: {error}", "等待 Git 时出错：{error}", "等待 Git 時發生錯誤：{error}"));
+                break Err(crate::tr_format!(
+                    "Could not wait for Git: {error}",
+                    "等待 Git 时出错：{error}",
+                    "等待 Git 時發生錯誤：{error}"
+                ));
             }
         }
     };
@@ -790,7 +828,12 @@ fn checked(output: GitOutput) -> Result<Captured, String> {
             .trim()
             .to_owned();
         Err(if reason.is_empty() {
-            crate::tr_format!("Git exited with status {:?}", "Git 已退出，状态为 {:?}", "Git 已退出，狀態為 {:?}", output.code)
+            crate::tr_format!(
+                "Git exited with status {:?}",
+                "Git 已退出，状态为 {:?}",
+                "Git 已退出，狀態為 {:?}",
+                output.code
+            )
         } else {
             label(&reason)
         })
@@ -823,7 +866,8 @@ fn filters(directory: &Path) -> Result<Vec<String>, String> {
         .split(|&byte| byte == 0)
         .filter(|key| !key.is_empty())
     {
-        let key = std::str::from_utf8(key).map_err(|_| tr("Repository filter name is not UTF-8"))?;
+        let key =
+            std::str::from_utf8(key).map_err(|_| tr("Repository filter name is not UTF-8"))?;
         if let Some((prefix, _)) = key.rsplit_once('.') {
             prefixes.insert(prefix.to_owned());
         }
@@ -889,22 +933,35 @@ fn scoped_path(snapshot: &Snapshot, relative: &str) -> Result<PathBuf, String> {
         match std::fs::symlink_metadata(&prefix) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 return Err(crate::tr_format!(
-                    "Diff preview is unavailable for a symbolic-link path: {}", "无法预览符号链接路径的差异：{}", "無法預覽符號連結路徑的差異：{}",
+                    "Diff preview is unavailable for a symbolic-link path: {}",
+                    "无法预览符号链接路径的差异：{}",
+                    "無法預覽符號連結路徑的差異：{}",
                     label(relative)
                 ));
             }
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => break,
-            Err(error) => return Err(crate::tr_format!("Could not inspect {}: {error}", "无法检查 {}：{error}", "無法檢查 {}：{error}", label(relative))),
+            Err(error) => {
+                return Err(crate::tr_format!(
+                    "Could not inspect {}: {error}",
+                    "无法检查 {}：{error}",
+                    "無法檢查 {}：{error}",
+                    label(relative)
+                ));
+            }
         }
     }
     Ok(path.to_owned())
 }
 
 fn load_snapshot(workspace: &Path) -> Result<Snapshot, String> {
-    let workspace = workspace
-        .canonicalize()
-        .map_err(|error| crate::tr_format!("Could not open workspace: {error}", "无法打开工作区：{error}", "無法開啟工作區：{error}"))?;
+    let workspace = workspace.canonicalize().map_err(|error| {
+        crate::tr_format!(
+            "Could not open workspace: {error}",
+            "无法打开工作区：{error}",
+            "無法開啟工作區：{error}"
+        )
+    })?;
     if !workspace.is_dir() {
         return Err(tr("Workspace must be a directory.").into());
     }
@@ -945,7 +1002,9 @@ fn load_snapshot(workspace: &Path) -> Result<Snapshot, String> {
             4096,
         )?)?;
         crate::tr_format!(
-            "detached at {}", "分离头指针位于 {}", "分離HEAD位於 {}",
+            "detached at {}",
+            "分离头指针位于 {}",
+            "分離HEAD位於 {}",
             String::from_utf8_lossy(&hash.bytes).trim()
         )
     };
@@ -991,10 +1050,9 @@ fn diff_part(snapshot: &Snapshot, selected: Option<usize>, staged: bool) -> Resu
     }
     diff_args.push(OsString::from("--"));
     if let Some(index) = selected {
-        let change = snapshot
-            .changes
-            .get(index)
-            .ok_or(tr("Changed file no longer exists in this view. Refresh to update it."))?;
+        let change = snapshot.changes.get(index).ok_or(tr(
+            "Changed file no longer exists in this view. Refresh to update it.",
+        ))?;
         diff_args.push(scoped_path(snapshot, &change.path)?.into_os_string());
         if let Some(original) = &change.original
             && let Ok(original) = scoped_path(snapshot, original)
@@ -1039,10 +1097,9 @@ fn load_diff(
     current.filter_prefixes = filters(&snapshot.repo)?;
     let snapshot = &current;
     if let Some(index) = selected {
-        let change = snapshot
-            .changes
-            .get(index)
-            .ok_or(tr("Changed file is no longer available. Refresh the worktree."))?;
+        let change = snapshot.changes.get(index).ok_or(tr(
+            "Changed file is no longer available. Refresh the worktree.",
+        ))?;
         scoped_path(snapshot, &change.path)?;
         if change.untracked() {
             return untracked_diff(snapshot, &change.path);
@@ -1233,7 +1290,10 @@ mod tests {
         let generation = panel.diff_generation;
         let task = panel.update(GitMessage::SelectMode(DiffMode::Staged));
         finish_tasks(&mut panel, task).await;
-        assert_eq!(panel.diff_generation, generation, "the shown source does not reload");
+        assert_eq!(
+            panel.diff_generation, generation,
+            "the shown source does not reload"
+        );
         panel.loading = true;
         let task = panel.update(GitMessage::SelectMode(DiffMode::WorkingTree));
         finish_tasks(&mut panel, task).await;
@@ -1277,11 +1337,27 @@ mod tests {
     fn source_toggles_mark_the_shown_source_and_wait_for_refreshes() {
         let mut panel = GitPanel::new(PathBuf::from("."));
         let buttons = panel.source_buttons();
-        assert_eq!(buttons.each_ref().map(|(title, chosen, _)| (*title, *chosen)), [("Staged", false), ("Unstaged", true)]);
-        assert!(matches!(buttons[0].2, Some(GitMessage::SelectMode(DiffMode::Staged))));
-        assert!(matches!(buttons[1].2, Some(GitMessage::SelectMode(DiffMode::WorkingTree))));
+        assert_eq!(
+            buttons
+                .each_ref()
+                .map(|(title, chosen, _)| (*title, *chosen)),
+            [("Staged", false), ("Unstaged", true)]
+        );
+        assert!(matches!(
+            buttons[0].2,
+            Some(GitMessage::SelectMode(DiffMode::Staged))
+        ));
+        assert!(matches!(
+            buttons[1].2,
+            Some(GitMessage::SelectMode(DiffMode::WorkingTree))
+        ));
         panel.loading = true;
-        assert!(panel.source_buttons().iter().all(|(_, _, press)| press.is_none()));
+        assert!(
+            panel
+                .source_buttons()
+                .iter()
+                .all(|(_, _, press)| press.is_none())
+        );
     }
 
     #[tokio::test]
