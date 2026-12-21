@@ -36,8 +36,7 @@ impl PendingBotTurn {
         if profile_id.is_empty()
             || session_id.is_empty()
             || route_generation == 0
-            || text.trim().is_empty()
-            || text.len() > mercury_engine::MAX_PROMPT_BYTES
+            || !mercury_engine::text::valid_prompt(text)
         {
             return Err(ClientError::Transport(
                 "invalid bot turn destination or message",

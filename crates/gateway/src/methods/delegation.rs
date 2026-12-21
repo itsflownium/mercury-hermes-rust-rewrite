@@ -152,7 +152,7 @@ impl Shared {
         }
         let subagent_id = subagent_id.to_owned();
         let text = required_string(params, "text")?;
-        if text.trim().is_empty() || text.len() > MAX_PROMPT_BYTES {
+        if !mercury_engine::text::valid_prompt(text) {
             return Err(RpcError::invalid(
                 "Enter a steering message within the prompt limit",
             ));

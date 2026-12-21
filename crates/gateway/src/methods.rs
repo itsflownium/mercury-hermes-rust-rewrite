@@ -1017,20 +1017,30 @@ fn bot_profiles(library: &Library) -> Result<Vec<(String, PathBuf, bool)>> {
     Ok(library.registry()?.profiles()?.into_iter().map(|profile| (profile.name, profile.path, profile.is_default)).collect())
 }
 
+const DEFAULT_RELAY_HANDLE: &str = "hermes";
+
 fn bot_profile_handle(name: &str, names: &[String]) -> String {
-    if name == "default" && !names.iter().any(|candidate| candidate == "hermes") {
-        "hermes".to_owned()
+    if name == "default" && !names.iter().any(|candidate| candidate == DEFAULT_RELAY_HANDLE) {
+        DEFAULT_RELAY_HANDLE.to_owned()
     } else {
         name.to_owned()
     }
 }
 
-fn bot_resolve_profile<'a>(profiles: &'a [(String, PathBuf, bool)], requested: &str) -> Option<&'a (String, PathBuf, bool)> {
-    let wanted = if requested.eq_ignore_ascii_case("hermes") && !profiles.iter().any(|profile| profile.0 == "hermes") {
+/// An explicitly named local profile takes precedence over the default alias.
+/// Preserve the caller's spelling for other receipt authors.
+fn relay_profile_name<'a>(requested: &'a str, profiles: &[(String, PathBuf, bool)]) -> &'a str {
+    if requested.eq_ignore_ascii_case(DEFAULT_RELAY_HANDLE)
+        && !profiles.iter().any(|profile| profile.0 == DEFAULT_RELAY_HANDLE)
+    {
         "default"
     } else {
         requested
-    };
+    }
+}
+
+fn bot_resolve_profile<'a>(profiles: &'a [(String, PathBuf, bool)], requested: &str) -> Option<&'a (String, PathBuf, bool)> {
+    let wanted = relay_profile_name(requested, profiles);
     profiles.iter().find(|profile| profile.0 == wanted)
         .or_else(|| profiles.iter().find(|profile| profile.0.eq_ignore_ascii_case(wanted)))
 }
@@ -1069,23 +1079,15 @@ fn bot_delivery_result(receipt: &Value, home: &Path, id: &str) -> Value {
     out
 }
 
-/// The `bot:<sender>` a cancel caller claims to be: `author_id` verbatim
-/// (a bare profile name reads as its bot id), else `from_profile` with the
-/// `hermes` default alias resolved as `bot_relay.deliver` resolves it.
+/// Resolve cancellation authors exactly as delivery resolves receipt authors.
+/// An explicit author identifier takes priority over the sender profile.
 fn bot_expected_author(params: &Value, profiles: &[(String, PathBuf, bool)]) -> std::result::Result<Option<String>, RpcError> {
     if let Some(author) = optional_string(params, "author_id")?.map(str::trim).filter(|value| !value.is_empty()) {
         return Ok(Some(author.strip_prefix("bot:").map_or_else(
             || format!("bot:{author}"), |sender| format!("bot:{sender}"))));
     }
     let from = optional_string(params, "from_profile")?.map(str::trim).filter(|value| !value.is_empty() && bot_handle_valid(value));
-    Ok(from.map(|value| {
-        let sender = if value.eq_ignore_ascii_case("hermes") && !profiles.iter().any(|resolved| resolved.0 == "hermes") {
-            "default"
-        } else {
-            value
-        };
-        format!("bot:{sender}")
-    }))
+    Ok(from.map(|value| format!("bot:{}", relay_profile_name(value, profiles))))
 }
 
 /// The delivery id both cancel and settle name (`id`, `delivery_id` alias),

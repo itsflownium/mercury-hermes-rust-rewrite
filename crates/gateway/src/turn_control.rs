@@ -30,7 +30,7 @@ fn clarification_answer(result: &Value) -> Result<String, RpcError> {
             }
         }
     };
-    if answer.trim().is_empty() || answer.len() > MAX_PROMPT_BYTES {
+    if !mercury_engine::text::valid_prompt(&answer) {
         return Err(RpcError::invalid(
             "Enter a clarification answer within the prompt limit",
         ));
@@ -355,7 +355,7 @@ impl Shared {
         &self, session: &LiveSession, peer: Option<&Peer>, generation: u64,
         text: &str, redirect: bool, id: Option<&str>,
     ) -> RpcResult {
-        if text.trim().is_empty() || text.len() > MAX_PROMPT_BYTES {
+        if !mercury_engine::text::valid_prompt(text) {
             return Err(RpcError::invalid(
                 "Enter a correction within the prompt limit",
             ));
@@ -426,7 +426,7 @@ impl Shared {
     fn replace_queued_scoped(
         &self, session: &LiveSession, peer: Option<&Peer>, admission: &str, text: &str,
     ) -> RpcResult {
-        if text.trim().is_empty() || text.len() > MAX_PROMPT_BYTES {
+        if !mercury_engine::text::valid_prompt(text) {
             return Err(RpcError::invalid(
                 "Enter replacement text within the prompt limit",
             ));
@@ -604,7 +604,7 @@ impl Shared {
     ) -> RpcResult {
         let live = match response {
             messaging::Response::Clarify(answer) => {
-                if answer.trim().is_empty() || answer.len() > MAX_PROMPT_BYTES {
+                if !mercury_engine::text::valid_prompt(answer) {
                     return Err(RpcError::invalid(
                         "Enter a clarification answer within the prompt limit",
                     ));

@@ -1204,7 +1204,7 @@ impl Shared {
         plugin: WorkerPlugin,
         job: &WorkerJob,
     ) -> Result<WorkerReport, RpcError> {
-        if job.cancel || job.prompt.trim().is_empty() || job.prompt.len() > MAX_PROMPT_BYTES {
+        if job.cancel || !mercury_engine::text::valid_prompt(&job.prompt) {
             return Err(RpcError::invalid("Invalid worker prompt"));
         }
         let _creation = self.creates.lock().await;

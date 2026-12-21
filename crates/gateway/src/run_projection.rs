@@ -1,5 +1,5 @@
 use super::{
-    CancellationToken, LiveSession, MAX_PROMPT_BYTES, Peer, Principal, Receipt, RpcError,
+    CancellationToken, LiveSession, Peer, Principal, Receipt, RpcError,
     RpcResult, Shared, View, auth, live_tool_approvals, lock, new_id, project_event,
     required_string, turn_transcript,
 };
@@ -543,7 +543,7 @@ pub(super) async fn admit(
 
 impl RunInput {
     pub(super) fn validate(&self) -> Result<(), RpcError> {
-        if self.input.trim().is_empty() || self.input.len() > MAX_PROMPT_BYTES {
+        if !mercury_engine::text::valid_prompt(&self.input) {
             return Err(RpcError::invalid(
                 "Provide a non-empty input within the prompt limit",
             ));

@@ -180,7 +180,7 @@ impl Shared {
     }
 
     pub(crate) async fn submit_background(self: &Arc<Self>, session: Arc<LiveSession>, text: String, submission_id: String, unattended: bool, scheduled_route: Option<&provider_catalog::Selection>, submitter: Option<Submitter>) -> RpcResult {
-        if text.trim().is_empty() || text.len() > MAX_PROMPT_BYTES || submission_id.is_empty() || submission_id.len() > 256 {
+        if !mercury_engine::text::valid_prompt(&text) || submission_id.is_empty() || submission_id.len() > 256 {
             return Err(RpcError::invalid("Invalid background submission"));
         }
         let origin = AdmissionOrigin::Background { unattended, scheduled_route, submitter, caller: None };

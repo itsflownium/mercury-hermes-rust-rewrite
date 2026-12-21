@@ -22,6 +22,10 @@ mod cpa_status;
 mod ego_commands;
 mod methods;
 mod profile_registry;
+mod rpc;
+mod shared;
+use shared::{epoch_time, lock, new_id, now};
+use rpc::{RpcError, RpcResult, optional_string, reject_options, required_string};
 mod permissions;
 mod peer_routes;
 pub use permissions::{SessionGrant, SessionOperation};
@@ -130,7 +134,7 @@ const MAX_SESSIONS: usize = 64;
 const MAX_CONNECTIONS: usize = 32;
 const MAX_REPLAY_EVENTS: usize = 512;
 const MAX_REPLAY_BYTES: usize = 524_288;
-const MAX_PROMPT_BYTES: usize = mercury_engine::MAX_PROMPT_BYTES;
+use mercury_engine::text::MAX_PROMPT_BYTES;
 
 /// Methods implemented by this crate. Other methods return JSON-RPC -32601.
 pub const METHODS: &[&str] = &[
@@ -824,9 +828,6 @@ async fn restore_authority_host(
     next.run(request).await
 }
 
-fn new_id() -> String {
-    Uuid::new_v4().simple().to_string()
-}
 /// Token counts under the names the stock gateway uses in `usage`. `prompt` counts every prompt token,
 /// and `cache_hit_pct` is left out when nothing was read from the cache.
 fn usage_fields(model: &str, usage: &mercury_engine::usage::Usage) -> Value {
@@ -836,17 +837,6 @@ fn usage_fields(model: &str, usage: &mercury_engine::usage::Usage) -> Value {
         fields["cache_hit_pct"] = json!(percent);
     }
     fields
-}
-fn lock<T>(mutex: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|p| p.into_inner())
-}
-fn now() -> f64 {
-    chrono::Utc::now().timestamp_millis() as f64 / 1000.0
-}
-fn epoch_time(value: &str) -> f64 {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|v| v.timestamp_millis() as f64 / 1000.0)
-        .unwrap_or(0.0)
 }
 fn same_secret(left: &str, right: &str) -> bool {
     let mut difference = left.len() ^ right.len();
@@ -1434,52 +1424,13 @@ impl Approval {
     }
 }
 
-#[derive(Debug)]
-struct RpcError {
-    code: i64,
-    message: String,
-    data: Value,
-}
-type RpcResult = std::result::Result<Value, RpcError>;
 impl RpcError {
-    fn new(code: i64, reason: &str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-            data: json!({"reason":reason}),
-        }
-    }
-    fn invalid(message: impl Into<String>) -> Self {
-        Self::new(-32602, "invalid_params", message)
-    }
-    fn unsupported(message: impl Into<String>) -> Self {
-        Self::new(4001, "unsupported_control", message)
-    }
-    fn internal(error: impl std::fmt::Display) -> Self {
-        Self::new(-32603, "internal_error", error.to_string())
-    }
-    /// A reused request identity whose request changed. The fields are names
-    /// only: a value may be a credential or a private path, and this text is
-    /// both logged and framed to the client.
-    fn conflict(fields: &[String]) -> Self {
-        Self {
-            code: 4001,
-            message: format!(
-                "Creation request identity was reused with different options; changed: {}",
-                fields.join(", ")
-            ),
-            data: json!({"reason":"request_conflict","fields":fields}),
-        }
-    }
     fn fenced(reason: &str, message: &str, view: &View) -> Self {
         Self {
             code: 4001,
             message: message.into(),
             data: json!({"reason":reason,"revision":view.revision,"execution_generation":view.generation}),
         }
-    }
-    fn value(self) -> Value {
-        json!({"code":self.code,"message":self.message,"data":self.data})
     }
 }
 
@@ -4666,37 +4617,6 @@ fn normalize_cwd(raw: &str) -> std::result::Result<PathBuf, RpcError> {
         return Err(RpcError::invalid("cwd must be an existing directory"));
     }
     Ok(target)
-}
-
-fn required_string<'a>(params: &'a Value, name: &str) -> std::result::Result<&'a str, RpcError> {
-    params[name]
-        .as_str()
-        .ok_or_else(|| RpcError::invalid(format!("{name} must be a string")))
-}
-fn optional_string<'a>(
-    params: &'a Value,
-    name: &str,
-) -> std::result::Result<Option<&'a str>, RpcError> {
-    if params[name].is_null() {
-        Ok(None)
-    } else {
-        required_string(params, name).map(Some)
-    }
-}
-fn reject_options(params: &Value, names: &[&str]) -> std::result::Result<(), RpcError> {
-    for name in names {
-        if let Some(value) = params.get(name)
-            && !value.is_null()
-            && value != &json!(false)
-            && value != &json!([])
-            && value != &json!("")
-        {
-            return Err(RpcError::unsupported(format!(
-                "Explicit option {name} is not implemented by the Rust gateway"
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// The provider label a session reports: an endpoint's id with the group it was chosen in,

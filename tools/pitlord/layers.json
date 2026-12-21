@@ -16,7 +16,7 @@
       "id": "gateway-dispatch",
       "paths": [
         "crates/gateway/src/socket_dispatch.rs", "crates/gateway/src/methods.rs",
-        "crates/gateway/src/methods"
+        "crates/gateway/src/methods", "crates/gateway/src/profile_registry.rs"
       ]
     },
     {

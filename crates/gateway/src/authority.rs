@@ -923,7 +923,7 @@ impl Shared {
             return Err(RpcError::invalid("request_id must contain 1-256 bytes without control characters"));
         }
         let text = required_string(params, "text")?;
-        if text.trim().is_empty() || text.len() > MAX_PROMPT_BYTES {
+        if !mercury_engine::text::valid_prompt(text) {
             return Err(RpcError::invalid("Enter a message within the prompt limit"));
         }
         let session = self.session(session_id).await?;
@@ -990,7 +990,7 @@ impl Shared {
     }
 
     pub(super) async fn submit_telegram(self: &Arc<Self>, session: Arc<LiveSession>, text: String, submission_id: String) -> RpcResult {
-        if text.trim().is_empty() || text.len() > MAX_PROMPT_BYTES {
+        if !mercury_engine::text::valid_prompt(&text) {
             return Err(RpcError::invalid("Invalid Telegram submission"));
         }
         self.admit(session, text, Vec::new(), Some(submission_id), true, AdmissionOrigin::Telegram, None).await

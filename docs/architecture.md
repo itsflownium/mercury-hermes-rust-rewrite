@@ -42,7 +42,7 @@ The [engine route resolver](../crates/engine/src/inference.rs) keeps endpoint, m
 
 A [stream decoder](../crates/engine/src/provider/decoder.rs) follows one protocol for the request. It records partial output before propagating a parser error. This prevents fallback from repeating work after a text delta, a tool call or another committed output. [Media conversion](../crates/engine/src/provider/media.rs) receives captured content and never opens files or invokes tools.
 
-The [profile method registry](../crates/gateway/src/profile_registry.rs) supplies discovery names and the baseline transport rules. [Dispatch](../crates/gateway/src/methods/dispatch.rs) also checks the requested operation. For example, reading the terminal size and setting its width have different permissions. Team policy, session grants and provider administration remain separate checks.
+The [profile method registry](../crates/gateway/src/profile_registry.rs) supplies discovery names, typed method identifiers and the baseline transport rules. Duplicate wire names and missing handler arms are compile errors. [Dispatch](../crates/gateway/src/methods/dispatch.rs) also checks the requested operation. For example, reading the terminal size and setting its width have different permissions. Team policy, session grants and provider administration remain separate checks.
 
 ## Reconnect and recover
 
