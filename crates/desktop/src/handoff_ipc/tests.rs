@@ -1,0 +1,149 @@
+use super::*;
+
+fn receive(root: &Path) -> Option<String> {
+    drain(&root.join("mercury-handoffs")).into_iter().next()
+}
+
+#[tokio::test]
+async fn preexisting_and_coalesced_links_are_delivered_once() {
+    use iced::futures::StreamExt;
+    use std::time::Duration;
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path().to_owned();
+    send(&root, LAUNCH).unwrap();
+    let mut stream = std::pin::pin!(links(&root));
+    let first = tokio::time::timeout(Duration::from_secs(4), stream.next())
+        .await
+        .unwrap();
+    assert!(matches!(first, Some((path, uri)) if path == root && uri == LAUNCH));
+    let queue = root.join("mercury-handoffs");
+    fs::write(queue.join("partial.tmp"), LAUNCH).unwrap();
+    fs::write(queue.join("oversize.uri"), "x".repeat(8192)).unwrap();
+    for i in 0..BATCH_SIZE + 2 {
+        send(&root, &format!("mercury://gateway-sign-in?request={i}")).unwrap();
+    }
+    let mut received = std::collections::HashSet::new();
+    for _ in 0..BATCH_SIZE + 2 {
+        let event = tokio::time::timeout(Duration::from_secs(4), stream.next())
+            .await
+            .unwrap();
+        let Some((path, uri)) = event else {
+            panic!("missing link")
+        };
+        assert_eq!(root, path);
+        assert!(received.insert(uri));
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(180), stream.next())
+            .await
+            .is_err()
+    );
+    assert!(queue.join("partial.tmp").is_file());
+    assert!(drain(&queue).is_empty());
+}
+
+#[test]
+fn the_first_sign_in_link_is_kept_unless_a_launch_request_comes_too() {
+    let args = |list: &[&str]| {
+        list.iter()
+            .map(|arg| (*arg).to_owned())
+            .collect::<Vec<_>>()
+            .into_iter()
+    };
+    let first = "mercury://gateway-sign-in?request=first";
+    let second = "mercury://gateway-sign-in?request=second";
+    assert_eq!(
+        argument_link(args(&["mercury", first, second])).as_deref(),
+        Some(first)
+    );
+    assert_eq!(sign_in_argument(args(&["mercury", first, second])), first);
+    assert_eq!(sign_in_argument(args(&["mercury", first, LAUNCH])), "");
+    assert_eq!(sign_in_argument(args(&["mercury"])), "");
+}
+
+#[test]
+fn launch_handoffs_discard_everything_after_the_host() {
+    let profile = tempfile::tempdir().unwrap();
+    assert_eq!(
+        argument_link(
+            [
+                "mercury://gateway-sign-in?request=existing",
+                "mercury://launch/?ignored"
+            ]
+            .map(str::to_owned)
+            .into_iter()
+        )
+        .as_deref(),
+        Some(LAUNCH)
+    );
+    for uri in [
+        LAUNCH,
+        "mercury://launch/",
+        "MERCURY://LAUNCH?route=chat",
+        "mercury://launch/%#settings",
+    ] {
+        send(profile.path(), uri).unwrap();
+        assert_eq!(receive(profile.path()).as_deref(), Some(LAUNCH));
+        assert!(receive(profile.path()).is_none());
+    }
+    for uri in [
+        "mercury://launcher",
+        "mercury://open/launch",
+        "other://launch",
+        "mercury://launch@example.com",
+    ] {
+        assert!(send(profile.path(), uri).is_err());
+    }
+}
+
+#[tokio::test]
+async fn launch_restores_the_existing_window_after_boot_without_changing_the_chat() {
+    use crate::{Mercury, Message, Screen};
+    use iced::futures::StreamExt;
+    if !crate::interaction_tests::in_isolated_profile() {
+        return;
+    }
+    let (mut app, _) = Mercury::new();
+    app.screen = Screen::Starmap;
+    let root = app.library.as_ref().unwrap().root().to_owned();
+    let main = app.webview.window.unwrap();
+    send(&root, "mercury://launch/%?chat=new").unwrap();
+    assert!(
+        iced_runtime::task::into_stream(
+            app.update_inner(Message::Handoff(root.clone(), receive(&root).unwrap()))
+        )
+        .is_none()
+    );
+    let _ = app.update(Message::WindowId(Some(main)));
+    let _ = app.update(Message::WindowId(Some(iced::window::Id::unique())));
+    send(&root, "mercury://launch/another/chat").unwrap();
+    let mut actions = iced_runtime::task::into_stream(
+        app.update_inner(Message::Handoff(root.clone(), receive(&root).unwrap())),
+    )
+    .unwrap();
+    let (mut restored, mut focused) = (false, false);
+    while let Some(iced_runtime::Action::Window(action)) = actions.next().await {
+        match action {
+            iced_runtime::window::Action::Minimize(id, false) if id == main => restored = true,
+            iced_runtime::window::Action::GainFocus(id) if id == main => focused = true,
+            _ => {}
+        }
+    }
+    assert!(restored && focused);
+    assert_eq!(app.screen, Screen::Starmap);
+}
+
+#[test]
+fn running_instance_receives_link_once() {
+    let root = tempfile::tempdir().unwrap();
+    let guard = acquire(root.path()).unwrap();
+    assert!(acquire(root.path()).is_none());
+    let link = "mercury://gateway-sign-in?gateway=https%3A%2F%2Fexample.com&request=abcdefgh";
+    send(root.path(), link).unwrap();
+    assert_eq!(receive(root.path()).as_deref(), Some(link));
+    assert!(receive(root.path()).is_none());
+    let duplicate = guard.0.try_clone().unwrap();
+    drop(guard);
+    assert!(acquire(root.path()).is_some());
+    drop(duplicate);
+}
