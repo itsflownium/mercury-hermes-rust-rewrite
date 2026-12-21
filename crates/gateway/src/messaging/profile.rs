@@ -871,21 +871,40 @@ impl Ingress {
         let ActorObservation::Verified(mut evidence) = self.actor_observation(actor)? else {
             return Ok(());
         };
-        if evidence.memberships.iter().any(|membership| membership.room == *child) {
+        if evidence
+            .memberships
+            .iter()
+            .any(|membership| membership.room == *child)
+        {
             return Ok(());
         }
-        let membership = evidence.memberships.iter().find(|membership| membership.room == *parent)
+        let membership = evidence
+            .memberships
+            .iter()
+            .find(|membership| membership.room == *parent)
             .ok_or(GatewayError::Forbidden)?;
         let roles = membership.roles.clone();
         if evidence.memberships.len() == 256 {
-            let oldest = evidence.memberships.iter().position(|membership| membership.room != *parent)
+            let oldest = evidence
+                .memberships
+                .iter()
+                .position(|membership| membership.room != *parent)
                 .ok_or(GatewayError::Invalid)?;
             evidence.memberships.remove(oldest);
         }
-        evidence.memberships.push(MemberEvidence { room: child.clone(), roles });
+        evidence.memberships.push(MemberEvidence {
+            room: child.clone(),
+            roles,
+        });
         evidence.revision = evidence.revision.saturating_add(1);
         let transport_scope = db(key("actor-transport", &self.installation()))?;
-        if !db(self.store.record_actor(&self.connection, StoredActor { transport_scope, evidence }))? {
+        if !db(self.store.record_actor(
+            &self.connection,
+            StoredActor {
+                transport_scope,
+                evidence,
+            },
+        ))? {
             return Err(GatewayError::Forbidden);
         }
         Ok(())
@@ -896,7 +915,10 @@ impl Ingress {
     pub async fn invalidate_actor_evidence(&self, room: Option<Room>) -> Result<(), GatewayError> {
         if room.as_ref().is_some_and(|room| {
             !valid_id(&room.chat)
-                || room.thread.as_deref().is_some_and(|thread| !valid_id(thread))
+                || room
+                    .thread
+                    .as_deref()
+                    .is_some_and(|thread| !valid_id(thread))
         }) {
             return Err(GatewayError::Invalid);
         }
@@ -905,7 +927,9 @@ impl Ingress {
             scope.apply_evidence_invalidation(|| {
                 let transport = db(key("actor-transport", &scope.installation()))?;
                 db(scope.store.invalidate_actor_evidence(
-                    &scope.connection, &transport, room.as_ref(),
+                    &scope.connection,
+                    &transport,
+                    room.as_ref(),
                 ))
             })
         })

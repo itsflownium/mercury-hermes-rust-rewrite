@@ -261,13 +261,27 @@ async fn published_password_login_and_tickets_are_bound_to_profile_purpose_and_a
     let login_cookie = cookie(&login);
     assert_eq!(value(login).await["next"], "/mercury/");
 
-    let page = client.get(format!("{base}/")).header("host", HOST)
-        .header("cookie", &login_cookie).send().await.unwrap();
+    let page = client
+        .get(format!("{base}/"))
+        .header("host", HOST)
+        .header("cookie", &login_cookie)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(page.status(), StatusCode::OK);
     assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
-    let policy = page.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_owned();
+    let policy = page.headers()[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .to_owned();
     let html = page.text().await.unwrap();
-    let nonce = policy.split("script-src 'nonce-").nth(1).unwrap().split('\'').next().unwrap();
+    let nonce = policy
+        .split("script-src 'nonce-")
+        .nth(1)
+        .unwrap()
+        .split('\'')
+        .next()
+        .unwrap();
     assert!(!nonce.is_empty());
     assert!(html.contains(&format!("<script nonce=\"{nonce}\">")));
     assert!(html.contains(&format!("<style nonce=\"{nonce}\">")));
@@ -452,7 +466,8 @@ async fn stock_history_pages_are_read_only_and_use_canonical_rows() {
         .unwrap();
     let id = &summary.id;
     let mut history = History::default();
-    history.turns.push(Turn { message_times: vec![],
+    history.turns.push(Turn {
+        message_times: vec![],
         prompt: "First".into(),
         model: "fixture".into(),
         context: String::new(),
@@ -473,7 +488,11 @@ async fn stock_history_pages_are_read_only_and_use_canonical_rows() {
             },
         ],
     });
-    mercury_engine::restore_conversation(&summary.directory, serde_json::to_value(&history).unwrap()).unwrap();
+    mercury_engine::restore_conversation(
+        &summary.directory,
+        serde_json::to_value(&history).unwrap(),
+    )
+    .unwrap();
     let original = mercury_engine::conversation_json(&summary.directory).unwrap();
     let gateway = Gateway::start(GatewayConfig::new(home.path(), Config::from_env()))
         .await
@@ -528,10 +547,12 @@ async fn stock_history_pages_are_read_only_and_use_canonical_rows() {
         json!({"limit":2,"offset":0,"order":"latest","returned":2,"has_more":true,"next_cursor":cursor})
     );
     let previous = value(
-        get(&format!("{messages}?order=latest&limit=2&before_cursor={cursor}"))
-            .send()
-            .await
-            .unwrap(),
+        get(&format!(
+            "{messages}?order=latest&limit=2&before_cursor={cursor}"
+        ))
+        .send()
+        .await
+        .unwrap(),
     )
     .await;
     assert_eq!(previous["messages"], older["messages"]);
@@ -575,12 +596,20 @@ async fn stock_history_pages_are_read_only_and_use_canonical_rows() {
             .status(),
         StatusCode::NOT_FOUND
     );
-    assert_eq!(mercury_engine::conversation_json(&summary.directory).unwrap(), original);
+    assert_eq!(
+        mercury_engine::conversation_json(&summary.directory).unwrap(),
+        original
+    );
 
     // Native mobile history and commands work without an inbound adapter.
     assert_eq!(
-        client.get(format!("{base}/v1/models")).bearer_auth(gateway.token())
-            .send().await.unwrap().status(),
+        client
+            .get(format!("{base}/v1/models"))
+            .bearer_auth(gateway.token())
+            .send()
+            .await
+            .unwrap()
+            .status(),
         StatusCode::NOT_FOUND
     );
     let ticket = value(
@@ -627,14 +656,21 @@ async fn stock_history_pages_are_read_only_and_use_canonical_rows() {
         ("slash.exec", json!({"session_id":id,"command":"/reset"})),
     ] {
         let frame = json!({"jsonrpc":"2.0","id":2,"method":method,"params":params});
-        socket.send(Message::Text(frame.to_string().into())).await.unwrap();
+        socket
+            .send(Message::Text(frame.to_string().into()))
+            .await
+            .unwrap();
         let reply: Value = timeout(Duration::from_secs(5), async {
             loop {
                 let frame = socket.next().await.unwrap().unwrap();
                 let response: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
-                if response["id"] == 2 { break response; }
+                if response["id"] == 2 {
+                    break response;
+                }
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         if params["command"] == "/reset" {
             assert!(reply.get("error").is_some(), "{reply}");
             continue;
@@ -846,22 +882,35 @@ async fn published_deployment_token_authenticates_stock_desktop_and_tickets() {
     let desktop_request = |token: &str| {
         let mut request = format!("{ws}?token={token}").into_client_request().unwrap();
         request.headers_mut().insert("host", HOST.parse().unwrap());
-        request.headers_mut().insert("origin", "file://".parse().unwrap());
+        request
+            .headers_mut()
+            .insert("origin", "file://".parse().unwrap());
         request
     };
     let owner_token = local.local_token().await.unwrap();
     assert_eq!(
-        status(connect_async(desktop_request(&owner_token)).await.unwrap_err()),
+        status(
+            connect_async(desktop_request(&owner_token))
+                .await
+                .unwrap_err()
+        ),
         403
     );
     let mut browser = desktop_request(TOKEN);
-    browser.headers_mut().insert("origin", ORIGIN.parse().unwrap());
+    browser
+        .headers_mut()
+        .insert("origin", ORIGIN.parse().unwrap());
     assert_eq!(status(connect_async(browser).await.unwrap_err()), 401);
     let mut mixed = desktop_request(TOKEN);
-    mixed.headers_mut().insert("x-hermes-session-token", TOKEN.parse().unwrap());
+    mixed
+        .headers_mut()
+        .insert("x-hermes-session-token", TOKEN.parse().unwrap());
     assert_eq!(status(connect_async(mixed).await.unwrap_err()), 403);
     let mut native = desktop_request(TOKEN);
-    native.headers_mut().insert("sec-websocket-protocol", "hermes-gateway-v1".parse().unwrap());
+    native.headers_mut().insert(
+        "sec-websocket-protocol",
+        "hermes-gateway-v1".parse().unwrap(),
+    );
     assert_eq!(status(connect_async(native).await.unwrap_err()), 403);
     let rest_from_file = client
         .get(format!("{base}/api/auth/me"))
@@ -874,11 +923,18 @@ async fn published_deployment_token_authenticates_stock_desktop_and_tickets() {
     assert_eq!(rest_from_file.status(), StatusCode::FORBIDDEN);
 
     let (mut desktop, _) = connect_async(desktop_request(TOKEN)).await.unwrap();
-    let frame = timeout(Duration::from_secs(5), desktop.next()).await.unwrap().unwrap().unwrap();
+    let frame = timeout(Duration::from_secs(5), desktop.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     let ready: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
     assert_eq!(ready["params"]["type"], "gateway.ready");
     assert_eq!(ready["params"]["payload"]["session_authority"], false);
-    assert_eq!(ready["params"]["payload"]["actor_id"], "session-token:deployment-token");
+    assert_eq!(
+        ready["params"]["payload"]["actor_id"],
+        "session-token:deployment-token"
+    );
     desktop.close(None).await.unwrap();
 
     let ticket = value(

@@ -112,8 +112,14 @@ async fn shared_host_rotates_and_revokes_only_the_routed_profiles_key() {
     let host = GatewayHost::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
         .unwrap();
-    let one = host.start_profile(GatewayConfig::new(&alpha, fallback.clone())).await.unwrap();
-    let two = host.start_profile(GatewayConfig::new(&beta, other)).await.unwrap();
+    let one = host
+        .start_profile(GatewayConfig::new(&alpha, fallback.clone()))
+        .await
+        .unwrap();
+    let two = host
+        .start_profile(GatewayConfig::new(&beta, other))
+        .await
+        .unwrap();
     assert_eq!(one.origin, two.origin);
     let a = GatewayClient::new(ClientOptions::default());
     let b = GatewayClient::new(ClientOptions::default());
@@ -127,23 +133,37 @@ async fn shared_host_rotates_and_revokes_only_the_routed_profiles_key() {
             assert!(!shown.to_string().contains(key));
         }
     }
-    let response = a.request("model.save_key", json!({
-        "slug": "current", "api_key": "rotated-fixture"
-    })).await.unwrap();
+    let response = a
+        .request(
+            "model.save_key",
+            json!({
+                "slug": "current", "api_key": "rotated-fixture"
+            }),
+        )
+        .await
+        .unwrap();
     assert!(!response.to_string().contains("rotated-fixture"));
     assert!(first.config("active").unwrap().api_key == "rotated-fixture");
     assert!(second.config("active").unwrap().api_key == "beta-fixture");
-    a.request("model.disconnect", json!({"slug": "current"})).await.unwrap();
+    a.request("model.disconnect", json!({"slug": "current"}))
+        .await
+        .unwrap();
     assert!(first.config("active").unwrap().api_key.is_empty());
     a.close();
     assert!(host.stop_profile(&alpha).await.unwrap());
-    let reopened = host.start_profile(GatewayConfig::new(&alpha, fallback)).await.unwrap();
+    let reopened = host
+        .start_profile(GatewayConfig::new(&alpha, fallback))
+        .await
+        .unwrap();
     let fresh = GatewayClient::new(ClientOptions::default());
     reopened.connect(&fresh).await.unwrap();
     let shown = fresh.request("provider.get", json!({})).await.unwrap();
     assert_eq!(shown["source"], "profile");
     assert_eq!(shown["has_key"], false);
-    assert_eq!(b.request("provider.get", json!({})).await.unwrap()["has_key"], true);
+    assert_eq!(
+        b.request("provider.get", json!({})).await.unwrap()["has_key"],
+        true
+    );
     assert!(second.config("active").unwrap().api_key == "beta-fixture");
     fresh.close();
     b.close();

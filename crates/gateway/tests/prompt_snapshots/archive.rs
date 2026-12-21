@@ -99,12 +99,13 @@ async fn paused_summary(change_protocol: bool) {
             ("next", "accepted during summary"),
             ("queued", "queued during summary"),
         ] {
-            let receipt = b.request(
-                "prompt.submit",
-                json!({"session_id":id,"submission_id":key,"text":text,"queued":true}),
-            )
-            .await
-            .unwrap();
+            let receipt = b
+                .request(
+                    "prompt.submit",
+                    json!({"session_id":id,"submission_id":key,"text":text,"queued":true}),
+                )
+                .await
+                .unwrap();
             assert!(pending.insert(receipt["admission_id"].as_str().unwrap().to_owned()));
         }
         resume.notify_one();

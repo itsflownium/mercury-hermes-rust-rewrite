@@ -122,7 +122,8 @@ pub struct MediaRead {
 }
 
 /// Called in the gateway's transaction after the audio grant is rechecked.
-pub type AudioSourceRecorder = fn(&rusqlite::Transaction<'_>, &str, &MediaSource) -> anyhow::Result<()>;
+pub type AudioSourceRecorder =
+    fn(&rusqlite::Transaction<'_>, &str, &MediaSource) -> anyhow::Result<()>;
 
 pub enum PreparedAudio {
     Transcript(String),
@@ -157,11 +158,16 @@ impl AudioService for LocalAudio {
         wav: &'a [u8],
     ) -> AdapterFuture<'a, Result<String, GatewayError>> {
         Box::pin(async move {
-            let samples = wav_pcm(wav, Some(16_000))?.chunks_exact(2)
-                .map(|word| i16::from_le_bytes([word[0], word[1]])).collect();
+            let samples = wav_pcm(wav, Some(16_000))?
+                .chunks_exact(2)
+                .map(|word| i16::from_le_bytes([word[0], word[1]]))
+                .collect();
             let token = tokio_util::sync::CancellationToken::new();
             let _cancel_on_drop = token.clone().drop_guard();
-            let result = self.0.transcribe(profile.to_path_buf(), samples, String::new(), token).await;
+            let result = self
+                .0
+                .transcribe(profile.to_path_buf(), samples, String::new(), token)
+                .await;
             match result {
                 Err(error) if error.is::<mercury_engine::transcribe::ModelUnavailable>() => {
                     Err(GatewayError::Unsupported)
@@ -232,7 +238,8 @@ impl Ingress {
         purpose: MediaPurpose,
         lifetime: Duration,
     ) -> Result<MediaRead, GatewayError> {
-        self.authorize_media_with_limit(source, manifest, purpose, lifetime, MAX_FILE, false).await
+        self.authorize_media_with_limit(source, manifest, purpose, lifetime, MAX_FILE, false)
+            .await
     }
 
     /// Authorize a bounded known-size artifact for a stock adapter.
@@ -247,9 +254,8 @@ impl Ingress {
         if max_file == 0 || max_file > MAX_ADAPTER_FILE || manifest.size.is_none() {
             return Err(GatewayError::Invalid);
         }
-        self.authorize_media_with_limit(
-            source, manifest, purpose, lifetime, max_file, true,
-        ).await
+        self.authorize_media_with_limit(source, manifest, purpose, lifetime, max_file, true)
+            .await
     }
 
     async fn authorize_media_with_limit(
@@ -418,7 +424,8 @@ impl Ingress {
         grant: MediaRead,
         bytes: Vec<u8>,
     ) -> Result<AttachmentRef, GatewayError> {
-        let preview = mercury_engine::Attachment::validate_bytes(&grant.manifest.name, &bytes).is_ok();
+        let preview =
+            mercury_engine::Attachment::validate_bytes(&grant.manifest.name, &bytes).is_ok();
         if !preview && !grant.allow_artifact {
             return Err(GatewayError::Invalid);
         }
@@ -426,9 +433,10 @@ impl Ingress {
         blocking(move || {
             scope.checked_admission(|state| {
                 scope.recheck_media(state, &grant)?;
-                db(scope.store.write(|tx| {
-                    put_inbound(tx, &scope.connection, &grant, &bytes, preview)
-                }))?.ok_or(GatewayError::Invalid)
+                db(scope
+                    .store
+                    .write(|tx| put_inbound(tx, &scope.connection, &grant, &bytes, preview)))?
+                .ok_or(GatewayError::Invalid)
             })
         })
         .await
@@ -545,7 +553,8 @@ impl Ingress {
         let (original, decoded) = blocking(move || {
             let decoded = decode(&original);
             Ok((original, decoded))
-        }).await?;
+        })
+        .await?;
         let transcript = match decoded {
             Ok(wav) => self.transcribe_bytes(&grant, wav).await,
             Err(error) => Err(error),
@@ -555,20 +564,26 @@ impl Ingress {
                 if let Some(record_source) = record_source {
                     self.checked_admission(|state| {
                         self.recheck_media(state, &grant)?;
-                        db(self.store.write(|tx| {
-                            record_source(tx, &self.connection, &grant.source)
-                        }))
+                        db(self
+                            .store
+                            .write(|tx| record_source(tx, &self.connection, &grant.source)))
                     })?;
                 }
                 Ok(PreparedAudio::Transcript(text))
             }
             Err(GatewayError::Invalid | GatewayError::Unsupported) => self
-                .finish_attachment(grant, original).await.map(PreparedAudio::Attachment),
+                .finish_attachment(grant, original)
+                .await
+                .map(PreparedAudio::Attachment),
             Err(error) => Err(error),
         }
     }
 
-    async fn transcribe_bytes(&self, grant: &MediaRead, bytes: Vec<u8>) -> Result<String, GatewayError> {
+    async fn transcribe_bytes(
+        &self,
+        grant: &MediaRead,
+        bytes: Vec<u8>,
+    ) -> Result<String, GatewayError> {
         validate_wav(&bytes, Some(16_000))?;
         let audio = self.store.audio();
         let _guard = tokio::time::timeout(remaining(grant.expires_ms)?, audio.active.lock())
@@ -720,21 +735,34 @@ impl Ingress {
         if phrase.trim().is_empty() || phrase.len() > MAX_FEEDBACK_TEXT {
             return Err(GatewayError::Invalid);
         }
-        let check = || self.checked(true, |state| {
-            if state.policy.delivery_policy(room).protection.is_some()
-                || !state.policy.room_policy(room).is_some_and(|room| room.tools)
-                || !self.authorized_identity(&state.policy, room, actor)?
-                    .is_some_and(|(_, kind)| kind == super::ActorKind::Person)
-            {
-                return Err(GatewayError::Forbidden);
-            }
-            Ok(())
-        });
+        let check = || {
+            self.checked(true, |state| {
+                if state.policy.delivery_policy(room).protection.is_some()
+                    || !state
+                        .policy
+                        .room_policy(room)
+                        .is_some_and(|room| room.tools)
+                    || !self
+                        .authorized_identity(&state.policy, room, actor)?
+                        .is_some_and(|(_, kind)| kind == super::ActorKind::Person)
+                {
+                    return Err(GatewayError::Forbidden);
+                }
+                Ok(())
+            })
+        };
         check()?;
         let audio = self.store.audio();
-        let _permit = audio.active.try_lock().map_err(|_| GatewayError::TemporarilyUnavailable)?;
-        let bytes = tokio::time::timeout(FEEDBACK_TIMEOUT, audio.service.synthesize(&audio.root, phrase))
-            .await.map_err(|_| GatewayError::TemporarilyUnavailable)??;
+        let _permit = audio
+            .active
+            .try_lock()
+            .map_err(|_| GatewayError::TemporarilyUnavailable)?;
+        let bytes = tokio::time::timeout(
+            FEEDBACK_TIMEOUT,
+            audio.service.synthesize(&audio.root, phrase),
+        )
+        .await
+        .map_err(|_| GatewayError::TemporarilyUnavailable)??;
         check()?;
         if bytes.len() > MAX_FEEDBACK_WAV {
             return Err(GatewayError::Invalid);
@@ -943,7 +971,10 @@ impl Ingress {
             self.recheck_resource_delivery(&state.policy, &identity.delivery, room, sender)?;
         }
         self.check_delivery_protection(
-            &state.policy, room, &identity.delivery, effect.protection.as_deref(),
+            &state.policy,
+            room,
+            &identity.delivery,
+            effect.protection.as_deref(),
         )?;
         Ok(effect)
     }
@@ -1158,7 +1189,11 @@ fn put_inbound(
     let source = &grant.source;
     let name = &grant.manifest.name;
     let room = serde_json::to_string(&source.room)?;
-    let kind = if grant.allow_artifact { "scoped-media" } else { "media" };
+    let kind = if grant.allow_artifact {
+        "scoped-media"
+    } else {
+        "media"
+    };
     let id = key(kind, &(connection, digest(&SHA256, bytes).as_ref()))?;
     if grant.allow_artifact {
         let staged: i64 = tx.query_row(
@@ -1167,7 +1202,14 @@ fn put_inbound(
                ON i.connection=m.connection AND i.artifact=m.id
              WHERE i.connection=?1 AND i.event=?2 AND i.sender=?3 AND i.room=?4
                AND (i.artifact != ?5 OR i.name != ?6)",
-            params![connection, source.event_id, source.sender.id, room, id, name],
+            params![
+                connection,
+                source.event_id,
+                source.sender.id,
+                room,
+                id,
+                name
+            ],
             |row| row.get(0),
         )?;
         if staged + bytes.len() as i64 > MAX_ADAPTER_INPUT_BYTES as i64 {
@@ -1177,12 +1219,27 @@ fn put_inbound(
     let attachment = put_blob(tx, connection, id, name.clone(), bytes)?;
     tx.execute(
         "INSERT OR IGNORE INTO messaging_input_media VALUES (?1,?2,?3,?4,?5,?6)",
-        params![connection, source.event_id, source.sender.id, room, attachment.id, attachment.name],
+        params![
+            connection,
+            source.event_id,
+            source.sender.id,
+            room,
+            attachment.id,
+            attachment.name
+        ],
     )?;
     if grant.allow_artifact {
         tx.execute(
             "INSERT OR IGNORE INTO messaging_scoped_input_media VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            params![connection, source.event_id, source.sender.id, room, attachment.id, attachment.name, preview],
+            params![
+                connection,
+                source.event_id,
+                source.sender.id,
+                room,
+                attachment.id,
+                attachment.name,
+                preview
+            ],
         )?;
     }
     Ok(Some(attachment))
@@ -1219,16 +1276,30 @@ pub(super) fn input_media(
     attachments: &[AttachmentRef],
 ) -> Result<Option<Vec<InputMedia>>> {
     let room = serde_json::to_string(&event.room)?;
-    let mut query = db.prepare(&format!("SELECT length(m.bytes),s.provider_inline {BOUND_INPUT_MEDIA}"))?;
+    let mut query = db.prepare(&format!(
+        "SELECT length(m.bytes),s.provider_inline {BOUND_INPUT_MEDIA}"
+    ))?;
     let mut total = 0;
     let mut preview_bytes = 0;
     let mut extended = true;
     let mut refs = Vec::with_capacity(attachments.len());
     for file in attachments {
-        let Some((size, inline)) = query.query_row(
-            params![connection, event.id, event.sender.id, room, file.id, file.name],
-            |row| Ok((row.get::<_,i64>(0)?,row.get::<_,Option<bool>>(1)?)),
-        ).optional()? else { return Ok(None) };
+        let Some((size, inline)) = query
+            .query_row(
+                params![
+                    connection,
+                    event.id,
+                    event.sender.id,
+                    room,
+                    file.id,
+                    file.name
+                ],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<bool>>(1)?)),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
         let size = usize::try_from(size)?;
         total += size;
         extended &= inline.is_some();
@@ -1236,9 +1307,17 @@ pub(super) fn input_media(
         if preview {
             preview_bytes += size;
         }
-        refs.push(InputMedia { file: file.clone(), size, preview });
+        refs.push(InputMedia {
+            file: file.clone(),
+            size,
+            preview,
+        });
     }
-    let limit = if extended { MAX_ADAPTER_INPUT_BYTES } else { MAX_INPUT_BYTES };
+    let limit = if extended {
+        MAX_ADAPTER_INPUT_BYTES
+    } else {
+        MAX_INPUT_BYTES
+    };
     Ok((total <= limit).then_some(refs))
 }
 
@@ -1251,13 +1330,28 @@ pub fn read_input_artifact(
     limit: usize,
 ) -> Result<Option<Vec<u8>>> {
     let room = serde_json::to_string(&event.room)?;
-    let position = i64::try_from(offset.checked_add(1).ok_or_else(|| anyhow::anyhow!("Invalid attachment offset"))?)?;
+    let position = i64::try_from(
+        offset
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("Invalid attachment offset"))?,
+    )?;
     let limit = i64::try_from(limit)?;
     db.query_row(
         &format!("SELECT substr(m.bytes,?7,?8) {BOUND_INPUT_MEDIA} AND s.artifact IS NOT NULL"),
-        params![connection,event.id,event.sender.id,room,file.id,file.name,position,limit],
+        params![
+            connection,
+            event.id,
+            event.sender.id,
+            room,
+            file.id,
+            file.name,
+            position,
+            limit
+        ],
         |row| row.get(0),
-    ).optional().map_err(Into::into)
+    )
+    .optional()
+    .map_err(Into::into)
 }
 
 fn verify_bytes(grant: &MediaRead, data: &[u8]) -> Result<(), GatewayError> {
@@ -1365,5 +1459,9 @@ fn wav_pcm(bytes: &[u8], sample_rate: Option<u32>) -> Result<&[u8], GatewayError
         }
         rest = rest.get(end + size % 2..).ok_or(invalid)?;
     }
-    if format { data.ok_or(invalid) } else { Err(invalid) }
+    if format {
+        data.ok_or(invalid)
+    } else {
+        Err(invalid)
+    }
 }

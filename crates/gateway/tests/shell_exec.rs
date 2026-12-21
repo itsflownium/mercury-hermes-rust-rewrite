@@ -73,11 +73,18 @@ async fn deleted_live_workspace_is_reported_unavailable() {
     let owner = ready(home.path()).await;
     let client = GatewayClient::new(ClientOptions::default());
     owner.connect(&client).await.unwrap();
-    let session = client.request("session.create", json!({"source":"tui","cwd":cwd}))
-        .await.unwrap();
+    let session = client
+        .request("session.create", json!({"source":"tui","cwd":cwd}))
+        .await
+        .unwrap();
     fs::remove_dir(&cwd).unwrap();
-    assert_eq!(request(&client, &session["session_id"], "cd").await.unwrap_err().reason(),
-        Some("cwd_unavailable"));
+    assert_eq!(
+        request(&client, &session["session_id"], "cd")
+            .await
+            .unwrap_err()
+            .reason(),
+        Some("cwd_unavailable")
+    );
     client.close();
     owner.stop().await.unwrap();
 }
@@ -231,10 +238,19 @@ async fn composer_capture_requires_private_local_provenance_and_a_frozen_local_w
     let another = GatewayClient::new(ClientOptions::default());
     owner.connect(&another).await.unwrap();
     assert_eq!(request(&another, sid, pwd).await.unwrap()["code"], 0);
-    let authority = another.request("runtime.describe", json!({})).await.unwrap();
-    let addressed = another.request("shell.exec", json!({
-        "session_id":sid, "profile":authority["profile_id"], "command":pwd
-    })).await.unwrap();
+    let authority = another
+        .request("runtime.describe", json!({}))
+        .await
+        .unwrap();
+    let addressed = another
+        .request(
+            "shell.exec",
+            json!({
+                "session_id":sid, "profile":authority["profile_id"], "command":pwd
+            }),
+        )
+        .await
+        .unwrap();
     assert_eq!(addressed["code"], 0);
     for (params, reason, fields) in [
         (
@@ -259,11 +275,7 @@ async fn composer_capture_requires_private_local_provenance_and_a_frozen_local_w
         ),
     ] {
         match another.request("shell.exec", params).await.unwrap_err() {
-            ClientError::Rpc {
-                code,
-                data,
-                ..
-            } => {
+            ClientError::Rpc { code, data, .. } => {
                 assert_eq!(code, Some(4001));
                 assert_eq!(data["reason"], reason);
                 assert_eq!(data.get("fields"), fields.as_ref());

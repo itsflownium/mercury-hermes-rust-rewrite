@@ -1,16 +1,28 @@
 //! Profile-level methods of the published gateway contract, over the native library.
 //! Most reads need a native session. Changes need the private local client.
 use super::*;
-use mercury_engine::{bot_desktop, cron, free_tier::{self, FreeTier}, plugins, settings::ProfileSettings, skill_catalog, tools};
+use mercury_engine::{
+    bot_desktop, cron,
+    free_tier::{self, FreeTier},
+    plugins,
+    settings::ProfileSettings,
+    skill_catalog, tools,
+};
 
 /// Settings keys a member peer may read, mirroring the `config.show` member filter.
 const MEMBER_CONFIG_KEYS: &[&str] = &[
-    "memory_provider", "checkpoints_enabled", "redact_secrets", "auto_archive", "auto_archive_days",
+    "memory_provider",
+    "checkpoints_enabled",
+    "redact_secrets",
+    "auto_archive",
+    "auto_archive_days",
 ];
 
 fn config_key(params: &Value) -> std::result::Result<String, RpcError> {
     let key = optional_string(params, "key")?.or(optional_string(params, "path")?);
-    let key = key.map(str::trim).filter(|key| !key.is_empty())
+    let key = key
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
         .ok_or_else(|| RpcError::invalid("key is required"))?;
     if key.split('.').any(|segment| segment.trim().is_empty()) {
         return Err(RpcError::invalid(format!("Invalid config key {key}")));
@@ -31,9 +43,17 @@ fn config_value<'a>(root: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 fn require_idle_context(view: &View) -> std::result::Result<(), RpcError> {
-    if view.running || view.authority.receipts.iter().any(|receipt| receipt.status != "terminal") {
+    if view.running
+        || view
+            .authority
+            .receipts
+            .iter()
+            .any(|receipt| receipt.status != "terminal")
+    {
         return Err(RpcError::fenced(
-            "session_busy", "Finish or settle outstanding turns before changing the session context", view,
+            "session_busy",
+            "Finish or settle outstanding turns before changing the session context",
+            view,
         ));
     }
     Ok(())
@@ -44,8 +64,17 @@ fn require_idle_context(view: &View) -> std::result::Result<(), RpcError> {
 /// version-control directory or a known build manifest is the local signal.
 fn is_code_project(dir: &std::path::Path) -> bool {
     const MARKERS: &[&str] = &[
-        ".git", "Cargo.toml", "package.json", "pyproject.toml", "setup.py", "go.mod",
-        "pom.xml", "build.gradle", "build.gradle.kts", "Gemfile", "composer.json",
+        ".git",
+        "Cargo.toml",
+        "package.json",
+        "pyproject.toml",
+        "setup.py",
+        "go.mod",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "Gemfile",
+        "composer.json",
         "CMakeLists.txt",
     ];
     if !dir.is_dir() {
@@ -77,7 +106,8 @@ fn verification_kind(command: &str) -> Option<&'static str> {
     let tokens: Vec<String> = stages[0]
         .split_whitespace()
         .map(|token| {
-            let token = token.trim_matches(|c| matches!(c, '"' | '\'' | '(' | ')' | '[' | ']' | ',' | ';'));
+            let token =
+                token.trim_matches(|c| matches!(c, '"' | '\'' | '(' | ')' | '[' | ']' | ',' | ';'));
             token.rsplit('/').next().unwrap_or(token).to_lowercase()
         })
         .filter(|token| !token.is_empty())
@@ -87,20 +117,30 @@ fn verification_kind(command: &str) -> Option<&'static str> {
     // nothing), the module after a python `-m`, or the target of `run` for
     // package runners. A kind word as a mere argument proves nothing ran.
     const SUBCOMMAND_PROGRAMS: &[&str] = &[
-        "cargo", "go", "npm", "pnpm", "yarn", "bun", "deno", "make", "mvn", "mvnw",
-        "gradle", "gradlew", "buck", "bazel", "dotnet", "poetry", "pipenv", "uv", "pdm",
+        "cargo", "go", "npm", "pnpm", "yarn", "bun", "deno", "make", "mvn", "mvnw", "gradle",
+        "gradlew", "buck", "bazel", "dotnet", "poetry", "pipenv", "uv", "pdm",
     ];
     let mut spots = vec![0usize];
-    if tokens.first().is_some_and(|token| SUBCOMMAND_PROGRAMS.contains(&token.as_str())) {
+    if tokens
+        .first()
+        .is_some_and(|token| SUBCOMMAND_PROGRAMS.contains(&token.as_str()))
+    {
         spots.push(1);
     }
-    if tokens.first().is_some_and(|token| token.starts_with("python"))
+    if tokens
+        .first()
+        .is_some_and(|token| token.starts_with("python"))
         && let Some(m) = tokens.iter().position(|token| token == "-m")
     {
         spots.push(m + 1);
     }
     if tokens.get(1).is_some_and(|token| token == "run")
-        && tokens.first().is_some_and(|token| ["npm", "pnpm", "yarn", "bun", "deno", "poetry", "pipenv", "uv", "pdm"].contains(&token.as_str()))
+        && tokens.first().is_some_and(|token| {
+            [
+                "npm", "pnpm", "yarn", "bun", "deno", "poetry", "pipenv", "uv", "pdm",
+            ]
+            .contains(&token.as_str())
+        })
     {
         spots.push(2);
     }
@@ -124,18 +164,19 @@ fn verification_kind(command: &str) -> Option<&'static str> {
     if has("check") && !has("test") {
         return Some("check");
     }
-    const RUNNER_TOKENS: &[&str] = &["pytest", "jest", "vitest", "unittest", "ctest", "phpunit", "rspec"];
+    const RUNNER_TOKENS: &[&str] = &[
+        "pytest", "jest", "vitest", "unittest", "ctest", "phpunit", "rspec",
+    ];
     if RUNNER_TOKENS.iter().any(|runner| has(runner)) {
         return Some("test");
     }
     const RUNNER_PAIRS: &[&str] = &[
-        "cargo", "go", "npm", "pnpm", "yarn", "bun", "mvn", "mvnw", "gradle", "gradlew",
-        "make", "buck", "bazel", "dotnet",
+        "cargo", "go", "npm", "pnpm", "yarn", "bun", "mvn", "mvnw", "gradle", "gradlew", "make",
+        "buck", "bazel", "dotnet",
     ];
-    let paired = tokens
-        .windows(2)
-        .enumerate()
-        .any(|(index, pair)| spots.contains(&index) && RUNNER_PAIRS.contains(&pair[0].as_str()) && pair[1] == "test");
+    let paired = tokens.windows(2).enumerate().any(|(index, pair)| {
+        spots.contains(&index) && RUNNER_PAIRS.contains(&pair[0].as_str()) && pair[1] == "test"
+    });
     paired.then_some("test")
 }
 
@@ -217,17 +258,29 @@ fn verification_evidence(
             })
             .collect();
         for (index, entry) in turn.entries.iter().enumerate() {
-            let Entry::Assistant { calls, .. } = entry else { continue };
+            let Entry::Assistant { calls, .. } = entry else {
+                continue;
+            };
             for call in calls {
                 if call.name != "terminal" {
                     continue;
                 }
-                let Ok(args) = serde_json::from_str::<Value>(&call.arguments) else { continue };
-                let Some(command) = args["command"].as_str() else { continue };
-                let Some(kind) = verification_kind(command) else { continue };
-                let Some(raw) = results.get(call.id.as_str()) else { continue };
+                let Ok(args) = serde_json::from_str::<Value>(&call.arguments) else {
+                    continue;
+                };
+                let Some(command) = args["command"].as_str() else {
+                    continue;
+                };
+                let Some(kind) = verification_kind(command) else {
+                    continue;
+                };
+                let Some(raw) = results.get(call.id.as_str()) else {
+                    continue;
+                };
                 let parsed = serde_json::from_str::<Value>(raw).ok();
-                let Some(exit_code) = parsed.as_ref().and_then(|value| value["exit_code"].as_i64())
+                let Some(exit_code) = parsed
+                    .as_ref()
+                    .and_then(|value| value["exit_code"].as_i64())
                 else {
                     continue;
                 };
@@ -236,7 +289,8 @@ fn verification_evidence(
                 // under the requested root. Without a recorded cwd the
                 // entry cannot be tied to this root and is skipped, so
                 // project A's pass is never relabeled as project B's.
-                let Some(recorded_cwd) = parsed.as_ref().and_then(|value| value["cwd"].as_str()) else {
+                let Some(recorded_cwd) = parsed.as_ref().and_then(|value| value["cwd"].as_str())
+                else {
                     continue;
                 };
                 let recorded_path = std::path::Path::new(recorded_cwd);
@@ -317,13 +371,19 @@ fn verification_document(
     let mut last_edit: Option<chrono::DateTime<chrono::Utc>> = None;
     if sid.is_some()
         && settings.checkpoints_enabled
-        && let Ok(store) = mercury_engine::checkpoint::Store::open(&profile_root, settings.checkpoint_max_snapshots)
+        && let Ok(store) = mercury_engine::checkpoint::Store::open(
+            &profile_root,
+            settings.checkpoint_max_snapshots,
+        )
         && let Ok(summaries) = store.list()
     {
         let mut paths: Vec<String> = Vec::new();
         for summary in summaries.iter().rev().filter(|summary| {
             summary.workspace == root
-                || summary.workspace.canonicalize().is_ok_and(|path| path == root)
+                || summary
+                    .workspace
+                    .canonicalize()
+                    .is_ok_and(|path| path == root)
         }) {
             let path = summary.path.display().to_string();
             if !paths.contains(&path) {
@@ -336,15 +396,18 @@ fn verification_document(
         }
         changed_paths = json!(paths);
     }
-    let evidence = turns
-        .ok()
-        .flatten()
-        .as_deref()
-        .and_then(|turns| sid.as_deref().and_then(|sid| verification_evidence(turns, sid, &root)));
+    let evidence = turns.ok().flatten().as_deref().and_then(|turns| {
+        sid.as_deref()
+            .and_then(|sid| verification_evidence(turns, sid, &root))
+    });
     let (status, evidence) = match evidence {
         Some((evidence, ended)) => {
             let stale = last_edit.is_some_and(|edited| ended.is_some_and(|ended| edited > ended));
-            let status = if stale { "stale" } else { evidence["status"].as_str().unwrap_or("unknown") };
+            let status = if stale {
+                "stale"
+            } else {
+                evidence["status"].as_str().unwrap_or("unknown")
+            };
             (status.to_owned(), evidence)
         }
         None => ("unverified".to_owned(), Value::Null),
@@ -362,15 +425,25 @@ fn verification_document(
 const LANGUAGES: &[(&str, &str)] = &[("en", "English")];
 
 impl Shared {
-    fn desktop(&self) -> bot_desktop::Desktop { bot_desktop::Desktop::new(self.library.root(), self.profile_name.clone()) }
+    fn desktop(&self) -> bot_desktop::Desktop {
+        bot_desktop::Desktop::new(self.library.root(), self.profile_name.clone())
+    }
 
     /// The profile an asset call names, and whether this authority serves only its own.
     /// A hosted authority answers for its own profile only, as `profiles.describe` does.
     fn profile_asset_scope(&self, params: &Value) -> std::result::Result<(String, bool), RpcError> {
         let requested = profile_asset_name(params)?;
         let hosted = !self.mount.is_empty();
-        if hosted && requested != self.profile_name && requested != self.profile_id && requested != "current" {
-            return Err(RpcError::new(4403, "permission_denied", "This authority serves only its own profile"));
+        if hosted
+            && requested != self.profile_name
+            && requested != self.profile_id
+            && requested != "current"
+        {
+            return Err(RpcError::new(
+                4403,
+                "permission_denied",
+                "This authority serves only its own profile",
+            ));
         }
         Ok((requested, hosted))
     }
@@ -399,47 +472,81 @@ fn display_status(desktop: &bot_desktop::Desktop, private: bool) -> Value {
 }
 
 #[cfg(unix)]
-fn thumbnail(desktop: &bot_desktop::Desktop) -> Result<Option<Vec<u8>>> { desktop.thumbnail() }
+fn thumbnail(desktop: &bot_desktop::Desktop) -> Result<Option<Vec<u8>>> {
+    desktop.thumbnail()
+}
 #[cfg(not(unix))]
-fn thumbnail(_: &bot_desktop::Desktop) -> Result<Option<Vec<u8>>> { Ok(None) }
+fn thumbnail(_: &bot_desktop::Desktop) -> Result<Option<Vec<u8>>> {
+    Ok(None)
+}
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> std::result::Result<T, RpcError> {
-    tokio::task::spawn_blocking(work).await.map_err(RpcError::internal)?.map_err(RpcError::internal)
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> std::result::Result<T, RpcError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(RpcError::internal)?
+        .map_err(RpcError::internal)
 }
 
 // Native CLIProxyAPI loads read this same file on demand. Keep only the
 // last reload's fingerprints for the per-profile change count.
 fn dotenv_fingerprints(root: &Path) -> HashMap<String, ring::digest::Digest> {
-    mercury_engine::shell::dotenv_values(root).into_iter()
+    mercury_engine::shell::dotenv_values(root)
+        .into_iter()
         .filter(|(_, value)| !value.contains('\0'))
-        .map(|(key, value)| (key, ring::digest::digest(&ring::digest::SHA256, value.as_bytes())))
+        .map(|(key, value)| {
+            (
+                key,
+                ring::digest::digest(&ring::digest::SHA256, value.as_bytes()),
+            )
+        })
         .collect()
 }
 
 fn plugin_records(root: &Path) -> Result<Vec<(plugins::Installed, plugins::ProvenanceStatus)>> {
-    Ok(plugins::installed(root)?.into_iter().map(|plugin| {
-        let status = plugins::provenance_status(root, &plugin);
-        (plugin, status)
-    }).collect())
+    Ok(plugins::installed(root)?
+        .into_iter()
+        .map(|plugin| {
+            let status = plugins::provenance_status(root, &plugin);
+            (plugin, status)
+        })
+        .collect())
 }
 
 pub(super) async fn model_choices(config: mercury_engine::Config) -> (Vec<String>, Option<String>) {
     match listed_models(config.clone(), false).await {
-        Ok(models) => (models.into_iter().filter(|model| !model.group_only).map(|model| model.id).collect(), None),
+        Ok(models) => (
+            models
+                .into_iter()
+                .filter(|model| !model.group_only)
+                .map(|model| model.id)
+                .collect(),
+            None,
+        ),
         Err(error) => (vec![config.model], Some(format!("{error:#}"))),
     }
 }
 
-async fn listed_models(config: mercury_engine::Config, refresh: bool) -> Result<Vec<mercury_engine::models::Model>> {
+async fn listed_models(
+    config: mercury_engine::Config,
+    refresh: bool,
+) -> Result<Vec<mercury_engine::models::Model>> {
     mercury_engine::models::list_catalog(config, refresh).await
 }
 
 fn epoch(stamp: &str) -> f64 {
-    chrono::DateTime::parse_from_rfc3339(stamp).map_or(0.0, |at| at.timestamp_millis() as f64 / 1000.0)
+    chrono::DateTime::parse_from_rfc3339(stamp)
+        .map_or(0.0, |at| at.timestamp_millis() as f64 / 1000.0)
 }
 
 fn project(value: &mercury_library::Project) -> Value {
-    let slug: String = value.name.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+    let slug: String = value
+        .name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect();
     json!({"id":value.id, "slug":slug, "name":value.name, "primary_path":value.primary_path(), "archived":value.archived, "created_at":0,
         "folders": value.folder_list().iter().map(|folder| json!({"path": folder.path,
             "label": folder.label,
@@ -456,17 +563,35 @@ fn tokens(bytes: usize) -> usize {
 /// Session/message counts in the last `days` days, as `insights.get` reports them.
 fn insights_counts(library: &mercury_library::Library, days: u64) -> Result<(usize, usize)> {
     let since = (chrono::Utc::now() - chrono::Duration::days(days as i64)).timestamp() as f64;
-    let recent: Vec<_> = library.sessions(None)?.into_iter().filter(|s| epoch(s.recency()) >= since).collect();
+    let recent: Vec<_> = library
+        .sessions(None)?
+        .into_iter()
+        .filter(|s| epoch(s.recency()) >= since)
+        .collect();
     // Only the messages sent in the period count, not every message of a chat that
     // was active in it.
-    let messages: usize = recent.iter().filter_map(|s| {
-        let (history, authority) = mercury_engine::read_conversation(&s.directory).ok()?;
-        let sent = turn_times(authority.as_ref());
-        Some(history.turns.iter().enumerate()
-            // A turn saved without its time is no older than its chat.
-            .filter(|(index, _)| sent.get(index).copied().unwrap_or_else(|| epoch(&s.created_at)) >= since)
-            .map(|(_, turn)| 1 + turn.entries.len()).sum::<usize>())
-    }).sum();
+    let messages: usize = recent
+        .iter()
+        .filter_map(|s| {
+            let (history, authority) = mercury_engine::read_conversation(&s.directory).ok()?;
+            let sent = turn_times(authority.as_ref());
+            Some(
+                history
+                    .turns
+                    .iter()
+                    .enumerate()
+                    // A turn saved without its time is no older than its chat.
+                    .filter(|(index, _)| {
+                        sent.get(index)
+                            .copied()
+                            .unwrap_or_else(|| epoch(&s.created_at))
+                            >= since
+                    })
+                    .map(|(_, turn)| 1 + turn.entries.len())
+                    .sum::<usize>(),
+            )
+        })
+        .sum();
     Ok((recent.len(), messages))
 }
 
@@ -486,7 +611,13 @@ fn grouped_count(count: usize) -> String {
 /// account, so magnitudes are counts labelled as such, spent is zero and the
 /// bar renders full (zero counts render empty), mirroring upstream bars.
 fn usage_bar(kind: &str, count: usize, singular: &str, plural: &str) -> Value {
-    let display = |value: usize| format!("{} {}", grouped_count(value), if value == 1 { singular } else { plural });
+    let display = |value: usize| {
+        format!(
+            "{} {}",
+            grouped_count(value),
+            if value == 1 { singular } else { plural }
+        )
+    };
     json!({"kind":kind,"remaining_display":display(count),"total_display":display(count),
         "spent_display":display(0),
         "pct_used":(kind == "plan" && count > 0).then_some(0),
@@ -505,14 +636,20 @@ fn usage_bars_model(sessions: usize, messages: usize) -> Value {
 
 /// Profile asset extensions and their media types, in upstream lookup order.
 /// The declared type is never trusted: uploads are sniffed by magic bytes.
-const PROFILE_ASSET_EXTS: &[(&str, &str)] = &[("png", "image/png"), ("jpg", "image/jpeg"), ("webp", "image/webp")];
+const PROFILE_ASSET_EXTS: &[(&str, &str)] = &[
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("webp", "image/webp"),
+];
 const PROFILE_ASSET_MAX: usize = 2_000_000;
 
 /// The profile an asset call names. Upstream resolves it from `name` alone;
 /// `profile` is the dispatch routing label, already checked against this gateway.
 fn profile_asset_name(params: &Value) -> std::result::Result<String, RpcError> {
     let requested = optional_string(params, "name")?;
-    let requested = requested.map(str::trim).filter(|name| !name.is_empty())
+    let requested = requested
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
         .ok_or_else(|| RpcError::invalid("name required"))?;
     Ok(requested.to_owned())
 }
@@ -520,10 +657,13 @@ fn profile_asset_name(params: &Value) -> std::result::Result<String, RpcError> {
 /// The only supported asset. Anything else, traversal included, names no file.
 fn profile_asset(params: &Value) -> std::result::Result<String, RpcError> {
     let asset = optional_string(params, "asset")?
-        .map(|asset| asset.trim().to_lowercase()).filter(|asset| !asset.is_empty())
+        .map(|asset| asset.trim().to_lowercase())
+        .filter(|asset| !asset.is_empty())
         .unwrap_or_else(|| "avatar".to_owned());
     if asset != "avatar" {
-        return Err(RpcError::invalid(format!("unknown asset '{asset}' (supported: avatar)")));
+        return Err(RpcError::invalid(format!(
+            "unknown asset '{asset}' (supported: avatar)"
+        )));
     }
     Ok(asset)
 }
@@ -532,7 +672,10 @@ fn profile_asset(params: &Value) -> std::result::Result<String, RpcError> {
 fn profile_asset_clear(params: &Value) -> bool {
     match params.get("clear") {
         Some(Value::Bool(value)) => *value,
-        Some(Value::String(value)) => matches!(value.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"),
+        Some(Value::String(value)) => matches!(
+            value.trim().to_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        ),
         Some(Value::Number(value)) => value.as_f64().is_some_and(|number| number != 0.0),
         _ => false,
     }
@@ -553,11 +696,19 @@ fn sniff_profile_asset(blob: &[u8]) -> Option<&'static str> {
 
 /// Decode a `set_asset` payload: a PNG/JPEG/WebP data URL or bare base64, at most 2MB.
 fn profile_asset_blob(params: &Value) -> std::result::Result<(Vec<u8>, &'static str), RpcError> {
-    let data = optional_string(params, "data")?.filter(|data| !data.is_empty())
+    let data = optional_string(params, "data")?
+        .filter(|data| !data.is_empty())
         .ok_or_else(|| RpcError::invalid("data required (data URL or base64)"))?;
     let payload = match data.strip_prefix("data:") {
         Some(rest) => match rest.split_once(',') {
-            Some((header, payload)) if matches!(header, "image/png;base64" | "image/jpeg;base64" | "image/webp;base64") => payload,
+            Some((header, payload))
+                if matches!(
+                    header,
+                    "image/png;base64" | "image/jpeg;base64" | "image/webp;base64"
+                ) =>
+            {
+                payload
+            }
             _ => data,
         },
         None => data,
@@ -565,7 +716,10 @@ fn profile_asset_blob(params: &Value) -> std::result::Result<(Vec<u8>, &'static 
     let blob = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, payload)
         .map_err(|_| RpcError::invalid("data is not valid base64"))?;
     if blob.len() > PROFILE_ASSET_MAX {
-        return Err(RpcError::invalid(format!("asset too large ({} bytes; max 2MB)", blob.len())));
+        return Err(RpcError::invalid(format!(
+            "asset too large ({} bytes; max 2MB)",
+            blob.len()
+        )));
     }
     let ext = sniff_profile_asset(&blob)
         .ok_or_else(|| RpcError::invalid("unsupported image format (PNG/JPEG/WebP only)"))?;
@@ -578,12 +732,26 @@ const SPAWN_TREE_INDEX: &str = "_index.jsonl";
 /// The per-session snapshot directory name: upstream keeps alphanumerics, `-` and
 /// `_` and replaces everything else, so a session id can never escape the root.
 fn spawn_tree_session_dir(session_id: &str) -> String {
-    let effective = if session_id.is_empty() { "default" } else { session_id };
+    let effective = if session_id.is_empty() {
+        "default"
+    } else {
+        session_id
+    };
     let sanitized: String = effective
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    if sanitized.is_empty() { "unknown".to_owned() } else { sanitized }
+    if sanitized.is_empty() {
+        "unknown".to_owned()
+    } else {
+        sanitized
+    }
 }
 
 /// A spawn-tree numeric parameter. Upstream coerces with `float()`, so a numeric
@@ -681,7 +849,9 @@ fn legacy_spawn_tree_entries(dir: &Path) -> Vec<Value> {
         .filter(|path| {
             path.is_file()
                 && path.extension().is_some_and(|ext| ext == "json")
-                && path.file_name().is_some_and(|name| name != SPAWN_TREE_INDEX)
+                && path
+                    .file_name()
+                    .is_some_and(|name| name != SPAWN_TREE_INDEX)
         })
         .collect();
     files.sort();
@@ -708,12 +878,7 @@ fn spawn_tree_entries(dir: &Path) -> Vec<Value> {
         .collect()
 }
 
-fn list_spawn_trees(
-    root: &Path,
-    session_id: &str,
-    cross_session: bool,
-    limit: usize,
-) -> Value {
+fn list_spawn_trees(root: &Path, session_id: &str, cross_session: bool, limit: usize) -> Value {
     let mut dirs = Vec::new();
     if cross_session {
         if let Ok(read) = fs::read_dir(root) {
@@ -727,7 +892,10 @@ fn list_spawn_trees(
     } else {
         dirs.push(root.join(spawn_tree_session_dir(session_id)));
     }
-    let mut entries: Vec<Value> = dirs.iter().flat_map(|dir| spawn_tree_entries(dir)).collect();
+    let mut entries: Vec<Value> = dirs
+        .iter()
+        .flat_map(|dir| spawn_tree_entries(dir))
+        .collect();
     let finished = |entry: &Value| entry["finished_at"].as_f64().unwrap_or(0.0);
     entries.sort_by(|left, right| {
         finished(right)
@@ -821,8 +989,8 @@ fn load_spawn_tree(root: &Path, raw_path: &str) -> std::result::Result<Value, Rp
         Err(_) => {
             // A missing file cannot leak through a symlink, so the lexical
             // check decides here and the read below reports the miss.
-            let absolute = std::path::absolute(&candidate)
-                .map_err(|error| failed(error.to_string()))?;
+            let absolute =
+                std::path::absolute(&candidate).map_err(|error| failed(error.to_string()))?;
             if !absolute.starts_with(&root) {
                 return Err(outside());
             }
@@ -830,8 +998,7 @@ fn load_spawn_tree(root: &Path, raw_path: &str) -> std::result::Result<Value, Rp
         }
     };
     let text = fs::read_to_string(&resolved).map_err(|error| failed(error.to_string()))?;
-    let payload: Value =
-        serde_json::from_str(&text).map_err(|error| failed(error.to_string()))?;
+    let payload: Value = serde_json::from_str(&text).map_err(|error| failed(error.to_string()))?;
     if !payload.is_object() {
         return Err(failed("snapshot is not a JSON object".to_owned()));
     }
@@ -871,29 +1038,48 @@ const BOT_ENVELOPE_TTL_SECONDS: f64 = 900.0;
 const BOT_FAILED_VISIBLE_SECONDS: f64 = 24.0 * 3600.0;
 
 fn bot_handle_valid(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 64
-        && value.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn bot_delivery_id_valid(value: &str) -> bool {
     (32..=64).contains(&value.len())
-        && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Reply ids name one file under `replies/`; a single safe segment is enough
 /// (upstream insists on 32 lowercase hex — Mercury envelope ids from
 /// `bot_relay.deliver` already are, and seeded outbox mail may not be).
 fn bot_reply_id_valid(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128 && !value.starts_with('.') && !value.contains("..")
-        && !value.chars().any(|c| c == '/' || c == '\\' || c == '\0' || c.is_control())
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.starts_with('.')
+        && !value.contains("..")
+        && !value
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c == '\0' || c.is_control())
 }
 
 /// Install root shared by every profile: the parent of `profiles/` when this
 /// gateway's home is a named profile folder, else the home itself.
 fn bot_relay_root(library_root: &Path) -> PathBuf {
-    if library_root.parent().is_some_and(|parent| parent.file_name().is_some_and(|name| name == "profiles")) {
-        library_root.parent().and_then(|parent| parent.parent()).map(Path::to_path_buf)
+    if library_root
+        .parent()
+        .is_some_and(|parent| parent.file_name().is_some_and(|name| name == "profiles"))
+    {
+        library_root
+            .parent()
+            .and_then(|parent| parent.parent())
+            .map(Path::to_path_buf)
             .unwrap_or_else(|| library_root.to_path_buf())
     } else {
         library_root.to_path_buf()
@@ -927,14 +1113,22 @@ fn bot_read_json_file(path: &Path) -> Option<Value> {
 }
 
 fn bot_mtime_epoch(path: &Path) -> f64 {
-    path.metadata().and_then(|meta| meta.modified()).ok()
+    path.metadata()
+        .and_then(|meta| meta.modified())
+        .ok()
         .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0.0, |dur| dur.as_secs_f64())
 }
 
 /// First settled reply stands (upstream `write_reply` idempotency). The file
 /// format lives in the engine's shared bot_relay store.
-fn bot_write_reply(base: &Path, envelope_id: &str, reply: &str, error: &str, reason: &str) -> Result<()> {
+fn bot_write_reply(
+    base: &Path,
+    envelope_id: &str,
+    reply: &str,
+    error: &str,
+    reason: &str,
+) -> Result<()> {
     if !bot_reply_id_valid(envelope_id) {
         anyhow::bail!("invalid envelope id: {envelope_id:?}");
     }
@@ -945,13 +1139,27 @@ fn bot_normalize_roster_row(row: &Value) -> Option<Value> {
     let text = |key: &str| row.get(key).and_then(Value::as_str).map(str::trim);
     let profile = text("profile")?;
     let connection_id = text("connection_id")?;
-    let handle = text("handle").map(|value| value.trim_start_matches('@')).unwrap_or("");
+    let handle = text("handle")
+        .map(|value| value.trim_start_matches('@'))
+        .unwrap_or("");
     if !bot_handle_valid(profile) || !bot_handle_valid(handle) || !bot_handle_valid(connection_id) {
         return None;
     }
-    let clipped = |key: &str, max: usize| text(key).unwrap_or("").chars().take(max).collect::<String>();
-    let description = text("description").unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ")
-        .chars().take(160).collect::<String>();
+    let clipped = |key: &str, max: usize| {
+        text(key)
+            .unwrap_or("")
+            .chars()
+            .take(max)
+            .collect::<String>()
+    };
+    let description = text("description")
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(160)
+        .collect::<String>();
     let mut out = json!({"profile":profile,"handle":handle,"connection_id":connection_id,
         "connection_label":clipped("connection_label", 80),"title":clipped("title", 120),"description":description});
     if let Some(online) = row.get("online").and_then(Value::as_bool) {
@@ -962,43 +1170,71 @@ fn bot_normalize_roster_row(row: &Value) -> Option<Value> {
 
 fn bot_sync_roster(relay_root: &Path, agents: &[Value]) -> Result<usize> {
     let base = bot_relay_dirs(relay_root)?;
-    let mut by_key: std::collections::BTreeMap<(String, String), Value> = std::collections::BTreeMap::new();
+    let mut by_key: std::collections::BTreeMap<(String, String), Value> =
+        std::collections::BTreeMap::new();
     for row in agents.iter().filter_map(bot_normalize_roster_row) {
-        let key = (row["connection_id"].as_str().unwrap_or_default().to_owned(),
-            row["profile"].as_str().unwrap_or_default().to_owned());
+        let key = (
+            row["connection_id"].as_str().unwrap_or_default().to_owned(),
+            row["profile"].as_str().unwrap_or_default().to_owned(),
+        );
         by_key.entry(key).or_insert(row);
     }
     let cleaned: Vec<Value> = by_key.into_values().collect();
     let count = cleaned.len();
-    bot_atomic_write_json(&base.join("remote_roster.json"),
-        &json!({"updated_at":chrono::Utc::now().timestamp(),"agents":cleaned}))?;
+    bot_atomic_write_json(
+        &base.join("remote_roster.json"),
+        &json!({"updated_at":chrono::Utc::now().timestamp(),"agents":cleaned}),
+    )?;
     Ok(count)
 }
 
 fn bot_drain_outbox(relay_root: &Path) -> Result<Vec<Value>> {
     let base = bot_relay_dirs(relay_root)?;
     let now = chrono::Utc::now().timestamp() as f64;
-    let mut paths: Vec<PathBuf> = fs::read_dir(base.join("outbox"))?.flatten().map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json")).collect();
-    paths.sort_by(|a, b| bot_mtime_epoch(a).partial_cmp(&bot_mtime_epoch(b)).unwrap_or(std::cmp::Ordering::Equal)
-        .then_with(|| a.file_name().unwrap_or_default().cmp(b.file_name().unwrap_or_default())));
+    let mut paths: Vec<PathBuf> = fs::read_dir(base.join("outbox"))?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    paths.sort_by(|a, b| {
+        bot_mtime_epoch(a)
+            .partial_cmp(&bot_mtime_epoch(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                a.file_name()
+                    .unwrap_or_default()
+                    .cmp(b.file_name().unwrap_or_default())
+            })
+    });
     let mut out = Vec::new();
     for path in paths {
         // TTL expiry mirrors `claim_pending_envelopes`: an unreadable envelope
         // falls through to the claim instead of expiring.
         if let Some(env) = bot_read_json_file(&path).filter(|value| value.is_object()) {
-            let created = env["created_at"].as_f64().filter(|value| *value > 0.0)
+            let created = env["created_at"]
+                .as_f64()
+                .filter(|value| *value > 0.0)
                 .unwrap_or_else(|| bot_mtime_epoch(&path));
             if now - created > BOT_ENVELOPE_TTL_SECONDS {
-                let _ = bot_write_reply(&base, env["id"].as_str().unwrap_or(""), "", &format!(
-                    "queued message to @{} on {} expired after {}s waiting for the Desktop to drain it — it was NOT delivered. Resend once the Desktop reconnects.",
-                    env["target_handle"].as_str().unwrap_or("?"), env["target_connection"].as_str().unwrap_or("?"),
-                    BOT_ENVELOPE_TTL_SECONDS as i64), "queued_expired");
+                let _ = bot_write_reply(
+                    &base,
+                    env["id"].as_str().unwrap_or(""),
+                    "",
+                    &format!(
+                        "queued message to @{} on {} expired after {}s waiting for the Desktop to drain it — it was NOT delivered. Resend once the Desktop reconnects.",
+                        env["target_handle"].as_str().unwrap_or("?"),
+                        env["target_connection"].as_str().unwrap_or("?"),
+                        BOT_ENVELOPE_TTL_SECONDS as i64
+                    ),
+                    "queued_expired",
+                );
                 let _ = fs::remove_file(&path);
                 continue;
             }
         }
-        let Some(file_name) = path.file_name() else { continue };
+        let Some(file_name) = path.file_name() else {
+            continue;
+        };
         let claimed = base.join("claimed").join(file_name);
         // Atomic claim: upstream renames before parsing, so an unparseable
         // file lands in claimed/ and is dropped from this drain, never returned.
@@ -1014,13 +1250,22 @@ fn bot_drain_outbox(relay_root: &Path) -> Result<Vec<Value>> {
 
 /// (name, home, is_default) for every local profile, default included.
 fn bot_profiles(library: &Library) -> Result<Vec<(String, PathBuf, bool)>> {
-    Ok(library.registry()?.profiles()?.into_iter().map(|profile| (profile.name, profile.path, profile.is_default)).collect())
+    Ok(library
+        .registry()?
+        .profiles()?
+        .into_iter()
+        .map(|profile| (profile.name, profile.path, profile.is_default))
+        .collect())
 }
 
 const DEFAULT_RELAY_HANDLE: &str = "hermes";
 
 fn bot_profile_handle(name: &str, names: &[String]) -> String {
-    if name == "default" && !names.iter().any(|candidate| candidate == DEFAULT_RELAY_HANDLE) {
+    if name == "default"
+        && !names
+            .iter()
+            .any(|candidate| candidate == DEFAULT_RELAY_HANDLE)
+    {
         DEFAULT_RELAY_HANDLE.to_owned()
     } else {
         name.to_owned()
@@ -1031,7 +1276,9 @@ fn bot_profile_handle(name: &str, names: &[String]) -> String {
 /// Preserve the caller's spelling for other receipt authors.
 fn relay_profile_name<'a>(requested: &'a str, profiles: &[(String, PathBuf, bool)]) -> &'a str {
     if requested.eq_ignore_ascii_case(DEFAULT_RELAY_HANDLE)
-        && !profiles.iter().any(|profile| profile.0 == DEFAULT_RELAY_HANDLE)
+        && !profiles
+            .iter()
+            .any(|profile| profile.0 == DEFAULT_RELAY_HANDLE)
     {
         "default"
     } else {
@@ -1039,10 +1286,19 @@ fn relay_profile_name<'a>(requested: &'a str, profiles: &[(String, PathBuf, bool
     }
 }
 
-fn bot_resolve_profile<'a>(profiles: &'a [(String, PathBuf, bool)], requested: &str) -> Option<&'a (String, PathBuf, bool)> {
+fn bot_resolve_profile<'a>(
+    profiles: &'a [(String, PathBuf, bool)],
+    requested: &str,
+) -> Option<&'a (String, PathBuf, bool)> {
     let wanted = relay_profile_name(requested, profiles);
-    profiles.iter().find(|profile| profile.0 == wanted)
-        .or_else(|| profiles.iter().find(|profile| profile.0.eq_ignore_ascii_case(wanted)))
+    profiles
+        .iter()
+        .find(|profile| profile.0 == wanted)
+        .or_else(|| {
+            profiles
+                .iter()
+                .find(|profile| profile.0.eq_ignore_ascii_case(wanted))
+        })
 }
 
 /// The sender stamp stripped and the body collapsed, as upstream `_preview` does.
@@ -1081,47 +1337,94 @@ fn bot_delivery_result(receipt: &Value, home: &Path, id: &str) -> Value {
 
 /// Resolve cancellation authors exactly as delivery resolves receipt authors.
 /// An explicit author identifier takes priority over the sender profile.
-fn bot_expected_author(params: &Value, profiles: &[(String, PathBuf, bool)]) -> std::result::Result<Option<String>, RpcError> {
-    if let Some(author) = optional_string(params, "author_id")?.map(str::trim).filter(|value| !value.is_empty()) {
+fn bot_expected_author(
+    params: &Value,
+    profiles: &[(String, PathBuf, bool)],
+) -> std::result::Result<Option<String>, RpcError> {
+    if let Some(author) = optional_string(params, "author_id")?
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         return Ok(Some(author.strip_prefix("bot:").map_or_else(
-            || format!("bot:{author}"), |sender| format!("bot:{sender}"))));
+            || format!("bot:{author}"),
+            |sender| format!("bot:{sender}"),
+        )));
     }
-    let from = optional_string(params, "from_profile")?.map(str::trim).filter(|value| !value.is_empty() && bot_handle_valid(value));
+    let from = optional_string(params, "from_profile")?
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && bot_handle_valid(value));
     Ok(from.map(|value| format!("bot:{}", relay_profile_name(value, profiles))))
 }
 
 /// The delivery id both cancel and settle name (`id`, `delivery_id` alias),
 /// validated like `bot_relay.deliver`'s.
 fn bot_requested_delivery_id(params: &Value) -> std::result::Result<String, RpcError> {
-    let id = [optional_string(params, "id")?, optional_string(params, "delivery_id")?]
-        .into_iter().flatten().map(str::trim).find(|value| !value.is_empty())
-        .ok_or_else(|| RpcError::new(4090, "invalid_params", "delivery id required"))?
-        .to_owned();
+    let id = [
+        optional_string(params, "id")?,
+        optional_string(params, "delivery_id")?,
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|value| !value.is_empty())
+    .ok_or_else(|| RpcError::new(4090, "invalid_params", "delivery id required"))?
+    .to_owned();
     if !bot_delivery_id_valid(&id) {
-        return Err(RpcError::new(4090, "invalid_params", "delivery id must be 32 to 64 lowercase hex characters"));
+        return Err(RpcError::new(
+            4090,
+            "invalid_params",
+            "delivery id must be 32 to 64 lowercase hex characters",
+        ));
     }
     Ok(id)
 }
 
 /// `profile` on cancel/settle names the target home the receipt lives under
 /// (upstream's authority selector); absent scopes the search install-wide.
-fn bot_relay_scope(params: &Value, profiles: &[(String, PathBuf, bool)]) -> std::result::Result<Option<String>, RpcError> {
-    match optional_string(params, "profile")?.map(str::trim).filter(|value| !value.is_empty()) {
+fn bot_relay_scope(
+    params: &Value,
+    profiles: &[(String, PathBuf, bool)],
+) -> std::result::Result<Option<String>, RpcError> {
+    match optional_string(params, "profile")?
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         Some(requested) => bot_resolve_profile(profiles, requested)
             .map(|resolved| Some(resolved.0.clone()))
-            .ok_or_else(|| RpcError::new(4092, "unknown_profile", format!("no profile '{requested}' on this gateway"))),
+            .ok_or_else(|| {
+                RpcError::new(
+                    4092,
+                    "unknown_profile",
+                    format!("no profile '{requested}' on this gateway"),
+                )
+            }),
         None => Ok(None),
     }
 }
 
-fn bot_write_delivery(target_home: &Path, target_name: &str, target_handle: &str,
-                      sender: Option<&str>, id: &str, message: &str, params: &Value) -> Result<()> {
+fn bot_write_delivery(
+    target_home: &Path,
+    target_name: &str,
+    target_handle: &str,
+    sender: Option<&str>,
+    id: &str,
+    message: &str,
+    params: &Value,
+) -> Result<()> {
     // Forwarded params ride verbatim (from_* stay attribution fields); the
     // profile is re-stamped with the resolved folder id. No author is minted
     // unless params carry one: Mercury derives no authenticated sender
     // identity for relay callers. The envelope+receipt format is shared with
     // the engine's message_agent tool via mercury_engine::bot_relay.
-    mercury_engine::bot_relay::write_delivery(target_home, target_name, target_handle, sender, id, message, params)
+    mercury_engine::bot_relay::write_delivery(
+        target_home,
+        target_name,
+        target_handle,
+        sender,
+        id,
+        message,
+        params,
+    )
 }
 
 fn bot_list_sender_deliveries(profiles: &[(String, PathBuf, bool)], sender: &str) -> Vec<Value> {
@@ -1131,13 +1434,17 @@ fn bot_list_sender_deliveries(profiles: &[(String, PathBuf, bool)], sender: &str
     let mut rows = Vec::new();
     for (name, home, _) in profiles.iter().filter(|profile| profile.0 != sender) {
         let dir = home.join("runtime").join("bot_live_delivery");
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             if !path.extension().is_some_and(|ext| ext == "json") {
                 continue;
             }
-            let Some(record) = bot_read_json_file(&path).filter(|value| value.is_object()) else { continue };
+            let Some(record) = bot_read_json_file(&path).filter(|value| value.is_object()) else {
+                continue;
+            };
             let status = record["status"].as_str().unwrap_or("");
             let failed = matches!(status, "failed" | "cancelled" | "ambiguous");
             if !failed && !matches!(status, "queued" | "claimed" | "canonical") {
@@ -1153,7 +1460,13 @@ fn bot_list_sender_deliveries(profiles: &[(String, PathBuf, bool)], sender: &str
             // Mercury keeps no admission store to join against, so a pending
             // receipt reads queued/claimed from its own status alone; the
             // upstream `waiting_on_you` state needs the target's live owner.
-            let state = if failed { "failed" } else if status == "claimed" { "claimed" } else { "queued" };
+            let state = if failed {
+                "failed"
+            } else if status == "claimed" {
+                "claimed"
+            } else {
+                "queued"
+            };
             let mut row = json!({"delivery_id":path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default(),
                 "target":name,"target_handle":bot_profile_handle(name, &names),"state":state,"since":since,
                 "preview":bot_preview(record["message"].as_str().unwrap_or(""))});
@@ -1161,9 +1474,17 @@ fn bot_list_sender_deliveries(profiles: &[(String, PathBuf, bool)], sender: &str
                 let reason = if status == "ambiguous" {
                     "unknown_outcome".to_owned()
                 } else if status == "cancelled" {
-                    record["reason"].as_str().filter(|value| !value.is_empty()).unwrap_or("cancelled").to_owned()
+                    record["reason"]
+                        .as_str()
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or("cancelled")
+                        .to_owned()
                 } else {
-                    record["reason"].as_str().filter(|value| !value.is_empty()).unwrap_or("unknown").to_owned()
+                    record["reason"]
+                        .as_str()
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or("unknown")
+                        .to_owned()
                 };
                 row["reason"] = json!(reason);
                 if let Some(error) = record["error"].as_str().filter(|value| !value.is_empty()) {
@@ -1173,7 +1494,12 @@ fn bot_list_sender_deliveries(profiles: &[(String, PathBuf, bool)], sender: &str
             rows.push(row);
         }
     }
-    rows.sort_by(|a, b| b["since"].as_f64().partial_cmp(&a["since"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
+    rows.sort_by(|a, b| {
+        b["since"]
+            .as_f64()
+            .partial_cmp(&a["since"].as_f64())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     rows
 }
 
@@ -1182,8 +1508,13 @@ fn bot_list_sender_deliveries(profiles: &[(String, PathBuf, bool)], sender: &str
 fn pin_profile_model(home: &Path, model: &str) -> Result<()> {
     use std::io::Write as _;
     let path = home.join("desktop-preferences.json");
-    let mut prefs: Value = fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_else(|| json!({}));
-    let fields = prefs.as_object_mut().ok_or_else(|| anyhow::anyhow!("Invalid desktop preferences"))?;
+    let mut prefs: Value = fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| json!({}));
+    let fields = prefs
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("Invalid desktop preferences"))?;
     fields.insert("model".to_owned(), json!(model));
     let mut file = tempfile::NamedTempFile::new_in(home)?;
     serde_json::to_writer_pretty(file.as_file(), &prefs)?;
@@ -1206,14 +1537,14 @@ fn unlink_profile_assets(dir: &Path, asset: &str) -> Result<usize> {
     Ok(removed)
 }
 
-mod cache_maintenance;
 mod btw;
+mod cache_maintenance;
 mod connectors;
 mod delegation;
 mod dispatch;
-mod mcp;
 mod external_routine;
 mod images;
+mod mcp;
 pub(crate) const PDF_MAX_BYTES: u64 = 50 * 1024 * 1024;
 // Leave room for base64 expansion and the request envelope in a 6 MiB WebSocket frame.
 pub(crate) const PDF_INLINE_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -1230,8 +1561,8 @@ mod workspace_move;
 
 #[cfg(test)]
 use small_verbs::{
-    apple_languages_first, locale_conf_value, machine_facts_cached, meminfo_ram_gb, proc_field,
-    project_facts_for, project_root_for, run_probe_with_timeout, MACHINE_FACTS_TTL,
+    MACHINE_FACTS_TTL, apple_languages_first, locale_conf_value, machine_facts_cached,
+    meminfo_ram_gb, proc_field, project_facts_for, project_root_for, run_probe_with_timeout,
 };
 
 /// One `cron.manage` list row, shared with the native cron methods.
@@ -1291,9 +1622,14 @@ fn cron_status_shape(run: &cron::Run, job: Option<&cron::Job>) -> Value {
 
 fn cron_rpc_error(error: anyhow::Error) -> RpcError {
     let message = error.to_string();
-    if message.contains("not found") || message.contains("No such job") || message.contains("Run no longer exists") {
+    if message.contains("not found")
+        || message.contains("No such job")
+        || message.contains("Run no longer exists")
+    {
         RpcError::new(4004, "not_found", message)
-    } else if message.contains("Invalid trigger identity") || message.contains("already has a running occurrence") {
+    } else if message.contains("Invalid trigger identity")
+        || message.contains("already has a running occurrence")
+    {
         RpcError::invalid(message)
     } else {
         RpcError::internal(message)
@@ -1311,13 +1647,26 @@ fn cron_find_job(store: &cron::Store, wanted: &str) -> anyhow::Result<cron::Job>
     match named.as_slice() {
         [job] => Ok((*job).clone()),
         [] => anyhow::bail!("No such job"),
-        named => anyhow::bail!("Several jobs are named {wanted}; use one of their IDs: {}",
-            named.iter().map(|job| job.id.as_str()).collect::<Vec<_>>().join(", ")),
+        named => anyhow::bail!(
+            "Several jobs are named {wanted}; use one of their IDs: {}",
+            named
+                .iter()
+                .map(|job| job.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 
-fn cron_admission(store: &cron::Store, admission_id: &str) -> anyhow::Result<Option<(cron::Run, Option<cron::Job>)>> {
-    let Some(run) = store.all_runs()?.into_iter().find(|run| run.id == admission_id) else {
+fn cron_admission(
+    store: &cron::Store,
+    admission_id: &str,
+) -> anyhow::Result<Option<(cron::Run, Option<cron::Job>)>> {
+    let Some(run) = store
+        .all_runs()?
+        .into_iter()
+        .find(|run| run.id == admission_id)
+    else {
         return Ok(None);
     };
     let job = match run.gateway_job.as_ref().map(|job| (**job).clone()) {
@@ -1332,13 +1681,29 @@ fn cron_admission(store: &cron::Store, admission_id: &str) -> anyhow::Result<Opt
 /// `ProfileSettings::tool_enabled` gates it with.
 fn tool_setting_key(name: &str) -> Option<&'static str> {
     Some(match name {
-        "file" | "list_directory" | "read_file" | "write_file" | "patch" | "search_files"
+        "file"
+        | "list_directory"
+        | "read_file"
+        | "write_file"
+        | "patch"
+        | "search_files"
         | "read_channel_attachment" => "file_tools",
         "terminal" | "process_manage" => "terminal_tools",
         "skills" | "skills_list" | "skill_view" | "skill_manage" => "skill_tools",
-        "memory" | "memory_query" | "refine_query" | "traverse_graph" | "archive_search"
-        | "archive_read" | "echo_read" | "create_memory" | "memory_context_retrieval"
-        | "memory_read" | "memory_traverse" | "list_pins" | "pin_anchor" | "modify_anchor"
+        "memory"
+        | "memory_query"
+        | "refine_query"
+        | "traverse_graph"
+        | "archive_search"
+        | "archive_read"
+        | "echo_read"
+        | "create_memory"
+        | "memory_context_retrieval"
+        | "memory_read"
+        | "memory_traverse"
+        | "list_pins"
+        | "pin_anchor"
+        | "modify_anchor"
         | "delete_anchor" => "memory_tool",
         "get_current_time" => "clock_tools",
         _ => return None,
@@ -1347,13 +1712,29 @@ fn tool_setting_key(name: &str) -> Option<&'static str> {
 
 fn toolsets(settings: &ProfileSettings) -> Vec<Value> {
     let groups: [(&str, &str, &[&str]); 4] = [
-        ("file", "Read and change files in the project folder", &["list_directory", "read_file", "write_file", "patch", "search_files"]),
+        (
+            "file",
+            "Read and change files in the project folder",
+            &[
+                "list_directory",
+                "read_file",
+                "write_file",
+                "patch",
+                "search_files",
+            ],
+        ),
         ("terminal", "Run commands", &["terminal", "process_manage"]),
-        ("skills", "Read skills and propose managed changes", &["skills_list", "skill_view", "skill_manage"]),
+        (
+            "skills",
+            "Read skills and propose managed changes",
+            &["skills_list", "skill_view", "skill_manage"],
+        ),
         ("memory", "Remember across conversations", &["memory"]),
     ];
-    let groups = groups.iter().map(|(name, description, names)| json!({"name":name,"description":description,"tool_count":names.len(),
-        "enabled":settings.tool_enabled(names[0]),"tools":names}));
+    let groups = groups.iter().map(|(name, description, names)| {
+        json!({"name":name,"description":description,"tool_count":names.len(),
+        "enabled":settings.tool_enabled(names[0]),"tools":names})
+    });
     #[cfg(feature = "warlock")]
     let groups = groups.chain(std::iter::once({
         let names = mercury_engine::warlock_tool_specs()
@@ -1376,8 +1757,12 @@ fn shown_description(description: &str) -> String {
 
 /// The `/tools` listing grouped by toolset, with each tool's parameters and
 /// profile-enabled flag. A wanted name narrows the listing to that one tool.
-fn tool_show(settings: &ProfileSettings, wanted: Option<&str>) -> std::result::Result<Value, RpcError> {
-    let mut section_of: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+fn tool_show(
+    settings: &ProfileSettings,
+    wanted: Option<&str>,
+) -> std::result::Result<Value, RpcError> {
+    let mut section_of: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
     for toolset in toolsets(settings) {
         let section = toolset["name"].as_str().unwrap_or_default().to_owned();
         for name in toolset["tools"].as_array().into_iter().flatten() {
@@ -1391,34 +1776,61 @@ fn tool_show(settings: &ProfileSettings, wanted: Option<&str>) -> std::result::R
         json!({"name":name,"description":shown_description(function["description"].as_str().unwrap_or_default()),
             "parameters":function["parameters"],"enabled":settings.tool_enabled(name)})
     };
-    let section = |name: &str| section_of.get(name).cloned().unwrap_or_else(|| "unknown".to_owned());
-    let mut sections: std::collections::BTreeMap<String, Vec<Value>> = std::collections::BTreeMap::new();
+    let section = |name: &str| {
+        section_of
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| "unknown".to_owned())
+    };
+    let mut sections: std::collections::BTreeMap<String, Vec<Value>> =
+        std::collections::BTreeMap::new();
     let mut total = 0;
     if let Some(name) = wanted {
         let Some(function) = tools::builtin_tool_spec(name) else {
-            return Err(RpcError::new(4004, "not_found", format!("Unknown tool: {name}")));
+            return Err(RpcError::new(
+                4004,
+                "not_found",
+                format!("Unknown tool: {name}"),
+            ));
         };
-        sections.entry(section(name)).or_default().push(row(&function));
+        sections
+            .entry(section(name))
+            .or_default()
+            .push(row(&function));
         total = 1;
     } else {
         for spec in tools::builtin_tool_specs() {
             let function = &spec["function"];
             let name = function["name"].as_str().unwrap_or_default();
-            sections.entry(section(name)).or_default().push(row(function));
+            sections
+                .entry(section(name))
+                .or_default()
+                .push(row(function));
             total += 1;
         }
         for rows in sections.values_mut() {
             rows.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
         }
     }
-    Ok(json!({"sections":sections.into_iter().map(|(name, tools)| json!({"name":name,"tools":tools})).collect::<Vec<_>>(),"total":total}))
+    Ok(
+        json!({"sections":sections.into_iter().map(|(name, tools)| json!({"name":name,"tools":tools})).collect::<Vec<_>>(),"total":total}),
+    )
 }
 
 /// When each turn was sent, in seconds, from the gateway state saved with a conversation.
 fn turn_times(authority: Option<&Value>) -> std::collections::HashMap<usize, f64> {
-    authority.and_then(|authority| authority["receipts"].as_array()).into_iter().flatten()
-        .filter_map(|receipt| Some((receipt["turn_index"].as_u64()? as usize, receipt["admitted_ns"].as_i64().filter(|ns| *ns > 0)?)))
-        .map(|(index, ns)| (index, ns as f64 / 1e9)).collect()
+    authority
+        .and_then(|authority| authority["receipts"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|receipt| {
+            Some((
+                receipt["turn_index"].as_u64()? as usize,
+                receipt["admitted_ns"].as_i64().filter(|ns| *ns > 0)?,
+            ))
+        })
+        .map(|(index, ns)| (index, ns as f64 / 1e9))
+        .collect()
 }
 
 fn complete_path(base: &Path, word: &str) -> Vec<Value> {
@@ -1430,9 +1842,20 @@ fn complete_path(base: &Path, word: &str) -> Vec<Value> {
         Some(pair) => pair,
         None => ("", word),
     };
-    let mut names: Vec<_> = fs::read_dir(base.join(folder)).into_iter().flatten().flatten()
-        .map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry.path().is_dir()))
-        .filter(|(name, _)| name.to_lowercase().starts_with(&prefix.to_lowercase()) && (prefix.starts_with('.') || !name.starts_with('.')))
+    let mut names: Vec<_> = fs::read_dir(base.join(folder))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| {
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                entry.path().is_dir(),
+            )
+        })
+        .filter(|(name, _)| {
+            name.to_lowercase().starts_with(&prefix.to_lowercase())
+                && (prefix.starts_with('.') || !name.starts_with('.'))
+        })
         .collect();
     names.sort();
     names.into_iter().take(50).map(|(name, dir)| {
@@ -1443,13 +1866,22 @@ fn complete_path(base: &Path, word: &str) -> Vec<Value> {
 
 #[cfg(target_os = "macos")]
 fn battery() -> Option<Value> {
-    let output = std::process::Command::new("/usr/bin/pmset").args(["-g", "batt"]).output().ok()?;
+    let output = std::process::Command::new("/usr/bin/pmset")
+        .args(["-g", "batt"])
+        .output()
+        .ok()?;
     battery_report(&String::from_utf8_lossy(&output.stdout))
 }
 
 #[cfg(any(target_os = "macos", test))]
 fn battery_report(text: &str) -> Option<Value> {
-    let percent = text.split('%').next()?.rsplit(|c: char| !c.is_ascii_digit()).next()?.parse::<u8>().ok()?;
+    let percent = text
+        .split('%')
+        .next()?
+        .rsplit(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse::<u8>()
+        .ok()?;
     Some(json!({"available":true,"percent":percent,"plugged":text.contains("AC Power")}))
 }
 
@@ -1458,7 +1890,11 @@ fn battery() -> Option<Value> {
     let mut plugged = false;
     let mut percent = None;
     for entry in fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
-        let read = |name: &str| fs::read_to_string(entry.path().join(name)).map(|text| text.trim().to_owned()).unwrap_or_default();
+        let read = |name: &str| {
+            fs::read_to_string(entry.path().join(name))
+                .map(|text| text.trim().to_owned())
+                .unwrap_or_default()
+        };
         match read("type").as_str() {
             "Battery" => percent = percent.or_else(|| read("capacity").parse::<u8>().ok()),
             "Mains" | "USB" => plugged |= read("online") == "1",

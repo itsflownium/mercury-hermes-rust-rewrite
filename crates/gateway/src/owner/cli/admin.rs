@@ -120,7 +120,10 @@ pub(super) async fn run(target: Target, args: Vec<String>) -> Result<()> {
     }
     let (method, params) = if args == ["settings", "memory", "notes", "--stdin"] {
         let input = io::stdin();
-        ("memory.notes", read_note(&target, input.lock(), input.is_terminal())?)
+        (
+            "memory.notes",
+            read_note(&target, input.lock(), input.is_terminal())?,
+        )
     } else {
         prepare_request(&target, &args, || {
             let input = io::stdin();
@@ -140,7 +143,9 @@ pub(super) async fn run(target: Target, args: Vec<String>) -> Result<()> {
                         // Read-only help can check native admission after a failed attachment.
                         // Detached help success or a filtered-out command cannot resolve it.
                         if let Err(error) = client.request(method, params).await
-                            && error.reason().is_some_and(|reason| reason != "unknown_command")
+                            && error
+                                .reason()
+                                .is_some_and(|reason| reason != "unknown_command")
                         {
                             return Err(error).with_context(|| format!("{method} failed"));
                         }
@@ -170,7 +175,7 @@ pub(super) async fn run(target: Target, args: Vec<String>) -> Result<()> {
     } else {
         client.request(method, params).await
     }
-        .with_context(|| format!("{method} failed"))?;
+    .with_context(|| format!("{method} failed"))?;
     drop(client);
 
     let mut stdout = io::stdout().lock();
@@ -228,8 +233,14 @@ fn prepare_request(
 }
 
 fn read_note(target: &Target, input: impl Read, terminal: bool) -> Result<Value> {
-    ensure!(matches!(target, Target::Local { .. }), "Select a local profile for private notes");
-    ensure!(!terminal, "Redirect one JSON note request to standard input");
+    ensure!(
+        matches!(target, Target::Local { .. }),
+        "Select a local profile for private notes"
+    );
+    ensure!(
+        !terminal,
+        "Redirect one JSON note request to standard input"
+    );
     let mut bytes = Vec::new();
     input.take(65_537).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 65_536, "The note request exceeds 64 KiB");
@@ -243,9 +254,14 @@ fn read_key(input: impl Read, terminal: bool) -> Result<String> {
     ensure!(!terminal, "Redirect one provider key to standard input");
     // Allow the model.save_key limit plus CRLF and one byte to detect overflow.
     let mut raw = String::new();
-    input.take(4099).read_to_string(&mut raw)
+    input
+        .take(4099)
+        .read_to_string(&mut raw)
         .map_err(|_| anyhow::anyhow!("Could not read a UTF-8 provider key"))?;
-    let key = raw.strip_suffix("\r\n").or_else(|| raw.strip_suffix('\n')).unwrap_or(&raw);
+    let key = raw
+        .strip_suffix("\r\n")
+        .or_else(|| raw.strip_suffix('\n'))
+        .unwrap_or(&raw);
     ensure!(
         !key.trim().is_empty() && key.len() <= 4096 && !key.chars().any(char::is_control),
         "Supply a single provider key of 1 to 4096 UTF-8 bytes"
@@ -316,15 +332,24 @@ fn request(args: &[String]) -> Result<(&'static str, Value)> {
             None,
         ) => {
             set_operand(&mut params, "action", action)?;
-            ("cron.manage", if action == "list" { Optional } else { Required })
+            (
+                "cron.manage",
+                if action == "list" { Optional } else { Required },
+            )
         }
         (Some("inbox"), Some("list"), None, None) => ("inbox.list", Optional),
         (Some("inbox"), Some("read"), None, None) => ("inbox.read", Required),
         _ => bail!("Unknown or incomplete admin command. Use admin --help"),
     };
     match param_use {
-        Required => ensure!(!options.is_empty(), "This admin command requires --params JSON"),
-        Forbidden => ensure!(options.is_empty(), "This admin command does not take --params"),
+        Required => ensure!(
+            !options.is_empty(),
+            "This admin command requires --params JSON"
+        ),
+        Forbidden => ensure!(
+            options.is_empty(),
+            "This admin command does not take --params"
+        ),
         Optional => {}
     }
     Ok((method, Value::Object(params)))
@@ -349,8 +374,15 @@ mod tests {
 
     #[test]
     fn notes_require_a_local_owner_and_a_bounded_json_object() {
-        let remote = Target::Remote { url: "https://example.invalid".into(), token_file: None, tls_ca: None };
-        let local = Target::Local { data_dir: None, profile: None };
+        let remote = Target::Remote {
+            url: "https://example.invalid".into(),
+            token_file: None,
+            tls_ca: None,
+        };
+        let local = Target::Local {
+            data_dir: None,
+            profile: None,
+        };
         let input = br#"{"action":"list","target":"memory"}"#;
         assert!(super::read_note(&remote, &input[..], false).is_err());
         assert!(super::read_note(&local, &input[..], true).is_err());
@@ -362,7 +394,11 @@ mod tests {
         assert_eq!(note["action"], "list");
         data.push(b' ');
         assert!(super::read_note(&local, &data[..], false).is_err());
-        for locale in [Language::English, Language::Simplified, Language::Traditional] {
+        for locale in [
+            Language::English,
+            Language::Simplified,
+            Language::Traditional,
+        ] {
             assert!(help(locale).contains("settings memory notes --stdin"));
         }
     }
@@ -390,7 +426,14 @@ mod tests {
             let input = format!("{exact}{ending}");
             assert_eq!(read_key(input.as_bytes(), false).unwrap(), exact);
         }
-        for bad in [b"" as &[u8], b"  \n", b"marker\nnext", b"marker\n\n", b"marker\0", b"marker\xff"] {
+        for bad in [
+            b"" as &[u8],
+            b"  \n",
+            b"marker\nnext",
+            b"marker\n\n",
+            b"marker\0",
+            b"marker\xff",
+        ] {
             let error = read_key(bad, false).unwrap_err();
             assert!(!format!("{error:#}").contains("marker"));
         }
@@ -402,22 +445,46 @@ mod tests {
 
     #[test]
     fn credential_mutations_require_a_local_owner_and_explicit_input() {
-        let remote = Target::Remote { url: "https://example.invalid".into(), token_file: None, tls_ca: None };
-        let local = Target::Local { data_dir: None, profile: None };
+        let remote = Target::Remote {
+            url: "https://example.invalid".into(),
+            token_file: None,
+            tls_ca: None,
+        };
+        let local = Target::Local {
+            data_dir: None,
+            profile: None,
+        };
         let request = |target, words: &[&str]| {
             let mut args = vec!["settings".into(), "credentials".into()];
             args.extend(words.iter().map(|word| (*word).to_owned()));
-            prepare_request(target, &args, || panic!("unexpected read of standard input"))
+            prepare_request(target, &args, || {
+                panic!("unexpected read of standard input")
+            })
         };
         let args = ["settings", "credentials", "save", "active", "--key-stdin"].map(String::from);
         let save = prepare_request(&local, &args, || Ok("key-fixture".into())).unwrap();
-        assert_eq!(save, ("model.save_key", serde_json::json!({"slug":"active", "api_key":"key-fixture"})));
+        assert_eq!(
+            save,
+            (
+                "model.save_key",
+                serde_json::json!({"slug":"active", "api_key":"key-fixture"})
+            )
+        );
         let get = ["settings", "provider", "get"].map(String::from);
-        assert_eq!(prepare_request(&local, &get, || unreachable!()).unwrap().0, "provider.get");
+        assert_eq!(
+            prepare_request(&local, &get, || unreachable!()).unwrap().0,
+            "provider.get"
+        );
         let other = ["sessions", "credentials", "status"].map(String::from);
         assert!(prepare_request(&local, &other, || unreachable!()).is_err());
-        assert_eq!(request(&remote, &["status"]).unwrap(), ("setup.status", serde_json::json!({})));
-        for args in [&["save", "active", "--key-stdin"][..], &["disconnect", "active"]] {
+        assert_eq!(
+            request(&remote, &["status"]).unwrap(),
+            ("setup.status", serde_json::json!({}))
+        );
+        for args in [
+            &["save", "active", "--key-stdin"][..],
+            &["disconnect", "active"],
+        ] {
             let error = request(&remote, args).unwrap_err();
             assert!(error.to_string().contains("local profile"));
         }
@@ -434,7 +501,10 @@ mod tests {
         }
         assert_eq!(
             request(&local, &["disconnect", "my-endpoint"]).unwrap(),
-            ("model.disconnect", serde_json::json!({"slug": "my-endpoint"}))
+            (
+                "model.disconnect",
+                serde_json::json!({"slug": "my-endpoint"})
+            )
         );
     }
 

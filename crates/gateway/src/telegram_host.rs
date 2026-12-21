@@ -8,7 +8,10 @@ use std::{
     sync::{Arc, Mutex as StdMutex, Weak},
     time::Duration,
 };
-use tokio::{sync::{Mutex, mpsc, oneshot}, task::JoinHandle};
+use tokio::{
+    sync::{Mutex, mpsc, oneshot},
+    task::JoinHandle,
+};
 use tokio_util::sync::CancellationToken;
 use worker::Connector;
 pub(super) use worker::{legacy_submission_key, submission_key};
@@ -141,7 +144,9 @@ impl Host {
         let mut active = self.active.lock().await;
         let admission_owner = owner.as_ref().and_then(Weak::upgrade);
         if self.shutdown.is_cancelled()
-            || admission_owner.as_ref().is_some_and(|owner| !owner.is_accepting_work())
+            || admission_owner
+                .as_ref()
+                .is_some_and(|owner| !owner.is_accepting_work())
         {
             return Ok(None);
         }
@@ -187,7 +192,8 @@ impl Host {
             }
         } else {
             verify.await
-        }.map_err(|e| e.to_string())?;
+        }
+        .map_err(|e| e.to_string())?;
         if settings
             .bot
             .as_ref()
@@ -223,9 +229,7 @@ impl Host {
         *lock(&last_error) = None;
         let task = tokio::spawn(async move {
             let _lease = lease;
-            let result = connector
-                .run(owner, checks)
-                .await;
+            let result = connector.run(owner, checks).await;
             if let Err(error) = result {
                 *lock(&last_error) = Some(error);
             }
@@ -314,7 +318,11 @@ impl Host {
     }
 
     pub(crate) async fn drain_pending(&self) -> bool {
-        let check = self.active.lock().await.as_ref()
+        let check = self
+            .active
+            .lock()
+            .await
+            .as_ref()
             .filter(|active| !active.task.is_finished())
             .and_then(|active| active.drain_check.clone());
         let Some(check) = check else { return false };

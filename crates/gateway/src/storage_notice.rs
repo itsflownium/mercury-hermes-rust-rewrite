@@ -53,7 +53,10 @@ pub(super) fn cause(error: &anyhow::Error) -> Cause {
             _ => {}
         }
     }
-    if let Some(code) = error.downcast_ref::<rusqlite::Error>().and_then(|e| e.sqlite_error_code()) {
+    if let Some(code) = error
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(|e| e.sqlite_error_code())
+    {
         match code {
             ErrorCode::DiskFull => return Cause::DiskFull,
             ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => return Cause::Locked,
@@ -75,7 +78,8 @@ pub(super) fn cause(error: &anyhow::Error) -> Cause {
     {
         return Cause::DiskFull;
     }
-    if text.contains("readonly") || text.contains("read-only") || text.contains("permission denied") {
+    if text.contains("readonly") || text.contains("read-only") || text.contains("permission denied")
+    {
         return Cause::ReadOnly;
     }
     if text.contains("malformed") || text.contains("not a database") {
@@ -123,7 +127,13 @@ mod tests {
         let codes: Vec<_> = CAUSES.iter().map(|cause| cause.code()).collect();
         assert_eq!(
             codes,
-            ["disk_full", "storage_locked", "storage_readonly", "storage_corrupt", "storage_unavailable"],
+            [
+                "disk_full",
+                "storage_locked",
+                "storage_readonly",
+                "storage_corrupt",
+                "storage_unavailable"
+            ],
             "a client keys on these codes, so two causes must never share one"
         );
         for cause in CAUSES {
@@ -131,7 +141,10 @@ mod tests {
             assert!(warning.starts_with("This reply was not saved"), "{warning}");
             assert!(!cause.action().is_empty());
             assert!(warning.ends_with(cause.action()), "{warning}");
-            assert!(warning.contains("already"), "warn about possible side effects");
+            assert!(
+                warning.contains("already"),
+                "warn about possible side effects"
+            );
             assert!(!warning.contains("send the message again"));
         }
     }
@@ -150,7 +163,10 @@ mod tests {
 
     #[test]
     fn sqlite_codes_survive_context_without_an_english_message() {
-        use rusqlite::ffi::{SQLITE_BUSY, SQLITE_CORRUPT, SQLITE_FULL, SQLITE_IOERR, SQLITE_LOCKED, SQLITE_NOTADB, SQLITE_PERM, SQLITE_READONLY};
+        use rusqlite::ffi::{
+            SQLITE_BUSY, SQLITE_CORRUPT, SQLITE_FULL, SQLITE_IOERR, SQLITE_LOCKED, SQLITE_NOTADB,
+            SQLITE_PERM, SQLITE_READONLY,
+        };
         for (code, expected) in [
             (SQLITE_FULL, Cause::DiskFull),
             (SQLITE_BUSY, Cause::Locked),
@@ -161,8 +177,14 @@ mod tests {
             (SQLITE_NOTADB, Cause::Corrupt),
             (SQLITE_IOERR, Cause::Unavailable),
         ] {
-            let failed = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some("fixture".into()));
-            assert_eq!(cause(&anyhow::Error::new(failed).context("profile unavailable")), expected);
+            let failed = rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(code),
+                Some("fixture".into()),
+            );
+            assert_eq!(
+                cause(&anyhow::Error::new(failed).context("profile unavailable")),
+                expected
+            );
         }
     }
 
@@ -173,11 +195,17 @@ mod tests {
         assert_eq!(text("database or disk is full"), Cause::DiskFull);
         assert_eq!(text("no space left on device"), Cause::DiskFull);
         assert_eq!(text("disk full"), Cause::DiskFull);
-        assert_eq!(text("SQLITE_FULL: database or disk is full"), Cause::DiskFull);
+        assert_eq!(
+            text("SQLITE_FULL: database or disk is full"),
+            Cause::DiskFull
+        );
         assert_eq!(text("Disk quota exceeded"), Cause::DiskFull);
         assert_eq!(text("edquot: write failed"), Cause::DiskFull);
         assert_eq!(text("a buffer is full"), Cause::Unavailable);
-        assert_eq!(text("attempt to write a readonly database"), Cause::ReadOnly);
+        assert_eq!(
+            text("attempt to write a readonly database"),
+            Cause::ReadOnly
+        );
         assert_eq!(text("read-only file system"), Cause::ReadOnly);
         assert_eq!(text("permission denied"), Cause::ReadOnly);
         assert_eq!(text("database disk image is malformed"), Cause::Corrupt);

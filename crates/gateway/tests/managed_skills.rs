@@ -463,8 +463,13 @@ async fn managed_skill_review_is_private_exact_and_persistent() {
     .unwrap();
     assert_eq!(approved["id"], proposal_id);
     assert_eq!(approved["status"], "approved");
-    let graph = private_request(home.path(), "skill.learning.graph", json!({"name":"aurora"}))
-        .await.unwrap();
+    let graph = private_request(
+        home.path(),
+        "skill.learning.graph",
+        json!({"name":"aurora"}),
+    )
+    .await
+    .unwrap();
     let skill = &graph["skills"][0];
     assert_eq!(skill["origin"], "agent_authored");
     assert_eq!(skill["revisions"][0]["session_id"], sid);

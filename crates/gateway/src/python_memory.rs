@@ -389,7 +389,9 @@ impl Shared {
             eprintln!("Python memory handoff for {id}: {error:#}");
         }
         let mut source = self.read_python_source(&id).await.ok()??;
-        source.route = admission.bound_route(self.library.root(), source.route.config.clone()).ok()?;
+        source.route = admission
+            .bound_route(self.library.root(), source.route.config.clone())
+            .ok()?;
         match self.open_python_memory(&source, selection, &mut lane).await {
             Ok(handle) => {
                 if handle.is_some() {
@@ -524,13 +526,21 @@ impl Shared {
             .map(|live| {
                 let settings = lock(&live.settings);
                 let config = lock(&live.config).clone();
-                mercury_engine::inference::ProviderRoute::new(config, settings.generation_options.provider_group.clone())
+                mercury_engine::inference::ProviderRoute::new(
+                    config,
+                    settings.generation_options.provider_group.clone(),
+                )
             })
             .unwrap_or_else(|| {
                 let (mut config, group) = if let Some(endpoint) = &settings.model_endpoint {
                     (
-                        endpoint.load(self.library.root(), &self.provider())
-                            .unwrap_or_else(|_| provider_catalog::changed_provider(settings.model.clone().unwrap_or_default())),
+                        endpoint
+                            .load(self.library.root(), &self.provider())
+                            .unwrap_or_else(|_| {
+                                provider_catalog::changed_provider(
+                                    settings.model.clone().unwrap_or_default(),
+                                )
+                            }),
                         settings.generation_options.provider_group.clone(),
                     )
                 } else {
@@ -652,19 +662,24 @@ impl Shared {
                 .await?;
                 continue;
             }
-            source.route = match receipt.bound_route(self.library.root(), source.route.config.clone()) {
-                Ok(route) => route,
-                Err(error) => {
-                    self.update_python_delivery(
-                        &source.summary,
-                        receipt,
-                        PythonDelivery::Pending,
-                        PythonDelivery::Ineligible,
-                    ).await?;
-                    eprintln!("Python memory handoff {id}/{} skipped: {error:#}", receipt.id);
-                    continue;
-                }
-            };
+            source.route =
+                match receipt.bound_route(self.library.root(), source.route.config.clone()) {
+                    Ok(route) => route,
+                    Err(error) => {
+                        self.update_python_delivery(
+                            &source.summary,
+                            receipt,
+                            PythonDelivery::Pending,
+                            PythonDelivery::Ineligible,
+                        )
+                        .await?;
+                        eprintln!(
+                            "Python memory handoff {id}/{} skipped: {error:#}",
+                            receipt.id
+                        );
+                        continue;
+                    }
+                };
             let history = source.history_for(selection, Some(index));
             let messages = provider_messages(&source.history, &history, index, &source.protected());
             let user_uid = format!("generation-{}-user", receipt.generation);
@@ -1034,10 +1049,14 @@ impl Shared {
         let summary = self.library.session(id).ok();
         let mut providers = BTreeSet::new();
         if let Some(summary) = &summary {
-            if let Some(authority) = CommittedRecord::read(&summary.directory)?.and_then(|committed| committed.authority) {
-                providers.extend(authority.receipts.into_iter().filter_map(|receipt| {
-                    receipt.python_selection.map(|selection| selection.id)
-                }));
+            if let Some(authority) =
+                CommittedRecord::read(&summary.directory)?.and_then(|committed| committed.authority)
+            {
+                providers.extend(
+                    authority.receipts.into_iter().filter_map(|receipt| {
+                        receipt.python_selection.map(|selection| selection.id)
+                    }),
+                );
             }
         }
         let _order = lock(&self.python_memory.fence_files);

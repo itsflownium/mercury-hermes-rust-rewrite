@@ -399,24 +399,68 @@ async fn stock_owner_oauth_checks_signed_identity_and_single_use_before_admissio
     provider.abort();
 }
 
-async fn check_browser_inbox(client: &Client, gateway: &RunningGateway, cookie: &str, native: &str) {
+async fn check_browser_inbox(
+    client: &Client,
+    gateway: &RunningGateway,
+    cookie: &str,
+    native: &str,
+) {
     let base = gateway.http_url();
-    let page = client.get(format!("{base}/")).header(header::HOST, HOST)
-        .header(header::COOKIE, cookie).send().await.unwrap().text().await.unwrap();
-    let scope = page.split_once("data-scope=\"").unwrap().1.split('"').next().unwrap();
+    let page = client
+        .get(format!("{base}/"))
+        .header(header::HOST, HOST)
+        .header(header::COOKIE, cookie)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let scope = page
+        .split_once("data-scope=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
     assert_eq!(scope.len(), 64);
     let ms = chrono::Utc::now().timestamp_millis();
     let mut body = json!({"scope":scope,"name":"Daily","prompt":"Report","schedule":"in 5m",
         "request_id":format!("{:08x}-{:04x}-7000-8000-000000000001", ms >> 16, ms & 0xffff)});
-    let post = || client.post(format!("{base}/api/webapp/inbox/routines")).header(header::HOST, HOST);
-    let create = || post().header(header::ORIGIN, ORIGIN).header(header::COOKIE, cookie);
+    let post = || {
+        client
+            .post(format!("{base}/api/webapp/inbox/routines"))
+            .header(header::HOST, HOST)
+    };
+    let create = || {
+        post()
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::COOKIE, cookie)
+    };
     let status = async |request: reqwest::RequestBuilder| request.send().await.unwrap().status();
-    assert_eq!(status(post().header(header::COOKIE, cookie).json(&body)).await, StatusCode::FORBIDDEN);
-    assert_eq!(status(post().header(header::ORIGIN, ORIGIN).bearer_auth(native).json(&body)).await, StatusCode::FORBIDDEN);
+    assert_eq!(
+        status(post().header(header::COOKIE, cookie).json(&body)).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        status(
+            post()
+                .header(header::ORIGIN, ORIGIN)
+                .bearer_auth(native)
+                .json(&body)
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
     let mut wrong_profile = body.clone();
     wrong_profile["scope"] = json!("other");
-    assert_eq!(status(create().json(&wrong_profile)).await, StatusCode::FORBIDDEN);
-    for field in ["deliver", "script", "workdir", "model", "provider", "monitor", "action"] {
+    assert_eq!(
+        status(create().json(&wrong_profile)).await,
+        StatusCode::FORBIDDEN
+    );
+    for field in [
+        "deliver", "script", "workdir", "model", "provider", "monitor", "action",
+    ] {
         let mut other = body.clone();
         other[field] = json!("unexpected");
         assert_eq!(status(create().json(&other)).await, StatusCode::BAD_REQUEST);
@@ -458,7 +502,10 @@ async fn desktop_handoff_redeems_once_and_preserves_identity_on_gateway_transpor
     let access = tokens["access_token"].as_str().unwrap();
     let refresh = tokens["refresh_token"].as_str().unwrap();
     let login = lock(&gateway.shared.auth.sign_ins).native[access]
-        .identity.verified.clone().unwrap();
+        .identity
+        .verified
+        .clone()
+        .unwrap();
     assert!(tokens.get("login_id").is_none());
     assert!(gateway.shared.auth.verified_login_is_live(&login));
 
@@ -601,7 +648,11 @@ async fn desktop_handoff_redeems_once_and_preserves_identity_on_gateway_transpor
     let browser_token = browser_session.split_once('=').unwrap().1;
     assert_eq!(
         lock(&gateway.shared.auth.sign_ins).browser[browser_token]
-            .identity.verified.as_ref().unwrap().id(),
+            .identity
+            .verified
+            .as_ref()
+            .unwrap()
+            .id(),
         login.id(),
     );
     assert_eq!(
@@ -666,7 +717,11 @@ async fn desktop_handoff_redeems_once_and_preserves_identity_on_gateway_transpor
     let renewed = refreshed["access_token"].as_str().unwrap();
     assert_eq!(
         lock(&gateway.shared.auth.sign_ins).native[renewed]
-            .identity.verified.as_ref().unwrap().id(),
+            .identity
+            .verified
+            .as_ref()
+            .unwrap()
+            .id(),
         login.id(),
     );
     assert_eq!(
@@ -818,9 +873,15 @@ async fn exercise_admitted_member(disable_teams: bool) {
             .header(header::HOST, HOST)
             .bearer_auth(access)
     };
-    let denied = client.post(format!("{base}/api/webapp/inbox/routines"))
-        .header(header::HOST, HOST).header(header::ORIGIN, ORIGIN)
-        .bearer_auth(access).json(&json!({})).send().await.unwrap();
+    let denied = client
+        .post(format!("{base}/api/webapp/inbox/routines"))
+        .header(header::HOST, HOST)
+        .header(header::ORIGIN, ORIGIN)
+        .bearer_auth(access)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     let rows = ok(member_request("/api/sessions").send().await.unwrap()).await;
     assert_eq!(rows["total"], 1);
@@ -830,7 +891,10 @@ async fn exercise_admitted_member(disable_teams: bool) {
         .await
         .unwrap();
     assert_eq!(run.status(), StatusCode::FORBIDDEN);
-    assert_eq!(run.json::<Value>().await.unwrap()["error"]["data"]["reason"], "permission_denied");
+    assert_eq!(
+        run.json::<Value>().await.unwrap()["error"]["data"]["reason"],
+        "permission_denied"
+    );
     for suffix in ["messages", "messages/1"] {
         assert_eq!(
             member_request(&format!("/api/sessions/{}/{suffix}", private.id))

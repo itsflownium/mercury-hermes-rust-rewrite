@@ -1,6 +1,6 @@
-use anyhow::{Context, Result};
 #[cfg(windows)]
 use anyhow::ensure;
+use anyhow::{Context, Result};
 #[cfg(windows)]
 use futures_util::SinkExt;
 use futures_util::StreamExt;
@@ -13,12 +13,12 @@ use tempfile::tempdir;
 #[cfg(windows)]
 #[path = "../../engine/test_support/terminal_host.rs"]
 mod fixture_host;
+#[cfg(windows)]
+use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
     tungstenite::{Error as WsError, http::StatusCode},
 };
-#[cfg(windows)]
-use tokio_tungstenite::tungstenite::Message;
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 async fn ticket(g: &RunningGateway, scope: &str) -> Result<String> {
     let v = reqwest::Client::new()
@@ -226,8 +226,12 @@ async fn windows_child_survives_gateway_restart() -> Result<()> {
     first.close(None).await?;
     drop(first);
     g.shutdown().await?;
-    let g = gateway(dir.path()).await.context("restart the original terminal gateway")?;
-    let foreign = gateway(other.path()).await.context("start a separate profile gateway")?;
+    let g = gateway(dir.path())
+        .await
+        .context("restart the original terminal gateway")?;
+    let foreign = gateway(other.path())
+        .await
+        .context("start a separate profile gateway")?;
     let mut denied = connect(&foreign, &format!("attach={id}")).await?;
     assert!(
         matches!(denied.next().await,Some(Ok(Message::Close(Some(f)))) if u16::from(f.code)==4410)

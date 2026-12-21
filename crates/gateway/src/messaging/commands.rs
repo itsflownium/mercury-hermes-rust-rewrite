@@ -58,19 +58,44 @@ pub enum Command {
     Status,
     Queue,
     History,
-    Cpa { args: String, #[serde(default)] private: bool },
-    SpokenReplies { change: SpokenReplyChange },
-    Mute { change: super::MuteChange },
+    Cpa {
+        args: String,
+        #[serde(default)]
+        private: bool,
+    },
+    SpokenReplies {
+        change: SpokenReplyChange,
+    },
+    Mute {
+        change: super::MuteChange,
+    },
     Reset,
-    SelectModel { model: String },
-    ChannelModel { args: String },
-    SelectProfileModel { model: String },
+    SelectModel {
+        model: String,
+    },
+    ChannelModel {
+        args: String,
+    },
+    SelectProfileModel {
+        model: String,
+    },
     ModelPicker,
-    ChooseProfileModel { picker: String, message: String, option: usize },
-    UseSkill { skill: String, input: String },
-    Background { text: String },
+    ChooseProfileModel {
+        picker: String,
+        message: String,
+        option: usize,
+    },
+    UseSkill {
+        skill: String,
+        input: String,
+    },
+    Background {
+        text: String,
+    },
     SetHome,
-    FetchResult { action: String },
+    FetchResult {
+        action: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -137,13 +162,19 @@ pub const COMMANDS: &[CommandDescriptor] = &[
     },
     CommandDescriptor {
         name: "cpa",
-        arguments: &[CommandArgument { name: "args", kind: ArgumentKind::Text }],
+        arguments: &[CommandArgument {
+            name: "args",
+            kind: ArgumentKind::Text,
+        }],
         operator: true,
         audience: InvocationAudience::Requester,
     },
     CommandDescriptor {
         name: "mute",
-        arguments: &[CommandArgument { name: "duration", kind: ArgumentKind::Text }],
+        arguments: &[CommandArgument {
+            name: "duration",
+            kind: ArgumentKind::Text,
+        }],
         operator: true,
         audience: InvocationAudience::Requester,
     },
@@ -205,26 +236,50 @@ pub const COMMANDS: &[CommandDescriptor] = &[
 
 impl Command {
     pub(super) fn uses_scoped_grant(&self) -> bool {
-        matches!(self, Self::Background { .. } | Self::History | Self::SpokenReplies { .. } | Self::Mute { .. })
+        matches!(
+            self,
+            Self::Background { .. }
+                | Self::History
+                | Self::SpokenReplies { .. }
+                | Self::Mute { .. }
+        )
     }
 
     pub(super) fn operator(&self) -> bool {
-        matches!(self, Self::SelectModel { .. } | Self::SelectProfileModel { .. }
-            | Self::ModelPicker | Self::ChooseProfileModel { .. } | Self::ChannelModel { .. } | Self::SetHome | Self::Reset
-            | Self::Cpa { .. } | Self::SpokenReplies { change: SpokenReplyChange::Toggle | SpokenReplyChange::Set(_) }
-            | Self::Mute { .. })
+        matches!(
+            self,
+            Self::SelectModel { .. }
+                | Self::SelectProfileModel { .. }
+                | Self::ModelPicker
+                | Self::ChooseProfileModel { .. }
+                | Self::ChannelModel { .. }
+                | Self::SetHome
+                | Self::Reset
+                | Self::Cpa { .. }
+                | Self::SpokenReplies {
+                    change: SpokenReplyChange::Toggle | SpokenReplyChange::Set(_)
+                }
+                | Self::Mute { .. }
+        )
     }
 
     pub(super) fn uses_profile_model(&self) -> bool {
-        matches!(self, Self::SelectProfileModel { .. } | Self::ModelPicker | Self::ChooseProfileModel { .. })
+        matches!(
+            self,
+            Self::SelectProfileModel { .. } | Self::ModelPicker | Self::ChooseProfileModel { .. }
+        )
     }
 
     pub(super) fn valid(&self) -> bool {
         match self {
-            Self::SelectModel { model } | Self::SelectProfileModel { model } => profile_models::valid_model(model),
-            Self::ChooseProfileModel { picker, message, option } => {
-                valid_id(picker) && valid_id(message) && *option < profile_models::MAX_CHOICES
+            Self::SelectModel { model } | Self::SelectProfileModel { model } => {
+                profile_models::valid_model(model)
             }
+            Self::ChooseProfileModel {
+                picker,
+                message,
+                option,
+            } => valid_id(picker) && valid_id(message) && *option < profile_models::MAX_CHOICES,
             Self::UseSkill { skill, input } => {
                 valid_id(skill)
                     && input.len() <= super::runtime::MAX_TEXT
@@ -394,9 +449,15 @@ impl Ingress {
                 let outcome = db(scope.store.invocation(&route, &event.id, &event.sender.id))?;
                 if matches!(
                     &outcome,
-                    Some(InvocationOutcome::HistoryCursor(_) | InvocationOutcome::SpokenReplies { .. })
-                ) && !scope.authorize_scoped_command(&state.policy, &event.room, &event.sender)?
-                {
+                    Some(
+                        InvocationOutcome::HistoryCursor(_)
+                            | InvocationOutcome::SpokenReplies { .. }
+                    )
+                ) && !scope.authorize_scoped_command(
+                    &state.policy,
+                    &event.room,
+                    &event.sender,
+                )? {
                     return Ok(Some(InvocationOutcome::Forbidden));
                 }
                 if matches!(&outcome, Some(InvocationOutcome::CpaReport { .. }))
@@ -507,7 +568,9 @@ impl Ingress {
             let Some(default) = state.policy.spoken_reply_default(room) else {
                 return Ok(SpokenReplyMode::Off);
             };
-            db(self.store.read(|tx| read_spoken_mode(tx, &self.connection, room, default)))
+            db(self
+                .store
+                .read(|tx| read_spoken_mode(tx, &self.connection, room, default)))
         })
     }
 
@@ -557,9 +620,13 @@ pub(super) fn execute(
             Command::SelectModel { model } => Operation::SelectModel(model),
             Command::SetHome => Operation::Home(scope.transport_scope()?),
             Command::FetchResult { action } => Operation::Fetch(action),
-            Command::UseSkill { .. } | Command::Background { .. } | Command::SelectProfileModel { .. }
-            | Command::ModelPicker | Command::ChooseProfileModel { .. } | Command::ChannelModel { .. } | Command::Cpa { .. } =>
-                Operation::Output(InvocationOutcome::Unsupported),
+            Command::UseSkill { .. }
+            | Command::Background { .. }
+            | Command::SelectProfileModel { .. }
+            | Command::ModelPicker
+            | Command::ChooseProfileModel { .. }
+            | Command::ChannelModel { .. }
+            | Command::Cpa { .. } => Operation::Output(InvocationOutcome::Unsupported),
         }
     };
     db(scope
@@ -567,21 +634,34 @@ pub(super) fn execute(
         .complete_command(&work.route, &work.event, operation))
 }
 
-
 pub(super) const CPA_REPLY_PREFIX: &str = "cpa-reply";
 
 /// Persist a private callback result or publish a reply to the verified source conversation.
 pub(super) fn complete_cpa(
-    scope: &Ingress, work: &PendingInput, private: bool, output: Option<String>,
+    scope: &Ingress,
+    work: &PendingInput,
+    private: bool,
+    output: Option<String>,
 ) -> Result<(), GatewayError> {
     let Some(text) = output else {
-        return db(scope.store.complete_command(&work.route, &work.event, Operation::Output(InvocationOutcome::Forbidden)));
+        return db(scope.store.complete_command(
+            &work.route,
+            &work.event,
+            Operation::Output(InvocationOutcome::Forbidden),
+        ));
     };
     if private {
-        return db(scope.store.complete_command(&work.route, &work.event, Operation::Output(InvocationOutcome::CpaReport { text })));
+        return db(scope.store.complete_command(
+            &work.route,
+            &work.event,
+            Operation::Output(InvocationOutcome::CpaReport { text }),
+        ));
     }
     let intent = DeliveryIntent {
-        id: db(store::key(CPA_REPLY_PREFIX, &(&work.route.connection, &work.event.id)))?,
+        id: db(store::key(
+            CPA_REPLY_PREFIX,
+            &(&work.route.connection, &work.event.id),
+        ))?,
         room: work.route.room.clone(),
         reply_anchor: work.event.reply_anchor.clone(),
         edit_target: None,
@@ -599,7 +679,10 @@ pub fn format_cpa_report(text: &str, max_bytes: usize) -> String {
     }
     let notice = "\nSelect an endpoint or provider for more detail.";
     let limit = body.floor_char_boundary(allowance.saturating_sub(notice.len()));
-    let cut = body[..limit].rfind('\n').filter(|cut| *cut > limit / 2).unwrap_or(limit);
+    let cut = body[..limit]
+        .rfind('\n')
+        .filter(|cut| *cut > limit / 2)
+        .unwrap_or(limit);
     format!("```\n{}{notice}\n```", &body[..cut])
 }
 
@@ -646,18 +729,25 @@ fn record_requester_invocation(
 }
 
 impl Store {
-    pub(super) fn route_model(&self, route: &str, provider: &str) -> Result<Option<super::channel_models::Selection>> {
+    pub(super) fn route_model(
+        &self,
+        route: &str,
+        provider: &str,
+    ) -> Result<Option<super::channel_models::Selection>> {
         self.read(|db| {
-            Ok(db.query_row(
-                "SELECT m.model,c.choice FROM messaging_route_models m
+            Ok(db
+                .query_row(
+                    "SELECT m.model,c.choice FROM messaging_route_models m
                  LEFT JOIN messaging_route_model_scopes s USING(route)
                  LEFT JOIN messaging_route_model_choices c USING(route)
                  WHERE m.route = ?1 AND (s.provider IS NULL OR s.provider = ?2)",
-                params![route, provider], |r| match r.get::<_, Option<String>>(1)? {
-                    Some(_) => store::decode(r, 1),
-                    None => Ok(super::channel_models::Selection::legacy(r.get(0)?)),
-                },
-            ).optional()?)
+                    params![route, provider],
+                    |r| match r.get::<_, Option<String>>(1)? {
+                        Some(_) => store::decode(r, 1),
+                        None => Ok(super::channel_models::Selection::legacy(r.get(0)?)),
+                    },
+                )
+                .optional()?)
         })
     }
 
@@ -794,10 +884,14 @@ fn read_spoken_mode(
     room: &Room,
     default: SpokenReplyMode,
 ) -> Result<SpokenReplyMode> {
-    Ok(tx.query_row(
-        "SELECT mode FROM messaging_spoken_reply_modes WHERE connection=?1 AND room=?2",
-        params![connection,serde_json::to_string(room)?], |row| store::decode(row,0),
-    ).optional()?.unwrap_or(default))
+    Ok(tx
+        .query_row(
+            "SELECT mode FROM messaging_spoken_reply_modes WHERE connection=?1 AND room=?2",
+            params![connection, serde_json::to_string(room)?],
+            |row| store::decode(row, 0),
+        )
+        .optional()?
+        .unwrap_or(default))
 }
 
 fn change_spoken_mode(
@@ -808,7 +902,9 @@ fn change_spoken_mode(
 ) -> Result<InvocationOutcome> {
     let Some(default) = default else {
         return Ok(match change {
-            SpokenReplyChange::Status => InvocationOutcome::SpokenReplies { mode: SpokenReplyMode::Off },
+            SpokenReplyChange::Status => InvocationOutcome::SpokenReplies {
+                mode: SpokenReplyMode::Off,
+            },
             _ => InvocationOutcome::Unsupported,
         });
     };
@@ -822,18 +918,27 @@ fn change_spoken_mode(
     tx.execute(
         "INSERT INTO messaging_spoken_reply_modes(connection,room,mode) VALUES (?1,?2,?3)
          ON CONFLICT(connection,room) DO UPDATE SET mode=excluded.mode",
-        params![route.connection,serde_json::to_string(&route.room)?,serde_json::to_string(&mode)?],
+        params![
+            route.connection,
+            serde_json::to_string(&route.room)?,
+            serde_json::to_string(&mode)?
+        ],
     )?;
     Ok(InvocationOutcome::SpokenReplies { mode })
 }
 
-fn reset_route(tx: &rusqlite::Connection, route: &Route, request: &str) -> Result<InvocationOutcome> {
+fn reset_route(
+    tx: &rusqlite::Connection,
+    route: &Route,
+    request: &str,
+) -> Result<InvocationOutcome> {
     // A linked destination can share a session with a different audience.
     // Scope this reset to the exact unlinked conversation.
     let linked = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM messaging_route_bindings
            WHERE destination = ?1 OR binding = ?1)",
-        [&route.id], |row| row.get::<_, bool>(0),
+        [&route.id],
+        |row| row.get::<_, bool>(0),
     )?;
     if linked {
         return Ok(InvocationOutcome::Unsupported);
@@ -843,7 +948,8 @@ fn reset_route(tx: &rusqlite::Connection, route: &Route, request: &str) -> Resul
            WHERE route = ?1 AND event != ?2 AND stage NOT IN ('done','refused'))
           OR EXISTS(SELECT 1 FROM messaging_deliveries
            WHERE route = ?1 AND stage IN ('pending','planned'))",
-        params![route.id, request], |row| row.get::<_, bool>(0),
+        params![route.id, request],
+        |row| row.get::<_, bool>(0),
     )?;
     if busy {
         return Ok(InvocationOutcome::Busy);
@@ -855,7 +961,11 @@ fn reset_route(tx: &rusqlite::Connection, route: &Route, request: &str) -> Resul
          WHERE id = ?1 AND revision = ?2 AND blocked = 0",
         params![route.id, route.revision],
     )?;
-    Ok(if reset == 1 { InvocationOutcome::Applied } else { InvocationOutcome::Stale })
+    Ok(if reset == 1 {
+        InvocationOutcome::Applied
+    } else {
+        InvocationOutcome::Stale
+    })
 }
 
 fn claim_result(

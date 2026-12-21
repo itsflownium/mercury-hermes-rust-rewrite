@@ -4,11 +4,33 @@
 use super::*;
 
 fn local_peer() -> Peer {
-    Peer { id: new_id(), events: Arc::default(), stop: CancellationToken::new(), canonical: true, local_native: true, provider_admin: true, verified_identity: None, member: None, principal: None, allow_unattached: false }
+    Peer {
+        id: new_id(),
+        events: Arc::default(),
+        stop: CancellationToken::new(),
+        canonical: true,
+        local_native: true,
+        provider_admin: true,
+        verified_identity: None,
+        member: None,
+        principal: None,
+        allow_unattached: false,
+    }
 }
 
 fn remote_peer() -> Peer {
-    Peer { id: new_id(), events: Arc::default(), stop: CancellationToken::new(), canonical: true, local_native: false, provider_admin: false, verified_identity: None, member: None, principal: None, allow_unattached: false }
+    Peer {
+        id: new_id(),
+        events: Arc::default(),
+        stop: CancellationToken::new(),
+        canonical: true,
+        local_native: false,
+        provider_admin: false,
+        verified_identity: None,
+        member: None,
+        principal: None,
+        allow_unattached: false,
+    }
 }
 
 fn png(width: u32, height: u32, size: usize) -> Vec<u8> {
@@ -23,11 +45,29 @@ fn png(width: u32, height: u32, size: usize) -> Vec<u8> {
 
 async fn started_session() -> (tempfile::TempDir, RunningGateway, String, Peer) {
     let dir = tempfile::tempdir().unwrap();
-    let config = Config { base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new(), ..Default::default() };
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap();
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".into(),
+        model: "fixture".into(),
+        api_key: String::new(),
+        ..Default::default()
+    };
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config))
+        .await
+        .unwrap();
     let local = local_peer();
-    let sid = gateway.shared.dispatch("session.create", &json!({"title":"Images"}), &local).await.unwrap()["session_id"].as_str().unwrap().to_owned();
-    gateway.shared.dispatch("session.resume", &json!({"session_id":sid}), &local).await.unwrap();
+    let sid = gateway
+        .shared
+        .dispatch("session.create", &json!({"title":"Images"}), &local)
+        .await
+        .unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    gateway
+        .shared
+        .dispatch("session.resume", &json!({"session_id":sid}), &local)
+        .await
+        .unwrap();
     // Callers must reuse this exact peer: resume attaches the session
     // to this socket, and a fresh peer reads as not attached.
     (dir, gateway, sid, local)
@@ -35,8 +75,13 @@ async fn started_session() -> (tempfile::TempDir, RunningGateway, String, Peer) 
 
 fn blob_names(live: &LiveSession) -> Vec<String> {
     let dir = live.dir.join("attachments");
-    let Ok(entries) = fs::read_dir(&dir) else { return Vec::new() };
-    let mut names: Vec<String> = entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
     names.sort();
     names
 }
@@ -50,7 +95,15 @@ async fn refused_image_staging_leaves_no_new_blob() {
         let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
         let sid = sid.clone();
         let local = local.clone();
-        async move { shared.dispatch("image.attach_bytes", &json!({"session_id":sid,"content_base64":encoded}), &local).await }
+        async move {
+            shared
+                .dispatch(
+                    "image.attach_bytes",
+                    &json!({"session_id":sid,"content_base64":encoded}),
+                    &local,
+                )
+                .await
+        }
     };
     // Combined cap refusal writes no blob.
     attach(png(1, 1, 3 * 1024 * 1024)).await.unwrap();
@@ -59,7 +112,11 @@ async fn refused_image_staging_leaves_no_new_blob() {
     let before = blob_names(&live);
     assert_eq!(before.len(), 2);
     let probe = attach(png(3, 1, 3 * 1024 * 1024)).await.unwrap_err();
-    assert!(probe.message.contains("combined limit"), "{}", probe.message);
+    assert!(
+        probe.message.contains("combined limit"),
+        "{}",
+        probe.message
+    );
     assert_eq!(blob_names(&live), before);
     assert_eq!(lock(&live.view).authority.staged.len(), 2);
     // Count cap refusal writes no blob either.
@@ -69,7 +126,11 @@ async fn refused_image_staging_leaves_no_new_blob() {
     let before = blob_names(&live);
     assert_eq!(before.len(), 8);
     let probe = attach(png(99, 1, 64)).await.unwrap_err();
-    assert!(probe.message.contains("too many staged"), "{}", probe.message);
+    assert!(
+        probe.message.contains("too many staged"),
+        "{}",
+        probe.message
+    );
     assert_eq!(blob_names(&live), before);
     assert_eq!(lock(&live.view).authority.staged.len(), 8);
     gateway.shutdown().await.unwrap();
@@ -83,17 +144,29 @@ async fn all_padding_oversize_attach_bytes_refuses_without_panicking() {
     // Regression: the size estimate underflowed on all-`=` input.
     let oversize = "=".repeat(4 * mercury_engine::MAX_ATTACHMENT_BYTES as usize / 3 + 8);
     let probe = shared
-        .dispatch("image.attach_bytes", &json!({"session_id":sid,"content_base64":oversize}), &local)
+        .dispatch(
+            "image.attach_bytes",
+            &json!({"session_id":sid,"content_base64":oversize}),
+            &local,
+        )
         .await
         .unwrap_err();
-    assert!(probe.message.contains("not valid base64"), "{}", probe.message);
+    assert!(
+        probe.message.contains("not valid base64"),
+        "{}",
+        probe.message
+    );
     let live = shared.session(&sid).await.unwrap();
     assert!(lock(&live.view).authority.staged.is_empty());
     assert!(blob_names(&live).is_empty());
     // The session still stages honest bytes afterwards.
     let encoded = base64::engine::general_purpose::STANDARD.encode(png(2, 3, 24));
     shared
-        .dispatch("image.attach_bytes", &json!({"session_id":sid,"content_base64":encoded,"filename":"pixel.png"}), &local)
+        .dispatch(
+            "image.attach_bytes",
+            &json!({"session_id":sid,"content_base64":encoded,"filename":"pixel.png"}),
+            &local,
+        )
         .await
         .unwrap();
     assert_eq!(lock(&live.view).authority.staged.len(), 1);
@@ -107,7 +180,11 @@ async fn forged_attachment_object_cannot_resurrect_a_detached_image() {
     let shared = &gateway.shared;
     let encoded = base64::engine::general_purpose::STANDARD.encode(png(2, 3, 24));
     let attached = shared
-        .dispatch("image.attach_bytes", &json!({"session_id":sid,"content_base64":encoded,"filename":"pixel.png"}), &local)
+        .dispatch(
+            "image.attach_bytes",
+            &json!({"session_id":sid,"content_base64":encoded,"filename":"pixel.png"}),
+            &local,
+        )
         .await
         .unwrap();
     let live = shared.session(&sid).await.unwrap();
@@ -135,7 +212,11 @@ async fn forged_attachment_object_cannot_resurrect_a_detached_image() {
         assert_eq!(receipt.attachments[0].name, "pixel.png");
     }
     let detached = shared
-        .dispatch("image.detach", &json!({"session_id":sid,"path":attached["path"].clone()}), &local)
+        .dispatch(
+            "image.detach",
+            &json!({"session_id":sid,"path":attached["path"].clone()}),
+            &local,
+        )
         .await
         .unwrap();
     assert_eq!(detached, json!({"detached":true,"count":0}));
@@ -145,9 +226,16 @@ async fn forged_attachment_object_cannot_resurrect_a_detached_image() {
     // only the local-native desktop draft flow is exempt (covered by
     // `local_native_unstaged_draft_objects_submit_without_gateway_staging`).
     let remote = remote_peer();
-    shared.dispatch("session.resume", &json!({"session_id":sid}), &remote).await.unwrap();
+    shared
+        .dispatch("session.resume", &json!({"session_id":sid}), &remote)
+        .await
+        .unwrap();
     let probe = shared
-        .dispatch("prompt.submit", &json!({"session_id":sid,"request_id":"forged-1","text":"look","attachments":[forged]}), &remote)
+        .dispatch(
+            "prompt.submit",
+            &json!({"session_id":sid,"request_id":"forged-1","text":"look","attachments":[forged]}),
+            &remote,
+        )
         .await
         .unwrap_err();
     assert!(probe.message.contains("not staged"), "{}", probe.message);
@@ -160,29 +248,67 @@ async fn file_attach_enforces_staged_caps_without_writing_blobs() {
     let (_dir, gateway, sid, local) = started_session().await;
     let shared = &gateway.shared;
     let attach_file = |sid: String, name: String, bytes: Vec<u8>| {
-        let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
+        let url = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&bytes)
+        );
         let local = local.clone();
-        async move { shared.dispatch("file.attach", &json!({"session_id":sid,"name":name,"data_url":url}), &local).await }
+        async move {
+            shared
+                .dispatch(
+                    "file.attach",
+                    &json!({"session_id":sid,"name":name,"data_url":url}),
+                    &local,
+                )
+                .await
+        }
     };
     // Count cap on the shared staged map.
     for width in 1..=8u32 {
-        attach_file(sid.clone(), format!("p{width}.png"), png(width, 1, 64)).await.unwrap();
+        attach_file(sid.clone(), format!("p{width}.png"), png(width, 1, 64))
+            .await
+            .unwrap();
     }
     let live = shared.session(&sid).await.unwrap();
     let before = blob_names(&live);
     assert_eq!(before.len(), 8);
-    let probe = attach_file(sid.clone(), "p9.png".into(), png(9, 1, 64)).await.unwrap_err();
-    assert!(probe.message.contains("too many staged"), "{}", probe.message);
+    let probe = attach_file(sid.clone(), "p9.png".into(), png(9, 1, 64))
+        .await
+        .unwrap_err();
+    assert!(
+        probe.message.contains("too many staged"),
+        "{}",
+        probe.message
+    );
     assert_eq!(blob_names(&live), before);
     // Combined cap in a fresh session.
-    let sid2 = shared.dispatch("session.create", &json!({"title":"Files"}), &local).await.unwrap()["session_id"].as_str().unwrap().to_owned();
-    shared.dispatch("session.resume", &json!({"session_id":sid2}), &local).await.unwrap();
-    attach_file(sid2.clone(), "a.png".into(), png(1, 1, 3 * 1024 * 1024)).await.unwrap();
-    attach_file(sid2.clone(), "b.png".into(), png(2, 1, 3 * 1024 * 1024)).await.unwrap();
+    let sid2 = shared
+        .dispatch("session.create", &json!({"title":"Files"}), &local)
+        .await
+        .unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    shared
+        .dispatch("session.resume", &json!({"session_id":sid2}), &local)
+        .await
+        .unwrap();
+    attach_file(sid2.clone(), "a.png".into(), png(1, 1, 3 * 1024 * 1024))
+        .await
+        .unwrap();
+    attach_file(sid2.clone(), "b.png".into(), png(2, 1, 3 * 1024 * 1024))
+        .await
+        .unwrap();
     let live2 = shared.session(&sid2).await.unwrap();
     let before2 = blob_names(&live2);
-    let probe = attach_file(sid2.clone(), "c.png".into(), png(3, 1, 3 * 1024 * 1024)).await.unwrap_err();
-    assert!(probe.message.contains("combined limit"), "{}", probe.message);
+    let probe = attach_file(sid2.clone(), "c.png".into(), png(3, 1, 3 * 1024 * 1024))
+        .await
+        .unwrap_err();
+    assert!(
+        probe.message.contains("combined limit"),
+        "{}",
+        probe.message
+    );
     assert_eq!(blob_names(&live2), before2);
     assert_eq!(before2.len(), 2);
     gateway.shutdown().await.unwrap();
@@ -197,24 +323,40 @@ async fn declared_type_mismatches_refuse_path_and_data_url_images() {
     let host = dir.path().join("wrong.jpg");
     fs::write(&host, png(6, 7, 24)).unwrap();
     let probe = shared
-        .dispatch("image.attach", &json!({"session_id":sid,"path":host}), &local)
+        .dispatch(
+            "image.attach",
+            &json!({"session_id":sid,"path":host}),
+            &local,
+        )
         .await
         .unwrap_err();
-    assert!(probe.message.contains("does not match"), "{}", probe.message);
+    assert!(
+        probe.message.contains("does not match"),
+        "{}",
+        probe.message
+    );
     // Bytes variant: a data URL declaring JPEG around PNG bytes refuses.
     let encoded = base64::engine::general_purpose::STANDARD.encode(png(2, 3, 24));
     let probe = shared
         .dispatch("image.attach_bytes", &json!({"session_id":sid,"content_base64":format!("data:image/jpeg;base64,{encoded}"),"filename":"pixel.png"}), &local)
         .await
         .unwrap_err();
-    assert!(probe.message.contains("does not match"), "{}", probe.message);
+    assert!(
+        probe.message.contains("does not match"),
+        "{}",
+        probe.message
+    );
     assert!(!probe.message.contains(&encoded[..16]), "{}", probe.message);
     let live = shared.session(&sid).await.unwrap();
     assert!(lock(&live.view).authority.staged.is_empty());
     assert!(blob_names(&live).is_empty());
     // Honest declarations still stage.
     shared
-        .dispatch("image.attach_bytes", &json!({"session_id":sid,"content_base64":format!("data:image/png;base64,{encoded}")}), &local)
+        .dispatch(
+            "image.attach_bytes",
+            &json!({"session_id":sid,"content_base64":format!("data:image/png;base64,{encoded}")}),
+            &local,
+        )
         .await
         .unwrap();
     assert_eq!(lock(&live.view).authority.staged.len(), 1);
@@ -231,7 +373,11 @@ async fn forged_text_object_cannot_resurrect_a_detached_file() {
         base64::engine::general_purpose::STANDARD.encode(b"notes text")
     );
     let attached = shared
-        .dispatch("file.attach", &json!({"session_id":sid,"name":"notes.txt","data_url":url}), &local)
+        .dispatch(
+            "file.attach",
+            &json!({"session_id":sid,"name":"notes.txt","data_url":url}),
+            &local,
+        )
         .await
         .unwrap();
     let forged = attached["attachment"].clone();
@@ -254,7 +400,11 @@ async fn forged_text_object_cannot_resurrect_a_detached_file() {
         assert_eq!(receipt.attachments[0].name, "notes.txt");
     }
     let detached = shared
-        .dispatch("image.detach", &json!({"session_id":sid,"path":attached["path"].clone()}), &local)
+        .dispatch(
+            "image.detach",
+            &json!({"session_id":sid,"path":attached["path"].clone()}),
+            &local,
+        )
         .await
         .unwrap();
     assert_eq!(detached, json!({"detached":true,"count":0}));
@@ -262,7 +412,10 @@ async fn forged_text_object_cannot_resurrect_a_detached_file() {
     // generation 1 for a remote canonical peer, even though the blob
     // file still exists on disk.
     let remote = remote_peer();
-    shared.dispatch("session.resume", &json!({"session_id":sid}), &remote).await.unwrap();
+    shared
+        .dispatch("session.resume", &json!({"session_id":sid}), &remote)
+        .await
+        .unwrap();
     let probe = shared
         .dispatch("prompt.submit", &json!({"session_id":sid,"request_id":"forged-text-1","text":"read","attachments":[forged]}), &remote)
         .await
@@ -282,7 +435,11 @@ async fn same_digest_restage_with_new_name_passes_at_count_cap() {
             base64::engine::general_purpose::STANDARD.encode(png(width, 1, 64))
         );
         shared
-            .dispatch("file.attach", &json!({"session_id":sid,"name":format!("p{width}.png"),"data_url":url}), &local)
+            .dispatch(
+                "file.attach",
+                &json!({"session_id":sid,"name":format!("p{width}.png"),"data_url":url}),
+                &local,
+            )
             .await
             .unwrap();
     }
@@ -296,15 +453,30 @@ async fn same_digest_restage_with_new_name_passes_at_count_cap() {
         base64::engine::general_purpose::STANDARD.encode(png(1, 1, 64))
     );
     let restaged = shared
-        .dispatch("file.attach", &json!({"session_id":sid,"name":"renamed.png","data_url":url}), &local)
+        .dispatch(
+            "file.attach",
+            &json!({"session_id":sid,"name":"renamed.png","data_url":url}),
+            &local,
+        )
         .await
         .unwrap();
     assert_eq!(restaged["name"], "renamed.png");
     {
         let view = lock(&live.view);
         assert_eq!(view.authority.staged.len(), 8);
-        assert!(view.authority.staged.values().any(|entry| entry.name == "renamed.png"));
-        assert!(!view.authority.staged.values().any(|entry| entry.name == "p1.png"));
+        assert!(
+            view.authority
+                .staged
+                .values()
+                .any(|entry| entry.name == "renamed.png")
+        );
+        assert!(
+            !view
+                .authority
+                .staged
+                .values()
+                .any(|entry| entry.name == "p1.png")
+        );
     }
     assert_eq!(blob_names(&live).len(), 8);
     gateway.shutdown().await.unwrap();
@@ -340,8 +512,17 @@ async fn local_native_unstaged_draft_objects_submit_without_gateway_staging() {
         assert_eq!(receipt.attachments, vec![draft]);
     }
     // The image draft flow (round-1 regression) in a second session.
-    let sid2 = shared.dispatch("session.create", &json!({"title":"Draft image"}), &local).await.unwrap()["session_id"].as_str().unwrap().to_owned();
-    shared.dispatch("session.resume", &json!({"session_id":sid2}), &local).await.unwrap();
+    let sid2 = shared
+        .dispatch("session.create", &json!({"title":"Draft image"}), &local)
+        .await
+        .unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    shared
+        .dispatch("session.resume", &json!({"session_id":sid2}), &local)
+        .await
+        .unwrap();
     let live2 = shared.session(&sid2).await.unwrap();
     let picked_image = dir.path().join("pixel.png");
     fs::write(&picked_image, png(2, 3, 24)).unwrap();
@@ -370,9 +551,16 @@ async fn stale_image_detach_keeps_the_persisted_snapshot() {
     let (_dir, gateway, sid, local) = started_session().await;
     let shared = &gateway.shared;
     let encoded = base64::engine::general_purpose::STANDARD.encode(png(2, 3, 24));
-    let image = shared.dispatch("image.attach_bytes", &json!({
-        "session_id":sid,"content_base64":encoded,"filename":"pixel.png",
-    }), &local).await.unwrap();
+    let image = shared
+        .dispatch(
+            "image.attach_bytes",
+            &json!({
+                "session_id":sid,"content_base64":encoded,"filename":"pixel.png",
+            }),
+            &local,
+        )
+        .await
+        .unwrap();
     let path = image["path"].as_str().unwrap();
     let live = shared.session(&sid).await.unwrap();
     let dir = live.dir.clone();
@@ -382,9 +570,16 @@ async fn stale_image_detach_keeps_the_persisted_snapshot() {
         view.authority.persist(&live.writer, None).unwrap();
         view.authority.route.generation
     };
-    let stale = shared.dispatch("image.detach", &json!({
-        "session_id":sid, "path":path,
-    }), &local).await.unwrap_err();
+    let stale = shared
+        .dispatch(
+            "image.detach",
+            &json!({
+                "session_id":sid, "path":path,
+            }),
+            &local,
+        )
+        .await
+        .unwrap_err();
     assert_eq!(stale.data["reason"], "stale_route");
     assert_eq!(stale.data["route_generation"], generation);
     assert!(lock(&live.view).authority.staged.contains_key(path));

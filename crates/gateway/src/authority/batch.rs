@@ -106,7 +106,12 @@ impl Budget {
 
 impl Authority {
     /// Start every receipt in `plan` as one execution at the next generation.
-    pub(super) fn start_execution(&mut self, plan: &[usize], turns: usize, authority_epoch: u64) -> Claim {
+    pub(super) fn start_execution(
+        &mut self,
+        plan: &[usize],
+        turns: usize,
+        authority_epoch: u64,
+    ) -> Claim {
         self.generation += 1;
         let generation = self.generation;
         let admitted_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
@@ -120,7 +125,10 @@ impl Authority {
                 member.admitted_ns = admitted_ns;
             }
         }
-        let members: Vec<Receipt> = plan.iter().map(|index| self.receipts[*index].clone()).collect();
+        let members: Vec<Receipt> = plan
+            .iter()
+            .map(|index| self.receipts[*index].clone())
+            .collect();
         let head = Self::execution_copy(&members);
         Claim { head, members }
     }
@@ -130,16 +138,24 @@ impl Authority {
     ///
     /// `admits` rechecks a submitter's permission at claim time, so text submitted by a
     /// member who lost this conversation is never run for them.
-    pub(super) fn drain_plan(&self, head_index: usize, admits: &dyn Fn(&Receipt) -> bool) -> Vec<usize> {
+    pub(super) fn drain_plan(
+        &self,
+        head_index: usize,
+        admits: &dyn Fn(&Receipt) -> bool,
+    ) -> Vec<usize> {
         let mut plan = vec![head_index];
         let head = &self.receipts[head_index];
         let Some((scope, head_sender)) = Self::drain_key(head) else {
             return plan;
         };
         let (mut prompt, mut result) = match head_sender {
-            DrainSender::Prompt { actor, ordinary, pinned, login, python } => {
-                (Some((actor, ordinary, pinned, login, python)), None)
-            }
+            DrainSender::Prompt {
+                actor,
+                ordinary,
+                pinned,
+                login,
+                python,
+            } => (Some((actor, ordinary, pinned, login, python)), None),
             DrainSender::Result { actor, submitter } => (None, Some((actor, submitter))),
         };
         let native = self.route.is_native();
@@ -150,7 +166,9 @@ impl Authority {
             if member.status != "queued" || member.replacement {
                 break;
             }
-            let Some((member_scope, sender)) = Self::drain_key(member) else { break };
+            let Some((member_scope, sender)) = Self::drain_key(member) else {
+                break;
+            };
             // Every member runs under the head's scope: another model, provider binding,
             // workspace or memory policy is a separate execution whichever kind of input
             // carries it. The first incompatible receipt ends the snapshot.
@@ -158,11 +176,17 @@ impl Authority {
                 break;
             }
             match sender {
-                DrainSender::Prompt { actor, ordinary, pinned, login, python } => {
+                DrainSender::Prompt {
+                    actor,
+                    ordinary,
+                    pinned,
+                    login,
+                    python,
+                } => {
                     let sender = (actor, ordinary, pinned, login, python);
-                    let joined = result
-                        .as_ref()
-                        .is_none_or(|(result, submitter)| Self::mixes_with_prompt(native, &sender.0, result, submitter.as_ref()));
+                    let joined = result.as_ref().is_none_or(|(result, submitter)| {
+                        Self::mixes_with_prompt(native, &sender.0, result, submitter.as_ref())
+                    });
                     if prompt.as_ref().is_some_and(|first| first != &sender) || !joined {
                         break;
                     }
@@ -205,9 +229,19 @@ impl Authority {
     /// them. Even there the result must be the operator's own coordinated one: a
     /// delegated result that speaks for a member is that member's answer, and permission
     /// to use the chat does not make them the actor whose prompt it would join.
-    fn mixes_with_prompt(native: bool, prompt: &EffectActor, result: &EffectActor, submitter: Option<&Submitter>) -> bool {
-        native && submitter.is_none() && (prompt == result
-            || matches!((prompt, result), (EffectActor::Operator { .. }, EffectActor::Producer { .. })))
+    fn mixes_with_prompt(
+        native: bool,
+        prompt: &EffectActor,
+        result: &EffectActor,
+        submitter: Option<&Submitter>,
+    ) -> bool {
+        native
+            && submitter.is_none()
+            && (prompt == result
+                || matches!(
+                    (prompt, result),
+                    (EffectActor::Operator { .. }, EffectActor::Producer { .. })
+                ))
     }
 
     /// The scope and sender of a queued receipt, or `None` when it is a boundary of its own.
@@ -230,7 +264,10 @@ impl Authority {
             workspace: receipt.workspace.clone(),
             model: receipt.model.clone(),
             options: serde_json::to_string(&receipt.options).unwrap_or_default(),
-            endpoint: receipt.admitted_endpoint.as_ref().and_then(|endpoint| serde_json::to_string(endpoint).ok()),
+            endpoint: receipt
+                .admitted_endpoint
+                .as_ref()
+                .and_then(|endpoint| serde_json::to_string(endpoint).ok()),
             governed: receipt.governed_memory.is_some(),
             unattended: receipt.unattended,
         };
@@ -244,7 +281,13 @@ impl Authority {
             if receipt.model_route_pinned == Some(true) || own_execution {
                 return None;
             }
-            return Some((scope, DrainSender::Result { actor, submitter: receipt.submitter.clone() }));
+            return Some((
+                scope,
+                DrainSender::Result {
+                    actor,
+                    submitter: receipt.submitter.clone(),
+                },
+            ));
         }
         Some((
             scope,
@@ -262,7 +305,10 @@ impl Authority {
     fn execution_copy(members: &[Receipt]) -> Receipt {
         let mut head = members[0].clone();
         head.text = Self::execution_text(members);
-        head.attachments = members.iter().flat_map(|member| member.attachments.iter().cloned()).collect();
+        head.attachments = members
+            .iter()
+            .flat_map(|member| member.attachments.iter().cloned())
+            .collect();
         head
     }
 
@@ -272,7 +318,8 @@ impl Authority {
     /// a route pin decision, even when unpinned. `unattended` is a delivery policy, not provenance, and
     /// `prompt.background` admits a result with it false.
     fn produced(receipt: &Receipt) -> bool {
-        receipt.model_route_pinned.is_some() || matches!(receipt.actor, Some(EffectActor::Producer { .. }))
+        receipt.model_route_pinned.is_some()
+            || matches!(receipt.actor, Some(EffectActor::Producer { .. }))
     }
 
     /// The label a member carries when the turn mixes produced results with user input.
@@ -310,7 +357,12 @@ impl Authority {
             return Vec::new();
         };
         if row.generation == 0 {
-            return self.receipts.iter().position(|receipt| receipt.id == id).into_iter().collect();
+            return self
+                .receipts
+                .iter()
+                .position(|receipt| receipt.id == id)
+                .into_iter()
+                .collect();
         }
         let (generation, epoch) = (row.generation, row.owner_epoch);
         self.receipts
@@ -340,7 +392,10 @@ impl Authority {
     /// The permission is rechecked at claim time, not only at admission, so a member who
     /// lost access after submitting cannot have their text run. Their receipt settles so
     /// the queue advances to the next sender instead of waiting behind it.
-    pub(crate) fn refuse_unadmitted_submitters(&mut self, admits: &dyn Fn(&Receipt) -> bool) -> bool {
+    pub(crate) fn refuse_unadmitted_submitters(
+        &mut self,
+        admits: &dyn Fn(&Receipt) -> bool,
+    ) -> bool {
         let mut changed = false;
         for receipt in &mut self.receipts {
             if receipt.status == "queued" && receipt.submitter.is_some() && !admits(receipt) {
@@ -383,7 +438,13 @@ impl Authority {
     }
 
     /// Settle every member of the execution together: one turn, one outcome, one answer.
-    pub(crate) fn settle_members(&mut self, members: &[usize], outcome: &str, payload: &Value, committed_ns: Option<i64>) {
+    pub(crate) fn settle_members(
+        &mut self,
+        members: &[usize],
+        outcome: &str,
+        payload: &Value,
+        committed_ns: Option<i64>,
+    ) {
         for index in members {
             let member = &mut self.receipts[*index];
             member.status = "terminal".into();
@@ -410,10 +471,13 @@ impl Authority {
     /// `None` when `id` is not a live unknown member: the caller keeps its own refusal.
     pub(crate) fn resolve_unknown_execution(&mut self, id: &str) -> Option<Receipt> {
         let members = self.execution_members(id);
-        if !members.iter().any(|index| self.receipts[*index].id == id && self.receipts[*index].status == "unknown") {
+        if !members.iter().any(|index| {
+            self.receipts[*index].id == id && self.receipts[*index].status == "unknown"
+        }) {
             return None;
         }
-        let payload = json!({"status":"interrupted","unknown_execution":true,"text":"","partial":true});
+        let payload =
+            json!({"status":"interrupted","unknown_execution":true,"text":"","partial":true});
         for index in members {
             let member = &mut self.receipts[index];
             if member.status != "unknown" {
@@ -423,7 +487,10 @@ impl Authority {
             member.outcome = Some("interrupted".into());
             member.result = Some(payload.clone());
         }
-        self.receipts.iter().find(|receipt| receipt.id == id).cloned()
+        self.receipts
+            .iter()
+            .find(|receipt| receipt.id == id)
+            .cloned()
     }
 }
 

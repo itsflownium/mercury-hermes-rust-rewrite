@@ -61,7 +61,11 @@ fn store_failure() -> RpcError {
 }
 
 fn provider_changed() -> RpcError {
-    RpcError::new(4001, "provider_changed", crate::provider_catalog::PROVIDER_CHANGED)
+    RpcError::new(
+        4001,
+        "provider_changed",
+        crate::provider_catalog::PROVIDER_CHANGED,
+    )
 }
 
 /// Whether a saved endpoint's provider label matches a slug. The stock
@@ -92,15 +96,15 @@ fn resolve_key_target(slug: &str, saved: &[EndpointProfile]) -> Option<KeyTarget
     if slug == "current" || slug == crate::provider::ACTIVE {
         return Some(KeyTarget::Current);
     }
-    let mut matches = saved.iter().filter(|profile| profile_label_matches(slug, profile));
+    let mut matches = saved
+        .iter()
+        .filter(|profile| profile_label_matches(slug, profile));
     match (matches.next(), matches.next()) {
-        (Some(profile), None) => Some(
-            if profile.id == crate::provider::ACTIVE {
-                KeyTarget::Current
-            } else {
-                KeyTarget::Endpoint(profile.id.clone())
-            },
-        ),
+        (Some(profile), None) => Some(if profile.id == crate::provider::ACTIVE {
+            KeyTarget::Current
+        } else {
+            KeyTarget::Endpoint(profile.id.clone())
+        }),
         _ => None,
     }
 }
@@ -180,18 +184,24 @@ fn rotation_relevant(
     previous: &Config,
     endpoint: Option<&crate::provider_catalog::ModelEndpoint>,
 ) -> bool {
-    let Some(endpoint) = endpoint else { return rotation.endpoint_id.is_none() };
+    let Some(endpoint) = endpoint else {
+        return rotation.endpoint_id.is_none();
+    };
     let matching_id = match &rotation.endpoint_id {
         None => endpoint.id.is_none() || endpoint.id.as_deref() == Some(crate::provider::ACTIVE),
         Some(id) => endpoint.id.as_deref() == Some(id),
     };
     // An older binding already fenced by an endpoint change must stay fenced.
-    matching_id && crate::provider_catalog::ModelEndpoint::new(endpoint.id.clone(), previous)
-        .is_ok_and(|scope| &scope == endpoint)
+    matching_id
+        && crate::provider_catalog::ModelEndpoint::new(endpoint.id.clone(), previous)
+            .is_ok_and(|scope| &scope == endpoint)
 }
 
 impl Shared {
-    fn verify_active_credential_target(&self, current: &crate::provider::ProviderState) -> Result<(), RpcError> {
+    fn verify_active_credential_target(
+        &self,
+        current: &crate::provider::ProviderState,
+    ) -> Result<(), RpcError> {
         let latest = lock(&self.provider);
         if *latest != *current {
             return Err(provider_changed());
@@ -281,7 +291,14 @@ impl Shared {
     pub(crate) async fn model_save_key(&self, params: &Value) -> RpcResult {
         keyed_params(
             params,
-            &["slug", "api_key", "session_id", "profile", "profile_id", "ref"],
+            &[
+                "slug",
+                "api_key",
+                "session_id",
+                "profile",
+                "profile_id",
+                "ref",
+            ],
         )?;
         // `session_id` is accepted for contract shape; this gateway serves
         // one profile, so it cannot redirect the save to another profile.
@@ -365,9 +382,15 @@ impl Shared {
                 Ok(response)
             }
             KeyTarget::Endpoint(id) => {
-                let profile = latest.iter().find(|profile| profile.id == id)
+                let profile = latest
+                    .iter()
+                    .find(|profile| profile.id == id)
                     .expect("the current target names a saved endpoint");
-                if !saved.iter().any(|prior| prior.id == id && prior.base_url == profile.base_url && prior.kind == profile.kind) {
+                if !saved.iter().any(|prior| {
+                    prior.id == id
+                        && prior.base_url == profile.base_url
+                        && prior.kind == profile.kind
+                }) {
                     return Err(provider_changed());
                 }
                 let previous = snapshot.config(&profile.id).map_err(|_| store_failure())?;
@@ -408,7 +431,10 @@ impl Shared {
     /// cleared record is persisted instead, keeping the environment key
     /// from resurrecting on the next boot.
     pub(crate) async fn model_disconnect(&self, params: &Value) -> RpcResult {
-        keyed_params(params, &["slug", "session_id", "profile", "profile_id", "ref"])?;
+        keyed_params(
+            params,
+            &["slug", "session_id", "profile", "profile_id", "ref"],
+        )?;
         let _ = optional_string(params, "session_id")?;
         let slug = required_string(params, "slug")?.trim();
         if slug.is_empty() {
@@ -453,7 +479,11 @@ impl Shared {
                     // The store refuses portal/OAuth configs, keeping
                     // account sign-in ownership of those tokens intact.
                     vault
-                        .save_cleared(crate::provider::ACTIVE, crate::provider::ACTIVE_NAME, &current.config)
+                        .save_cleared(
+                            crate::provider::ACTIVE,
+                            crate::provider::ACTIVE_NAME,
+                            &current.config,
+                        )
                         .map_err(|_| store_failure())?;
                     true
                 } else {
@@ -483,9 +513,15 @@ impl Shared {
                 (held, name)
             }
             Some(KeyTarget::Endpoint(id)) => {
-                let profile = latest.iter().find(|profile| profile.id == id)
+                let profile = latest
+                    .iter()
+                    .find(|profile| profile.id == id)
                     .expect("the current target names a saved endpoint");
-                if !saved.iter().any(|prior| prior.id == id && prior.base_url == profile.base_url && prior.kind == profile.kind) {
+                if !saved.iter().any(|prior| {
+                    prior.id == id
+                        && prior.base_url == profile.base_url
+                        && prior.kind == profile.kind
+                }) {
                     return Err(provider_changed());
                 }
                 let config = snapshot.config(&profile.id).map_err(|_| store_failure())?;

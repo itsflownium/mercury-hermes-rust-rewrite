@@ -71,7 +71,9 @@ async fn audio_gateway(
     config: AdapterConfig,
     speech: Arc<SpeechFixture>,
 ) -> RunningGateway {
-    model.gateway_with_audio(root, vec![config], Some(speech)).await
+    model
+        .gateway_with_audio(root, vec![config], Some(speech))
+        .await
 }
 
 fn add_attachment(input: &mut InboundEvent, attachment: AttachmentRef) {
@@ -87,10 +89,16 @@ async fn unavailable_native_speech_keeps_an_authorized_voice_note_as_an_attachme
         return;
     }
     let root = TempDir::new().unwrap();
-    std::fs::write(root.path().join("speech-models"), b"blocked model directory").unwrap();
+    std::fs::write(
+        root.path().join("speech-models"),
+        b"blocked model directory",
+    )
+    .unwrap();
     let model = Model::new().await;
     let push = Driver::new(Transport::Push, "unavailable-native-speech", true);
-    let _gateway = model.gateway(root.path(), vec![push.config(policy())]).await;
+    let _gateway = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     let ingress = push.ready().await;
     let recording = wav(1);
     let grant = ingress
@@ -104,7 +112,12 @@ async fn unavailable_native_speech_keeps_an_authorized_voice_note_as_an_attachme
         .await
         .unwrap();
     let result = ingress
-        .prepare_adapter_audio(grant, None, || async { Ok(Cursor::new(recording)) }, |wav| Ok(wav.to_vec()))
+        .prepare_adapter_audio(
+            grant,
+            None,
+            || async { Ok(Cursor::new(recording)) },
+            |wav| Ok(wav.to_vec()),
+        )
         .await
         .unwrap();
     assert!(matches!(result, PreparedAudio::Attachment(_)));

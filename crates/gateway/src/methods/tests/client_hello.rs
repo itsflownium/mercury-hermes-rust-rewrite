@@ -7,7 +7,9 @@ async fn start_gateway(dir: &tempfile::TempDir) -> RunningGateway {
         api_key: String::new(),
         ..Default::default()
     };
-    Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap()
+    Gateway::start(GatewayConfig::new(dir.path(), config))
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -16,17 +18,22 @@ async fn client_hello_replays_live_watermarks_and_marks_the_rest() {
     let gateway = start_gateway(&dir).await;
     assert!(crate::METHODS.contains(&"client.hello"));
     let local = peer(true);
-    let call = async |method: &str, params: Value| {
-        gateway.shared.dispatch(method, &params, &local).await
-    };
+    let call =
+        async |method: &str, params: Value| gateway.shared.dispatch(method, &params, &local).await;
 
-    let sid = call("session.create", json!({"title":"Hello"})).await.unwrap()["session_id"]
+    let sid = call("session.create", json!({"title":"Hello"}))
+        .await
+        .unwrap()["session_id"]
         .as_str()
         .unwrap()
         .to_owned();
     let session = gateway.shared.session(&sid).await.unwrap();
-    gateway.shared.emit(&session, "message.delta", json!({"text":"hi"}));
-    gateway.shared.emit(&session, "message.done", json!({"text":"done"}));
+    gateway
+        .shared
+        .emit(&session, "message.delta", json!({"text":"hi"}));
+    gateway
+        .shared
+        .emit(&session, "message.done", json!({"text":"done"}));
     let (sequence, replay_epoch) = {
         let view = lock(&session.view);
         (view.sequence, view.replay_epoch.clone())
@@ -58,7 +65,10 @@ async fn client_hello_replays_live_watermarks_and_marks_the_rest() {
     assert!(hello.get("open_requests").is_none());
     let rows = hello["per_session_replay"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
-    let live = rows.iter().find(|row| row["session_id"] == sid.as_str()).unwrap();
+    let live = rows
+        .iter()
+        .find(|row| row["session_id"] == sid.as_str())
+        .unwrap();
     assert_eq!(live["count"], 2);
     assert_eq!(live["events"].as_array().unwrap().len(), 2);
     assert_eq!(live["latest_seq"], sequence);
@@ -113,12 +123,18 @@ async fn client_hello_replays_live_watermarks_and_marks_the_rest() {
         json!({"capabilities":{"device":"mine"}}),
         json!({"nope":{}}),
     ] {
-        assert!(call("client.hello", params).await.is_err(), "mistyped hello params refuse");
+        assert!(
+            call("client.hello", params).await.is_err(),
+            "mistyped hello params refuse"
+        );
     }
-    let oversized: std::collections::BTreeMap<String, u64> =
-        (0..257).map(|index| (format!("session-{index}"), 0)).collect();
+    let oversized: std::collections::BTreeMap<String, u64> = (0..257)
+        .map(|index| (format!("session-{index}"), 0))
+        .collect();
     assert!(
-        call("client.hello", json!({"watermarks":oversized})).await.is_err(),
+        call("client.hello", json!({"watermarks":oversized}))
+            .await
+            .is_err(),
         "oversized watermarks refuse"
     );
     gateway.shutdown().await.unwrap();
@@ -132,15 +148,23 @@ async fn client_hello_caps_combined_replay_without_partial_windows() {
     let mut watermarks = std::collections::BTreeMap::new();
     let payload = "x".repeat(450_000);
     for _ in 0..5 {
-        let created = gateway.shared.dispatch("session.create", &json!({"title":"Window"}), &local).await.unwrap();
+        let created = gateway
+            .shared
+            .dispatch("session.create", &json!({"title":"Window"}), &local)
+            .await
+            .unwrap();
         let sid = created["session_id"].as_str().unwrap();
         let session = gateway.shared.session(sid).await.unwrap();
-        gateway.shared.emit(&session, "message.delta", json!({"text":payload}));
+        gateway
+            .shared
+            .emit(&session, "message.delta", json!({"text":payload}));
         watermarks.insert(sid.to_owned(), 0);
     }
-    let reply = gateway.shared.dispatch(
-        "client.hello", &json!({"watermarks":watermarks}), &local,
-    ).await.unwrap();
+    let reply = gateway
+        .shared
+        .dispatch("client.hello", &json!({"watermarks":watermarks}), &local)
+        .await
+        .unwrap();
     let rows = reply["per_session_replay"].as_array().unwrap();
     assert_eq!(rows.len(), 5);
     assert_eq!(rows.iter().filter(|row| row["count"] == 1).count(), 4);

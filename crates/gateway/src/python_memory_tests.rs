@@ -42,10 +42,17 @@ class Provider(MemoryProvider):
 def register(host):
     host.register_memory_provider(Provider())
 "#).unwrap();
-    crate::install_python_fixture(root, mercury_engine::plugins::Installed {
-        name: FIXTURE_ID.into(), title: "Fixture memory".into(), version: "0.0.1".into(),
-        enabled: true, servers: vec!["python".into()], ..Default::default()
-    });
+    crate::install_python_fixture(
+        root,
+        mercury_engine::plugins::Installed {
+            name: FIXTURE_ID.into(),
+            title: "Fixture memory".into(),
+            version: "0.0.1".into(),
+            enabled: true,
+            servers: vec!["python".into()],
+            ..Default::default()
+        },
+    );
 }
 
 #[derive(Clone, Default)]
@@ -61,7 +68,12 @@ async fn reply(
 ) -> impl IntoResponse {
     lock(&fixture.requests).push(request.clone());
     let latest = request["messages"].as_array().unwrap().last().unwrap();
-    let prompt = latest["content"].as_str().unwrap_or_default().lines().next().unwrap_or_default();
+    let prompt = latest["content"]
+        .as_str()
+        .unwrap_or_default()
+        .lines()
+        .next()
+        .unwrap_or_default();
     if prompt == "Pause until the provider changes." {
         fixture.waiting.notify_one();
         fixture.release.notified().await;
@@ -94,7 +106,8 @@ fn peer() -> (Peer, Arc<socket_events::SocketEvents>) {
             stop: CancellationToken::new(),
             canonical: true,
             local_native: true,
-            verified_identity: None, member: None,
+            verified_identity: None,
+            member: None,
             provider_admin: true,
             principal: None,
             allow_unattached: false,
@@ -294,9 +307,13 @@ async fn provider_recalls_committed_context_and_switches_without_crossing_revisi
         assert_eq!(stale.len(), 2, "the mock called the cached tool");
         assert_eq!(stale[0]["messages"][0], requests[0]["messages"][0]);
         assert_eq!(stale[0]["tools"], requests[0]["tools"]);
-        assert!(stale[0]["tools"].as_array().unwrap().iter().any(|tool| {
-            tool["function"]["name"] == "remember_fixture"
-        }));
+        assert!(
+            stale[0]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| { tool["function"]["name"] == "remember_fixture" })
+        );
         let last = stale[1]["messages"].as_array().unwrap().last().unwrap();
         assert_eq!(last["role"], "tool");
         assert_eq!(last["tool_call_id"], "check-memory");
@@ -320,7 +337,11 @@ async fn provider_recalls_committed_context_and_switches_without_crossing_revisi
     let delivered = wait_for_handoffs(home.path(), 3).await;
     assert_eq!(delivered[2]["session"], first);
     assert!(!delivered[2].to_string().contains("A first fact"));
-    assert!(!delivered[2].to_string().contains("committed fixture knowledge"));
+    assert!(
+        !delivered[2]
+            .to_string()
+            .contains("committed fixture knowledge")
+    );
     {
         let requests = lock(&fixture.requests);
         let refreshed = &requests[refreshed_start..];
@@ -485,10 +506,7 @@ async fn restart_delivers_a_committed_pending_handoff_once() {
         if receipt["memory_delivery"] == "acknowledged" {
             break;
         }
-        assert!(
-            Instant::now() < limit,
-            "handoff was never acknowledged"
-        );
+        assert!(Instant::now() < limit, "handoff was never acknowledged");
         sleep(Duration::from_millis(15)).await;
     }
     gateway.shutdown().await.unwrap();

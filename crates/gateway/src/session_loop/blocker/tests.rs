@@ -434,7 +434,12 @@ async fn scheduler_observes_the_saved_deadline_and_an_explicit_pause_wins_over_a
         .unwrap();
     assert!(check.input.is_some());
     let pause = || {
-        shared.control_session_loop(session.clone(), LoopCommand::PauseGoal, Some("pause-check"), None)
+        shared.control_session_loop(
+            session.clone(),
+            LoopCommand::PauseGoal,
+            Some("pause-check"),
+            None,
+        )
     };
     let paused = pause().await.unwrap();
     shared.verify_goal_check(&session, check).await.unwrap();

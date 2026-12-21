@@ -1,7 +1,6 @@
 use super::{
-    CancellationToken, LiveSession, Peer, Principal, Receipt, RpcError,
-    RpcResult, Shared, View, auth, live_tool_approvals, lock, new_id, project_event,
-    required_string, turn_transcript,
+    CancellationToken, LiveSession, Peer, Principal, Receipt, RpcError, RpcResult, Shared, View,
+    auth, live_tool_approvals, lock, new_id, project_event, required_string, turn_transcript,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
@@ -340,7 +339,10 @@ impl Run {
         let mut view = lock(&session.view);
         // Subscribe under the same lock as the read. A publication between the
         // snapshot and the next wait stays visible even if the client is slow.
-        let changes = view.run_updates.get_or_insert_with(|| tokio::sync::watch::Sender::new(())).subscribe();
+        let changes = view
+            .run_updates
+            .get_or_insert_with(|| tokio::sync::watch::Sender::new(()))
+            .subscribe();
         let receipt = view
             .authority
             .receipts
@@ -350,11 +352,12 @@ impl Run {
         let active = view.running && view.current_admission.as_deref() == Some(&self.admission);
         let pending = active.then(|| open_requests(&view).next()).flatten();
         let gap = view.replay_requires_snapshot(after, epoch);
-        let (delta, segment_ends) = if !gap && (active || (after != 0 && receipt.status == "terminal")) {
-            adapter_output(view.replay_after(after), &self.admission, active)
-        } else {
-            (String::new(), Vec::new())
-        };
+        let (delta, segment_ends) =
+            if !gap && (active || (after != 0 && receipt.status == "terminal")) {
+                adapter_output(view.replay_after(after), &self.admission, active)
+            } else {
+                (String::new(), Vec::new())
+            };
         let tools = if receipt.status == "terminal" {
             completed_tools(&view, receipt)
         } else {
@@ -534,7 +537,8 @@ pub(super) async fn admit(
             if let Some(target) = &input.adapter {
                 let owner = shared.clone();
                 let model = tokio::task::spawn_blocking(move || owner.profile_model().config.model)
-                    .await.map_err(RpcError::internal)?;
+                    .await
+                    .map_err(RpcError::internal)?;
                 target.check_model(&model)?;
             }
             open_api_session(shared, access, key, None).await?
@@ -548,13 +552,17 @@ pub(super) async fn admit(
     let replayed = shared.submission_receipt(&session, &submission).is_some();
     let mut params = json!({"session_id":id,"submission_id":submission,
         "text":input.input,"queued":input.queued});
-    if let Some(target) = input.adapter && !replayed {
+    if let Some(target) = input.adapter
+        && !replayed
+    {
         target.fence(shared, &session, &mut params)?;
     }
     if access.inactive() {
         return Err(RpcError::new(4403, "unauthenticated", "Access expired"));
     }
-    let receipt = shared.submit_http(&params, access.verified_identity().cloned()).await?;
+    let receipt = shared
+        .submit_http(&params, access.verified_identity().cloned())
+        .await?;
     let admission = required_string(&receipt, "admission_id")?.to_owned();
     Ok((
         Run {
@@ -631,8 +639,14 @@ pub(super) fn tool_event(kind: &str, event: &Value, protected: &[&str]) -> Value
 }
 
 fn tool_preview(content: &Value, protected: &[&str]) -> String {
-    let raw = content.as_str().map(str::to_owned).unwrap_or_else(|| content.to_string());
-    mercury_engine::memory_capture::redact_source_text(&raw, protected).chars().take(500).collect()
+    let raw = content
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| content.to_string());
+    mercury_engine::memory_capture::redact_source_text(&raw, protected)
+        .chars()
+        .take(500)
+        .collect()
 }
 
 fn public_message(mut message: Value, protected: &[&str]) -> Value {
@@ -645,7 +659,10 @@ fn public_message(mut message: Value, protected: &[&str]) -> Value {
     }
     if let Some(calls) = message.get_mut("tool_calls").and_then(Value::as_array_mut) {
         for call in calls {
-            if let Some(arguments) = call.get_mut("function").and_then(|function| function.get_mut("arguments")) {
+            if let Some(arguments) = call
+                .get_mut("function")
+                .and_then(|function| function.get_mut("arguments"))
+            {
                 *arguments = json!(tool_preview(arguments, protected));
             }
         }
@@ -670,18 +687,36 @@ mod tests {
             json!({"type":"message.delta","admission_id":"one","payload":{"text":"reply"}}),
             json!({"type":"message.interim","admission_id":"two"}),
         ];
-        assert_eq!(adapter_output(events.iter(), "one", true), ("你好!reply".into(), vec!["你好".len(), "你好!".len()]));
-        assert_eq!(adapter_output(events.iter(), "one", false), (String::new(), vec![0, 0]));
-        assert_eq!(adapter_output(events[5..].iter(), "one", true), ("reply".into(), vec![]));
+        assert_eq!(
+            adapter_output(events.iter(), "one", true),
+            ("你好!reply".into(), vec!["你好".len(), "你好!".len()])
+        );
+        assert_eq!(
+            adapter_output(events.iter(), "one", false),
+            (String::new(), vec![0, 0])
+        );
+        assert_eq!(
+            adapter_output(events[5..].iter(), "one", true),
+            ("reply".into(), vec![])
+        );
     }
 
     #[tokio::test]
-    async fn gap_and_epoch_recovery_bound_tool_aliases_without_changing_history_or_pending_requests() {
+    async fn gap_and_epoch_recovery_bound_tool_aliases_without_changing_history_or_pending_requests()
+     {
         let home = tempfile::tempdir().unwrap();
         let credential = "fixture-provider-private-value";
-        let gateway = Gateway::start(GatewayConfig::new(home.path(), Config {
-            base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: credential.into(), ..Default::default()
-        })).await.unwrap();
+        let gateway = Gateway::start(GatewayConfig::new(
+            home.path(),
+            Config {
+                base_url: "http://127.0.0.1:1/v1".into(),
+                model: "fixture".into(),
+                api_key: credential.into(),
+                ..Default::default()
+            },
+        ))
+        .await
+        .unwrap();
         let shared = &gateway.shared;
         let chat = shared.library.create_session(None, Some("Replay")).unwrap();
         let session = shared.session(&chat.id).await.unwrap();
@@ -695,39 +730,85 @@ mod tests {
             assert!(projected["preview"].as_str().unwrap().chars().count() <= 500);
         }
         let entries = vec![
-            Entry::Assistant { text: "ordinary assistant text".into(), continuation: None,
-                calls: vec![ToolCall { id: "call-1".into(), name: "fixture".into(), arguments: raw.clone() }] },
-            Entry::Tool { id: "call-1".into(), name: "fixture".into(), approved: true, result: raw.clone(), content: None },
+            Entry::Assistant {
+                text: "ordinary assistant text".into(),
+                continuation: None,
+                calls: vec![ToolCall {
+                    id: "call-1".into(),
+                    name: "fixture".into(),
+                    arguments: raw.clone(),
+                }],
+            },
+            Entry::Tool {
+                id: "call-1".into(),
+                name: "fixture".into(),
+                approved: true,
+                result: raw.clone(),
+                content: None,
+            },
         ];
         let receipt: Receipt = serde_json::from_value(json!({"id":"run-1","text":"question","attachments":[],
             "model":"fixture","options":{},"sequence":1,"generation":1,"status":"started","turn_index":0,"admitted_ns":1})).unwrap();
         let identity = receipt.effect_identity(&shared.profile_id, &chat.id);
-        let pending = json!({"prompt_id":"pending-1","question":"Continue?","execution_generation":1});
+        let pending =
+            json!({"prompt_id":"pending-1","question":"Continue?","execution_generation":1});
         let (answer, _waiting) = async_channel::bounded(1);
         {
             let mut view = lock(&session.view);
             view.history = History::default();
-            view.history.turns.push(Turn { prompt: "question".into(), context: String::new(), attachments: vec![],
-                model: "fixture".into(), entries: entries.clone(), status: Status::Running, message_times: vec![] });
+            view.history.turns.push(Turn {
+                prompt: "question".into(),
+                context: String::new(),
+                attachments: vec![],
+                model: "fixture".into(),
+                entries: entries.clone(),
+                status: Status::Running,
+                message_times: vec![],
+            });
             view.authority.receipts.push_back(receipt);
             view.running = true;
             view.current_admission = Some("run-1".into());
             view.sequence = 30;
             view.evicted_through = 20;
             view.replay_epoch = "current-epoch".into();
-            view.clarifications.insert("pending-1".into(), Clarification { payload: pending.clone(), deadline: PromptDeadline::after(300), timeout: CancellationToken::new(), identity, answer });
+            view.clarifications.insert(
+                "pending-1".into(),
+                Clarification {
+                    payload: pending.clone(),
+                    deadline: PromptDeadline::after(300),
+                    timeout: CancellationToken::new(),
+                    identity,
+                    answer,
+                },
+            );
         }
         for (cursor, epoch) in [(0, "current-epoch"), (30, "previous-epoch")] {
-            let snapshot = shared.http_run_snapshot(&chat.id, "run-1", cursor, Some(epoch)).await.unwrap();
+            let snapshot = shared
+                .http_run_snapshot(&chat.id, "run-1", cursor, Some(epoch))
+                .await
+                .unwrap();
             assert_eq!(snapshot["snapshot_required"], true);
             assert_eq!(snapshot["open_requests"], json!([pending]));
             let messages = snapshot["messages"].as_array().unwrap();
-            let assistant = messages.iter().find(|message| message["role"] == "assistant").unwrap();
+            let assistant = messages
+                .iter()
+                .find(|message| message["role"] == "assistant")
+                .unwrap();
             assert_eq!(assistant["text"], "ordinary assistant text");
             assert_eq!(assistant["content"], "ordinary assistant text");
             assert_eq!(assistant["tool_calls"][0]["id"], "call-1");
-            assert!(assistant["tool_calls"][0]["function"]["arguments"].as_str().unwrap().chars().count() <= 500);
-            let tool = messages.iter().find(|message| message["role"] == "tool").unwrap();
+            assert!(
+                assistant["tool_calls"][0]["function"]["arguments"]
+                    .as_str()
+                    .unwrap()
+                    .chars()
+                    .count()
+                    <= 500
+            );
+            let tool = messages
+                .iter()
+                .find(|message| message["role"] == "tool")
+                .unwrap();
             assert_eq!(tool["tool_call_id"], "call-1");
             assert_eq!(tool["text"], tool["content"]);
             assert!(tool["text"].as_str().unwrap().chars().count() <= 500);
@@ -737,7 +818,10 @@ mod tests {
         }
         // Subscribing and reading are atomic even if events arrive before
         // the HTTP client asks for its next frame. The watch may coalesce them.
-        let run = Run { session: chat.id.clone(), admission: "run-1".into() };
+        let run = Run {
+            session: chat.id.clone(),
+            admission: "run-1".into(),
+        };
         let epoch = Some("current-epoch");
         let (before, updates) = run.adapter_snapshot(shared, 30, epoch).await.unwrap();
         assert_eq!(before["sequence"], 30);

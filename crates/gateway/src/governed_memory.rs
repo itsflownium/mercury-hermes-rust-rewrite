@@ -279,9 +279,7 @@ mod tests {
     #[cfg(feature = "reliquary")]
     #[tokio::test]
     async fn protected_routes_follow_saved_audience_and_legacy_namespace() {
-        use reliquary_governance::{
-            PolicyChange, PolicyMutation, RequestId, VerifiedIdentity,
-        };
+        use reliquary_governance::{PolicyChange, PolicyMutation, RequestId, VerifiedIdentity};
 
         let home = tempfile::tempdir().unwrap();
         let project_home = tempfile::tempdir().unwrap();

@@ -30,8 +30,12 @@ impl Connector {
         owner: Option<Weak<Shared>>,
         drain_checks: mpsc::Receiver<oneshot::Sender<bool>>,
     ) -> Result<(), String> {
-        let intake_pause = owner.as_ref().and_then(Weak::upgrade)
-            .map_or_else(CancellationToken::new, |owner| owner.admission_paused.clone());
+        let intake_pause = owner
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .map_or_else(CancellationToken::new, |owner| {
+                owner.admission_paused.clone()
+            });
         let (poll, agent) = tokio::join!(
             async {
                 let result = tokio::select! {
@@ -96,8 +100,12 @@ impl Connector {
                             batch.next_offset,
                             now(),
                             || {
-                                let admissions = owner.as_ref().map(|owner| lock(&owner.admissions));
-                                if owner.as_ref().is_some_and(|owner| !owner.is_accepting_work()) {
+                                let admissions =
+                                    owner.as_ref().map(|owner| lock(&owner.admissions));
+                                if owner
+                                    .as_ref()
+                                    .is_some_and(|owner| !owner.is_accepting_work())
+                                {
                                     return None;
                                 }
                                 Some(admissions)
@@ -154,8 +162,12 @@ impl Connector {
                 Some(check) = drain_checks.recv() => Some(check),
                 _ = tick.tick() => None,
             };
-            let Some(owner) = owner.upgrade() else { break Ok(()); };
-            if let Err(error) = self.advance(owner, &mut sends, &mut reports).await { break Err(error); }
+            let Some(owner) = owner.upgrade() else {
+                break Ok(());
+            };
+            if let Err(error) = self.advance(owner, &mut sends, &mut reports).await {
+                break Err(error);
+            }
             if let Some(check) = check {
                 let _ = check.send(!sends.is_empty() || !reports.is_empty());
             }
@@ -184,7 +196,9 @@ impl Connector {
             if work.stage == WorkStage::Received
                 && let Some(args) = self.bot.cpa_args(&work.text)
             {
-                if reports.is_empty() && let Ok(admitted) = owner.admit_operation() {
+                if reports.is_empty()
+                    && let Ok(admitted) = owner.admit_operation()
+                {
                     let (connector, owner, args) = (self.clone(), owner.clone(), args.to_owned());
                     reports.spawn(async move {
                         let _admitted = admitted;
@@ -272,13 +286,21 @@ impl Connector {
             })
             .await?;
         let session = match self
-            .session_for(owner, chat, allowed && work.stage == WorkStage::Received && owner.is_accepting_work())
+            .session_for(
+                owner,
+                chat,
+                allowed && work.stage == WorkStage::Received && owner.is_accepting_work(),
+            )
             .await?
         {
             Route::Session(session) => session,
             Route::Busy => return Ok(()),
             Route::Missing | Route::Blocked
-                if work.stage == WorkStage::Received && (!allowed || !owner.is_accepting_work()) => return Ok(()),
+                if work.stage == WorkStage::Received
+                    && (!allowed || !owner.is_accepting_work()) =>
+            {
+                return Ok(());
+            }
             Route::Missing | Route::Blocked => {
                 return self
                     .record_turn(work.update_id, TurnOutcome::Blocked("route_unavailable"))
@@ -313,8 +335,20 @@ impl Connector {
                     Ok(receipt) => receipt,
                     // Nothing was admitted: a fault the owner can fix (storage, a restart, a settings
                     // change) leaves the message to be submitted again, not discarded.
-                    Err(error) if matches!(error.data["reason"].as_str(),
-                        Some("owner_draining" | "shutdown" | "internal_error" | "owner_changed" | "revision_conflict")) => return Ok(()),
+                    Err(error)
+                        if matches!(
+                            error.data["reason"].as_str(),
+                            Some(
+                                "owner_draining"
+                                    | "shutdown"
+                                    | "internal_error"
+                                    | "owner_changed"
+                                    | "revision_conflict"
+                            )
+                        ) =>
+                    {
+                        return Ok(());
+                    }
                     Err(error) if error.data["reason"] == "admission_conflict" => {
                         return self
                             .record_turn(work.update_id, TurnOutcome::Blocked("admission_conflict"))
@@ -329,19 +363,19 @@ impl Connector {
             }
         };
         match receipt["status"].as_str() {
-            Some("queued") if allowed && !self.cancel.is_cancelled() && owner.is_accepting_work() => {
+            Some("queued")
+                if allowed && !self.cancel.is_cancelled() && owner.is_accepting_work() =>
+            {
                 let owner_for_claim = owner.clone();
                 let session_for_claim = session.clone();
-                self
-                    .stored(move |store, bot, token| {
-                        store
-                            .with_agent_policy(bot, token, chat, || {
-                                owner_for_claim
-                                    .start_telegram_turn(session_for_claim)
-                                    .map_err(|e| e.to_string())
-                            })
+                self.stored(move |store, bot, token| {
+                    store.with_agent_policy(bot, token, chat, || {
+                        owner_for_claim
+                            .start_telegram_turn(session_for_claim)
+                            .map_err(|e| e.to_string())
                     })
-                    .await?;
+                })
+                .await?;
                 Ok(())
             }
             Some("unknown") if work.stage != WorkStage::TurnUnknown => {
@@ -379,46 +413,49 @@ impl Connector {
             None => {
                 let owner = owner.clone();
                 let creation_key = key.clone();
-                let created = self.stored(move |store, bot, _| {
-                    let _admissions = lock(&owner.admissions);
-                    if !owner.is_accepting_work() {
-                        return Ok(Err(Route::Missing));
-                    }
-                    let mut conflict = false;
-                    let result = owner.library.create_background_session(
-                        &format!("Telegram · {chat}"),
-                        &creation_key,
-                        |summary| {
-                            let settings = Settings::read(&summary.directory)?;
-                            if settings.is_telegram_session()
-                                && settings.creation_key.as_ref() == Some(&creation_key)
-                            {
-                                return Ok(());
-                            }
-                            if !settings.source.is_empty()
-                                || settings.creation_key.is_some()
-                                || mercury_engine::has_conversation(&summary.directory)?
-                            {
-                                conflict = true;
-                                anyhow::bail!("This conversation is owned by a different route");
-                            }
-                            Settings {
-                                source: TELEGRAM_SOURCE.to_owned(),
-                                creation_key: Some(creation_key.clone()),
-                                ..Default::default()
-                            }
-                            .save(&summary.directory)
-                        },
-                    );
-                    if conflict {
-                        Ok(Err(Route::Blocked))
-                    } else {
-                        let summary = result.map_err(|error| error.to_string())?;
-                        store.save_route(bot, chat, &summary.id)?;
-                        Ok(Ok(summary.id))
-                    }
-                })
-                .await?;
+                let created = self
+                    .stored(move |store, bot, _| {
+                        let _admissions = lock(&owner.admissions);
+                        if !owner.is_accepting_work() {
+                            return Ok(Err(Route::Missing));
+                        }
+                        let mut conflict = false;
+                        let result = owner.library.create_background_session(
+                            &format!("Telegram · {chat}"),
+                            &creation_key,
+                            |summary| {
+                                let settings = Settings::read(&summary.directory)?;
+                                if settings.is_telegram_session()
+                                    && settings.creation_key.as_ref() == Some(&creation_key)
+                                {
+                                    return Ok(());
+                                }
+                                if !settings.source.is_empty()
+                                    || settings.creation_key.is_some()
+                                    || mercury_engine::has_conversation(&summary.directory)?
+                                {
+                                    conflict = true;
+                                    anyhow::bail!(
+                                        "This conversation is owned by a different route"
+                                    );
+                                }
+                                Settings {
+                                    source: TELEGRAM_SOURCE.to_owned(),
+                                    creation_key: Some(creation_key.clone()),
+                                    ..Default::default()
+                                }
+                                .save(&summary.directory)
+                            },
+                        );
+                        if conflict {
+                            Ok(Err(Route::Blocked))
+                        } else {
+                            let summary = result.map_err(|error| error.to_string())?;
+                            store.save_route(bot, chat, &summary.id)?;
+                            Ok(Ok(summary.id))
+                        }
+                    })
+                    .await?;
                 match created {
                     Ok(created) => created,
                     Err(route) => return Ok(route),

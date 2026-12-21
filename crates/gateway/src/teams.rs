@@ -191,13 +191,21 @@ impl Shared {
             .projects()
             .map_err(RpcError::internal)?
             .into_iter()
-            .find(|project| project.folder_list().iter().any(|folder| folder.path == cwd))
+            .find(|project| {
+                project
+                    .folder_list()
+                    .iter()
+                    .any(|folder| folder.path == cwd)
+            })
             .map(|project| resource_scope(profile, ScopeKind::Project, &project.id))
             .ok_or_else(denied)
     }
 
     pub(super) fn session_scope_for_policy(
-        &self, profile: ProfileId, summary: &SessionSummary, moving:bool,
+        &self,
+        profile: ProfileId,
+        summary: &SessionSummary,
+        moving: bool,
     ) -> Result<ScopeId, RpcError> {
         if summary.member_readable == Some(false)
             || (summary.member_readable.is_none()
@@ -220,8 +228,12 @@ impl Shared {
             };
             return Ok(resource_scope(profile, kind, &registration));
         }
-        let settings = if moving { Settings::read_for_move(&summary.directory) }
-            else { Settings::read(&summary.directory) }.map_err(|_| denied())?;
+        let settings = if moving {
+            Settings::read_for_move(&summary.directory)
+        } else {
+            Settings::read(&summary.directory)
+        }
+        .map_err(|_| denied())?;
         if settings.channel_route.is_some()
             || settings.is_telegram_session()
             || settings.source == "scheduled"
@@ -612,7 +624,11 @@ impl Shared {
                 if method == "session.set_hidden" {
                     // Hiding flips the whole lineage, which may span scopes:
                     // every flipped chat must be inside the member's reach.
-                    for member in self.library.lineage_sessions(&resolved).map_err(|_| denied())? {
+                    for member in self
+                        .library
+                        .lineage_sessions(&resolved)
+                        .map_err(|_| denied())?
+                    {
                         let member_scope = self.member_session_scope(profile, &member)?;
                         self.member_scope_access(actor, member_scope, operation.actions)?;
                     }
@@ -631,7 +647,11 @@ impl Shared {
                 if stored || matches!(method, "session.branch" | "session.branch_whole") {
                     // Authorize against the actual parent. A caller-supplied
                     // project_id cannot change the project the child inherits.
-                    let key = if stored { "parent_session_id" } else { "session_id" };
+                    let key = if stored {
+                        "parent_session_id"
+                    } else {
+                        "session_id"
+                    };
                     let parent = optional_string(params, key)?
                         .filter(|value| !value.is_empty())
                         .ok_or_else(denied)?;
@@ -1123,8 +1143,14 @@ fn member_profile_read(method: &str) -> bool {
 /// The one session a member request addresses: `session_id` or
 /// `session_key`, never both at different chats.
 fn member_session_address(params: &Value) -> Option<String> {
-    let by_id = optional_string(params, "session_id").ok().flatten().filter(|value| !value.is_empty());
-    let by_key = optional_string(params, "session_key").ok().flatten().filter(|value| !value.is_empty());
+    let by_id = optional_string(params, "session_id")
+        .ok()
+        .flatten()
+        .filter(|value| !value.is_empty());
+    let by_key = optional_string(params, "session_key")
+        .ok()
+        .flatten()
+        .filter(|value| !value.is_empty());
     match (by_id, by_key) {
         (Some(id), Some(key)) if id != key => None,
         (Some(id), _) => Some(id.to_owned()),
@@ -1200,15 +1226,28 @@ mod tests {
         assert_eq!(methods.len(), crate::static_methods().count());
         assert_eq!(methods.len(), 268 + crate::governed_memory::METHODS.len());
         // These take the separate Teams policy path before normal RPC dispatch.
-        assert_eq!(METHODS, &[
-            "teams.status", "teams.initialize", "teams.policy", "teams.pending",
-            "teams.apply", "teams.audit",
-        ]);
+        assert_eq!(
+            METHODS,
+            &[
+                "teams.status",
+                "teams.initialize",
+                "teams.policy",
+                "teams.pending",
+                "teams.apply",
+                "teams.audit",
+            ]
+        );
         assert!(methods.contains("peer.cancel"));
         assert!(methods.contains("pdf.attach"));
         assert!(!member_profile_read("profiles.configure"));
         assert!(member_profile_read("subagent.roster"));
-        for method in ["subagent.list", "subagent.tail", "subagent.steer", "subagent.interrupt", "pdf.attach"] {
+        for method in [
+            "subagent.list",
+            "subagent.tail",
+            "subagent.steer",
+            "subagent.interrupt",
+            "pdf.attach",
+        ] {
             assert!(member_session_effect(method, &json!({})), "{method}");
         }
         assert!(member_profile_read("spawn_tree.list"));
@@ -1217,11 +1256,27 @@ mod tests {
         assert!(member_profile_read("profiles.get_asset"));
         assert!(!member_profile_read("profiles.set_asset"));
         assert!(!member_profile_read("profiles.create"));
-        assert_eq!(actions::classify("reload.env", &json!({})).unwrap(), actions::Operation { target: Target::Profile, actions: &["reload_env"] });
-        assert_eq!(actions::classify("session.context.refresh", &json!({})).unwrap().target, Target::UnscopedProfile);
+        assert_eq!(
+            actions::classify("reload.env", &json!({})).unwrap(),
+            actions::Operation {
+                target: Target::Profile,
+                actions: &["reload_env"]
+            }
+        );
+        assert_eq!(
+            actions::classify("session.context.refresh", &json!({}))
+                .unwrap()
+                .target,
+            Target::UnscopedProfile
+        );
         // `request.answer` settles prompts by bare id across sessions, so it
         // has no session scope to authorize: members stay refused.
-        assert_eq!(actions::classify("request.answer", &json!({})).unwrap().target, Target::UnscopedProfile);
+        assert_eq!(
+            actions::classify("request.answer", &json!({}))
+                .unwrap()
+                .target,
+            Target::UnscopedProfile
+        );
         for method in methods {
             if METHODS.contains(&method) {
                 continue;
@@ -1234,9 +1289,16 @@ mod tests {
             assert!(actions::classify(method, &params).is_ok(), "{method}");
         }
         for method in [
-            "delegation.list", "delegation.cancel",
-            "onboarding.state", "inbox.list", "inbox.read",
-            "skill.protect", "skill.rollback", "skill.review.approve", "skill.review.get", "skill.review.list",
+            "delegation.list",
+            "delegation.cancel",
+            "onboarding.state",
+            "inbox.list",
+            "inbox.read",
+            "skill.protect",
+            "skill.rollback",
+            "skill.review.approve",
+            "skill.review.get",
+            "skill.review.list",
             "skill.review.reject",
         ] {
             assert_eq!(
@@ -1247,7 +1309,15 @@ mod tests {
         // Bot-relay doors stay native-only: no member profile read, so members
         // neither discover nor call them (bot_delivery.list opens other
         // profiles' stores).
-        for method in ["bot_delivery.list", "bot_relay.cancel", "bot_relay.deliver", "bot_relay.outbox.drain", "bot_relay.reply", "bot_relay.roster.sync", "bot_relay.settle"] {
+        for method in [
+            "bot_delivery.list",
+            "bot_relay.cancel",
+            "bot_relay.deliver",
+            "bot_relay.outbox.drain",
+            "bot_relay.reply",
+            "bot_relay.roster.sync",
+            "bot_relay.settle",
+        ] {
             assert_eq!(
                 actions::classify(method, &json!({})).map(|operation| operation.target),
                 Ok(Target::UnscopedProfile),
@@ -1403,10 +1473,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 let frame: Value = serde_json::from_str(&peer.events.next().await).unwrap();
-                let event = frame["params"]["type"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_owned();
+                let event = frame["params"]["type"].as_str().unwrap_or("").to_owned();
                 assert_ne!(
                     event, "message.delta",
                     "Restricted output is disclosed after the terminal fence"
@@ -1452,19 +1519,44 @@ mod tests {
         use reliquary_governance::MembershipSource;
 
         let home = tempfile::tempdir().unwrap();
-        fs::write(home.path().join("agent-settings.json"), r#"{"memory_provider":"off"}"#).unwrap();
+        fs::write(
+            home.path().join("agent-settings.json"),
+            r#"{"memory_provider":"off"}"#,
+        )
+        .unwrap();
         let (site, docs) = (home.path().join("site"), home.path().join("docs"));
         fs::create_dir(&site).unwrap();
         fs::create_dir(&docs).unwrap();
-        let mut config = GatewayConfig::new(home.path(), Config { base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: "fixture".into(), ..Default::default() });
+        let mut config = GatewayConfig::new(
+            home.path(),
+            Config {
+                base_url: "http://127.0.0.1:1/v1".into(),
+                model: "fixture".into(),
+                api_key: "fixture".into(),
+                ..Default::default()
+            },
+        );
         config.teams_plugin = Some(stock_plugins::TEST_TEAMS);
         let gateway = Gateway::start(config).await.unwrap();
         let shared = gateway.shared.clone();
         let library = shared.library.clone();
         let site_project = library.create_project(&site, Some("Site"), false).unwrap();
         let docs_project = library.create_project(&docs, Some("Docs"), false).unwrap();
-        let identity = auth::mercury::VerifiedIdentity { issuer: "https://accounts.google.com".into(), subject: "move-fixture".into() };
-        let catalog = shared.auth.teams.initialize(&identity.issuer, reliquary_governance::VerifiedIdentity::from_verified_claims(&identity.issuer, "owner-fixture")).unwrap();
+        let identity = auth::mercury::VerifiedIdentity {
+            issuer: "https://accounts.google.com".into(),
+            subject: "move-fixture".into(),
+        };
+        let catalog = shared
+            .auth
+            .teams
+            .initialize(
+                &identity.issuer,
+                reliquary_governance::VerifiedIdentity::from_verified_claims(
+                    &identity.issuer,
+                    "owner-fixture",
+                ),
+            )
+            .unwrap();
         let owner = catalog.trusted_recovery_actor().unwrap();
         let profile = catalog.profile();
         let site_scope = resource_scope(profile, ScopeKind::Project, &site_project.id);
@@ -1478,9 +1570,27 @@ mod tests {
                     request_id: RequestId::new(),
                     expected_revision: catalog.revision().unwrap(),
                     changes: vec![
-                        PolicyChange::SetScope { scope: site_scope, definition: ScopeDefinition { name: "Site".into(), kind: ScopeKind::Project, rels: Default::default() } },
-                        PolicyChange::SetScope { scope: docs_scope, definition: ScopeDefinition { name: "Docs".into(), kind: ScopeKind::Project, rels: Default::default() } },
-                        PolicyChange::AddMember { member, source: MembershipSource::Teams, identity: identity.policy_binding() },
+                        PolicyChange::SetScope {
+                            scope: site_scope,
+                            definition: ScopeDefinition {
+                                name: "Site".into(),
+                                kind: ScopeKind::Project,
+                                rels: Default::default(),
+                            },
+                        },
+                        PolicyChange::SetScope {
+                            scope: docs_scope,
+                            definition: ScopeDefinition {
+                                name: "Docs".into(),
+                                kind: ScopeKind::Project,
+                                rels: Default::default(),
+                            },
+                        },
+                        PolicyChange::AddMember {
+                            member,
+                            source: MembershipSource::Teams,
+                            identity: identity.policy_binding(),
+                        },
                         PolicyChange::CreateRole {
                             role,
                             definition: RoleDefinition {
@@ -1488,14 +1598,25 @@ mod tests {
                                 tier: 0,
                                 permissions: [
                                     Permission::Access,
-                                    Permission::Host(HostAction::new("mercury.rename_session").unwrap()),
-                                    Permission::Host(HostAction::new("mercury.archive_session").unwrap()),
-                                    Permission::Host(HostAction::new("mercury.view_project").unwrap()),
-                                ].into(),
+                                    Permission::Host(
+                                        HostAction::new("mercury.rename_session").unwrap(),
+                                    ),
+                                    Permission::Host(
+                                        HostAction::new("mercury.archive_session").unwrap(),
+                                    ),
+                                    Permission::Host(
+                                        HostAction::new("mercury.view_project").unwrap(),
+                                    ),
+                                ]
+                                .into(),
                                 scopes: [site_scope, docs_scope].into(),
                             },
                         },
-                        PolicyChange::AssignRole(Assignment { member, role, scope: site_scope }),
+                        PolicyChange::AssignRole(Assignment {
+                            member,
+                            role,
+                            scope: site_scope,
+                        }),
                         PolicyChange::SetTeamsEnabled(true),
                     ],
                 },
@@ -1514,22 +1635,60 @@ mod tests {
             principal: None,
             allow_unattached: false,
         };
-        let lookup = shared.dispatch("projects.for_cwd", &json!({"cwd":site}), &peer).await.unwrap();
+        let lookup = shared
+            .dispatch("projects.for_cwd", &json!({"cwd":site}), &peer)
+            .await
+            .unwrap();
         assert_eq!(lookup["project"]["id"], site_project.id);
         let other = json!({"cwd":docs});
-        assert_eq!(shared.dispatch("projects.for_cwd", &other, &peer).await.unwrap_err().code, 4403);
+        assert_eq!(
+            shared
+                .dispatch("projects.for_cwd", &other, &peer)
+                .await
+                .unwrap_err()
+                .code,
+            4403
+        );
         // Repeat at the result boundary, as if the folder changed owners after authorization.
-        assert_eq!(shared.profile_method("projects.for_cwd", &other, &peer).await.unwrap_err().code, 4403);
+        assert_eq!(
+            shared
+                .profile_method("projects.for_cwd", &other, &peer)
+                .await
+                .unwrap_err()
+                .code,
+            4403
+        );
 
-        let created = shared.dispatch("session.create", &json!({"title":"Site chat","project_id":site_project.id}), &peer).await.unwrap();
+        let created = shared
+            .dispatch(
+                "session.create",
+                &json!({"title":"Site chat","project_id":site_project.id}),
+                &peer,
+            )
+            .await
+            .unwrap();
         let id = created["session_id"].as_str().unwrap().to_owned();
-        shared.dispatch("session.close", &json!({"session_id":id}), &peer).await.unwrap();
+        shared
+            .dispatch("session.close", &json!({"session_id":id}), &peer)
+            .await
+            .unwrap();
         let saved = fs::read(library.session_dir(&id).unwrap().join("gateway.json")).unwrap();
 
         // The member works in Site; the destination scope is Docs, which they hold nothing in.
-        let denied = shared.dispatch("catalog.session.move", &json!({"session_id":id,"project_id":docs_project.id}), &peer).await.unwrap_err();
+        let denied = shared
+            .dispatch(
+                "catalog.session.move",
+                &json!({"session_id":id,"project_id":docs_project.id}),
+                &peer,
+            )
+            .await
+            .unwrap_err();
         assert_eq!(denied.code, 4403);
-        assert_eq!(library.session(&id).unwrap().project_id.as_deref(), Some(site_project.id.as_str()), "a refused move changes nothing");
+        assert_eq!(
+            library.session(&id).unwrap().project_id.as_deref(),
+            Some(site_project.id.as_str()),
+            "a refused move changes nothing"
+        );
         assert_eq!(
             library.workspace_for_session(&id).unwrap(),
             Some(fs::canonicalize(&site).unwrap()),
@@ -1543,18 +1702,35 @@ mod tests {
 
         // A branch can leave its parent's project. Hiding the parent still
         // needs permission to affect that descendant in the other scope.
-        let lineage = library.create_session(Some(&site_project.id), Some("Lineage")).unwrap();
+        let lineage = library
+            .create_session(Some(&site_project.id), Some("Lineage"))
+            .unwrap();
         let mut history = mercury_engine::History::default();
         history.turns.push(mercury_engine::Turn {
-            message_times: vec![], context: String::new(), attachments: vec![],
-            prompt: "Fixture prompt".into(), model: "fixture".into(), entries: vec![],
+            message_times: vec![],
+            context: String::new(),
+            attachments: vec![],
+            prompt: "Fixture prompt".into(),
+            model: "fixture".into(),
+            entries: vec![],
             status: mercury_engine::Status::Complete,
         });
-        mercury_engine::restore_conversation(&lineage.directory, serde_json::to_value(&history).unwrap()).unwrap();
-        let branch = library.branch_session_keyed(&lineage.id, None, None, None).unwrap();
-        library.move_session(&branch.id, Some(&docs_project.id)).unwrap();
+        mercury_engine::restore_conversation(
+            &lineage.directory,
+            serde_json::to_value(&history).unwrap(),
+        )
+        .unwrap();
+        let branch = library
+            .branch_session_keyed(&lineage.id, None, None, None)
+            .unwrap();
+        library
+            .move_session(&branch.id, Some(&docs_project.id))
+            .unwrap();
         let hide = json!({"session_id":lineage.id,"hidden":true});
-        let refused = shared.dispatch("session.set_hidden", &hide, &peer).await.unwrap_err();
+        let refused = shared
+            .dispatch("session.set_hidden", &hide, &peer)
+            .await
+            .unwrap_err();
         assert_eq!(refused.code, 4403);
         assert!(!library.session(&lineage.id).unwrap().hidden);
         assert!(!library.session(&branch.id).unwrap().hidden);
@@ -1566,17 +1742,34 @@ mod tests {
                 &PolicyMutation {
                     request_id: RequestId::new(),
                     expected_revision: granted.revision,
-                    changes: vec![PolicyChange::AssignRole(Assignment { member, role, scope: docs_scope })],
+                    changes: vec![PolicyChange::AssignRole(Assignment {
+                        member,
+                        role,
+                        scope: docs_scope,
+                    })],
                 },
             )
             .unwrap();
-        shared.dispatch("session.set_hidden", &hide, &peer).await.unwrap();
+        shared
+            .dispatch("session.set_hidden", &hide, &peer)
+            .await
+            .unwrap();
         assert!(library.session(&lineage.id).unwrap().hidden);
         assert!(library.session(&branch.id).unwrap().hidden);
-        let moved = shared.dispatch("catalog.session.move", &json!({"session_id":id,"project_id":docs_project.id}), &peer).await.unwrap();
+        let moved = shared
+            .dispatch(
+                "catalog.session.move",
+                &json!({"session_id":id,"project_id":docs_project.id}),
+                &peer,
+            )
+            .await
+            .unwrap();
         assert_eq!(moved["session"]["project_id"], json!(docs_project.id));
         assert_eq!(
-            Settings::read(&library.session_dir(&id).unwrap()).unwrap().cwd.as_deref(),
+            Settings::read(&library.session_dir(&id).unwrap())
+                .unwrap()
+                .cwd
+                .as_deref(),
             Some(fs::canonicalize(&docs).unwrap().as_path())
         );
         drop(shared);

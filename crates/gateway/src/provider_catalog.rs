@@ -1,7 +1,13 @@
 //! Scoped endpoint choices used by the native model picker and session authority.
 use super::{Config, RpcError, Shared, provider_label};
 use anyhow::{Context, Result, ensure};
-use mercury_engine::{ProviderKind, cliproxyapi::{CliproxyApiOptions, ImportedProfile}, credentials::EndpointStore, inference::{InferenceTarget, ProviderRoute}, models};
+use mercury_engine::{
+    ProviderKind,
+    cliproxyapi::{CliproxyApiOptions, ImportedProfile},
+    credentials::EndpointStore,
+    inference::{InferenceTarget, ProviderRoute},
+    models,
+};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Read, path::Path, sync::Arc};
 
@@ -48,7 +54,10 @@ impl ModelEndpoint {
             Some(id) => EndpointStore::open(&home.join("providers"))?.config(id)?,
             None => current.clone(),
         };
-        ensure!(admission_scope(&config) == Some(self.scope), "{PROVIDER_CHANGED}");
+        ensure!(
+            admission_scope(&config) == Some(self.scope),
+            "{PROVIDER_CHANGED}"
+        );
         Ok(config)
     }
 }
@@ -132,10 +141,19 @@ pub(super) fn profile_model(home: &Path, provider: &Config) -> Selection {
             && scope(&config) == Some(saved.scope)
         {
             config.model = saved.model;
-            if InferenceTarget::Chat.resolve(home,
-                Some(&ProviderRoute::new(config.clone(), saved.group.clone())), None).is_err() {
-                return Selection { endpoint: saved.endpoint, group: saved.group,
-                    config: changed_provider(config.model) };
+            if InferenceTarget::Chat
+                .resolve(
+                    home,
+                    Some(&ProviderRoute::new(config.clone(), saved.group.clone())),
+                    None,
+                )
+                .is_err()
+            {
+                return Selection {
+                    endpoint: saved.endpoint,
+                    group: saved.group,
+                    config: changed_provider(config.model),
+                };
             }
             return Selection {
                 endpoint: saved.endpoint,
@@ -205,8 +223,14 @@ impl Shared {
             && mercury_engine::cliproxyapi::valid_group(group)
         {
             current.group = Some(group.into());
-            InferenceTarget::Chat.resolve_catalog(self.library.root(),
-                Some(&ProviderRoute::new(current.config.clone(), current.group.clone())))
+            InferenceTarget::Chat
+                .resolve_catalog(
+                    self.library.root(),
+                    Some(&ProviderRoute::new(
+                        current.config.clone(),
+                        current.group.clone(),
+                    )),
+                )
                 .map_err(|error| RpcError::unsupported(&error.to_string()))?;
             return Ok(current);
         }
@@ -221,10 +245,14 @@ impl Shared {
             InferenceTarget::parse(name)
         } else {
             Ok(InferenceTarget::Endpoint(name.to_owned()))
-        }.map_err(|error| RpcError::unsupported(&error.to_string()))?;
-        let route = target.resolve_catalog(self.library.root(), None)
+        }
+        .map_err(|error| RpcError::unsupported(&error.to_string()))?;
+        let route = target
+            .resolve_catalog(self.library.root(), None)
             .map_err(|error| RpcError::unsupported(&error.to_string()))?;
-        let id = route.endpoint_id.context("Missing saved endpoint identity")
+        let id = route
+            .endpoint_id
+            .context("Missing saved endpoint identity")
             .map_err(RpcError::internal)?;
         let config = route.config;
         let group = route.group;
@@ -247,7 +275,13 @@ mod tests {
 
     fn save(home: &Path, id: &str, name: &str, kind: ProviderKind, base: &str) {
         let vault = EndpointStore::open(&home.join("providers")).unwrap();
-        let config = Config { base_url: base.into(), model: "m".into(), api_key: "key".into(), kind, ..Default::default() };
+        let config = Config {
+            base_url: base.into(),
+            model: "m".into(),
+            api_key: "key".into(),
+            kind,
+            ..Default::default()
+        };
         // The endpoint store seals keys with a profile marker in tests.
         if !home.join("providers/.sealed-in-tests").exists() {
             fs::write(home.join("providers/.sealed-in-tests"), []).unwrap();
@@ -258,12 +292,36 @@ mod tests {
     #[test]
     fn entries_include_saved_commandcode_and_opencode_endpoints() {
         let dir = tempfile::tempdir().unwrap();
-        save(dir.path(), "cc", "Command Code", ProviderKind::CommandCode, "https://api.commandcode.ai/provider/v1");
-        save(dir.path(), "go", "Go", ProviderKind::OpenCodeGo, "https://opencode.ai/inference/go");
-        save(dir.path(), "plain", "Plain", ProviderKind::Auto, "https://example.test/v1");
+        save(
+            dir.path(),
+            "cc",
+            "Command Code",
+            ProviderKind::CommandCode,
+            "https://api.commandcode.ai/provider/v1",
+        );
+        save(
+            dir.path(),
+            "go",
+            "Go",
+            ProviderKind::OpenCodeGo,
+            "https://opencode.ai/inference/go",
+        );
+        save(
+            dir.path(),
+            "plain",
+            "Plain",
+            ProviderKind::Auto,
+            "https://example.test/v1",
+        );
         let list = entries(dir.path()).unwrap();
         assert!(list.iter().any(|entry| entry.id == "cc"));
-        assert!(list.iter().any(|entry| entry.id == "go"), "the pre-existing OpenCode Go gap is closed");
-        assert!(!list.iter().any(|entry| entry.id == "plain"), "generic endpoints stay out of the native picker");
+        assert!(
+            list.iter().any(|entry| entry.id == "go"),
+            "the pre-existing OpenCode Go gap is closed"
+        );
+        assert!(
+            !list.iter().any(|entry| entry.id == "plain"),
+            "generic endpoints stay out of the native picker"
+        );
     }
 }

@@ -56,12 +56,7 @@ fn non_loopback_peers_are_refused_unless_remote_mode_is_enabled() {
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        status(disabled.authorize(
-            LOCAL_TOKEN,
-            loopback(),
-            &headers,
-            remote_peer()
-        )),
+        status(disabled.authorize(LOCAL_TOKEN, loopback(), &headers, remote_peer())),
         StatusCode::FORBIDDEN
     );
 }
@@ -155,10 +150,7 @@ fn deployment_token_guesses_are_throttled_and_success_clears_them() {
 fn multi_credential_guesses_count_against_the_token_throttle() {
     let auth = auth(true, Some(DEPLOYMENT_TOKEN));
     let mut headers = headers("192.168.1.10:6969", Some("guessed-token-0123456789abcdef"));
-    headers.insert(
-        SESSION_HEADER,
-        "dummy-second-credential".parse().unwrap(),
-    );
+    headers.insert(SESSION_HEADER, "dummy-second-credential".parse().unwrap());
     for _ in 0..LOGIN_ATTEMPT_LIMIT {
         assert_eq!(
             status(auth.authorize(LOCAL_TOKEN, loopback(), &headers, remote_peer())),
@@ -220,10 +212,7 @@ fn local_owner_token_guesses_are_throttled_and_success_clears_them() {
 fn local_multi_credential_guesses_count_against_the_token_throttle() {
     let auth = auth(false, Some(DEPLOYMENT_TOKEN));
     let mut headers = headers("127.0.0.1:6969", Some("guessed-token-0123456789abcdef"));
-    headers.insert(
-        SESSION_HEADER,
-        "dummy-second-credential".parse().unwrap(),
-    );
+    headers.insert(SESSION_HEADER, "dummy-second-credential".parse().unwrap());
     for _ in 0..LOGIN_ATTEMPT_LIMIT {
         assert_eq!(
             status(auth.authorize(LOCAL_TOKEN, loopback(), &headers, loopback())),
@@ -279,9 +268,7 @@ fn token_throttle_expires_with_the_window_without_sleeping() {
     let wrong = headers("192.168.1.10:6969", Some("guessed-token-0123456789abcdef"));
     {
         let mut sign_ins = lock(&auth.sign_ins);
-        sign_ins.token_attempts = (0..LOGIN_ATTEMPT_LIMIT)
-            .map(|_| Instant::now())
-            .collect();
+        sign_ins.token_attempts = (0..LOGIN_ATTEMPT_LIMIT).map(|_| Instant::now()).collect();
     }
     assert_eq!(
         status(auth.authorize(LOCAL_TOKEN, loopback(), &wrong, remote_peer())),
@@ -321,7 +308,10 @@ fn stock_desktop_socket_shares_the_token_throttle() {
             .is_none()
         );
     }
-    assert_eq!(lock(&auth.sign_ins).token_attempts.len(), LOGIN_ATTEMPT_LIMIT);
+    assert_eq!(
+        lock(&auth.sign_ins).token_attempts.len(),
+        LOGIN_ATTEMPT_LIMIT
+    );
     assert!(
         auth.authorize_stock_desktop_socket(
             &socket_headers,
@@ -380,8 +370,8 @@ fn dashboard_token_file_must_be_owner_only() {
     let token = "x".repeat(40);
     std::fs::write(&path, format!("{token}\n")).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let error = resolve_dashboard_token(&format!("file:{}", path.display()), LOCAL_TOKEN)
-        .unwrap_err();
+    let error =
+        resolve_dashboard_token(&format!("file:{}", path.display()), LOCAL_TOKEN).unwrap_err();
     assert!(error.to_string().contains("must be private"), "{error}");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(

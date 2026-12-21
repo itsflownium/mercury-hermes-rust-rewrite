@@ -1,11 +1,19 @@
 use axum::{Json, Router, body::Body, http::header, response::Response, routing::post};
 use mercury_engine::{Config, settings::ProfileSettings};
-use mercury_gateway::{GatewayConfig, GatewayHost, client::{ClientMessage, ClientOptions, GatewayClient}, owner::OwnerConnection};
+use mercury_gateway::{
+    GatewayConfig, GatewayHost,
+    client::{ClientMessage, ClientOptions, GatewayClient},
+    owner::OwnerConnection,
+};
 use mercury_library::Library;
 use serde_json::{Value, json};
 use std::{net::SocketAddr, path::Path, time::Duration};
 use tempfile::TempDir;
-use tokio::{net::TcpListener, task::JoinHandle, time::{sleep, timeout}};
+use tokio::{
+    net::TcpListener,
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
 
 struct Provider {
     base_url: String,
@@ -15,7 +23,10 @@ struct Provider {
 
 impl Provider {
     async fn start() -> Self {
-        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
 
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -30,7 +41,8 @@ impl Provider {
                 let messages = request["messages"].as_array().unwrap();
                 let last = messages.last().unwrap();
                 let body = if last["role"] == "tool" {
-                    let result: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
+                    let result: Value =
+                        serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
                     assert_eq!(result["exit_code"], 0, "{result}");
                     assert!(result.to_string().contains("drain-fixture"), "{result}");
                     "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Approved tool finished.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".to_owned()
@@ -38,7 +50,10 @@ impl Provider {
                     let call = json!({"index":0,"id":"drain_fixture_tool","function":{
                         "name":"terminal","arguments":json!({"command":"echo drain-fixture"}).to_string()
                     }});
-                    format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices":[{"index":0,"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]}))
+                    format!(
+                        "data: {}\n\ndata: [DONE]\n\n",
+                        json!({"choices":[{"index":0,"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]})
+                    )
                 };
                 Response::builder()
                     .header(header::CONTENT_TYPE, "text/event-stream")
@@ -55,16 +70,26 @@ impl Provider {
             .await
             .unwrap();
         });
-        Self { base_url: format!("http://{address}/v1"), requests, task }
+        Self {
+            base_url: format!("http://{address}/v1"),
+            requests,
+            task,
+        }
     }
 
     fn config(&self) -> Config {
-        Config { base_url: self.base_url.clone(), model: "drain-fixture".into(), ..Default::default() }
+        Config {
+            base_url: self.base_url.clone(),
+            model: "drain-fixture".into(),
+            ..Default::default()
+        }
     }
 }
 
 impl Drop for Provider {
-    fn drop(&mut self) { self.task.abort(); }
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 fn config(home: &Path, provider: &Provider) -> GatewayConfig {
@@ -91,11 +116,16 @@ async fn ready(owner: &OwnerConnection) -> Value {
     .expect("readiness was not sampled")
 }
 
-async fn wait_event(events: &mut tokio::sync::broadcast::Receiver<ClientMessage>, kind: &str) -> Value {
+async fn wait_event(
+    events: &mut tokio::sync::broadcast::Receiver<ClientMessage>,
+    kind: &str,
+) -> Value {
     timeout(Duration::from_secs(10), async {
         loop {
             if let ClientMessage::Event(event) = events.recv().await.unwrap() {
-                if event["type"] == kind { return event; }
+                if event["type"] == kind {
+                    return event;
+                }
             }
         }
     })
@@ -110,8 +140,13 @@ async fn client(owner: &OwnerConnection) -> GatewayClient {
 }
 
 async fn session(client: &GatewayClient, title: &str) -> String {
-    client.request("session.create", json!({"title":title,"source":"gui"})).await.unwrap()["session_id"]
-        .as_str().unwrap().to_owned()
+    client
+        .request("session.create", json!({"title":title,"source":"gui"}))
+        .await
+        .unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 async fn approval(client: &GatewayClient, sid: &str, submission: &str) -> (Value, String) {
@@ -122,12 +157,18 @@ async fn approval(client: &GatewayClient, sid: &str, submission: &str) -> (Value
 }
 
 async fn resolve(client: &GatewayClient, sid: &str, prompt: &Value) {
-    client.request("approval.respond", json!({
-        "session_id":sid,
-        "prompt_id":prompt["payload"]["prompt_id"],
-        "execution_generation":prompt["execution_generation"],
-        "choice":"once"
-    })).await.unwrap();
+    client
+        .request(
+            "approval.respond",
+            json!({
+                "session_id":sid,
+                "prompt_id":prompt["payload"]["prompt_id"],
+                "execution_generation":prompt["execution_generation"],
+                "choice":"once"
+            }),
+        )
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -139,9 +180,17 @@ async fn hosted_drain_accepts_old_approval_and_fences_new_work_per_profile() {
     manual_approvals(&alpha_home);
     manual_approvals(&beta_home);
     let provider = Provider::start().await;
-    let host = GatewayHost::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
-    let alpha = host.start_profile(config(&alpha_home, &provider)).await.unwrap();
-    let beta = host.start_profile(config(&beta_home, &provider)).await.unwrap();
+    let host = GatewayHost::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .unwrap();
+    let alpha = host
+        .start_profile(config(&alpha_home, &provider))
+        .await
+        .unwrap();
+    let beta = host
+        .start_profile(config(&beta_home, &provider))
+        .await
+        .unwrap();
 
     let alpha_ready = ready(&alpha).await;
     let beta_ready = ready(&beta).await;
@@ -155,7 +204,10 @@ async fn hosted_drain_accepts_old_approval_and_fences_new_work_per_profile() {
     assert_eq!(health.status(), reqwest::StatusCode::OK);
     let body: Value = health.json().await.unwrap();
     assert_eq!(body["state"], "ready");
-    assert!(body.get("reasons").is_none(), "public health must not expose private details: {body}");
+    assert!(
+        body.get("reasons").is_none(),
+        "public health must not expose private details: {body}"
+    );
 
     let alpha_client = client(&alpha).await;
     let beta_client = client(&beta).await;
@@ -166,7 +218,10 @@ async fn hosted_drain_accepts_old_approval_and_fences_new_work_per_profile() {
     let grace = alpha.begin_drain(Duration::from_secs(10)).await.unwrap();
     assert!(grace <= Duration::from_secs(10));
     let remaining = alpha.begin_drain(Duration::from_secs(60)).await.unwrap();
-    assert!(remaining <= grace, "a repeated request must keep the original deadline");
+    assert!(
+        remaining <= grace,
+        "a repeated request must keep the original deadline"
+    );
     let draining = alpha.readiness().await.unwrap();
     assert_eq!(draining["state"], "draining", "{draining}");
     assert_eq!(draining["accepting_work"], false);
@@ -174,19 +229,32 @@ async fn hosted_drain_accepts_old_approval_and_fences_new_work_per_profile() {
     assert_eq!(health.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
     let body: Value = health.json().await.unwrap();
     assert_eq!(body["state"], "draining");
-    assert!(body.get("reasons").is_none(), "health exposed private drain details: {body}");
+    assert!(
+        body.get("reasons").is_none(),
+        "health exposed private drain details: {body}"
+    );
 
     // Replaying the admitted request remains safe and returns its original receipt.
     let retry = alpha_client.request("prompt.submit", json!({
         "session_id":alpha_session,"submission_id":"pre-drain-work","text":"run an approved terminal tool"
     })).await.unwrap();
     assert_eq!(retry["admission_id"], receipt_id);
-    let refused = alpha_client.request("prompt.submit", json!({
-        "session_id":alpha_session,"submission_id":"after-drain","text":"must not start"
-    })).await.unwrap_err();
+    let refused = alpha_client
+        .request(
+            "prompt.submit",
+            json!({
+                "session_id":alpha_session,"submission_id":"after-drain","text":"must not start"
+            }),
+        )
+        .await
+        .unwrap_err();
     assert_eq!(refused.reason(), Some("owner_draining"));
 
-    let beta_health = http.get(format!("{}/health", beta.api_base_url())).send().await.unwrap();
+    let beta_health = http
+        .get(format!("{}/health", beta.api_base_url()))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(beta_health.status(), reqwest::StatusCode::OK);
     assert_eq!(beta_health.json::<Value>().await.unwrap()["state"], "ready");
     let beta_receipt = beta_client.request("prompt.submit", json!({
@@ -201,9 +269,15 @@ async fn hosted_drain_accepts_old_approval_and_fences_new_work_per_profile() {
     alpha.drain(Duration::from_secs(5)).await.unwrap();
 
     // The profile lock is released only after drain finishes, so a new owner can acquire it.
-    let reopened = host.start_profile(config(&alpha_home, &provider)).await.unwrap();
+    let reopened = host
+        .start_profile(config(&alpha_home, &provider))
+        .await
+        .unwrap();
     assert_eq!(ready(&reopened).await["state"], "ready");
-    let beta_status = beta_client.request("runtime.describe", json!({})).await.unwrap();
+    let beta_status = beta_client
+        .request("runtime.describe", json!({}))
+        .await
+        .unwrap();
     assert!(beta_status["profile_id"].as_str().is_some());
 
     alpha_client.close();
@@ -219,7 +293,9 @@ async fn degraded_readiness_is_private_and_does_not_contact_provider() {
     let provider = Provider::start().await;
     let mut invalid = config(&broken_home, &provider);
     invalid.provider.base_url = "https://user:secret@provider.invalid/v1".into();
-    let host = GatewayHost::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
+    let host = GatewayHost::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .unwrap();
     let owner = host.start_profile(invalid).await.unwrap();
 
     let readiness = timeout(Duration::from_secs(10), async {
@@ -230,14 +306,32 @@ async fn degraded_readiness_is_private_and_does_not_contact_provider() {
             }
             sleep(Duration::from_millis(40)).await;
         }
-    }).await.expect("degraded readiness was not sampled");
+    })
+    .await
+    .expect("degraded readiness was not sampled");
     assert_eq!(readiness["accepting_work"], true);
-    assert!(readiness["reasons"].as_array().unwrap().iter().any(|reason| reason["code"] == "invalid_provider"));
+    assert!(
+        readiness["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| reason["code"] == "invalid_provider")
+    );
     assert!(!readiness.to_string().contains("secret"));
-    assert_eq!(provider.requests.load(std::sync::atomic::Ordering::Relaxed), 0, "readiness must not contact an inference provider");
+    assert_eq!(
+        provider.requests.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "readiness must not contact an inference provider"
+    );
 
-    let response = reqwest::Client::builder().no_proxy().build().unwrap()
-        .get(format!("{}/health", owner.api_base_url())).send().await.unwrap();
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("{}/health", owner.api_base_url()))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
     let public: Value = response.json().await.unwrap();
     assert_eq!(public["state"], "degraded");
@@ -253,7 +347,9 @@ async fn expired_grace_releases_lock_and_retry_keeps_the_original_receipt() {
     let home = profiles.create_profile("deadline").unwrap().path;
     manual_approvals(&home);
     let provider = Provider::start().await;
-    let host = GatewayHost::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
+    let host = GatewayHost::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .unwrap();
     let owner = host.start_profile(config(&home, &provider)).await.unwrap();
     assert_eq!(ready(&owner).await["state"], "ready");
 
@@ -263,19 +359,29 @@ async fn expired_grace_releases_lock_and_retry_keeps_the_original_receipt() {
     let started = tokio::time::Instant::now();
     owner.begin_drain(Duration::ZERO).await.unwrap();
     owner.drain(Duration::ZERO).await.unwrap();
-    assert!(started.elapsed() < Duration::from_secs(5), "zero grace did not impose a bounded fallback");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "zero grace did not impose a bounded fallback"
+    );
     original.close();
 
     let replacement = host.start_profile(config(&home, &provider)).await.unwrap();
     assert_eq!(ready(&replacement).await["state"], "ready");
     let recovered = client(&replacement).await;
-    recovered.request("session.resume", json!({"session_id":sid})).await.unwrap();
+    recovered
+        .request("session.resume", json!({"session_id":sid}))
+        .await
+        .unwrap();
     let retry = recovered.request("prompt.submit", json!({
         "session_id":sid,"submission_id":"recover-after-deadline","text":"run an approved terminal tool"
     })).await.unwrap();
     assert_eq!(retry["admission_id"], receipt_id);
     assert!(pending["payload"]["prompt_id"].as_str().is_some());
-    assert_eq!(provider.requests.load(std::sync::atomic::Ordering::Relaxed), 1, "retry after deadline must not repeat model work");
+    assert_eq!(
+        provider.requests.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "retry after deadline must not repeat model work"
+    );
 
     recovered.close();
     host.shutdown().await.unwrap();

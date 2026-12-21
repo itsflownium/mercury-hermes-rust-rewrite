@@ -18,11 +18,7 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
-use tokio::{
-    net::TcpListener,
-    sync::Semaphore,
-    task::JoinHandle,
-};
+use tokio::{net::TcpListener, sync::Semaphore, task::JoinHandle};
 
 #[derive(Clone)]
 struct ModelState {
@@ -31,7 +27,10 @@ struct ModelState {
     waiting_reply: Arc<Mutex<String>>,
 }
 
-pub fn set_telegram_transport(config: &mut GatewayConfig, transport: Arc<dyn mercury_telegram::Transport>) {
+pub fn set_telegram_transport(
+    config: &mut GatewayConfig,
+    transport: Arc<dyn mercury_telegram::Transport>,
+) {
     config.telegram_transport = Some(transport);
 }
 
@@ -151,7 +150,10 @@ async fn model(State(state): State<ModelState>, Json(request): Json<Value>) -> H
             }
         });
         Body::from_stream(initial.chain(rest))
-    } else if matches!(text, "approval" | "clarify" | "ask an open question" | "write artifact") {
+    } else if matches!(
+        text,
+        "approval" | "clarify" | "ask an open question" | "write artifact"
+    ) {
         let (name, args) = match text {
             "approval" => ("get_current_time", json!({})),
             "ask an open question" => ("clarify", json!({"question":"Which city?"})),
@@ -196,9 +198,13 @@ pub async fn dispatch(
         stop: CancellationToken::new(),
         canonical: true,
         local_native,
-        verified_identity: None, member: None,
+        verified_identity: None,
+        member: None,
         provider_admin: local_native,
-        principal: Some(Principal::full(gateway.shared.profile_id.clone(), "fixture".into())),
+        principal: Some(Principal::full(
+            gateway.shared.profile_id.clone(),
+            "fixture".into(),
+        )),
         allow_unattached: false,
     };
     gateway

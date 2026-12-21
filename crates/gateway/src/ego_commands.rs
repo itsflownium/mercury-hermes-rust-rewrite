@@ -100,7 +100,12 @@ impl Shared {
                 },
             );
             self.emit_scoped_locked(
-                &session, &session_id, &mut view, "approval.request", payload, EventScope::Session,
+                &session,
+                &session_id,
+                &mut view,
+                "approval.request",
+                payload,
+                EventScope::Session,
             );
         }
         let shared = self.clone();
@@ -137,19 +142,30 @@ mod tests {
         let mut view = lock(&session.view);
         let payload = json!({"kind":"approval","prompt_id":id,"request_id":id,
             "execution_generation":view.generation,"tool_name":"ego_identity"});
-        view.approvals.insert(id.into(), Approval {
-            payload, tool: None, deadline: PromptDeadline::after(300),
-            timeout: CancellationToken::new(), identity: None,
-            action: ApprovalAction::Identity { peer: peer.id.clone(), apply: Box::new(move || {
-                applied.store(true, Ordering::Release);
-                Ok(())
-            }) },
-        });
+        view.approvals.insert(
+            id.into(),
+            Approval {
+                payload,
+                tool: None,
+                deadline: PromptDeadline::after(300),
+                timeout: CancellationToken::new(),
+                identity: None,
+                action: ApprovalAction::Identity {
+                    peer: peer.id.clone(),
+                    apply: Box::new(move || {
+                        applied.store(true, Ordering::Release);
+                        Ok(())
+                    }),
+                },
+            },
+        );
     }
 
     #[tokio::test]
     async fn an_identity_review_outlives_a_turn_and_is_not_the_pending_tool_approval() {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
             axum::serve(listener, axum::Router::new().route("/v1/chat/completions", axum::routing::post(|| async {
@@ -158,16 +174,42 @@ mod tests {
             }))).await.unwrap();
         });
         let directory = tempfile::tempdir().unwrap();
-        let gateway = Gateway::start(GatewayConfig::new(directory.path(), Config {
-            kind: Default::default(),
-            commandcode_env_zdr: None,
-            cliproxyapi: None,
-            base_url: format!("http://{address}/v1"), model: "fixture".into(), api_key: String::new(),
-        })).await.unwrap();
-        let peer = Peer { id: "desktop".into(), events: Arc::default(), stop: CancellationToken::new(), canonical: true, local_native: true, provider_admin: true, verified_identity: None, member: None, principal: None, allow_unattached: false };
-        let created = gateway.shared.create(&json!({"source":"gui"}), &peer).await.unwrap_or_else(|e| panic!("{}", e.message));
+        let gateway = Gateway::start(GatewayConfig::new(
+            directory.path(),
+            Config {
+                kind: Default::default(),
+                commandcode_env_zdr: None,
+                cliproxyapi: None,
+                base_url: format!("http://{address}/v1"),
+                model: "fixture".into(),
+                api_key: String::new(),
+            },
+        ))
+        .await
+        .unwrap();
+        let peer = Peer {
+            id: "desktop".into(),
+            events: Arc::default(),
+            stop: CancellationToken::new(),
+            canonical: true,
+            local_native: true,
+            provider_admin: true,
+            verified_identity: None,
+            member: None,
+            principal: None,
+            allow_unattached: false,
+        };
+        let created = gateway
+            .shared
+            .create(&json!({"source":"gui"}), &peer)
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.message));
         let sid = created["session_id"].as_str().unwrap().to_owned();
-        let session = gateway.shared.session(&sid).await.unwrap_or_else(|e| panic!("{}", e.message));
+        let session = gateway
+            .shared
+            .session(&sid)
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.message));
         peer.subscribe(&session, &sid);
         let applied = Arc::new(AtomicBool::new(false));
         review(&session, &peer, "draft", applied.clone());
@@ -181,28 +223,63 @@ mod tests {
             while lock(&session.view).running || lock(&session.view).history.turns.is_empty() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-        }).await.unwrap();
-        assert_ne!(lock(&session.view).generation, opened_at, "the turn moved the chat on");
-        assert!(lock(&session.view).approvals.contains_key("draft"), "the turn did not cancel the review");
+        })
+        .await
+        .unwrap();
+        assert_ne!(
+            lock(&session.view).generation,
+            opened_at,
+            "the turn moved the chat on"
+        );
+        assert!(
+            lock(&session.view).approvals.contains_key("draft"),
+            "the turn did not cancel the review"
+        );
 
         gateway.shared.respond(&json!({"session_id":sid,"prompt_id":"draft","execution_generation":opened_at,"choice":"once"}), &peer)
             .await.unwrap_or_else(|e| panic!("{}", e.message));
-        assert!(applied.load(Ordering::Acquire), "the reviewed draft is saved");
+        assert!(
+            applied.load(Ordering::Acquire),
+            "the reviewed draft is saved"
+        );
 
         // A client that answers "the pending approval" answers the tool, not a draft that sorts first.
         review(&session, &peer, "0-draft", Arc::new(AtomicBool::new(false)));
         let (answer, decided) = async_channel::bounded(1);
         let identity = crate::socket_tests::prompt_identity(&gateway.shared, &session);
-        lock(&session.view).approvals.insert("1-tool".into(), Approval {
-            payload: json!({"prompt_id":"1-tool","choices":["once","deny"]}), tool: Some("terminal".into()),
-            deadline: PromptDeadline::after(300), timeout: CancellationToken::new(), identity: Some(identity),
-            action: ApprovalAction::Tool(answer),
-        });
-        let legacy = Peer { id: "legacy".into(), events: Arc::default(), stop: CancellationToken::new(), canonical: false, local_native: false, provider_admin: false, verified_identity: None, member: None, principal: None, allow_unattached: false };
+        lock(&session.view).approvals.insert(
+            "1-tool".into(),
+            Approval {
+                payload: json!({"prompt_id":"1-tool","choices":["once","deny"]}),
+                tool: Some("terminal".into()),
+                deadline: PromptDeadline::after(300),
+                timeout: CancellationToken::new(),
+                identity: Some(identity),
+                action: ApprovalAction::Tool(answer),
+            },
+        );
+        let legacy = Peer {
+            id: "legacy".into(),
+            events: Arc::default(),
+            stop: CancellationToken::new(),
+            canonical: false,
+            local_native: false,
+            provider_admin: false,
+            verified_identity: None,
+            member: None,
+            principal: None,
+            allow_unattached: false,
+        };
         legacy.subscribe(&session, &sid);
-        assert_eq!(gateway.shared.snapshot(&session, &legacy, false)["pending_approval"]["prompt_id"], "1-tool");
-        let reply = gateway.shared.respond(&json!({"session_id":sid,"choice":"once"}), &legacy)
-            .await.unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(
+            gateway.shared.snapshot(&session, &legacy, false)["pending_approval"]["prompt_id"],
+            "1-tool"
+        );
+        let reply = gateway
+            .shared
+            .respond(&json!({"session_id":sid,"choice":"once"}), &legacy)
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.message));
         assert_eq!(reply["resolved"], 1);
         assert_eq!(decided.try_recv(), Ok(true));
         assert!(lock(&session.view).approvals.contains_key("0-draft"));

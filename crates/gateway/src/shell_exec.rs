@@ -112,10 +112,13 @@ pub(super) async fn exec(shared: &Shared, params: &Value, peer: &Peer) -> RpcRes
         .map(|session| lock(&session.config).clone())
         .unwrap_or_else(|| shared.provider());
     let core = Command::parse(command).map_err(map_error)?;
-    let protected: Vec<_> = provider.credential_values().chain([
-        shared.token.as_str(),
-        shared.auth.deployment_secret().unwrap_or_default(),
-    ]).collect();
+    let protected: Vec<_> = provider
+        .credential_values()
+        .chain([
+            shared.token.as_str(),
+            shared.auth.deployment_secret().unwrap_or_default(),
+        ])
+        .collect();
     let result = core
         .capture(&policy.cwd, peer.stop.clone(), &protected)
         .await

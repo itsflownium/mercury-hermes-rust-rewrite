@@ -9,8 +9,9 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Effect, EffectCapabilities, EffectReceipt, EnrollmentCredential, EnrollmentLease, EnrollmentPrompt,
-    Ingress, MarkerRef, RecipientResults, ResolvedEffect, ScopePolicy, VerifiedInstallation,
+    Effect, EffectCapabilities, EffectReceipt, EnrollmentCredential, EnrollmentLease,
+    EnrollmentPrompt, Ingress, MarkerRef, RecipientResults, ResolvedEffect, ScopePolicy,
+    VerifiedInstallation,
 };
 
 /// Major version of the native gateway adapter interface.
@@ -87,7 +88,9 @@ pub trait AdapterFactory: Send + Sync {
 
     /// Owner-facing verification diagnostics. Only include public account
     /// identifiers and fixed status values.
-    fn verification_status(&self) -> Option<serde_json::Value> { None }
+    fn verification_status(&self) -> Option<serde_json::Value> {
+        None
+    }
 
     /// Authenticate the configured account and return its stable platform ID.
     fn connect(
@@ -299,7 +302,9 @@ impl InboundBody {
     pub(super) fn is_control(&self) -> bool {
         match self {
             Self::Control(_) => true,
-            Self::Command(super::Command::UseSkill { .. } | super::Command::Background { .. }) => false,
+            Self::Command(super::Command::UseSkill { .. } | super::Command::Background { .. }) => {
+                false
+            }
             Self::Command(_) => true,
             _ => false,
         }
@@ -394,10 +399,21 @@ pub struct DeliveryIntent {
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryBody {
     Reply(Message),
-    ModelMenu { text: String, buttons: Vec<ModelMenuButton> },
-    Prompt { action_id: String, prompt: Prompt },
-    Progress { text: String, reply_id: String },
-    Retire { marker: MarkerRef },
+    ModelMenu {
+        text: String,
+        buttons: Vec<ModelMenuButton>,
+    },
+    Prompt {
+        action_id: String,
+        prompt: Prompt,
+    },
+    Progress {
+        text: String,
+        reply_id: String,
+    },
+    Retire {
+        marker: MarkerRef,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -546,7 +562,9 @@ impl std::fmt::Display for GatewayError {
             Self::StaleConnection => "Adapter connection was replaced",
             Self::CheckpointChanged => "Adapter checkpoint changed",
             Self::Conflict => "Adapter input identity was reused with different data",
-            Self::ProtectionUnavailable => "Required transport protection or audience trust is unavailable",
+            Self::ProtectionUnavailable => {
+                "Required transport protection or audience trust is unavailable"
+            }
             Self::TemporarilyUnavailable => "Gateway messaging store unavailable",
         })
     }

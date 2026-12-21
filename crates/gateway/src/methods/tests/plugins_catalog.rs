@@ -8,7 +8,9 @@ async fn start_gateway(dir: &tempfile::TempDir) -> (RunningGateway, PathBuf) {
         api_key: String::new(),
         ..Default::default()
     };
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config))
+        .await
+        .unwrap();
     let root = gateway.shared.library.root().to_owned();
     (gateway, root)
 }
@@ -17,7 +19,9 @@ async fn start_gateway(dir: &tempfile::TempDir) -> (RunningGateway, PathBuf) {
 fn catalog_lookup_decision_covers_every_status() {
     let dir = tempfile::tempdir().unwrap();
     let catalog = plugins::updates::catalog(dir.path());
-    let offered = catalog.first().expect("the bundled catalog offers a plugin");
+    let offered = catalog
+        .first()
+        .expect("the bundled catalog offers a plugin");
     let entry = &offered.entry;
 
     let found = catalog_lookup_value(&catalog, &entry.name);
@@ -34,9 +38,20 @@ fn catalog_lookup_decision_covers_every_status() {
     let unknown = catalog_lookup_value(&catalog, "no-such-plugin-xyz");
     assert_eq!(unknown, json!({"status": "unknown", "entry": Value::Null}));
 
-    for malformed in ["", "NoSuch", "has space", "a..b", "a--b", "-leading", "_hidden"] {
+    for malformed in [
+        "",
+        "NoSuch",
+        "has space",
+        "a..b",
+        "a--b",
+        "-leading",
+        "_hidden",
+    ] {
         let invalid = catalog_lookup_value(&catalog, malformed);
-        assert_eq!(invalid, json!({"status": "invalid_name", "entry": Value::Null}));
+        assert_eq!(
+            invalid,
+            json!({"status": "invalid_name", "entry": Value::Null})
+        );
     }
     let long = "a".repeat(65);
     assert_eq!(
@@ -61,7 +76,10 @@ async fn plugins_catalog_lookup_answers_found_unknown_and_invalid() {
     let (gateway, root) = start_gateway(&dir).await;
     assert!(crate::profile_registry::METHODS.contains(&"plugins.catalog.lookup"));
     let offered = plugins::updates::catalog(&root);
-    let entry = &offered.first().expect("the bundled catalog offers a plugin").entry;
+    let entry = &offered
+        .first()
+        .expect("the bundled catalog offers a plugin")
+        .entry;
     let local = peer(true);
     let call = async |params: Value| {
         gateway
@@ -79,23 +97,34 @@ async fn plugins_catalog_lookup_answers_found_unknown_and_invalid() {
     assert!(found["entry"].get("tier").is_none());
 
     // A padded name trims like a catalog_name does.
-    let padded = call(json!({"name": format!("  {}  ", entry.name)})).await.unwrap();
+    let padded = call(json!({"name": format!("  {}  ", entry.name)}))
+        .await
+        .unwrap();
     assert_eq!(padded["status"], "found");
-    let null_profile = call(json!({"name": entry.name, "profile": null})).await.unwrap();
+    let null_profile = call(json!({"name": entry.name, "profile": null}))
+        .await
+        .unwrap();
     assert_eq!(null_profile["status"], "found");
 
     let unknown = call(json!({"name": "no-such-plugin-xyz"})).await.unwrap();
     assert_eq!(unknown, json!({"status": "unknown", "entry": Value::Null}));
     for malformed in ["", "  ", "../escape", "NoSuch"] {
         let invalid = call(json!({"name": malformed})).await.unwrap();
-        assert_eq!(invalid, json!({"status": "invalid_name", "entry": Value::Null}));
+        assert_eq!(
+            invalid,
+            json!({"status": "invalid_name", "entry": Value::Null})
+        );
     }
 
     // A remote canonical peer reads like plugins.list; no write gate.
     let remote = peer(false);
     let read = gateway
         .shared
-        .dispatch("plugins.catalog.lookup", &json!({"name": entry.name}), &remote)
+        .dispatch(
+            "plugins.catalog.lookup",
+            &json!({"name": entry.name}),
+            &remote,
+        )
         .await
         .unwrap();
     assert_eq!(read["status"], "found");
@@ -108,8 +137,14 @@ async fn plugins_catalog_lookup_withdrawn_name_answers_unknown() {
     let dir = tempfile::tempdir().unwrap();
     let (gateway, root) = start_gateway(&dir).await;
     let offered = plugins::updates::catalog(&root);
-    let withdrawn_entry = &offered.first().expect("the bundled catalog offers a plugin").entry;
-    let kept_entry = &offered.get(1).expect("the bundled catalog offers more than one plugin").entry;
+    let withdrawn_entry = &offered
+        .first()
+        .expect("the bundled catalog offers a plugin")
+        .entry;
+    let kept_entry = &offered
+        .get(1)
+        .expect("the bundled catalog offers more than one plugin")
+        .entry;
     plugins::updates::save_status(
         &root,
         &plugins::updates::Status {
@@ -124,13 +159,21 @@ async fn plugins_catalog_lookup_withdrawn_name_answers_unknown() {
     let local = peer(true);
     let gone = gateway
         .shared
-        .dispatch("plugins.catalog.lookup", &json!({"name": withdrawn_entry.name}), &local)
+        .dispatch(
+            "plugins.catalog.lookup",
+            &json!({"name": withdrawn_entry.name}),
+            &local,
+        )
         .await
         .unwrap();
     assert_eq!(gone, json!({"status": "unknown", "entry": Value::Null}));
     let kept = gateway
         .shared
-        .dispatch("plugins.catalog.lookup", &json!({"name": kept_entry.name}), &local)
+        .dispatch(
+            "plugins.catalog.lookup",
+            &json!({"name": kept_entry.name}),
+            &local,
+        )
         .await
         .unwrap();
     assert_eq!(kept["status"], "found");
@@ -158,12 +201,21 @@ async fn plugins_catalog_lookup_refuses_mistyped_params() {
     }
     // A well-typed foreign profile refuses at the dispatch gate, as
     // for every profile-scoped method.
-    let foreign = call(json!({"name": "example", "profile": "other-profile"})).await.unwrap_err();
+    let foreign = call(json!({"name": "example", "profile": "other-profile"}))
+        .await
+        .unwrap_err();
     assert_eq!(foreign.code, 4001);
-    let bad_profile = call(json!({"name": "example", "profile": 42})).await.unwrap_err();
+    let bad_profile = call(json!({"name": "example", "profile": 42}))
+        .await
+        .unwrap_err();
     assert!(bad_profile.message.contains("must be a string"));
-    let unknown_param = call(json!({"name": "example", "bogus": 1})).await.unwrap_err();
-    assert_eq!(unknown_param.message, "Unknown plugins.catalog.lookup parameter");
+    let unknown_param = call(json!({"name": "example", "bogus": 1}))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        unknown_param.message,
+        "Unknown plugins.catalog.lookup parameter"
+    );
     let array_params = call(json!(["example"])).await.unwrap_err();
     assert_eq!(array_params.message, "params must be an object");
 

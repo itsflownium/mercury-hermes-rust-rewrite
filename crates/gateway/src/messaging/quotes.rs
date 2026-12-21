@@ -246,13 +246,23 @@ impl Store {
         })
     }
 
-    pub(super) fn refuse_withdrawn_input(&self, route: &Route, event: &str, reason: &str) -> Result<()> {
+    pub(super) fn refuse_withdrawn_input(
+        &self,
+        route: &Route,
+        event: &str,
+        reason: &str,
+    ) -> Result<()> {
         self.write(|tx| {
             tx.execute(
                 "UPDATE messaging_ingress
                  SET stage = 'refused', disposition = ?3, reason = ?4, input = NULL
                  WHERE route = ?1 AND event = ?2 AND stage NOT IN ('done','refused')",
-                params![route.id, event, serde_json::to_string(&Disposition::Forbidden)?, reason],
+                params![
+                    route.id,
+                    event,
+                    serde_json::to_string(&Disposition::Forbidden)?,
+                    reason
+                ],
             )?;
             Ok(())
         })
@@ -582,8 +592,12 @@ impl Ingress {
                     }
                     let (quoted, mut scrollback) =
                         context_payload(&read.source, read.scrollback, quote)?;
-                    let (text, verified) =
-                        scope.verify_context(&state.policy, &event.room, quoted, &mut scrollback)?;
+                    let (text, verified) = scope.verify_context(
+                        &state.policy,
+                        &event.room,
+                        quoted,
+                        &mut scrollback,
+                    )?;
                     Some(QuoteCommit {
                         context: QuoteContext {
                             source: read.source,
@@ -635,7 +649,10 @@ impl Ingress {
             };
             self.authorize_sender(policy, room, &sender)
         };
-        for message in scrollback.iter_mut().flat_map(|history| &mut history.messages) {
+        for message in scrollback
+            .iter_mut()
+            .flat_map(|history| &mut history.messages)
+        {
             message.verified = message.verified || admits(&message.author_id)?;
         }
         Ok(match quoted {

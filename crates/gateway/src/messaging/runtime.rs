@@ -1,5 +1,6 @@
 use super::{
-    EffectTransportRef, EffectVisibility, acknowledgements::Acknowledgements,
+    EffectTransportRef, EffectVisibility,
+    acknowledgements::Acknowledgements,
     effects::valid_effect_plan,
     profile::{
         AccountBinding, ConnectionSettings, EnrollmentCredential, EnrollmentLease,
@@ -38,15 +39,21 @@ pub fn valid_id(value: &str) -> bool {
 }
 
 fn transport_scope(installation: Option<&VerifiedInstallation>) -> Result<String> {
-    installation.map_or_else(|| Ok(String::new()), |proof| store::key("transport-scope", proof))
+    installation.map_or_else(
+        || Ok(String::new()),
+        |proof| store::key("transport-scope", proof),
+    )
 }
 
 pub fn valid_input_id(value: &str) -> bool {
-    valid_id(value) && !super::profile::resource_event_id(value) && !super::observations::is_observation(value)
+    valid_id(value)
+        && !super::profile::resource_event_id(value)
+        && !super::observations::is_observation(value)
 }
 
 pub fn valid_advance(advance: Option<&Advance>) -> bool {
-    let token = |value: &str| !value.is_empty() && value.len() <= 64 * 1024 && !value.contains('\0');
+    let token =
+        |value: &str| !value.is_empty() && value.len() <= 64 * 1024 && !value.contains('\0');
     advance.is_none_or(|advance| {
         valid_id(&advance.stream)
             && token(&advance.checkpoint)
@@ -109,7 +116,9 @@ pub struct State {
 }
 
 impl State {
-    pub fn revision(&self) -> i64 { self.revision }
+    pub fn revision(&self) -> i64 {
+        self.revision
+    }
 }
 
 /// The only host handle a connected adapter receives. Its generation is
@@ -192,19 +201,25 @@ impl Ingress {
         &self,
         action: impl FnOnce(&State) -> Result<T, GatewayError>,
     ) -> Result<T, GatewayError> {
-        self.checked(true, |state| self.with_admission(|open| {
-            if !open {
-                return Err(GatewayError::TemporarilyUnavailable);
-            }
-            action(state)
-        }))
+        self.checked(true, |state| {
+            self.with_admission(|open| {
+                if !open {
+                    return Err(GatewayError::TemporarilyUnavailable);
+                }
+                action(state)
+            })
+        })
     }
 
     pub(super) fn with_admission<T>(
         &self,
         action: impl FnOnce(bool) -> Result<T, GatewayError>,
     ) -> Result<T, GatewayError> {
-        let owner = self.slot.owner.upgrade().ok_or(GatewayError::StaleConnection)?;
+        let owner = self
+            .slot
+            .owner
+            .upgrade()
+            .ok_or(GatewayError::StaleConnection)?;
         let _admissions = lock(&owner.admissions);
         if owner.shutdown.is_cancelled() {
             return Err(GatewayError::StaleConnection);
@@ -215,13 +230,21 @@ impl Ingress {
     /// Wake a polling adapter when the owner pauses intake. Its delivery
     /// cancellation token remains valid for the rest of the grace period.
     pub async fn intake_paused(&self) {
-        if let Some(pause) = self.slot.owner.upgrade().map(|owner| owner.admission_paused.clone()) {
+        if let Some(pause) = self
+            .slot
+            .owner
+            .upgrade()
+            .map(|owner| owner.admission_paused.clone())
+        {
             pause.cancelled().await;
         }
     }
 
     pub fn is_accepting_work(&self) -> bool {
-        self.slot.owner.upgrade().is_some_and(|owner| owner.is_accepting_work())
+        self.slot
+            .owner
+            .upgrade()
+            .is_some_and(|owner| owner.is_accepting_work())
     }
 
     pub(super) fn check_drain_responses<'a>(
@@ -236,7 +259,11 @@ impl Ingress {
         for event in events {
             let mut event = event.clone();
             self.normalize_event(&mut event)?;
-            let InboundBody::Control(Control::Respond { action_id, response }) = &event.body else {
+            let InboundBody::Control(Control::Respond {
+                action_id,
+                response,
+            }) = &event.body
+            else {
                 return Err(GatewayError::TemporarilyUnavailable);
             };
             let Ok(route) = self.route_event(&state.policy, &event)? else {
@@ -247,7 +274,8 @@ impl Ingress {
                 action.recipient == event.sender.id
                     && clarification == (action.kind == "clarification")
                     && action.expires > now()
-            }) || (!clarification && !self.authorize_operator(&state.policy, &event.room, &event.sender)?)
+            }) || (!clarification
+                && !self.authorize_operator(&state.policy, &event.room, &event.sender)?)
             {
                 return Err(GatewayError::Forbidden);
             }
@@ -324,27 +352,46 @@ impl Ingress {
     }
 
     /// Resolve a native stop or correction against the currently owned turn.
-    pub async fn active_execution(&self, room: &Room, sender: &Sender) -> Result<Option<u64>, GatewayError> {
+    pub async fn active_execution(
+        &self,
+        room: &Room,
+        sender: &Sender,
+    ) -> Result<Option<u64>, GatewayError> {
         let session = self.checked(true, |state| {
             if !self.authorize_operator(&state.policy, room, sender)? {
                 return Err(GatewayError::Forbidden);
             }
-            let event = InboundEvent { id: "active-execution".into(), room: room.clone(), sender: sender.clone(),
-                reply_anchor: None, mentioned: true, body: InboundBody::Command(super::Command::Status) };
-            let Ok(route) = self.route_event(&state.policy, &event)? else { return Err(GatewayError::Forbidden) };
-            let Some(route) = db(self.store.route(&route.id))?.filter(|route| !route.blocked) else {
+            let event = InboundEvent {
+                id: "active-execution".into(),
+                room: room.clone(),
+                sender: sender.clone(),
+                reply_anchor: None,
+                mentioned: true,
+                body: InboundBody::Command(super::Command::Status),
+            };
+            let Ok(route) = self.route_event(&state.policy, &event)? else {
+                return Err(GatewayError::Forbidden);
+            };
+            let Some(route) = db(self.store.route(&route.id))?.filter(|route| !route.blocked)
+            else {
                 return Ok(None);
             };
             let route = db(self.store.conversation(&route))?;
             Ok(route.session.filter(|_| !route.blocked))
         })?;
         let Some(id) = session else { return Ok(None) };
-        let owner = self.slot.owner.upgrade().ok_or(GatewayError::StaleConnection)?;
+        let owner = self
+            .slot
+            .owner
+            .upgrade()
+            .ok_or(GatewayError::StaleConnection)?;
         let session = owner.sessions.lock().await.get(&id).cloned();
-        self.checked(true, |_| Ok(session.and_then(|session| {
-            let view = lock(&session.view);
-            view.running.then_some(view.generation)
-        })))
+        self.checked(true, |_| {
+            Ok(session.and_then(|session| {
+                let view = lock(&session.view);
+                view.running.then_some(view.generation)
+            }))
+        })
     }
 
     pub fn report_transport_ready(&self, ready: bool) -> Result<(), GatewayError> {
@@ -352,14 +399,22 @@ impl Ingress {
         if !state.accepting || state.generation.as_deref() != Some(self.generation.as_str()) {
             return Err(GatewayError::StaleConnection);
         }
-        state.health = if ready { Health::Ready } else { Health::Connecting };
+        state.health = if ready {
+            Health::Ready
+        } else {
+            Health::Connecting
+        };
         drop(state);
         self.notify();
         Ok(())
     }
 
     pub(super) fn model_provider_scope(&self) -> Result<String, GatewayError> {
-        let owner = self.slot.owner.upgrade().ok_or(GatewayError::StaleConnection)?;
+        let owner = self
+            .slot
+            .owner
+            .upgrade()
+            .ok_or(GatewayError::StaleConnection)?;
         super::channel_models::provider_scope(&owner.provider())
     }
 
@@ -367,7 +422,11 @@ impl Ingress {
         db(transport_scope(self.installation()))
     }
 
-    pub(super) fn scoped_transport_key(&self, kind: &str, value: &str) -> Result<String, GatewayError> {
+    pub(super) fn scoped_transport_key(
+        &self,
+        kind: &str,
+        value: &str,
+    ) -> Result<String, GatewayError> {
         let scope = self.transport_scope()?;
         if scope.is_empty() {
             return Ok(value.to_owned());
@@ -375,11 +434,16 @@ impl Ingress {
         db(store::key(kind, &(scope, value)))
     }
 
-    pub fn scoped_advance(&self, advance: Option<Advance>) -> Result<Option<Advance>, GatewayError> {
-        advance.map(|mut advance| {
-            advance.stream = self.scoped_transport_key("checkpoint-stream", &advance.stream)?;
-            Ok(advance)
-        }).transpose()
+    pub fn scoped_advance(
+        &self,
+        advance: Option<Advance>,
+    ) -> Result<Option<Advance>, GatewayError> {
+        advance
+            .map(|mut advance| {
+                advance.stream = self.scoped_transport_key("checkpoint-stream", &advance.stream)?;
+                Ok(advance)
+            })
+            .transpose()
     }
 
     pub async fn checkpoint(&self, stream: String) -> Result<Option<String>, GatewayError> {
@@ -402,31 +466,40 @@ impl Ingress {
         advance: Option<Advance>,
     ) -> Result<IntakeResult, GatewayError> {
         if events.len() > MAX_BATCH
-            || events.iter().any(|event| !valid_input_id(&event.id) || matches!(event.body, InboundBody::Wake))
+            || events
+                .iter()
+                .any(|event| !valid_input_id(&event.id) || matches!(event.body, InboundBody::Wake))
             || !valid_advance(advance.as_ref())
         {
             return Err(GatewayError::Invalid);
         }
         let scope = self.clone();
         let result = blocking(move || {
-            scope.checked(true, |state| scope.with_admission(|open| {
-                if !open {
-                    scope.check_drain_responses(state, &events)?;
-                }
-                let mut candidates = Vec::with_capacity(events.len());
-                for event in events {
-                    let decision = scope.route_event(&state.policy, &event)?;
-                    candidates.push(scope.intake_candidate(&state.policy, event, decision, None)?);
-                }
-                let advance = scope.scoped_advance(advance)?;
-                db(scope.store.intake(
-                    &scope.connection,
-                    state.revision,
-                    candidates,
-                    advance.as_ref(),
-                ))?
-                .ok_or(GatewayError::CheckpointChanged)
-            }))
+            scope.checked(true, |state| {
+                scope.with_admission(|open| {
+                    if !open {
+                        scope.check_drain_responses(state, &events)?;
+                    }
+                    let mut candidates = Vec::with_capacity(events.len());
+                    for event in events {
+                        let decision = scope.route_event(&state.policy, &event)?;
+                        candidates.push(scope.intake_candidate(
+                            &state.policy,
+                            event,
+                            decision,
+                            None,
+                        )?);
+                    }
+                    let advance = scope.scoped_advance(advance)?;
+                    db(scope.store.intake(
+                        &scope.connection,
+                        state.revision,
+                        candidates,
+                        advance.as_ref(),
+                    ))?
+                    .ok_or(GatewayError::CheckpointChanged)
+                })
+            })
         })
         .await?;
         self.notify();
@@ -473,7 +546,10 @@ impl Ingress {
             return Ok(Err(Disposition::Forbidden));
         };
         if kind != super::ActorKind::Person
-            && !matches!(event.body, InboundBody::Message(_) | InboundBody::Command(super::Command::Status))
+            && !matches!(
+                event.body,
+                InboundBody::Message(_) | InboundBody::Command(super::Command::Status)
+            )
         {
             return Ok(Err(Disposition::Forbidden));
         }
@@ -502,7 +578,10 @@ impl Ingress {
             }
             InboundBody::Control(_) => {}
             InboundBody::Command(command) => {
-                if !caps.text_intake || matches!(command, super::Command::FetchResult { .. }) && !caps.interactive_prompts {
+                if !caps.text_intake
+                    || matches!(command, super::Command::FetchResult { .. })
+                        && !caps.interactive_prompts
+                {
                     return Ok(Err(Disposition::Unsupported));
                 }
                 if !command.valid() {
@@ -522,7 +601,11 @@ impl Ingress {
                     return Ok(Err(Disposition::Forbidden));
                 }
                 if let super::Command::UseSkill { skill, .. } = command
-                    && (!room.tools || !policy.turn_policy(&event.room).skills.is_some_and(|skills| skills.contains(skill)))
+                    && (!room.tools
+                        || !policy
+                            .turn_policy(&event.room)
+                            .skills
+                            .is_some_and(|skills| skills.contains(skill)))
                 {
                     return Ok(Err(Disposition::Forbidden));
                 }
@@ -532,18 +615,25 @@ impl Ingress {
         if !preparing {
             match self.check_source_protection(policy, &event.room, &sender.id, &event.id) {
                 Ok(_) => {}
-                Err(GatewayError::ProtectionUnavailable) => return Ok(Err(Disposition::ProtectionUnavailable)),
+                Err(GatewayError::ProtectionUnavailable) => {
+                    return Ok(Err(Disposition::ProtectionUnavailable));
+                }
                 Err(error) => return Err(error),
             }
         }
-        if matches!(event.body, InboundBody::Command(super::Command::Background { .. })) {
+        if matches!(
+            event.body,
+            InboundBody::Command(super::Command::Background { .. })
+        ) {
             if !caps.text_delivery || preparing {
                 return Ok(Err(Disposition::Unsupported));
             }
             if event.reply_anchor.is_some() {
                 return Ok(Err(Disposition::Invalid));
             }
-            return self.background_route(&event.room, &sender.id, &event.id).map(Ok);
+            return self
+                .background_route(&event.room, &sender.id, &event.id)
+                .map(Ok);
         }
         let participant = room.per_participant.then_some(sender.id.as_str());
         let route = db(store::Route::new(
@@ -560,7 +650,8 @@ impl Ingress {
     /// Repeat the host's exact attempt checks after a provider preflight or
     /// file read and immediately before dispatch.
     pub async fn recheck_send(&self, attempt: &SendAttempt) -> Result<(), GatewayError> {
-        self.recheck_send_destination(attempt, &attempt.payload.room).await
+        self.recheck_send_destination(attempt, &attempt.payload.room)
+            .await
     }
 
     pub async fn recheck_send_destination(
@@ -569,48 +660,74 @@ impl Ingress {
         destination: &Room,
     ) -> Result<(), GatewayError> {
         let (scope, attempt, destination) = (self.clone(), attempt.clone(), destination.clone());
-        blocking(move || scope.checked(true, |state| {
-            let pending = db(scope.store.delivery_for_recheck(&scope.connection, &scope.generation, &attempt))?
+        blocking(move || {
+            scope.checked(true, |state| {
+                let pending = db(scope.store.delivery_for_recheck(
+                    &scope.connection,
+                    &scope.generation,
+                    &attempt,
+                ))?
                 .ok_or(GatewayError::Forbidden)?;
-            if !delivery_authorized(&scope, state, &pending)? {
-                return Err(GatewayError::Forbidden);
-            }
-            let policy = outbound_policy(&scope, state, &pending, attempt.payload.effect.transport.as_ref())?;
-            if !db(scope.store.recheck(&scope.connection, &scope.generation, &pending, &attempt, &policy))? {
-                return Err(GatewayError::Forbidden);
-            }
-            let original = &pending.intent.room;
-            if destination == *original {
-                return Ok(());
-            }
-            if store::Route::is_background_id(&pending.route) {
-                return Err(GatewayError::Forbidden);
-            }
-            let confirmed_thread = original.thread.is_none()
-                && destination.chat == original.chat
-                && destination.kind == original.kind
-                && attempt.effect.dependencies.iter().any(|(_, receipt)| {
-                    receipt.kind == super::ReceiptKind::Destination
-                        && destination.thread.as_deref() == Some(&receipt.id)
-                });
-            if !confirmed_thread || state.policy.room_policy(&destination).is_none() {
-                return Err(GatewayError::Forbidden);
-            }
-            if let Some(sender) = &pending.sender
-                && !scope.authorize_sender(&state.policy, &destination, sender)?
-            {
-                return Err(GatewayError::Forbidden);
-            }
-            scope.check_delivery_protection(
-                &state.policy, &destination, &pending.intent.id, attempt.payload.effect.protection.as_deref(),
-            )?;
-            if !db(scope.store.read(|db| store::eligible_consent(
-                db, &scope.connection, &destination, attempt.payload.effect.consent_required,
-            )))? {
-                return Err(GatewayError::Forbidden);
-            }
-            Ok(())
-        })).await
+                if !delivery_authorized(&scope, state, &pending)? {
+                    return Err(GatewayError::Forbidden);
+                }
+                let policy = outbound_policy(
+                    &scope,
+                    state,
+                    &pending,
+                    attempt.payload.effect.transport.as_ref(),
+                )?;
+                if !db(scope.store.recheck(
+                    &scope.connection,
+                    &scope.generation,
+                    &pending,
+                    &attempt,
+                    &policy,
+                ))? {
+                    return Err(GatewayError::Forbidden);
+                }
+                let original = &pending.intent.room;
+                if destination == *original {
+                    return Ok(());
+                }
+                if store::Route::is_background_id(&pending.route) {
+                    return Err(GatewayError::Forbidden);
+                }
+                let confirmed_thread = original.thread.is_none()
+                    && destination.chat == original.chat
+                    && destination.kind == original.kind
+                    && attempt.effect.dependencies.iter().any(|(_, receipt)| {
+                        receipt.kind == super::ReceiptKind::Destination
+                            && destination.thread.as_deref() == Some(&receipt.id)
+                    });
+                if !confirmed_thread || state.policy.room_policy(&destination).is_none() {
+                    return Err(GatewayError::Forbidden);
+                }
+                if let Some(sender) = &pending.sender
+                    && !scope.authorize_sender(&state.policy, &destination, sender)?
+                {
+                    return Err(GatewayError::Forbidden);
+                }
+                scope.check_delivery_protection(
+                    &state.policy,
+                    &destination,
+                    &pending.intent.id,
+                    attempt.payload.effect.protection.as_deref(),
+                )?;
+                if !db(scope.store.read(|db| {
+                    store::eligible_consent(
+                        db,
+                        &scope.connection,
+                        &destination,
+                        attempt.payload.effect.consent_required,
+                    )
+                }))? {
+                    return Err(GatewayError::Forbidden);
+                }
+                Ok(())
+            })
+        })
+        .await
     }
 
     /// List attempts from this authenticated account that need platform evidence.
@@ -705,7 +822,10 @@ fn valid_control(control: &Control) -> bool {
             valid_id(action_id)
                 && match response {
                     Response::Clarify(answer) => valid_text(answer),
-                    Response::Approve | Response::ApproveForSession | Response::ApprovePersistently | Response::Deny => true,
+                    Response::Approve
+                    | Response::ApproveForSession
+                    | Response::ApprovePersistently
+                    | Response::Deny => true,
                 }
         }
         Control::ReplaceQueued { event_id, text } => valid_id(event_id) && valid_text(text),
@@ -733,37 +853,57 @@ impl Host {
     }
 
     pub fn open(
-        root: &Path, audio: Option<Arc<dyn super::AudioService>>, adapters: Vec<StockAdapter>,
+        root: &Path,
+        audio: Option<Arc<dyn super::AudioService>>,
+        adapters: Vec<StockAdapter>,
     ) -> Result<Self> {
         let mut stock = BTreeMap::new();
         for adapter in adapters {
             adapter.validate()?;
-            ensure!(stock.insert(adapter.platform, adapter).is_none(), "Duplicate stock messaging adapter");
+            ensure!(
+                stock.insert(adapter.platform, adapter).is_none(),
+                "Duplicate stock messaging adapter"
+            );
         }
         let store = Arc::new(Store::open_with_audio(root, audio)?);
         for adapter in stock.values().copied() {
             store.install_stock(adapter)?;
         }
-        Ok(Self { store, slots: AsyncMutex::default(), factories: Mutex::default(), stock })
+        Ok(Self {
+            store,
+            slots: AsyncMutex::default(),
+            factories: Mutex::default(),
+            stock,
+        })
     }
 
     pub(crate) fn stock_method<'a>(&self, method: &'a str) -> Option<(StockAdapter, &'a str)> {
-        let (platform, operation) = method.strip_prefix("messaging.profile.")?.rsplit_once('.')?;
+        let (platform, operation) = method
+            .strip_prefix("messaging.profile.")?
+            .rsplit_once('.')?;
         if !matches!(operation, "list" | "create" | "update") {
             return None;
         }
-        self.stock.get(platform).copied().map(|adapter| (adapter, operation))
+        self.stock
+            .get(platform)
+            .copied()
+            .map(|adapter| (adapter, operation))
     }
 
     pub(crate) fn stock_methods(&self) -> impl Iterator<Item = String> + '_ {
         self.stock.keys().flat_map(|platform| {
-            ["list", "create", "update"].map(|operation| format!("messaging.profile.{platform}.{operation}"))
+            ["list", "create", "update"]
+                .map(|operation| format!("messaging.profile.{platform}.{operation}"))
         })
     }
 
     fn has_stock_settings(&self, name: &str) -> Result<bool> {
-        let Some(connection) = self.store.connection_setting(name)? else { return Ok(false) };
-        let Some(adapter) = self.stock.get(connection.platform.as_str()) else { return Ok(false) };
+        let Some(connection) = self.store.connection_setting(name)? else {
+            return Ok(false);
+        };
+        let Some(adapter) = self.stock.get(connection.platform.as_str()) else {
+            return Ok(false);
+        };
         Ok(self.store.stock_settings(*adapter, name)?.is_some())
     }
 
@@ -810,8 +950,10 @@ impl Host {
         let descriptor = Self::validate(&config)?;
         let mut slots = self.slots.lock().await;
         ensure!(!owner.shutdown.is_cancelled(), "Gateway is shutting down");
-        ensure!(!self.has_stock_settings(&config.name)?,
-            "Use the owner-managed settings for this messaging connection");
+        ensure!(
+            !self.has_stock_settings(&config.name)?,
+            "Use the owner-managed settings for this messaging connection"
+        );
         let mut saved =
             self.store
                 .register_connection(&config.name, &descriptor.platform, &config.policy)?;
@@ -848,51 +990,99 @@ impl Host {
     ) -> Result<StockConnection> {
         let descriptor = configuration.factory.descriptor();
         Self::validate_descriptor(name, &descriptor)?;
-        ensure!(descriptor.platform == adapter.platform, "Invalid stock messaging adapter identity");
+        ensure!(
+            descriptor.platform == adapter.platform,
+            "Invalid stock messaging adapter identity"
+        );
         let mut slots = self.slots.lock().await;
         ensure!(!owner.shutdown.is_cancelled(), "Gateway is shutting down");
         {
-            let mut state = revision.and_then(|_| slots.get(name)).map(|managed| lock(&managed.slot.state));
-            self.store.save_stock(adapter, name, revision, enabled, &configuration)?;
+            let mut state = revision
+                .and_then(|_| slots.get(name))
+                .map(|managed| lock(&managed.slot.state));
+            self.store
+                .save_stock(adapter, name, revision, enabled, &configuration)?;
             if let Some(state) = &mut state {
                 state.generation = None;
                 state.webhook = None;
                 state.accepting = false;
             }
         }
-        let connection = self.store.connection_setting(name)?.context("Messaging connection is unavailable")?;
+        let connection = self
+            .store
+            .connection_setting(name)?
+            .context("Messaging connection is unavailable")?;
         lock(&self.factories).insert(name.to_owned(), configuration.factory.clone());
-        self.activate(owner, &mut slots, configuration.factory, descriptor, connection.clone()).await;
-        Ok(StockConnection { connection, settings: configuration.settings })
+        self.activate(
+            owner,
+            &mut slots,
+            configuration.factory,
+            descriptor,
+            connection.clone(),
+        )
+        .await;
+        Ok(StockConnection {
+            connection,
+            settings: configuration.settings,
+        })
     }
 
     pub(crate) async fn restore_stock(&self, owner: &Arc<Shared>) -> Result<()> {
         let mut slots = self.slots.lock().await;
         for adapter in self.stock.values().copied() {
             for (name, settings) in self.store.stock_connections(adapter)? {
-                let mut connection = self.store.connection_setting(&name)?.context("Messaging connection is unavailable")?;
+                let mut connection = self
+                    .store
+                    .connection_setting(&name)?
+                    .context("Messaging connection is unavailable")?;
                 let configuration = (adapter.configure)(owner.library.root(), settings)?;
                 let descriptor = configuration.factory.descriptor();
                 Self::validate_descriptor(&name, &descriptor)?;
-                ensure!(connection.platform == descriptor.platform && descriptor.platform == adapter.platform,
-                    "Invalid saved messaging connection platform");
+                ensure!(
+                    connection.platform == descriptor.platform
+                        && descriptor.platform == adapter.platform,
+                    "Invalid saved messaging connection platform"
+                );
                 if connection.policy != configuration.policy {
-                    connection.revision = self.store.set_connection_policy(&name, &configuration.policy)? as u64;
+                    connection.revision = self
+                        .store
+                        .set_connection_policy(&name, &configuration.policy)?
+                        as u64;
                     connection.policy = configuration.policy;
                 }
                 lock(&self.factories).insert(name, configuration.factory.clone());
-                self.activate(owner, &mut slots, configuration.factory, descriptor, connection).await;
+                self.activate(
+                    owner,
+                    &mut slots,
+                    configuration.factory,
+                    descriptor,
+                    connection,
+                )
+                .await;
             }
         }
         Ok(())
     }
 
-    pub(crate) async fn stock_connections(&self, adapter: StockAdapter) -> Result<Vec<StockConnection>> {
+    pub(crate) async fn stock_connections(
+        &self,
+        adapter: StockAdapter,
+    ) -> Result<Vec<StockConnection>> {
         let _slots = self.slots.lock().await;
-        self.store.stock_connections(adapter)?.into_iter().map(|(name, settings)| {
-            let connection = self.store.connection_setting(&name)?.context("Messaging connection is unavailable")?;
-            Ok(StockConnection { connection, settings })
-        }).collect()
+        self.store
+            .stock_connections(adapter)?
+            .into_iter()
+            .map(|(name, settings)| {
+                let connection = self
+                    .store
+                    .connection_setting(&name)?
+                    .context("Messaging connection is unavailable")?;
+                Ok(StockConnection {
+                    connection,
+                    settings,
+                })
+            })
+            .collect()
     }
 
     async fn activate(
@@ -1131,11 +1321,20 @@ impl Host {
         Ok(changed)
     }
 
-    pub(crate) async fn pending_pairings(&self, name: &str) -> Result<Vec<super::profile::PendingPairing>> {
+    pub(crate) async fn pending_pairings(
+        &self,
+        name: &str,
+    ) -> Result<Vec<super::profile::PendingPairing>> {
         let slots = self.slots.lock().await;
-        let slot = &slots.get(name).context("No such messaging connection")?.slot;
+        let slot = &slots
+            .get(name)
+            .context("No such messaging connection")?
+            .slot;
         let state = lock(&slot.state);
-        let connection = state.identity.as_deref().filter(|_| state.accepting)
+        let connection = state
+            .identity
+            .as_deref()
+            .filter(|_| state.accepting)
             .context("Connection is not verified")?;
         ensure!(state.policy.scope.pair_direct, "Pairing is disabled");
         self.store.pending_pairings(connection)
@@ -1222,8 +1421,10 @@ impl Host {
 
     pub async fn policy(&self, name: &str, policy: AccessPolicy) -> Result<()> {
         let slots = self.slots.lock().await;
-        ensure!(!self.has_stock_settings(name)?,
-            "Use the owner-managed settings for this messaging connection");
+        ensure!(
+            !self.has_stock_settings(name)?,
+            "Use the owner-managed settings for this messaging connection"
+        );
         if let Some(managed) = slots.get(name) {
             let mut state = lock(&managed.slot.state);
             state.revision = self.store.set_connection_policy(name, &policy)?;
@@ -1256,17 +1457,23 @@ impl Host {
     }
 
     pub(crate) async fn drain_pending(&self) -> bool {
-        let checks = self.slots.lock().await.values().filter_map(|managed| {
-            let slot = &managed.slot;
-            let state = lock(&slot.state);
-            if !state.accepting || managed.task.is_finished() {
-                return None;
-            }
-            let (check, result) = oneshot::channel();
-            lock(&slot.drain_checks).push(check);
-            slot.changed.notify_one();
-            Some(result)
-        }).collect::<Vec<_>>();
+        let checks = self
+            .slots
+            .lock()
+            .await
+            .values()
+            .filter_map(|managed| {
+                let slot = &managed.slot;
+                let state = lock(&slot.state);
+                if !state.accepting || managed.task.is_finished() {
+                    return None;
+                }
+                let (check, result) = oneshot::channel();
+                lock(&slot.drain_checks).push(check);
+                slot.changed.notify_one();
+                Some(result)
+            })
+            .collect::<Vec<_>>();
         for check in checks {
             if check.await.unwrap_or(false) {
                 return true;
@@ -1321,8 +1528,13 @@ impl Host {
                 });
             }
         }
-        let verification: BTreeMap<_, _> = lock(&self.factories).iter()
-            .filter_map(|(name, factory)| factory.verification_status().map(|status| (name.clone(), status)))
+        let verification: BTreeMap<_, _> = lock(&self.factories)
+            .iter()
+            .filter_map(|(name, factory)| {
+                factory
+                    .verification_status()
+                    .map(|status| (name.clone(), status))
+            })
             .collect();
         Ok(serde_json::json!({
             "profile_id":profile,"connections":connections,"input":input,"deliveries":deliveries,
@@ -1346,13 +1558,23 @@ impl Host {
     }
 
     pub async fn bind_conversation(&self, destination: &str, binding: &str) -> Result<()> {
-        let destination = self.store.route(destination)?.context("Unknown messaging destination")?;
-        let binding = self.store.route(binding)?.context("Unknown messaging conversation")?;
+        let destination = self
+            .store
+            .route(destination)?
+            .context("Unknown messaging destination")?;
+        let binding = self
+            .store
+            .route(binding)?
+            .context("Unknown messaging conversation")?;
         let slots = self.slots.lock().await;
-        let state = slots.values().find_map(|managed| {
-            let state = lock(&managed.slot.state);
-            (state.accepting && state.identity.as_deref() == Some(&destination.connection)).then_some(state)
-        }).context("Messaging connection is unavailable")?;
+        let state = slots
+            .values()
+            .find_map(|managed| {
+                let state = lock(&managed.slot.state);
+                (state.accepting && state.identity.as_deref() == Some(&destination.connection))
+                    .then_some(state)
+            })
+            .context("Messaging connection is unavailable")?;
         ensure!(
             state.policy.room_policy(&destination.room).is_some()
                 && state.policy.room_policy(&binding.room).is_some(),
@@ -1360,9 +1582,13 @@ impl Host {
         );
         let transport = transport_scope(state.installation.as_ref())?;
         self.store.read(|db| {
-            ensure!(super::routes::destination_permission(db, &destination.id, now(), &transport)? == Some(true)
-                && super::routes::destination_permission(db, &binding.id, now(), &transport)?.unwrap_or(true),
-                "Verified messaging destination permission expired or changed");
+            ensure!(
+                super::routes::destination_permission(db, &destination.id, now(), &transport)?
+                    == Some(true)
+                    && super::routes::destination_permission(db, &binding.id, now(), &transport)?
+                        .unwrap_or(true),
+                "Verified messaging destination permission expired or changed"
+            );
             Ok(())
         })?;
         self.store.share_conversation(&destination, &binding)
@@ -1376,17 +1602,31 @@ impl Host {
         part: u32,
         attempt: u32,
     ) -> Result<String> {
-        ensure!(valid_id(connection) && valid_id(delivery) && attempt != 0, "Invalid provisioned effect identity");
+        ensure!(
+            valid_id(connection) && valid_id(delivery) && attempt != 0,
+            "Invalid provisioned effect identity"
+        );
         let slots = self.slots.lock().await;
-        let (slot, state) = slots.values().find_map(|managed| {
-            let state = lock(&managed.slot.state);
-            (state.accepting && state.identity.as_deref() == Some(connection))
-                .then_some((&managed.slot, state))
-        }).context("Messaging connection is unavailable")?;
+        let (slot, state) = slots
+            .values()
+            .find_map(|managed| {
+                let state = lock(&managed.slot.state);
+                (state.accepting && state.identity.as_deref() == Some(connection))
+                    .then_some((&managed.slot, state))
+            })
+            .context("Messaging connection is unavailable")?;
         let caps = slot.descriptor.capabilities;
-        ensure!(caps.threads && caps.effects.prepare_resources, "Provisioned destinations are unavailable");
-        let generation = state.generation.as_deref().context("Unverified messaging connection")?;
-        let provisioned = self.store.provisioned_destination(connection, delivery, (part, attempt))?
+        ensure!(
+            caps.threads && caps.effects.prepare_resources,
+            "Provisioned destinations are unavailable"
+        );
+        let generation = state
+            .generation
+            .as_deref()
+            .context("Unverified messaging connection")?;
+        let provisioned = self
+            .store
+            .provisioned_destination(connection, delivery, (part, attempt))?
             .context("No current confirmed destination for this effect attempt")?;
         let scope = Ingress {
             slot: slot.clone(),
@@ -1403,9 +1643,16 @@ impl Host {
         let child = &provisioned.room;
         let policy = &state.policy;
         let sender = provisioned.sender.as_ref();
-        let child_policy = policy.room_policy(child).context("Provisioned destination is forbidden")?;
+        let child_policy = policy
+            .room_policy(child)
+            .context("Provisioned destination is forbidden")?;
         let participant = if child_policy.per_participant {
-            Some(sender.context("Provisioned destination requires an authorized participant")?.id.as_str())
+            Some(
+                sender
+                    .context("Provisioned destination requires an authorized participant")?
+                    .id
+                    .as_str(),
+            )
         } else {
             None
         };
@@ -1414,13 +1661,18 @@ impl Host {
             (&provisioned.binding.room, Some(&provisioned.binding)),
             (child, None),
         ] {
-            let rules = policy.room_policy(room).context("Provisioned conversation scope is forbidden")?;
+            let rules = policy
+                .room_policy(room)
+                .context("Provisioned conversation scope is forbidden")?;
             ensure!(
                 rules.per_participant == child_policy.per_participant,
                 "Provisioned conversation participant scope changed"
             );
             if let Some(sender) = sender {
-                ensure!(scope.authorize_sender(policy, room, sender)?, "Provisioning actor is no longer authorized");
+                ensure!(
+                    scope.authorize_sender(policy, room, sender)?,
+                    "Provisioning actor is no longer authorized"
+                );
             }
             if let Some(route) = route {
                 // A resource-scoped session cannot be transferred to an ordinary thread.
@@ -1432,13 +1684,21 @@ impl Host {
         }
         if let Some(required) = &provisioned.effect.transport {
             ensure!(
-                scope.authorize_effect_transport(policy, required, &provisioned.parent.room, sender)?.is_some(),
+                scope
+                    .authorize_effect_transport(policy, required, &provisioned.parent.room, sender)?
+                    .is_some(),
                 "Provisioned destination transport address is no longer authorized"
             );
         }
         let destination = store::Route::new(connection, child.clone(), participant)?;
         self.store.bind_provisioned_destination(
-            delivery, (part, attempt), &provisioned, &destination, generation, &scope.transport_scope()?, policy,
+            delivery,
+            (part, attempt),
+            &provisioned,
+            &destination,
+            generation,
+            &scope.transport_scope()?,
+            policy,
         )?;
         slot.changed.notify_waiters();
         Ok(destination.id)
@@ -1446,23 +1706,44 @@ impl Host {
 
     pub async fn set_wake_target(&self, name: &str, target: super::WakeTarget) -> Result<()> {
         let slots = self.slots.lock().await;
-        let slot = &slots.get(name).context("Unknown messaging connection")?.slot;
+        let slot = &slots
+            .get(name)
+            .context("Unknown messaging connection")?
+            .slot;
         let state = lock(&slot.state);
-        ensure!(slot.descriptor.capabilities.wake && state.accepting, "Wake connection is unavailable");
-        let identity = state.identity.as_deref().context("Unverified wake connection")?;
+        ensure!(
+            slot.descriptor.capabilities.wake && state.accepting,
+            "Wake connection is unavailable"
+        );
+        let identity = state
+            .identity
+            .as_deref()
+            .context("Unverified wake connection")?;
         self.store.set_wake_target(identity, &target)
     }
 
     pub fn manual_notification(&self, route: &str, request: &str, text: String) -> Result<String> {
-        ensure!(valid_id(route) && valid_id(request), "Invalid messaging destination or request identity");
-        let route = self.store.route(route)?.context("Unknown messaging destination")?;
-        ensure!(!route.blocked && !route.is_background(), "Messaging destination is unavailable");
+        ensure!(
+            valid_id(route) && valid_id(request),
+            "Invalid messaging destination or request identity"
+        );
+        let route = self
+            .store
+            .route(route)?
+            .context("Unknown messaging destination")?;
+        ensure!(
+            !route.blocked && !route.is_background(),
+            "Messaging destination is unavailable"
+        );
         let producer = store::key("manual", &(&route.id, request))?;
         self.store.notification(&route, &producer, text)
     }
 
     pub fn attributed_result(&self, source: &str, route: &str, request: &str) -> Result<String> {
-        ensure!(valid_id(source) && valid_id(route) && valid_id(request), "Invalid messaging result identity");
+        ensure!(
+            valid_id(source) && valid_id(route) && valid_id(request),
+            "Invalid messaging result identity"
+        );
         self.store.enqueue_attributed_result(source, route, request)
     }
 
@@ -1472,7 +1753,10 @@ impl Host {
     }
 
     pub(crate) fn authorized_route(&self, id: &str) -> Result<bool> {
-        Ok(self.store.route(id)?.is_some_and(|route| !route.blocked && !route.is_background()))
+        Ok(self
+            .store
+            .route(id)?
+            .is_some_and(|route| !route.blocked && !route.is_background()))
     }
 
     pub(crate) fn notification_text(
@@ -1512,7 +1796,9 @@ impl Host {
             return Ok(RouteNotification::NoOutput);
         }
         let intent_id = store::key("notification", producer)?;
-        let state = self.store.enqueue_route_notification(id, &intent_id, text)?;
+        let state = self
+            .store
+            .enqueue_route_notification(id, &intent_id, text)?;
         Ok(RouteNotification::from_state(state, intent_id))
     }
 }
@@ -1633,7 +1919,11 @@ async fn supervise(
                             state.installation = installation;
                             state.generation = Some(ingress.generation.clone());
                             state.accepting = true;
-                            state.health = if adapter.initial_transport_ready() { Health::Ready } else { Health::Connecting };
+                            state.health = if adapter.initial_transport_ready() {
+                                Health::Ready
+                            } else {
+                                Health::Connecting
+                            };
                             state.gap = gap;
                         }
                         let result =
@@ -1688,8 +1978,12 @@ async fn drive(
                 _ = stop.cancelled() => ConnectionFailure::Stopped,
                 outcome = adapter.listen(scope.clone(), stop.clone()) => outcome,
             };
-            if matches!(outcome, ConnectionFailure::Stopped | ConnectionFailure::Retryable)
-                && intake_owner.upgrade().is_some_and(|owner| owner.admission_paused.is_cancelled())
+            if matches!(
+                outcome,
+                ConnectionFailure::Stopped | ConnectionFailure::Retryable
+            ) && intake_owner
+                .upgrade()
+                .is_some_and(|owner| owner.admission_paused.is_cancelled())
             {
                 // Some listeners return when intake is paused. Keep their
                 // already verified outbox and in-flight outcomes live.
@@ -1756,7 +2050,16 @@ async fn work_loop(
         let Some(shared) = owner.upgrade() else {
             break Ok(());
         };
-        if let Err(error) = sessions::advance(&shared, scope, adapter.as_ref(), stop, &mut cpa_checks, &mut model_checks).await {
+        if let Err(error) = sessions::advance(
+            &shared,
+            scope,
+            adapter.as_ref(),
+            stop,
+            &mut cpa_checks,
+            &mut model_checks,
+        )
+        .await
+        {
             break if error == GatewayError::StaleConnection {
                 Ok(())
             } else {
@@ -1801,39 +2104,60 @@ async fn deliver(
             continue;
         }
         if !pending.planned {
-            db(scope.store.read(|db| super::approval_card::settle(db, &mut pending.intent)))?;
+            db(scope
+                .store
+                .read(|db| super::approval_card::settle(db, &mut pending.intent)))?;
             if scope.capabilities().editing && matches!(pending.intent.body, DeliveryBody::Reply(_))
             {
                 pending.intent.edit_target = db(scope
                     .store
                     .editable_progress(&pending.route, &pending.intent.id))?;
             }
-            let plan = adapter.prepare_with_ingress(&pending.intent, scope).and_then(|mut parts| {
-                let protection = scope.checked(true, |state| {
-                    scope.delivery_protection(&state.policy, &pending.intent.room, &pending.intent.id)
-                }).map_err(|_| PreparationFailure::Rejected)?;
-                for part in &mut parts {
-                    if store::Route::is_background_id(&pending.route)
-                        && matches!(part.effect.operation, super::EffectOperation::Provision { .. })
-                    {
-                        return Err(PreparationFailure::Unsupported);
-                    }
-                    if let Some(required) = &protection {
-                        if part.effect.protection.as_ref().is_some_and(|value| value != required) {
-                            return Err(PreparationFailure::Rejected);
+            let plan = adapter
+                .prepare_with_ingress(&pending.intent, scope)
+                .and_then(|mut parts| {
+                    let protection = scope
+                        .checked(true, |state| {
+                            scope.delivery_protection(
+                                &state.policy,
+                                &pending.intent.room,
+                                &pending.intent.id,
+                            )
+                        })
+                        .map_err(|_| PreparationFailure::Rejected)?;
+                    for part in &mut parts {
+                        if store::Route::is_background_id(&pending.route)
+                            && matches!(
+                                part.effect.operation,
+                                super::EffectOperation::Provision { .. }
+                            )
+                        {
+                            return Err(PreparationFailure::Unsupported);
                         }
-                        part.effect.protection = Some(required.clone());
+                        if let Some(required) = &protection {
+                            if part
+                                .effect
+                                .protection
+                                .as_ref()
+                                .is_some_and(|value| value != required)
+                            {
+                                return Err(PreparationFailure::Rejected);
+                            }
+                            part.effect.protection = Some(required.clone());
+                        }
                     }
-                }
-                Ok(parts)
-            });
+                    Ok(parts)
+                });
             let refusal = match plan {
                 Ok(parts) if valid_plan(scope.capabilities(), &pending.intent, &parts) => {
                     let stored = scope.checked(true, |state| {
                         if !delivery_authorized(scope, state, &pending)? {
                             return Ok(None);
                         }
-                        db(scope.store.plan(&scope.connection, &pending.intent.id, &parts)).map(Some)
+                        db(scope
+                            .store
+                            .plan(&scope.connection, &pending.intent.id, &parts))
+                        .map(Some)
                     })?;
                     match stored {
                         None => continue,
@@ -1848,7 +2172,9 @@ async fn deliver(
             if let Some(reason) = refusal {
                 scope.checked(true, |state| {
                     if delivery_authorized(scope, state, &pending)? {
-                        db(scope.store.reject(&scope.connection, &pending.intent.id, reason))?;
+                        db(scope
+                            .store
+                            .reject(&scope.connection, &pending.intent.id, reason))?;
                     }
                     Ok(())
                 })?;
@@ -1859,10 +2185,18 @@ async fn deliver(
             if !delivery_authorized(scope, state, &pending)? {
                 return Ok(None);
             }
-            let transport = db(scope.store.next_transport(&scope.connection,&pending.intent.id))?;
+            let transport = db(scope
+                .store
+                .next_transport(&scope.connection, &pending.intent.id))?;
             let policy = outbound_policy(scope, state, &pending, transport.as_ref())?;
             scope.with_admission(|open| {
-                db(scope.store.claim(&scope.connection, &scope.generation, &pending, &policy, open))
+                db(scope.store.claim(
+                    &scope.connection,
+                    &scope.generation,
+                    &pending,
+                    &policy,
+                    open,
+                ))
             })
         })?;
         let Some(attempt) = attempt else { continue };
@@ -1874,8 +2208,19 @@ async fn deliver(
                 if !state.accepting || !delivery_authorized(&scope, state, &pending)? {
                     return Ok(false);
                 }
-                let policy = outbound_policy(&scope, state, &pending, attempt.payload.effect.transport.as_ref())?;
-                db(scope.store.recheck(&scope.connection, &scope.generation, &pending, &attempt, &policy))
+                let policy = outbound_policy(
+                    &scope,
+                    state,
+                    &pending,
+                    attempt.payload.effect.transport.as_ref(),
+                )?;
+                db(scope.store.recheck(
+                    &scope.connection,
+                    &scope.generation,
+                    &pending,
+                    &attempt,
+                    &policy,
+                ))
             })?;
             if cancel.is_cancelled() || !authorized {
                 return scope.checked(false, |_| {
@@ -1924,8 +2269,12 @@ fn delivery_authorized(
     let Some(route) = db(scope.store.route(&pending.route))? else {
         return Ok(false);
     };
-    if route.blocked || route.connection != scope.connection || route.room != pending.intent.room
-        || !db(scope.store.result_released(&scope.connection, &pending.intent.id))?
+    if route.blocked
+        || route.connection != scope.connection
+        || route.room != pending.intent.room
+        || !db(scope
+            .store
+            .result_released(&scope.connection, &pending.intent.id))?
         || !scope.recheck_quote_delivery(state, &route, &pending.intent.id)?
         || !scope.thread_provision_allowed(state, &pending.intent, pending.sender.as_ref())?
     {
@@ -1935,8 +2284,13 @@ fn delivery_authorized(
         return scope.background_delivery_allowed(state, &route, pending);
     }
     if let Some(sender) = &pending.sender {
-        let has_prefix = |prefix| pending.intent.id.strip_prefix(prefix)
-            .is_some_and(|rest| rest.starts_with('-'));
+        let has_prefix = |prefix| {
+            pending
+                .intent
+                .id
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('-'))
+        };
         let cpa = has_prefix(super::commands::CPA_REPLY_PREFIX);
         if cpa && !scope.cpa_command_enabled() {
             return Ok(false);
@@ -1969,7 +2323,9 @@ fn delivery_authorized(
                 && scope.thread_reply_allowed(state, &pending.intent, sender)?,
         );
     }
-    db(scope.store.allows_notification(&route.id, now(), &scope.transport_scope()?))
+    db(scope
+        .store
+        .allows_notification(&route.id, now(), &scope.transport_scope()?))
 }
 
 fn outbound_policy(
@@ -1982,7 +2338,12 @@ fn outbound_policy(
     let policy = state.policy.delivery_policy(room);
     let caps = scope.capabilities().effects;
     let transport = match requirement {
-        Some(address) => scope.authorize_effect_transport(&state.policy,address,room,delivery.sender.as_ref())?,
+        Some(address) => scope.authorize_effect_transport(
+            &state.policy,
+            address,
+            room,
+            delivery.sender.as_ref(),
+        )?,
         None => None,
     };
     Ok(OutboundPolicy {
@@ -2001,7 +2362,9 @@ fn outbound_policy(
 }
 
 fn valid_plan(caps: Capabilities, intent: &DeliveryIntent, plan: &[DeliveryPart]) -> bool {
-    let has_attachment_alternative = plan.iter().any(|part| part.effect.attachment_fallback_for.is_some());
+    let has_attachment_alternative = plan
+        .iter()
+        .any(|part| part.effect.attachment_fallback_for.is_some());
     let limit = if has_attachment_alternative {
         super::effects::MAX_ATTACHMENT_PLAN_PARTS
     } else {
@@ -2014,10 +2377,10 @@ fn valid_plan(caps: Capabilities, intent: &DeliveryIntent, plan: &[DeliveryPart]
         let first_alternative = index == 1
             && part.effect.attachment_fallback_for == Some(0)
             && part.edit_target == plan[0].edit_target;
-        let may_edit = caps.editing && (index == 0 || first_alternative)
+        let may_edit = caps.editing
+            && (index == 0 || first_alternative)
             && part.edit_target == intent.edit_target;
-        if part.room != intent.room || part.edit_target.is_some() && !may_edit
-        {
+        if part.room != intent.room || part.edit_target.is_some() && !may_edit {
             return false;
         }
         match (&part.body, &intent.body) {

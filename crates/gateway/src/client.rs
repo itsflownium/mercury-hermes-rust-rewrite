@@ -33,18 +33,27 @@ use tokio_util::sync::CancellationToken;
 
 fn loopback(url: &reqwest::Url) -> bool {
     url.host_str().is_some_and(|host| {
-        host == "localhost" || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
+        host == "localhost"
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback())
     })
 }
 
 fn local_gateway_url(origin: &str) -> Result<reqwest::Url, ClientError> {
     let url = reqwest::Url::parse(origin)
         .map_err(|_| ClientError::Transport("invalid gateway origin"))?;
-    if !matches!(url.scheme(), "http" | "https") || !loopback(&url) || !url.username().is_empty()
-        || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
+    if !matches!(url.scheme(), "http" | "https")
+        || !loopback(&url)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
     {
-        return Err(ClientError::Transport("expected an HTTP or HTTPS loopback origin"));
+        return Err(ClientError::Transport(
+            "expected an HTTP or HTTPS loopback origin",
+        ));
     }
     Ok(url)
 }
@@ -52,7 +61,9 @@ fn local_gateway_url(origin: &str) -> Result<reqwest::Url, ClientError> {
 pub(crate) fn local_origin(origin: &str) -> Result<reqwest::Url, ClientError> {
     let url = local_gateway_url(origin)?;
     if url.path() != "/" {
-        return Err(ClientError::Transport("expected an HTTP or HTTPS loopback origin"));
+        return Err(ClientError::Transport(
+            "expected an HTTP or HTTPS loopback origin",
+        ));
     }
     Ok(url)
 }
@@ -61,7 +72,9 @@ fn reuse_existing_connection(allowed: bool) -> Result<(), ClientError> {
     if allowed {
         Ok(())
     } else {
-        Err(ClientError::Transport("close the active gateway connection before connecting to this authority"))
+        Err(ClientError::Transport(
+            "close the active gateway connection before connecting to this authority",
+        ))
     }
 }
 
@@ -78,12 +91,10 @@ fn build_client_config(
             der: der.to_vec(),
             provider,
         });
-        return Ok(
-            builder
-                .dangerous()
-                .with_custom_certificate_verifier(verifier)
-                .with_no_client_auth(),
-        );
+        return Ok(builder
+            .dangerous()
+            .with_custom_certificate_verifier(verifier)
+            .with_no_client_auth());
     }
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -93,9 +104,9 @@ fn build_client_config(
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|_| ClientError::Transport("could not parse gateway CA certificate"))?;
         for cert in certs {
-            roots
-                .add(cert)
-                .map_err(|_| ClientError::Transport("gateway CA certificate is not a valid root"))?;
+            roots.add(cert).map_err(|_| {
+                ClientError::Transport("gateway CA certificate is not a valid root")
+            })?;
         }
     }
     Ok(builder.with_root_certificates(roots).with_no_client_auth())
@@ -150,7 +161,9 @@ pub async fn probe_tls(origin: &str) -> Result<TlsCertificate, ClientError> {
     let base = reqwest::Url::parse(origin)
         .map_err(|_| ClientError::Transport("invalid gateway origin"))?;
     if base.scheme() != "https" || base.host_str().is_none() {
-        return Err(ClientError::Transport("gateway TLS probe requires an HTTPS URL"));
+        return Err(ClientError::Transport(
+            "gateway TLS probe requires an HTTPS URL",
+        ));
     }
     let capture = Arc::new(Mutex::new(None));
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -174,8 +187,9 @@ pub async fn probe_tls(origin: &str) -> Result<TlsCertificate, ClientError> {
         .map_err(|_| ClientError::Transport("could not create gateway TLS probe"))?;
     let health = format!("{}/health", origin.trim_end_matches('/'));
     let _ = client.get(health).send().await;
-    let der = lock(&capture).take()
-        .ok_or(ClientError::Transport("gateway did not present a TLS certificate"))?;
+    let der = lock(&capture).take().ok_or(ClientError::Transport(
+        "gateway did not present a TLS certificate",
+    ))?;
     Ok(TlsCertificate {
         origin: origin.trim_end_matches('/').to_owned(),
         fingerprint: certificate_fingerprint(&der),
@@ -568,11 +582,20 @@ impl GatewayClient {
         }
         Ok(Some(Connector::Rustls(client_config(ca, pin)?)))
     }
-    async fn connect_ticketed(&self, origin: &str, token: &str, remote: bool) -> Result<(), ClientError> {
+    async fn connect_ticketed(
+        &self,
+        origin: &str,
+        token: &str,
+        remote: bool,
+    ) -> Result<(), ClientError> {
         let base = reqwest::Url::parse(origin)
             .map_err(|_| ClientError::Transport("invalid gateway origin"))?;
         let loopback = loopback(&base);
-        let scheme_ok = if remote { base.scheme() == "https" || (base.scheme() == "http" && loopback) } else { matches!(base.scheme(), "http" | "https") && loopback };
+        let scheme_ok = if remote {
+            base.scheme() == "https" || (base.scheme() == "http" && loopback)
+        } else {
+            matches!(base.scheme(), "http" | "https") && loopback
+        };
         if !scheme_ok
             || !base.username().is_empty()
             || base.password().is_some()
@@ -633,23 +656,47 @@ impl GatewayClient {
             .ok_or(ClientError::Transport("native gateway returned no ticket"))?;
         self.open_ticket(base, &prefix, ticket, allow_reuse).await
     }
-    pub(crate) async fn connect_local_grant(&self, api_base: &str, ticket: &str) -> Result<(), ClientError> {
+    pub(crate) async fn connect_local_grant(
+        &self,
+        api_base: &str,
+        ticket: &str,
+    ) -> Result<(), ClientError> {
         self.connect_local_ticket(api_base, ticket, false).await
     }
-    pub(crate) async fn connect_scoped_grant(&self, api_base: &str, ticket: &str) -> Result<(), ClientError> {
+    pub(crate) async fn connect_scoped_grant(
+        &self,
+        api_base: &str,
+        ticket: &str,
+    ) -> Result<(), ClientError> {
         self.connect_local_ticket(api_base, ticket, true).await
     }
-    async fn connect_local_ticket(&self, api_base: &str, ticket: &str, scoped: bool) -> Result<(), ClientError> {
+    async fn connect_local_ticket(
+        &self,
+        api_base: &str,
+        ticket: &str,
+        scoped: bool,
+    ) -> Result<(), ClientError> {
         let base = local_gateway_url(api_base)?;
         let mount = base.path().trim_end_matches('/').to_owned();
         if !crate::host::valid_mount(&mount) {
             return Err(ClientError::Transport("invalid local profile mount"));
         }
-        self.open_ticket(base, &mount, ticket, !scoped && mount.is_empty()).await
+        self.open_ticket(base, &mount, ticket, !scoped && mount.is_empty())
+            .await
     }
-    async fn open_ticket(&self, mut base: reqwest::Url, prefix: &str, ticket: &str, allow_reuse: bool) -> Result<(), ClientError> {
-        base.set_scheme(if base.scheme() == "https" { "wss" } else { "ws" })
-            .map_err(|_| ClientError::Transport("invalid native WebSocket origin"))?;
+    async fn open_ticket(
+        &self,
+        mut base: reqwest::Url,
+        prefix: &str,
+        ticket: &str,
+        allow_reuse: bool,
+    ) -> Result<(), ClientError> {
+        base.set_scheme(if base.scheme() == "https" {
+            "wss"
+        } else {
+            "ws"
+        })
+        .map_err(|_| ClientError::Transport("invalid native WebSocket origin"))?;
         base.set_path(&format!("{prefix}/api/ws"));
         base.set_query(Some("native_dial=1"));
         let mut request = base
@@ -918,7 +965,9 @@ impl Inner {
             // Disconnect holds this lock through draining pending replies. Keep
             // registration in the same critical section as selecting its socket.
             let connection = lock(&self.connection);
-            let tx = connection.as_ref().map(|connection| connection.tx.clone())
+            let tx = connection
+                .as_ref()
+                .map(|connection| connection.tx.clone())
                 .ok_or(ClientError::NotConnected)?;
             let id = format!("r{}", self.next_id.fetch_add(1, Ordering::Relaxed) + 1);
             let (reply, result) = oneshot::channel();
@@ -1060,15 +1109,34 @@ mod tests {
     }
 
     fn delivery(deadline_ms: i64) -> bot_delivery::PendingBotTurn {
-        bot_delivery::PendingBotTurn::new("target", "session", 7, crate::PeerIdentity {
-            agent: "worker".into(), tenant: "team".into(), actor: "sender".into(), context_id: "room".into(),
-        }, "question", deadline_ms).unwrap()
+        bot_delivery::PendingBotTurn::new(
+            "target",
+            "session",
+            7,
+            crate::PeerIdentity {
+                agent: "worker".into(),
+                tenant: "team".into(),
+                actor: "sender".into(),
+                context_id: "room".into(),
+            },
+            "question",
+            deadline_ms,
+        )
+        .unwrap()
     }
 
     #[tokio::test]
     async fn bot_delivery_never_pushes_to_an_unsupported_peer_or_replays_an_unknown_effect() {
         let mut turn = delivery(chrono::Utc::now().timestamp_millis() + 30_000);
-        for case in ["wrong-profile", "no-lookup", "no-submit", "wrong-room", "unknown", "missing", "changed"] {
+        for case in [
+            "wrong-profile",
+            "no-lookup",
+            "no-submit",
+            "wrong-room",
+            "unknown",
+            "missing",
+            "changed",
+        ] {
             let (mut client, mut wire) = synthetic_connection();
             let inner = client.inner.clone();
             let request_id = turn.request_id().to_owned();
@@ -1076,7 +1144,9 @@ mod tests {
                 while let Some(request) = wire.recv().await {
                     let mut reply = json!({"id":request["id"]});
                     reply["result"] = match request["method"].as_str().unwrap() {
-                        "runtime.describe" => json!({"profile_id":if case == "wrong-profile" { "other" } else { "target" }}),
+                        "runtime.describe" => {
+                            json!({"profile_id":if case == "wrong-profile" { "other" } else { "target" }})
+                        }
                         "rpc.discover" => match case {
                             "no-lookup" => json!({"methods":["peer.submit"]}),
                             "no-submit" => json!({"methods":["peer.result"]}),
@@ -1101,19 +1171,28 @@ mod tests {
                         _ => request["method"] == "peer.result",
                     };
                     inner.frame(1, reply);
-                    if end { return wire; }
+                    if end {
+                        return wire;
+                    }
                 }
                 panic!("lost connection");
             });
             let cancel = CancellationToken::new();
-            let result = tokio::time::timeout(Duration::from_secs(2),
-                turn.deliver(&mut client, "question", &cancel)).await.unwrap();
+            let result = tokio::time::timeout(
+                Duration::from_secs(2),
+                turn.deliver(&mut client, "question", &cancel),
+            )
+            .await
+            .unwrap();
             if case == "unknown" {
                 assert_eq!(result.unwrap()["status"], "unknown");
             } else {
                 assert!(result.is_err(), "{case}");
             }
-            assert!(response.await.unwrap().try_recv().is_err(), "{case} must not send another request");
+            assert!(
+                response.await.unwrap().try_recv().is_err(),
+                "{case} must not send another request"
+            );
         }
     }
 
@@ -1124,14 +1203,25 @@ mod tests {
         cancel.cancel();
         let now = chrono::Utc::now().timestamp_millis();
         let mut turn = delivery(now + 30_000);
-        assert!(matches!(turn.deliver(&mut client, "question", &cancel).await, Err(ClientError::Cancelled)));
+        assert!(matches!(
+            turn.deliver(&mut client, "question", &cancel).await,
+            Err(ClientError::Cancelled)
+        ));
         let saved = serde_json::to_value(delivery(now - 1)).unwrap();
         let mut expired: bot_delivery::PendingBotTurn = serde_json::from_value(saved).unwrap();
         let live = CancellationToken::new();
-        assert!(matches!(expired.deliver(&mut client, "question", &live).await, Err(ClientError::Timeout)));
+        assert!(matches!(
+            expired.deliver(&mut client, "question", &live).await,
+            Err(ClientError::Timeout)
+        ));
         assert!(wire.try_recv().is_err());
         let mut short = delivery(chrono::Utc::now().timestamp_millis() + 100);
-        let result = timeout(Duration::from_secs(2), short.deliver(&mut client, "question", &live)).await.unwrap();
+        let result = timeout(
+            Duration::from_secs(2),
+            short.deliver(&mut client, "question", &live),
+        )
+        .await
+        .unwrap();
         assert!(matches!(result, Err(ClientError::Timeout)));
         assert!(lock(&client.inner.pending).is_empty());
     }
@@ -1142,9 +1232,16 @@ mod tests {
         let pending = lock(&client.inner.pending);
         let requesting = client.inner.clone();
         let request = std::thread::spawn(move || {
-            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
-                requesting.request("synthetic.racing", json!({}), Duration::from_secs(2), None),
-            )
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(requesting.request(
+                    "synthetic.racing",
+                    json!({}),
+                    Duration::from_secs(2),
+                    None,
+                ))
         });
         // Hold reply registration at its real mutex. The request must retain
         // its selected connection until that registration becomes visible.
@@ -1162,7 +1259,10 @@ mod tests {
         drop(pending);
         disconnect.join().unwrap();
         let result = request.join().unwrap();
-        assert!(connection_held, "disconnect must serialize with selecting a socket and registering its reply");
+        assert!(
+            connection_held,
+            "disconnect must serialize with selecting a socket and registering its reply"
+        );
         assert!(matches!(result, Err(ClientError::NotConnected)));
         assert!(lock(&client.inner.pending).is_empty());
     }
@@ -1194,9 +1294,17 @@ mod tests {
             settled: Arc::new(Mutex::new(false)),
         };
         let connection = lock(&client.inner.connection).take();
-        assert!(matches!(response.respond(json!({"choice":"once"})), Err(ClientError::NotConnected)));
-        assert!(matches!(response.clone().respond(json!({"choice":"once"})), Err(ClientError::NotConnected)),
-            "a failed answer is not reported as sent");
+        assert!(matches!(
+            response.respond(json!({"choice":"once"})),
+            Err(ClientError::NotConnected)
+        ));
+        assert!(
+            matches!(
+                response.clone().respond(json!({"choice":"once"})),
+                Err(ClientError::NotConnected)
+            ),
+            "a failed answer is not reported as sent"
+        );
         *lock(&client.inner.connection) = connection;
         response.respond(json!({"choice":"once"})).unwrap();
         assert_eq!(outgoing.recv().await.unwrap()["result"]["choice"], "once");

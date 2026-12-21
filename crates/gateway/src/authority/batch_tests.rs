@@ -1,11 +1,11 @@
 #[cfg(test)]
 mod tests {
-    use crate::authority::*;
-    use crate::{EffectActor, MAX_PROMPT_BYTES};
+    use crate::GenerationOptions;
     use crate::authority::batch::Budget;
+    use crate::authority::*;
     use crate::peer_routes::initial_route_generation;
     use crate::session_loop::LoopOccurrence;
-    use crate::GenerationOptions;
+    use crate::{EffectActor, MAX_PROMPT_BYTES};
     use serde_json::json;
 
     fn receipt(id: &str, text: &str) -> Receipt {
@@ -64,12 +64,27 @@ mod tests {
         prompt.actor = Some(owner.clone());
         let mut result = producer("r", "delegated");
         result.delegated_by = Some(other.clone());
-        assert_eq!(ids(&claim(&mut queue(vec![prompt.clone(), result.clone()]))), ["p"]);
-        assert_eq!(ids(&claim(&mut queue(vec![result.clone(), prompt.clone()]))), ["r"]);
-        let saved: Receipt = serde_json::from_value(serde_json::to_value(&result).unwrap()).unwrap();
+        assert_eq!(
+            ids(&claim(&mut queue(vec![prompt.clone(), result.clone()]))),
+            ["p"]
+        );
+        assert_eq!(
+            ids(&claim(&mut queue(vec![result.clone(), prompt.clone()]))),
+            ["r"]
+        );
+        let saved: Receipt =
+            serde_json::from_value(serde_json::to_value(&result).unwrap()).unwrap();
         let identity = saved.effect_identity("profile", "session").unwrap();
-        assert!(identity.admit_settlement(&owner, "profile", "session", 0).is_err());
-        assert!(identity.admit_settlement(&other, "profile", "session", 0).is_ok());
+        assert!(
+            identity
+                .admit_settlement(&owner, "profile", "session", 0)
+                .is_err()
+        );
+        assert!(
+            identity
+                .admit_settlement(&other, "profile", "session", 0)
+                .is_ok()
+        );
         assert!(saved.matches_submission(&result, false));
         assert!(saved.check_actor(&owner).is_err());
         assert!(saved.check_actor(&other).is_ok());
@@ -84,7 +99,8 @@ mod tests {
         replacement.priority = true;
         replacement.replacement = true;
         replacement.workspace = Some("project".into());
-        let restored: Receipt = serde_json::from_slice(&serde_json::to_vec(&replacement).unwrap()).unwrap();
+        let restored: Receipt =
+            serde_json::from_slice(&serde_json::to_vec(&replacement).unwrap()).unwrap();
         let mut waiting = queue(vec![receipt("older", "waiting"), restored]);
         let head = waiting.next_receipt().unwrap();
         assert_eq!(head.id, "next");
@@ -95,12 +111,18 @@ mod tests {
         replacement.priority = false;
         assert!(head.matches_submission(&replacement, false));
 
-        let mut settings = Settings { cwd: Some("elsewhere".into()), ..Default::default() };
+        let mut settings = Settings {
+            cwd: Some("elsewhere".into()),
+            ..Default::default()
+        };
         let attempt = waiting.claim(0, 7, false, &settings, true, || true, &|_| true);
         assert!(matches!(attempt, Err(1)));
         assert!(waiting.receipts.iter().all(|row| row.status == "queued"));
         settings.cwd = Some("project".into());
-        let claimed = waiting.claim(0, 7, false, &settings, true, || true, &|_| true).unwrap().unwrap();
+        let claimed = waiting
+            .claim(0, 7, false, &settings, true, || true, &|_| true)
+            .unwrap()
+            .unwrap();
         assert_eq!(ids(&claimed), ["next"]);
         assert_eq!(waiting.receipts[0].status, "queued");
     }
@@ -111,7 +133,10 @@ mod tests {
         let session = root.path().join("renamed/sessions/chat");
         let cwd = session.join("workspace");
         std::fs::create_dir_all(&cwd).unwrap();
-        let settings = Settings { cwd: Some(cwd.clone()), ..Default::default() };
+        let settings = Settings {
+            cwd: Some(cwd.clone()),
+            ..Default::default()
+        };
         let mut chat = receipt("a", "work");
         let old = root.path().join("old/sessions/chat/workspace");
         chat.workspace = Some(old.to_string_lossy().into_owned());
@@ -124,7 +149,11 @@ mod tests {
         assert!(missing.restore_workspace(&session, &settings, Some(&old)));
         assert_eq!(missing.status, "parked");
         assert!(missing.matches_workspace(Some(&external)));
-        for path in ["other/project", "old/sessions/another/workspace", "old/sessions/chat/workspace"] {
+        for path in [
+            "other/project",
+            "old/sessions/another/workspace",
+            "old/sessions/chat/workspace",
+        ] {
             let original = root.path().join(path);
             if path.ends_with("chat/workspace") {
                 std::fs::create_dir_all(&original).unwrap();
@@ -192,12 +221,17 @@ mod tests {
 
     fn claim(authority: &mut Authority) -> Claim {
         authority
-            .claim(0, 7, false, &Settings::default(), true, || true, &|_| true).unwrap()
+            .claim(0, 7, false, &Settings::default(), true, || true, &|_| true)
+            .unwrap()
             .expect("head claimed")
     }
 
     fn ids(claim: &Claim) -> Vec<&str> {
-        claim.members.iter().map(|member| member.id.as_str()).collect()
+        claim
+            .members
+            .iter()
+            .map(|member| member.id.as_str())
+            .collect()
     }
 
     #[test]
@@ -216,15 +250,27 @@ mod tests {
         assert_eq!(authority.receipts[2].generation, 1);
         assert_eq!(authority.receipts[2].owner_epoch, Some(7));
         assert_eq!(authority.receipts[2].turn_index, Some(0));
-        assert_eq!(authority.receipts[1].text, "second", "each receipt keeps its own input");
-        assert!(authority.receipts[1].admitted_ns > 0, "a claim stamps an unstamped receipt");
-        assert_eq!(authority.receipts[2].admitted_ns, 1, "an already stamped receipt keeps its time");
+        assert_eq!(
+            authority.receipts[1].text, "second",
+            "each receipt keeps its own input"
+        );
+        assert!(
+            authority.receipts[1].admitted_ns > 0,
+            "a claim stamps an unstamped receipt"
+        );
+        assert_eq!(
+            authority.receipts[2].admitted_ns, 1,
+            "an already stamped receipt keeps its time"
+        );
     }
 
     #[test]
     fn a_connector_claim_takes_one_receipt() {
         let mut authority = queue(vec![receipt("a", "first"), receipt("b", "second")]);
-        let claim = authority.claim(0, 7, false, &Settings::default(), false, || true, &|_| true).unwrap().expect("head claimed");
+        let claim = authority
+            .claim(0, 7, false, &Settings::default(), false, || true, &|_| true)
+            .unwrap()
+            .expect("head claimed");
         assert_eq!(ids(&claim), ["a"]);
         assert_eq!(authority.receipts[1].status, "queued");
     }
@@ -247,12 +293,23 @@ mod tests {
             ("other route", |row| row.route_generation = 2),
             ("no actor", |row| row.actor = None),
             ("other model", |row| row.model = "another-model".into()),
-            ("other options", |row| row.options.provider_group = Some("other".into())),
-            ("loop wake", |row| row.loop_occurrence = Some(LoopOccurrence { loop_id: "loop".into(), ordinal: 1 })),
-            ("channel input", |row| row.channel = Some(ChannelExecution::default())),
-            ("group member", |row| row.group = Some(serde_json::from_value(json!({
+            ("other options", |row| {
+                row.options.provider_group = Some("other".into())
+            }),
+            ("loop wake", |row| {
+                row.loop_occurrence = Some(LoopOccurrence {
+                    loop_id: "loop".into(),
+                    ordinal: 1,
+                })
+            }),
+            ("channel input", |row| {
+                row.channel = Some(ChannelExecution::default())
+            }),
+            ("group member", |row| {
+                row.group = Some(serde_json::from_value(json!({
                 "round":"round", "name":"name", "display":"display", "title":"title", "first":true
-            })).unwrap())),
+            })).unwrap())
+            }),
         ];
         for (label, change) in boundaries {
             let mut follower = receipt("b", "second");
@@ -266,7 +323,9 @@ mod tests {
     #[test]
     fn every_key_field_separates_prompts() {
         let changes: Vec<(&str, fn(&mut Receipt))> = vec![
-            ("actor", |row| row.actor = Some(EffectActor::operator(Some("acct".into())))),
+            ("actor", |row| {
+                row.actor = Some(EffectActor::operator(Some("acct".into())))
+            }),
             ("workspace", |row| row.workspace = Some("/srv/other".into())),
             ("model", |row| row.model = "another-model".into()),
             ("options", |row| row.options.temperature = Some(0.5)),
@@ -277,17 +336,33 @@ mod tests {
             let mut follower = receipt("b", "second");
             change(&mut follower);
             let mut authority = queue(vec![receipt("a", "first"), follower]);
-            assert_eq!(ids(&claim(&mut authority)), ["a"], "a different {label} is another execution");
+            assert_eq!(
+                ids(&claim(&mut authority)),
+                ["a"],
+                "a different {label} is another execution"
+            );
         }
     }
 
     #[test]
     fn a_scheduled_head_is_never_batched() {
         let mut head = receipt("a", "");
-        head.loop_occurrence = Some(LoopOccurrence { loop_id: "loop".into(), ordinal: 1 });
+        head.loop_occurrence = Some(LoopOccurrence {
+            loop_id: "loop".into(),
+            ordinal: 1,
+        });
         let mut authority = queue(vec![head, receipt("b", "second")]);
-        assert!(authority.claim(0, 7, false, &Settings::default(), true, || false, &|_| true).unwrap().is_none(), "a due loop still waits");
-        let claim = authority.claim(0, 7, false, &Settings::default(), true, || true, &|_| true).unwrap().expect("loop claimed");
+        assert!(
+            authority
+                .claim(0, 7, false, &Settings::default(), true, || false, &|_| true)
+                .unwrap()
+                .is_none(),
+            "a due loop still waits"
+        );
+        let claim = authority
+            .claim(0, 7, false, &Settings::default(), true, || true, &|_| true)
+            .unwrap()
+            .expect("loop claimed");
         assert_eq!(ids(&claim), ["a"]);
     }
 
@@ -296,29 +371,52 @@ mod tests {
         let mut pinned = producer("b", "job");
         pinned.model_route_pinned = Some(true);
         let mut authority = queue(vec![producer("a", "first"), pinned]);
-        assert_eq!(ids(&claim(&mut authority)), ["a"], "a pinned provider is never replayed");
+        assert_eq!(
+            ids(&claim(&mut authority)),
+            ["a"],
+            "a pinned provider is never replayed"
+        );
         let mut cron = producer("b", "job");
         cron.input_id = Some("cron:daily".into());
         let mut authority = queue(vec![producer("a", "first"), cron]);
-        assert_eq!(ids(&claim(&mut authority)), ["a"], "a scheduled run keeps its own turn");
+        assert_eq!(
+            ids(&claim(&mut authority)),
+            ["a"],
+            "a scheduled run keeps its own turn"
+        );
         let mut webhook = producer("b", "job");
         webhook.input_id = Some("webhook:deploys:delivery-1".into());
         let mut authority = queue(vec![producer("a", "first"), webhook]);
-        assert_eq!(ids(&claim(&mut authority)), ["a"], "a webhook delivery keeps its own receipt");
+        assert_eq!(
+            ids(&claim(&mut authority)),
+            ["a"],
+            "a webhook delivery keeps its own receipt"
+        );
         let mut background = producer("b", "job");
         background.model_route_pinned = Some(false);
         let mut authority = queue(vec![producer("a", "first"), background]);
-        assert_eq!(ids(&claim(&mut authority)), ["a", "b"], "an unpinned background result joins");
+        assert_eq!(
+            ids(&claim(&mut authority)),
+            ["a", "b"],
+            "an unpinned background result joins"
+        );
     }
 
     #[test]
     fn an_empty_prompt_takes_no_separator() {
-        let mut authority = queue(vec![receipt("a", "first"), receipt("b", ""), receipt("c", "third")]);
+        let mut authority = queue(vec![
+            receipt("a", "first"),
+            receipt("b", ""),
+            receipt("c", "third"),
+        ]);
         let claim = claim(&mut authority);
         assert_eq!(ids(&claim), ["a", "b", "c"]);
-        assert_eq!(claim.head.text, "first
+        assert_eq!(
+            claim.head.text,
+            "first
 
-third");
+third"
+        );
     }
 
     #[test]
@@ -348,14 +446,35 @@ third");
 
     #[test]
     fn a_non_native_route_does_not_mix_results_with_prompts() {
-        let mut authority = queue(vec![receipt("a", "first"), producer("b", "background done")]);
-        authority.route.hosted_room = Some(HostedRoomLease { expires_at_ms: i64::MAX });
-        let claim = authority.claim(0, 7, true, &Settings::default(), true, || true, &|_| true).unwrap().expect("head claimed");
-        assert_eq!(ids(&claim), ["a"], "a hosted route delivers its own reply envelope");
+        let mut authority = queue(vec![
+            receipt("a", "first"),
+            producer("b", "background done"),
+        ]);
+        authority.route.hosted_room = Some(HostedRoomLease {
+            expires_at_ms: i64::MAX,
+        });
+        let claim = authority
+            .claim(0, 7, true, &Settings::default(), true, || true, &|_| true)
+            .unwrap()
+            .expect("head claimed");
+        assert_eq!(
+            ids(&claim),
+            ["a"],
+            "a hosted route delivers its own reply envelope"
+        );
         let mut authority = queue(vec![producer("a", "note"), receipt("b", "second")]);
-        authority.route.hosted_room = Some(HostedRoomLease { expires_at_ms: i64::MAX });
-        let claim = authority.claim(0, 7, true, &Settings::default(), true, || true, &|_| true).unwrap().expect("head claimed");
-        assert_eq!(ids(&claim), ["a"], "a prompt joins a result only on the native route");
+        authority.route.hosted_room = Some(HostedRoomLease {
+            expires_at_ms: i64::MAX,
+        });
+        let claim = authority
+            .claim(0, 7, true, &Settings::default(), true, || true, &|_| true)
+            .unwrap()
+            .expect("head claimed");
+        assert_eq!(
+            ids(&claim),
+            ["a"],
+            "a prompt joins a result only on the native route"
+        );
     }
 
     #[test]
@@ -370,14 +489,23 @@ third");
         second.attachments = vec![capture("two.txt", "data:text/plain;base64,d29ybGQ=")];
         let mut authority = queue(vec![first, second]);
         let claim = claim(&mut authority);
-        let names: Vec<_> = claim.head.attachments.iter().map(|file| file.name.as_str()).collect();
+        let names: Vec<_> = claim
+            .head
+            .attachments
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect();
         assert_eq!(names, ["one.txt", "two.txt"]);
     }
 
     #[test]
     fn the_snapshot_stops_before_the_prompt_limit() {
         let half = "x".repeat(MAX_PROMPT_BYTES / 2 - 10);
-        let mut authority = queue(vec![receipt("a", &half), receipt("b", &half), receipt("c", &half)]);
+        let mut authority = queue(vec![
+            receipt("a", &half),
+            receipt("b", &half),
+            receipt("c", &half),
+        ]);
         assert_eq!(ids(&claim(&mut authority)), ["a", "b"]);
     }
 
@@ -422,12 +550,19 @@ third");
         let mut authority = queue(vec![receipt("a", "first"), receipt("b", "second")]);
         claim(&mut authority);
         authority.fence_execution_unknown("a", &json!({"status":"unknown"}));
-        let resolved = authority.resolve_unknown_execution("b").expect("follower resolves its execution");
+        let resolved = authority
+            .resolve_unknown_execution("b")
+            .expect("follower resolves its execution");
         assert_eq!(resolved.id, "b");
         assert_eq!(resolved.outcome.as_deref(), Some("interrupted"));
-        assert!(authority.receipts.iter().all(|row| row.status == "terminal"
-            && row.outcome.as_deref() == Some("interrupted")
-            && row.result.as_ref().is_some_and(|result| result["unknown_execution"] == true)));
+        assert!(authority.receipts.iter().all(|row| {
+            row.status == "terminal"
+                && row.outcome.as_deref() == Some("interrupted")
+                && row
+                    .result
+                    .as_ref()
+                    .is_some_and(|result| result["unknown_execution"] == true)
+        }));
     }
 
     #[test]
@@ -453,7 +588,10 @@ third");
         let mut partial = queue(vec![receipt("a", "first"), receipt("b", "second")]);
         claim(&mut partial);
         partial.receipts[0].status = "unknown".into();
-        assert!(partial.resolve_unknown_execution("b").is_none(), "a started member is not resolvable");
+        assert!(
+            partial.resolve_unknown_execution("b").is_none(),
+            "a started member is not resolvable"
+        );
     }
 
     #[test]
@@ -462,7 +600,11 @@ third");
         a.receipts[1].priority = true;
         assert_eq!(ids(&claim(&mut a)), ["c"]);
         a.fence_execution_unknown("c", &json!({"status":"unknown"}));
-        assert!(a.claim(1, 8, false, &Settings::default(), true, || true, &|_| true).unwrap().is_none());
+        assert!(
+            a.claim(1, 8, false, &Settings::default(), true, || true, &|_| true)
+                .unwrap()
+                .is_none()
+        );
         a.resolve_unknown_execution("c").unwrap();
         assert_eq!(ids(&claim(&mut a)), ["b"]);
     }
@@ -477,17 +619,35 @@ third");
         // The statuses are what a restart reads back, so the reopened authority has to refuse the
         // queue for the same reason the running one does.
         let stored = serde_json::to_value(&authority).expect("the authority is persisted");
-        let mut reopened: Authority = serde_json::from_value(stored).expect("recovery reads it back");
-        assert!(reopened.claim(1, 8, false, &Settings::default(), true, || true, &|_| true).unwrap().is_none(),
-            "a reopened session still waits behind the unresolved replacement");
+        let mut reopened: Authority =
+            serde_json::from_value(stored).expect("recovery reads it back");
+        assert!(
+            reopened
+                .claim(1, 8, false, &Settings::default(), true, || true, &|_| true)
+                .unwrap()
+                .is_none(),
+            "a reopened session still waits behind the unresolved replacement"
+        );
 
         // Resolving it is what releases the waiting admission, and it releases it once.
-        reopened.resolve_unknown_execution("c").expect("the replacement resolves");
+        reopened
+            .resolve_unknown_execution("c")
+            .expect("the replacement resolves");
         assert_eq!(ids(&claim(&mut reopened)), ["b"]);
-        assert!(reopened.claim(1, 8, false, &Settings::default(), true, || true, &|_| true).unwrap().is_none(),
-            "the released admission is claimed once");
-        assert!(reopened.receipts.iter().all(|row| row.id != "c" || row.status == "terminal"),
-            "the resolved replacement stays settled");
+        assert!(
+            reopened
+                .claim(1, 8, false, &Settings::default(), true, || true, &|_| true)
+                .unwrap()
+                .is_none(),
+            "the released admission is claimed once"
+        );
+        assert!(
+            reopened
+                .receipts
+                .iter()
+                .all(|row| row.id != "c" || row.status == "terminal"),
+            "the resolved replacement stays settled"
+        );
     }
 
     #[test]
@@ -497,8 +657,12 @@ third");
             ("workspace", |row| row.workspace = Some("/srv/other".into())),
             ("route generation", |row| row.route_generation = 2),
             ("options", |row| row.options.temperature = Some(0.5)),
-            ("provider binding", |row| row.admitted_endpoint = Some(binding("http://127.0.0.1:1/v1", "other"))),
-            ("memory policy", |row| row.governed_memory = Some(protected_route())),
+            ("provider binding", |row| {
+                row.admitted_endpoint = Some(binding("http://127.0.0.1:1/v1", "other"))
+            }),
+            ("memory policy", |row| {
+                row.governed_memory = Some(protected_route())
+            }),
             ("unattended policy", |row| row.unattended = true),
         ];
         for (label, change) in changes {
@@ -507,11 +671,19 @@ third");
             let mut follower = producer("b", "background done");
             change(&mut follower);
             let mut authority = queue(vec![receipt("a", "first"), follower]);
-            assert_eq!(ids(&claim(&mut authority)), ["a"], "a result with another {label} is another execution");
+            assert_eq!(
+                ids(&claim(&mut authority)),
+                ["a"],
+                "a result with another {label} is another execution"
+            );
             let mut follower = receipt("b", "second");
             change(&mut follower);
             let mut authority = queue(vec![producer("a", "background done"), follower]);
-            assert_eq!(ids(&claim(&mut authority)), ["a"], "a prompt with another {label} is another execution");
+            assert_eq!(
+                ids(&claim(&mut authority)),
+                ["a"],
+                "a prompt with another {label} is another execution"
+            );
         }
         // A pinned produced route is never replayed inside someone else's turn.
         let mut pinned = producer("b", "background done");
@@ -525,7 +697,11 @@ third");
         first.admitted_endpoint = Some(binding("http://127.0.0.1:1/v1", "fixture"));
         let mut second = producer("b", "background done");
         second.admitted_endpoint = first.admitted_endpoint.clone();
-        assert_eq!(ids(&claim(&mut queue(vec![first, second]))), ["a", "b"], "one binding still joins");
+        assert_eq!(
+            ids(&claim(&mut queue(vec![first, second]))),
+            ["a", "b"],
+            "one binding still joins"
+        );
     }
 
     #[test]
@@ -534,9 +710,17 @@ third");
         note.model_route_pinned = Some(false);
         let prompt = receipt("user", "next");
         let mixed = claim(&mut queue(vec![prompt.clone(), note.clone()]));
-        assert_eq!(mixed.head.text, "[User message]\nnext\n\n[Internal notification, not user input]\ndone");
-        note.actor = Some(EffectActor::Scoped { actor: "other".into() });
-        assert_eq!(ids(&claim(&mut queue(vec![prompt.clone(), note.clone()]))), ["user"]);
+        assert_eq!(
+            mixed.head.text,
+            "[User message]\nnext\n\n[Internal notification, not user input]\ndone"
+        );
+        note.actor = Some(EffectActor::Scoped {
+            actor: "other".into(),
+        });
+        assert_eq!(
+            ids(&claim(&mut queue(vec![prompt.clone(), note.clone()]))),
+            ["user"]
+        );
         assert_eq!(ids(&claim(&mut queue(vec![note, prompt]))), ["note"]);
     }
 
@@ -545,17 +729,26 @@ third");
         let mut delegated = producer("a", "member report");
         delegated.submitter = Some(submitter("member-a"));
         assert_eq!(
-            ids(&claim(&mut queue(vec![receipt("h", "operator prompt"), delegated.clone()]))),
+            ids(&claim(&mut queue(vec![
+                receipt("h", "operator prompt"),
+                delegated.clone()
+            ]))),
             ["h"],
             "a member's result does not join the operator's prompt"
         );
         assert_eq!(
-            ids(&claim(&mut queue(vec![delegated, receipt("h", "operator prompt")]))),
+            ids(&claim(&mut queue(vec![
+                delegated,
+                receipt("h", "operator prompt")
+            ]))),
             ["a"],
             "an operator prompt does not join a member's result"
         );
         // The operator's own coordinated result still runs in its prompt's turn.
-        let claim = claim(&mut queue(vec![receipt("h", "operator prompt"), producer("b", "coordinated")]));
+        let claim = claim(&mut queue(vec![
+            receipt("h", "operator prompt"),
+            producer("b", "coordinated"),
+        ]));
         assert_eq!(ids(&claim), ["h", "b"]);
         assert_eq!(
             claim.head.text,
@@ -569,7 +762,11 @@ third");
         first.submitter = Some(submitter("member-a"));
         let mut other = producer("b", "second");
         other.submitter = Some(submitter("member-b"));
-        assert_eq!(ids(&claim(&mut queue(vec![first.clone(), other]))), ["a"], "another member is another sender");
+        assert_eq!(
+            ids(&claim(&mut queue(vec![first.clone(), other]))),
+            ["a"],
+            "another member is another sender"
+        );
         let mut same = producer("b", "second");
         same.submitter = first.submitter.clone();
         assert_eq!(
@@ -591,15 +788,32 @@ third");
         let mut row = producer("a", "text");
         row.submitter = Some(submitter("member-a"));
         let mut authority = queue(vec![row]);
-        let admits = |receipt: &Receipt| receipt.submitter.as_ref().is_some_and(|who| who.member == "member-a");
-        assert!(!authority.refuse_unadmitted_submitters(&admits), "an admitted submitter keeps its place");
+        let admits = |receipt: &Receipt| {
+            receipt
+                .submitter
+                .as_ref()
+                .is_some_and(|who| who.member == "member-a")
+        };
+        assert!(
+            !authority.refuse_unadmitted_submitters(&admits),
+            "an admitted submitter keeps its place"
+        );
         assert_eq!(authority.receipts[0].status, "queued");
-        assert!(authority.refuse_unadmitted_submitters(&|_| false), "a revoked submitter is settled");
+        assert!(
+            authority.refuse_unadmitted_submitters(&|_| false),
+            "a revoked submitter is settled"
+        );
         assert_eq!(authority.receipts[0].status, "terminal");
         assert_eq!(authority.receipts[0].outcome.as_deref(), Some("denied"));
-        assert_eq!(authority.receipts[0].result, Some(json!({"status":"denied","reason":"submitter_changed"})));
+        assert_eq!(
+            authority.receipts[0].result,
+            Some(json!({"status":"denied","reason":"submitter_changed"}))
+        );
         let mut plain = queue(vec![producer("a", "text"), receipt("b", "second")]);
-        assert!(!plain.refuse_unadmitted_submitters(&|_| false), "a receipt without a submitter keeps its claim");
+        assert!(
+            !plain.refuse_unadmitted_submitters(&|_| false),
+            "a receipt without a submitter keeps its claim"
+        );
         assert!(plain.receipts.iter().all(|row| row.status == "queued"));
     }
 
@@ -609,26 +823,60 @@ third");
         row.submitter = Some(submitter("member-a"));
         let mut authority = queue(vec![row]);
         assert!(
-            authority.claim(0, 7, false, &Settings::default(), true, || true, &|_| false).unwrap().is_none(),
+            authority
+                .claim(0, 7, false, &Settings::default(), true, || true, &|_| false)
+                .unwrap()
+                .is_none(),
             "the running claim rechecks the head's submitter"
         );
-        assert_eq!(authority.receipts[0].status, "queued", "a refused claim starts nothing");
+        assert_eq!(
+            authority.receipts[0].status, "queued",
+            "a refused claim starts nothing"
+        );
         assert!(
-            authority.claim(0, 7, false, &Settings::default(), true, || true, &|receipt| receipt.submitter.is_none()).unwrap().is_none(),
+            authority
+                .claim(
+                    0,
+                    7,
+                    false,
+                    &Settings::default(),
+                    true,
+                    || true,
+                    &|receipt| receipt.submitter.is_none()
+                )
+                .unwrap()
+                .is_none(),
             "another sender's admission is not this one's permission"
         );
         assert!(
-            authority.claim(0, 7, false, &Settings::default(), true, || true, &|receipt| receipt.submitter.is_some()).unwrap().is_some(),
+            authority
+                .claim(
+                    0,
+                    7,
+                    false,
+                    &Settings::default(),
+                    true,
+                    || true,
+                    &|receipt| receipt.submitter.is_some()
+                )
+                .unwrap()
+                .is_some(),
             "an admitted submitter still claims"
         );
     }
 
     #[test]
     fn a_result_is_labelled_by_provenance_not_the_unattended_flag() {
-        let mut authority = queue(vec![receipt("a", "first"), producer("b", "background done")]);
+        let mut authority = queue(vec![
+            receipt("a", "first"),
+            producer("b", "background done"),
+        ]);
         let mixed = claim(&mut authority);
         assert_eq!(ids(&mixed), ["a", "b"]);
-        assert!(authority.receipts.iter().all(|row| !row.unattended), "the fixture matches prompt.background");
+        assert!(
+            authority.receipts.iter().all(|row| !row.unattended),
+            "the fixture matches prompt.background"
+        );
         assert_eq!(
             mixed.head.text,
             "[User message]\nfirst\n\n[Internal notification, not user input]\nbackground done",
@@ -641,7 +889,10 @@ third");
         second.unattended = true;
         let produced = claim(&mut queue(vec![note, second]));
         assert_eq!(ids(&produced), ["a", "b"]);
-        assert_eq!(produced.head.text, "note\n\nsecond", "produced work alone needs no label");
+        assert_eq!(
+            produced.head.text, "note\n\nsecond",
+            "produced work alone needs no label"
+        );
         // An unattended result is its own execution, so it never inherits user text.
         let mut unattended = producer("b", "second");
         unattended.unattended = true;
@@ -659,12 +910,28 @@ third");
             "a mixed turn that only fits without its labels leaves the overflowing item queued"
         );
         let mut plain = queue(vec![receipt("a", &half), receipt("b", &half)]);
-        assert_eq!(ids(&claim(&mut plain)), ["a", "b"], "an unlabelled turn still fits");
-        assert_eq!(Budget::of(&plain.receipts[0]).len(), half.len(), "one row carries no separator or label");
+        assert_eq!(
+            ids(&claim(&mut plain)),
+            ["a", "b"],
+            "an unlabelled turn still fits"
+        );
+        assert_eq!(
+            Budget::of(&plain.receipts[0]).len(),
+            half.len(),
+            "one row carries no separator or label"
+        );
         let mut budget = Budget::of(&plain.receipts[0]);
         budget.add(&plain.receipts[1]);
-        assert_eq!(budget.len(), 2 * half.len() + 2, "the projection is the text plus its separators");
-        assert_eq!(Budget::of(&producer("a", "")).len(), 0, "an empty row adds nothing");
+        assert_eq!(
+            budget.len(),
+            2 * half.len() + 2,
+            "the projection is the text plus its separators"
+        );
+        assert_eq!(
+            Budget::of(&producer("a", "")).len(),
+            0,
+            "an empty row adds nothing"
+        );
         let mut projected = Budget::of(&receipt("a", "first"));
         projected.add(&producer("b", "second"));
         assert_eq!(
@@ -672,7 +939,10 @@ third");
             Authority::execution_text(&[receipt("a", "first"), producer("b", "second")]).len(),
             "the size bound is the exact rendered length"
         );
-        assert!(projected.len() < MAX_PROMPT_BYTES, "the fixture stays inside the limit");
+        assert!(
+            projected.len() < MAX_PROMPT_BYTES,
+            "the fixture stays inside the limit"
+        );
     }
 
     #[test]
@@ -682,12 +952,22 @@ third");
         authority.receipts[0].committed_ns = Some(9);
         let members: Vec<usize> = (0..2).collect();
         authority.park_members(&members);
-        assert!(authority.receipts.iter().all(|row| row.status == "parked" && row.turn_index.is_none()));
+        assert!(
+            authority
+                .receipts
+                .iter()
+                .all(|row| row.status == "parked" && row.turn_index.is_none())
+        );
         authority.mark_members_unknown(&members);
         assert!(authority.receipts.iter().all(|row| row.status == "unknown"));
         authority.interrupt_members(&members, &json!({"status":"interrupted"}));
-        assert!(authority.receipts.iter().all(|row| row.outcome.as_deref() == Some("interrupted")
-            && row.committed_ns.is_none()
-            && row.result == Some(json!({"status":"interrupted"}))));
+        assert!(
+            authority
+                .receipts
+                .iter()
+                .all(|row| row.outcome.as_deref() == Some("interrupted")
+                    && row.committed_ns.is_none()
+                    && row.result == Some(json!({"status":"interrupted"})))
+        );
     }
 }

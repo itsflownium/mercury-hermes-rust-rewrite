@@ -56,9 +56,20 @@
 use super::*;
 
 const PLUGINS_MANAGE_KEYS: &[&str] = &[
-    "profile", "action", "key", "name", "enable", "identifier", "repo",
-    "catalog_name", "force", "ref", "inspected_sha", "accept_capabilities",
-    "values", "names",
+    "profile",
+    "action",
+    "key",
+    "name",
+    "enable",
+    "identifier",
+    "repo",
+    "catalog_name",
+    "force",
+    "ref",
+    "inspected_sha",
+    "accept_capabilities",
+    "values",
+    "names",
 ];
 
 fn plugins_manage_bool(params: &Value, field: &str) -> std::result::Result<Option<bool>, RpcError> {
@@ -72,9 +83,10 @@ fn plugins_manage_bool(params: &Value, field: &str) -> std::result::Result<Optio
 /// The plugin a `key`/`name` pair names, trimmed; `key` wins.
 fn plugins_manage_plugin(params: &Value) -> std::result::Result<String, RpcError> {
     let named = optional_string(params, "key")?.or(optional_string(params, "name")?);
-    let named = named.map(str::trim).filter(|name| !name.is_empty()).ok_or_else(|| {
-        RpcError::invalid("key or name is required")
-    })?;
+    let named = named
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| RpcError::invalid("key or name is required"))?;
     Ok(named.to_owned())
 }
 
@@ -163,8 +175,8 @@ fn plugins_manage_row(
                 "required": false,
             });
             if field.secret {
-                row["has_value"] = json!(secret_states.get(&field.key)
-                    == Some(&plugins::SecretState::Saved));
+                row["has_value"] =
+                    json!(secret_states.get(&field.key) == Some(&plugins::SecretState::Saved));
             } else {
                 if let Some(value) = saved.get(&field.key) {
                     row["value"] = value.clone();
@@ -213,7 +225,10 @@ fn plugins_manage_catalog_row<'a>(
 /// Whether the installed checkout carries a desktop half (the same file
 /// the hub row reports as `has_desktop_half`).
 fn plugins_manage_has_desktop(root: &Path, name: &str) -> bool {
-    root.join("plugins").join(name).join("desktop/plugin.js").is_file()
+    root.join("plugins")
+        .join(name)
+        .join("desktop/plugin.js")
+        .is_file()
 }
 
 /// The catalog entry a catalog-sourced action installs or inspects. A
@@ -227,7 +242,10 @@ fn plugins_manage_catalog_entry(
     catalog: &[plugins::updates::Row],
 ) -> std::result::Result<std::result::Result<plugins::CatalogEntry, String>, RpcError> {
     let custom = ["identifier", "repo"].iter().any(|field| {
-        optional_string(params, field).ok().flatten().is_some_and(|value| !value.trim().is_empty())
+        optional_string(params, field)
+            .ok()
+            .flatten()
+            .is_some_and(|value| !value.trim().is_empty())
     });
     let Some(catalog_name) = optional_string(params, "catalog_name")?
         .map(str::trim)
@@ -267,15 +285,19 @@ impl Shared {
         let object = params
             .as_object()
             .ok_or_else(|| RpcError::invalid("params must be an object"))?;
-        if let Some(key) = object.keys().find(|key| !PLUGINS_MANAGE_KEYS.contains(&key.as_str())) {
-            return Err(RpcError::invalid(format!("Unknown plugins.manage parameter {key}")));
+        if let Some(key) = object
+            .keys()
+            .find(|key| !PLUGINS_MANAGE_KEYS.contains(&key.as_str()))
+        {
+            return Err(RpcError::invalid(format!(
+                "Unknown plugins.manage parameter {key}"
+            )));
         }
         let _profile = optional_string(params, "profile")?;
         use crate::profile_registry::PluginAction;
         let name = optional_string(params, "action")?.unwrap_or("list").trim();
-        let action = PluginAction::parse(params).ok_or_else(|| {
-            RpcError::invalid(format!("Unknown plugins.manage action: {name}"))
-        })?;
+        let action = PluginAction::parse(params)
+            .ok_or_else(|| RpcError::invalid(format!("Unknown plugins.manage action: {name}")))?;
         let profile = self.library.clone();
         let root = profile.root().to_path_buf();
         match action {
@@ -356,7 +378,9 @@ impl Shared {
                         let selected = |root: &Path| {
                             ProfileSettings::load(root).map(|settings| {
                                 settings.memory_provider
-                                    == mercury_engine::settings::MemoryProvider::Plugin(name.clone())
+                                    == mercury_engine::settings::MemoryProvider::Plugin(
+                                        name.clone(),
+                                    )
                             })
                         };
                         let was_selected = selected(&root)?;
@@ -610,7 +634,9 @@ impl Shared {
                                         gone.reason.clone()
                                     }
                                 })
-                                .unwrap_or_else(|| "No longer offered by the plugin catalog".into());
+                                .unwrap_or_else(|| {
+                                    "No longer offered by the plugin catalog".into()
+                                });
                             skipped.push(json!({"name": record.name, "reason": reason}));
                             continue;
                         };
@@ -623,7 +649,9 @@ impl Shared {
                     // apply nothing — stale pins must not move plugins —
                     // and say so in the result instead of reporting ok.
                     let catalog_error = status.catalog_error.clone().or_else(|| {
-                        catalog.is_empty().then_some("Plugin catalog is unavailable".to_owned())
+                        catalog
+                            .is_empty()
+                            .then_some("Plugin catalog is unavailable".to_owned())
                     });
                     let checked_at = status.checked_at;
                     if catalog_error.is_some() {
@@ -690,9 +718,9 @@ impl Shared {
                             }));
                         }
                     }
-                    let any_failed = outcomes.iter().any(|outcome| {
-                        matches!(outcome, plugins::updates::Outcome::Failed { .. })
-                    });
+                    let any_failed = outcomes
+                        .iter()
+                        .any(|outcome| matches!(outcome, plugins::updates::Outcome::Failed { .. }));
                     Ok(json!({
                         "ok": !any_failed,
                         "catalog_error": Value::Null,

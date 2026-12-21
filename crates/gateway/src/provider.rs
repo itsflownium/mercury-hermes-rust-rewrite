@@ -4,9 +4,9 @@
 //! deployment token (or as the local owner), replace it. The key is write-only:
 //! it is stored in the profile's credential store and never returned.
 use super::*;
+use mercury_engine::ProviderKind;
 use mercury_engine::credentials::{EndpointStore, scope_for};
 use mercury_engine::models::NativeRoute;
-use mercury_engine::ProviderKind;
 
 pub(crate) const ACTIVE: &str = "active";
 pub(crate) const ACTIVE_NAME: &str = "Remote provider";
@@ -35,10 +35,17 @@ fn store(root: &Path) -> Result<EndpointStore> {
 /// The saved provider for this profile, if one was configured.
 pub(super) fn load(root: &Path) -> Result<Option<(Config, NativeRoute)>> {
     let snapshot = store(root)?.snapshot()?;
-    let Some(profile) = snapshot.profiles().into_iter().find(|endpoint| endpoint.id == ACTIVE) else {
+    let Some(profile) = snapshot
+        .profiles()
+        .into_iter()
+        .find(|endpoint| endpoint.id == ACTIVE)
+    else {
         return Ok(None);
     };
-    Ok(Some((snapshot.config(ACTIVE)?, profile.native.unwrap_or_default())))
+    Ok(Some((
+        snapshot.config(ACTIVE)?,
+        profile.native.unwrap_or_default(),
+    )))
 }
 
 /// The provider a fresh gateway boots with: the saved active record when
@@ -50,14 +57,24 @@ pub(super) fn load(root: &Path) -> Result<Option<(Config, NativeRoute)>> {
 /// what suppresses the environment fallback. Portal/OAuth configs never
 /// reach the store (both save paths refuse them), so no saved record can
 /// shadow an OAuth sign-in.
-pub(super) fn boot_provider(root: &Path, fallback: Config) -> Result<(Config, NativeRoute, Source)> {
+pub(super) fn boot_provider(
+    root: &Path,
+    fallback: Config,
+) -> Result<(Config, NativeRoute, Source)> {
     Ok(match load(root)? {
         Some((config, route)) => (config, route, Source::Profile),
         None => {
             // Imported module settings carry their origin alongside the key.
             // A second profile read here could observe a different selection.
-            let imported = fallback.cliproxyapi.as_ref().and_then(|options| options.imported.as_ref());
-            let source = if imported.is_some() { Source::Profile } else { Source::Environment };
+            let imported = fallback
+                .cliproxyapi
+                .as_ref()
+                .and_then(|options| options.imported.as_ref());
+            let source = if imported.is_some() {
+                Source::Profile
+            } else {
+                Source::Environment
+            };
             (fallback, NativeRoute::default(), source)
         }
     })
@@ -173,9 +190,12 @@ pub(super) fn get(shared: &Shared) -> Value {
 pub(super) async fn usage(shared: &Shared) -> RpcResult {
     let config = shared.provider();
     if !config.kind.is_opencode_go() {
-        return Err(RpcError::invalid("OpenCode Go usage is only available for the OpenCode Go provider"));
+        return Err(RpcError::invalid(
+            "OpenCode Go usage is only available for the OpenCode Go provider",
+        ));
     }
-    let usage = mercury_engine::models::opencode_go_usage(config).await
+    let usage = mercury_engine::models::opencode_go_usage(config)
+        .await
         .map_err(|error| RpcError::invalid(format!("OpenCode Go usage unavailable: {error:#}")))?;
     serde_json::to_value(usage).map_err(|error| RpcError::internal(error.to_string()))
 }
@@ -209,7 +229,9 @@ pub(super) struct Configure {
 }
 
 fn optional_text(value: Option<String>) -> Option<String> {
-    value.map(|value| value.trim().to_owned()).filter(|value| !value.is_empty())
+    value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 pub(super) async fn set(shared: &Shared, params: &Value) -> RpcResult {
@@ -223,7 +245,10 @@ async fn apply(shared: &Shared, body: Configure) -> std::result::Result<(), Erro
     if body.base_url.trim().len() > MAX_URL {
         return Err(invalid("Enter a provider base URL up to 2048 characters"));
     }
-    if !matches!(body.kind, ProviderKind::Auto | ProviderKind::OpenCodeGo | ProviderKind::CommandCode) {
+    if !matches!(
+        body.kind,
+        ProviderKind::Auto | ProviderKind::OpenCodeGo | ProviderKind::CommandCode
+    ) {
         return Err(invalid("This provider kind cannot be configured remotely"));
     }
     let base_url = scope_for(body.base_url.trim(), body.kind).map_err(invalid)?;
@@ -240,15 +265,23 @@ async fn apply(shared: &Shared, body: Configure) -> std::result::Result<(), Erro
         return Err(invalid("Unsupported provider protocol"));
     }
     let protocol = body.kind.uses_catalog_route().then_some(protocol).flatten();
-    let route = body.kind.uses_catalog_route().then(|| NativeRoute {
-        protocol,
-        base_url: optional_text(body.api_base_url),
-        reasoning_field: optional_text(body.reasoning_field),
-        reasoning_efforts: body.reasoning_efforts,
-        zdr: body.zdr.unwrap_or(true),
-    }).unwrap_or_default();
+    let route = body
+        .kind
+        .uses_catalog_route()
+        .then(|| NativeRoute {
+            protocol,
+            base_url: optional_text(body.api_base_url),
+            reasoning_field: optional_text(body.reasoning_field),
+            reasoning_efforts: body.reasoning_efforts,
+            zdr: body.zdr.unwrap_or(true),
+        })
+        .unwrap_or_default();
     // An explicit ZDR choice only applies to Command Code; other kinds stay at the default.
-    let route = if body.kind.is_commandcode() { route } else { NativeRoute { zdr: true, ..route } };
+    let route = if body.kind.is_commandcode() {
+        route
+    } else {
+        NativeRoute { zdr: true, ..route }
+    };
     route.validate().map_err(invalid)?;
     let sessions = shared.sessions.lock().await;
     let _admissions = lock(&shared.admissions);
@@ -271,7 +304,11 @@ async fn apply(shared: &Shared, body: Configure) -> std::result::Result<(), Erro
         model,
         api_key,
         kind: body.kind,
-        ..if same_endpoint { current } else { Config::default() }
+        ..if same_endpoint {
+            current
+        } else {
+            Config::default()
+        }
     };
     config.validate().map_err(invalid)?;
 
@@ -280,8 +317,11 @@ async fn apply(shared: &Shared, body: Configure) -> std::result::Result<(), Erro
     }
 
     let vault = store(shared.library.root()).map_err(invalid)?;
-    vault.save_with_route(ACTIVE, ACTIVE_NAME, &config, &route).map_err(invalid)?;
-    let (old, _, catalog_changed) = shared.replace_provider(config.clone(), route.clone(), Source::Profile);
+    vault
+        .save_with_route(ACTIVE, ACTIVE_NAME, &config, &route)
+        .map_err(invalid)?;
+    let (old, _, catalog_changed) =
+        shared.replace_provider(config.clone(), route.clone(), Source::Profile);
     for session in sessions.values() {
         // Match the lock order used by info(): settings, config, view.
         let mut settings = lock(&session.settings);
@@ -292,7 +332,8 @@ async fn apply(shared: &Shared, body: Configure) -> std::result::Result<(), Erro
         }
         if let Some(endpoint) = &settings.model_endpoint {
             if endpoint.id.is_none() && endpoint.load(shared.library.root(), &config).is_err() {
-                *session_config = super::provider_catalog::changed_provider(session_config.model.clone());
+                *session_config =
+                    super::provider_catalog::changed_provider(session_config.model.clone());
             }
             continue;
         }
@@ -308,7 +349,9 @@ async fn apply(shared: &Shared, body: Configure) -> std::result::Result<(), Erro
             // was skipped above), so it takes the new route exactly, including clearing it.
             settings.generation_options.set_native_route(&route);
         } else {
-            settings.generation_options.set_native_route(&NativeRoute::default());
+            settings
+                .generation_options
+                .set_native_route(&NativeRoute::default());
         }
         *session_config = Config {
             model: settings
@@ -475,7 +518,10 @@ mod tests {
         assert_eq!(shown["base_url"], mercury_engine::OPENCODE_GO);
         assert_eq!(shown["kind"], "opencode_go");
         assert_eq!(shown["protocol"], "responses");
-        assert_eq!(shown["api_base_url"], "https://opencode.ai/inference/go/openai/v1");
+        assert_eq!(
+            shown["api_base_url"],
+            "https://opencode.ai/inference/go/openai/v1"
+        );
         assert_eq!(shown["reasoning_field"], "reasoning_content");
         assert_eq!(shown["reasoning_efforts"], json!(["low", "high"]));
         assert!(!shown.to_string().contains("go-fixture-key"));
@@ -487,10 +533,22 @@ mod tests {
         assert_eq!(provider.base_url, mercury_engine::OPENCODE_GO);
         assert_eq!(provider.model, "kimi-k3");
         assert_eq!(provider.api_key, "go-fixture-key");
-        assert_eq!(gateway.shared.provider_protocol().as_deref(), Some("responses"));
-        assert_eq!(gateway.shared.provider_route().base_url.as_deref(), Some("https://opencode.ai/inference/go/openai/v1"));
-        assert_eq!(gateway.shared.provider_route().reasoning_field.as_deref(), Some("reasoning_content"));
-        assert_eq!(gateway.shared.provider_route().reasoning_efforts, ["low", "high"]);
+        assert_eq!(
+            gateway.shared.provider_protocol().as_deref(),
+            Some("responses")
+        );
+        assert_eq!(
+            gateway.shared.provider_route().base_url.as_deref(),
+            Some("https://opencode.ai/inference/go/openai/v1")
+        );
+        assert_eq!(
+            gateway.shared.provider_route().reasoning_field.as_deref(),
+            Some("reasoning_content")
+        );
+        assert_eq!(
+            gateway.shared.provider_route().reasoning_efforts,
+            ["low", "high"]
+        );
         gateway.shutdown().await.unwrap();
     }
 
@@ -498,27 +556,43 @@ mod tests {
     async fn a_new_go_session_inherits_the_whole_saved_route() {
         let dir = tempfile::tempdir().unwrap();
         let gateway = Gateway::start(gateway_config(dir.path())).await.unwrap();
-        apply(&gateway.shared, Configure {
-            base_url: mercury_engine::OPENCODE_GO.into(),
-            model: "claude-sonnet-5-5".into(),
-            api_key: Some("go-fixture-key".into()),
-            kind: ProviderKind::OpenCodeGo,
-            protocol: Some("messages".into()),
-            api_base_url: Some("https://opencode.ai/inference/go/anthropic/v1".into()),
-            reasoning_field: Some("reasoning_content".into()),
-            reasoning_efforts: vec!["low".into(), "high".into()],
-            zdr: None,
-        }).await.unwrap();
+        apply(
+            &gateway.shared,
+            Configure {
+                base_url: mercury_engine::OPENCODE_GO.into(),
+                model: "claude-sonnet-5-5".into(),
+                api_key: Some("go-fixture-key".into()),
+                kind: ProviderKind::OpenCodeGo,
+                protocol: Some("messages".into()),
+                api_base_url: Some("https://opencode.ai/inference/go/anthropic/v1".into()),
+                reasoning_field: Some("reasoning_content".into()),
+                reasoning_efforts: vec!["low".into(), "high".into()],
+                zdr: None,
+            },
+        )
+        .await
+        .unwrap();
         // The session is created after the provider: it has no options of its own.
         let summary = gateway.shared.library.create_session(None, None).unwrap();
         let session = gateway.shared.session(&summary.id).await.unwrap();
         {
             let settings = lock(&session.settings);
-            assert_eq!(settings.generation_options.api_protocol.as_deref(), Some("messages"));
-            assert_eq!(settings.generation_options.api_base_url.as_deref(),
-                Some("https://opencode.ai/inference/go/anthropic/v1"));
-            assert_eq!(settings.generation_options.reasoning_field.as_deref(), Some("reasoning_content"));
-            assert_eq!(settings.generation_options.reasoning_efforts, ["low", "high"]);
+            assert_eq!(
+                settings.generation_options.api_protocol.as_deref(),
+                Some("messages")
+            );
+            assert_eq!(
+                settings.generation_options.api_base_url.as_deref(),
+                Some("https://opencode.ai/inference/go/anthropic/v1")
+            );
+            assert_eq!(
+                settings.generation_options.reasoning_field.as_deref(),
+                Some("reasoning_content")
+            );
+            assert_eq!(
+                settings.generation_options.reasoning_efforts,
+                ["low", "high"]
+            );
         }
         drop(session);
         gateway.shutdown().await.unwrap();
@@ -546,23 +620,45 @@ mod tests {
             reasoning_efforts: vec!["low".into(), "high".into()],
             zdr: None,
         };
-        apply(&gateway.shared, go("messages", "https://opencode.ai/inference/go/anthropic/v1")).await.unwrap();
+        apply(
+            &gateway.shared,
+            go("messages", "https://opencode.ai/inference/go/anthropic/v1"),
+        )
+        .await
+        .unwrap();
         {
             let settings = lock(&session.settings);
-            assert_eq!(settings.generation_options.api_protocol.as_deref(), Some("messages"));
+            assert_eq!(
+                settings.generation_options.api_protocol.as_deref(),
+                Some("messages")
+            );
             assert_eq!(
                 settings.generation_options.api_base_url.as_deref(),
                 Some("https://opencode.ai/inference/go/anthropic/v1")
             );
-            assert_eq!(settings.generation_options.reasoning_field.as_deref(), Some("reasoning_content"));
-            assert_eq!(settings.generation_options.reasoning_efforts, ["low", "high"]);
+            assert_eq!(
+                settings.generation_options.reasoning_field.as_deref(),
+                Some("reasoning_content")
+            );
+            assert_eq!(
+                settings.generation_options.reasoning_efforts,
+                ["low", "high"]
+            );
         }
 
         // The same already-open idle session follows a later protocol change.
-        apply(&gateway.shared, go("responses", "https://opencode.ai/inference/go/openai/v1")).await.unwrap();
+        apply(
+            &gateway.shared,
+            go("responses", "https://opencode.ai/inference/go/openai/v1"),
+        )
+        .await
+        .unwrap();
         {
             let settings = lock(&session.settings);
-            assert_eq!(settings.generation_options.api_protocol.as_deref(), Some("responses"));
+            assert_eq!(
+                settings.generation_options.api_protocol.as_deref(),
+                Some("responses")
+            );
             assert_eq!(
                 settings.generation_options.api_base_url.as_deref(),
                 Some("https://opencode.ai/inference/go/openai/v1")
@@ -820,8 +916,14 @@ mod tests {
         // A saved non-active endpoint, whose key verbs are not gated.
         {
             let vault = store(dir.path()).unwrap();
-            let endpoint = config("https://example.test/v1", "endpoint-model", "endpoint-old-key");
-            vault.save(Some("saved-endpoint"), "Saved Endpoint", &endpoint).unwrap();
+            let endpoint = config(
+                "https://example.test/v1",
+                "endpoint-model",
+                "endpoint-old-key",
+            );
+            vault
+                .save(Some("saved-endpoint"), "Saved Endpoint", &endpoint)
+                .unwrap();
         }
 
         lock(&session.view).running = true;
@@ -829,7 +931,11 @@ mod tests {
         assert_busy(
             apply(
                 &gateway.shared,
-                body("https://api.openai.com/v1", "second-model", Some("second-key")),
+                body(
+                    "https://api.openai.com/v1",
+                    "second-model",
+                    Some("second-key"),
+                ),
             )
             .await
             .unwrap_err(),

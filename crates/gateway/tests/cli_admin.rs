@@ -96,7 +96,10 @@ async fn invoke(mut command: Command, args: &[&str]) -> Output {
 
 fn parse_json(bytes: &[u8]) -> Value {
     serde_json::from_slice(bytes).unwrap_or_else(|error| {
-        panic!("Expected one JSON value, got {error}: {}", String::from_utf8_lossy(bytes))
+        panic!(
+            "Expected one JSON value, got {error}: {}",
+            String::from_utf8_lossy(bytes)
+        )
     })
 }
 
@@ -138,7 +141,12 @@ fn assert_admin_rpc_refusal(
     reason: &str,
 ) {
     let refusal = outcome.expect_err("admin unexpectedly succeeded");
-    let ClientError::Rpc { code: native_code, message, data } = expected else {
+    let ClientError::Rpc {
+        code: native_code,
+        message,
+        data,
+    } = expected
+    else {
         panic!("expected a native RPC refusal, got {expected}");
     };
     assert_eq!(*native_code, Some(code), "{expected}");
@@ -146,7 +154,11 @@ fn assert_admin_rpc_refusal(
     let error = &refusal["error"];
     assert_eq!(error["stage"], "rpc", "{refusal}");
     assert_eq!(error["code"], code, "{refusal}");
-    assert_eq!(error["message"].as_str(), Some(message.as_str()), "{refusal}");
+    assert_eq!(
+        error["message"].as_str(),
+        Some(message.as_str()),
+        "{refusal}"
+    );
     assert_eq!(&error["data"], data, "{refusal}");
 }
 
@@ -160,8 +172,17 @@ async fn save_key(mut command: Command, slug: &str, input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input.as_bytes()).await.unwrap();
-    let output = timeout(DEADLINE, child.wait_with_output()).await.unwrap().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .await
+        .unwrap();
+    let output = timeout(DEADLINE, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
     for stream in [&output.stdout, &output.stderr] {
         assert!(!String::from_utf8_lossy(stream).contains("fixture-admin-private"));
     }
@@ -175,7 +196,11 @@ async fn admin_credentials_rotate_and_disconnect_only_the_selected_profile() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let (_default, _) = start_owner(root, None).await;
-    success(local(root, None), &["profiles", "create", "--params", r#"{"name":"work"}"#]).await;
+    success(
+        local(root, None),
+        &["profiles", "create", "--params", r#"{"name":"work"}"#],
+    )
+    .await;
     let work_home = root.join("profiles").join("work");
     let (_work, _) = start_owner(&work_home, None).await;
     let work = || local(root, Some("work"));
@@ -184,9 +209,17 @@ async fn admin_credentials_rotate_and_disconnect_only_the_selected_profile() {
     assert_eq!(status["credentials"]["storage"], "owner_only_files");
     assert!(status["credentials"]["reason"].is_string());
 
-    let first = save_key(local(root, None), "active", "fixture-admin-private-default\n").await;
+    let first = save_key(
+        local(root, None),
+        "active",
+        "fixture-admin-private-default\n",
+    )
+    .await;
     assert!(first.status.success());
-    for value in ["fixture-admin-private-first\r\n", "fixture-admin-private-rotated"] {
+    for value in [
+        "fixture-admin-private-first\r\n",
+        "fixture-admin-private-rotated",
+    ] {
         let saved = save_key(work(), "active", value).await;
         assert!(saved.status.success());
         let result = parse_json(&saved.stdout);
@@ -198,7 +231,10 @@ async fn admin_credentials_rotate_and_disconnect_only_the_selected_profile() {
 
     let refused = save_key(work(), "unknown-fixture", "fixture-admin-private-refused").await;
     assert!(!refused.status.success());
-    assert_eq!(parse_json(&refused.stderr)["error"]["reason"], "unknown_provider");
+    assert_eq!(
+        parse_json(&refused.stderr)["error"]["reason"],
+        "unknown_provider"
+    );
     let get = ["settings", "provider", "get"];
     let shown = success(work(), &get).await;
     assert_eq!(shown["has_key"], true);
@@ -240,7 +276,13 @@ async fn admin_settings_change_only_the_selected_profile() {
 
     success(
         work(),
-        &["settings", "memory", "set", "--params", r#"{"provider":"off"}"#],
+        &[
+            "settings",
+            "memory",
+            "set",
+            "--params",
+            r#"{"provider":"off"}"#,
+        ],
     )
     .await;
     assert_memory_provider(&success(work(), &["settings", "show"]).await, "off");
@@ -252,7 +294,10 @@ async fn admin_settings_change_only_the_selected_profile() {
         &success(local(root, None), &["settings", "show"]).await,
         "auto",
     );
-    assert_eq!(ProfileSettings::load(root).unwrap().memory_provider, MemoryProvider::Auto);
+    assert_eq!(
+        ProfileSettings::load(root).unwrap().memory_provider,
+        MemoryProvider::Auto
+    );
 }
 
 #[tokio::test]
@@ -272,9 +317,16 @@ async fn admin_lists_real_sessions_and_manages_routines() {
         .arg("--token-file")
         .arg(&token_file);
     let listed = success(configured, &["sessions", "list"]).await;
-    assert!(listed["sessions"].as_array().unwrap().iter().any(|session| {
-        session["id"] == session_id && session["title"] == "CLI review notes"
-    }), "created session missing from catalog: {listed}");
+    assert!(
+        listed["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|session| {
+                session["id"] == session_id && session["title"] == "CLI review notes"
+            }),
+        "created session missing from catalog: {listed}"
+    );
 
     let params = json!({"session_id": session_id}).to_string();
     let detail = success(local(), &["sessions", "get", "--params", &params]).await;
@@ -291,13 +343,21 @@ async fn admin_lists_real_sessions_and_manages_routines() {
         ],
     )
     .await;
-    assert!(!missing.status.success(), "missing session unexpectedly succeeded");
+    assert!(
+        !missing.status.success(),
+        "missing session unexpectedly succeeded"
+    );
     let refusal = parse_json(&missing.stderr);
     let error = &refusal["error"];
     assert_eq!(error["stage"], "rpc");
     assert_eq!(error["code"], 4004);
     assert_eq!(error["data"]["reason"], "not_found");
-    assert!(error["message"].as_str().unwrap().starts_with("Cannot open session:"));
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Cannot open session:")
+    );
 
     let added = success(
         local(),
@@ -311,14 +371,20 @@ async fn admin_lists_real_sessions_and_manages_routines() {
     .await;
     let job_id = added["job_id"].as_str().unwrap();
     let listed = success(local(), &["routines", "list"]).await;
-    assert!(listed["jobs"].as_array().unwrap().iter().any(|job| {
-        job["job_id"] == job_id
-            && job["name"] == "review-reminder"
-            && job["prompt_preview"] == "Summarize review notes"
-    }), "created routine missing from schedule: {listed}");
+    assert!(
+        listed["jobs"].as_array().unwrap().iter().any(|job| {
+            job["job_id"] == job_id
+                && job["name"] == "review-reminder"
+                && job["prompt_preview"] == "Summarize review notes"
+        }),
+        "created routine missing from schedule: {listed}"
+    );
     let params = json!({"name": job_id}).to_string();
     success(local(), &["routines", "remove", "--params", &params]).await;
-    assert_eq!(success(local(), &["routines", "list"]).await["jobs"], json!([]));
+    assert_eq!(
+        success(local(), &["routines", "list"]).await["jobs"],
+        json!([])
+    );
 }
 
 #[tokio::test]
@@ -334,17 +400,34 @@ async fn admin_lists_cold_sessions_and_rejects_permanent_delete() {
     let (_process, owner) = start_owner(root, None).await;
     let native = GatewayClient::default();
     owner.connect(&native).await.unwrap();
-    let stored = native.request("session.list", json!({"scope": "stored"})).await.unwrap();
+    let stored = native
+        .request("session.list", json!({"scope": "stored"}))
+        .await
+        .unwrap();
     assert_eq!(stored["sessions"][0]["id"], session_id);
-    let live = native.request("session.list", json!({"scope": "live"})).await.unwrap();
-    assert_eq!(live["sessions"], json!([]), "the saved session should still be cold");
+    let live = native
+        .request("session.list", json!({"scope": "live"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        live["sessions"],
+        json!([]),
+        "the saved session should still be cold"
+    );
 
     assert_eq!(success(cli(), &["sessions", "list"]).await, stored);
     for scope in [r#"{"scope":"stored"}"#, r#"{"scope":null}"#] {
-        assert_eq!(success(cli(), &["sessions", "list", "--params", scope]).await, stored);
+        assert_eq!(
+            success(cli(), &["sessions", "list", "--params", scope]).await,
+            stored
+        );
     }
     assert_eq!(
-        success(cli(), &["sessions", "list", "--params", r#"{"scope":"live"}"#]).await,
+        success(
+            cli(),
+            &["sessions", "list", "--params", r#"{"scope":"live"}"#]
+        )
+        .await,
         live,
     );
 
@@ -352,17 +435,26 @@ async fn admin_lists_cold_sessions_and_rejects_permanent_delete() {
     let archived = success(cli(), &["sessions", "archive", "--params", &params]).await;
     assert_eq!(archived["session"]["archived"], true);
     let archive = json!({"scope": "stored", "archive": "archived"});
-    let before = native.request("session.list", archive.clone()).await.unwrap();
+    let before = native
+        .request("session.list", archive.clone())
+        .await
+        .unwrap();
     assert_eq!(before["sessions"][0]["id"], session_id);
     assert_eq!(before["sessions"][0]["title"], "Saved conversation");
     let output = invoke(cli(), &["sessions", "delete", "--params", &params]).await;
-    assert!(!output.status.success(), "admin unexpectedly accepted permanent deletion");
+    assert!(
+        !output.status.success(),
+        "admin unexpectedly accepted permanent deletion"
+    );
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("Unknown or incomplete admin command"),
         "{}",
         String::from_utf8_lossy(&output.stderr),
     );
-    assert_eq!(native.request("session.list", archive).await.unwrap(), before);
+    assert_eq!(
+        native.request("session.list", archive).await.unwrap(),
+        before
+    );
     let restored = success(cli(), &["sessions", "restore", "--params", &params]).await;
     assert_eq!(restored["session"]["archived"], false);
 }
@@ -381,13 +473,20 @@ async fn admin_session_command_renames_only_the_selected_session() {
     assert_ne!(session_id, other_id);
 
     let params = json!({"session_id": session_id}).to_string();
-    let renamed = success(cli(), &["command", "/title First rename", "--params", &params]).await;
+    let renamed = success(
+        cli(),
+        &["command", "/title First rename", "--params", &params],
+    )
+    .await;
     assert_eq!(renamed["result"]["session_id"], session_id);
     assert_eq!(renamed["result"]["ok"], true);
 
     let listed = success(cli(), &["sessions", "list"]).await;
     let sessions = listed["sessions"].as_array().unwrap();
-    for (id, title) in [(session_id, "First rename"), (other_id, "Another conversation")] {
+    for (id, title) in [
+        (session_id, "First rename"),
+        (other_id, "Another conversation"),
+    ] {
         let session = sessions.iter().find(|session| session["id"] == id).unwrap();
         assert_eq!(session["title"], title, "stored title for {id}");
     }
@@ -397,7 +496,11 @@ async fn admin_session_command_renames_only_the_selected_session() {
 async fn admin_commands_with_stale_session_preserve_native_results() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    std::fs::write(root.join("agent-settings.json"), r#"{"checkpoints_enabled":false}"#).unwrap();
+    std::fs::write(
+        root.join("agent-settings.json"),
+        r#"{"checkpoints_enabled":false}"#,
+    )
+    .unwrap();
     let (_process, owner) = start_owner(root, None).await;
     let cli = || local(root, None);
     let native = GatewayClient::default();
@@ -405,9 +508,15 @@ async fn admin_commands_with_stale_session_preserve_native_results() {
     let params = json!({"session_id": "01234567-89ab-cdef-0123-456789abcdef"});
     let raw = params.to_string();
 
-    let version = native.request("slash.exec", json!({"command": "/version"})).await.unwrap();
+    let version = native
+        .request("slash.exec", json!({"command": "/version"}))
+        .await
+        .unwrap();
     assert_eq!(success(cli(), &["command", "/version"]).await, version);
-    assert_eq!(success(cli(), &["command", "/version", "--params", &raw]).await, version);
+    assert_eq!(
+        success(cli(), &["command", "/version", "--params", &raw]).await,
+        version
+    );
 
     for (command, code, reason) in [
         ("/version unexpected", -32602, "invalid_params"),
@@ -439,11 +548,21 @@ async fn admin_session_command_preserves_gateway_refusals() {
     for (params, code, reason) in [
         ("{}", -32602, "invalid_params"),
         (r#"{"session_id":42}"#, -32602, "invalid_params"),
-        (r#"{"session_id":"01234567-89ab-cdef-0123-456789abcdef"}"#, 4004, "not_found"),
+        (
+            r#"{"session_id":"01234567-89ab-cdef-0123-456789abcdef"}"#,
+            4004,
+            "not_found",
+        ),
     ] {
-        let output =
-            invoke(local(root, None), &["command", "/title New title", "--params", params]).await;
-        assert!(!output.status.success(), "admin unexpectedly accepted {params}");
+        let output = invoke(
+            local(root, None),
+            &["command", "/title New title", "--params", params],
+        )
+        .await;
+        assert!(
+            !output.status.success(),
+            "admin unexpectedly accepted {params}"
+        );
         let refusal = parse_json(&output.stderr);
         let error = &refusal["error"];
         assert_eq!(error["stage"], "rpc");
@@ -465,16 +584,25 @@ async fn admin_plugin_candidate_refusals_follow_attached_owner() {
     let native = GatewayClient::default();
     owner.connect(&native).await.unwrap();
     native
-        .request("session.resume", json!({"session_id": session_id, "omit_messages": true}))
+        .request(
+            "session.resume",
+            json!({"session_id": session_id, "omit_messages": true}),
+        )
         .await
         .unwrap();
 
     let payload = json!({"session_id": session_id, "command": command});
-    for (archived, code, reason) in [(false, 4004, "unknown_command"), (true, 4001, "session_archived")] {
+    for (archived, code, reason) in [
+        (false, 4004, "unknown_command"),
+        (true, 4001, "session_archived"),
+    ] {
         if archived {
             success(cli(), &["sessions", "archive", "--params", &raw]).await;
         }
-        let expected = native.request("slash.exec", payload.clone()).await.unwrap_err();
+        let expected = native
+            .request("slash.exec", payload.clone())
+            .await
+            .unwrap_err();
         let outcome = admin_outcome(cli(), &["command", command, "--params", &raw]).await;
         assert_admin_rpc_refusal(outcome, &expected, code, reason);
     }
@@ -491,7 +619,11 @@ async fn admin_plugin_candidate_refusals_follow_attached_owner() {
 async fn admin_discovers_commands_for_selected_session() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    std::fs::write(root.join("agent-settings.json"), r#"{"checkpoints_enabled":true}"#).unwrap();
+    std::fs::write(
+        root.join("agent-settings.json"),
+        r#"{"checkpoints_enabled":true}"#,
+    )
+    .unwrap();
     let (_process, owner) = start_owner(root, None).await;
     let cli = || local(root, None);
     let created = success(cli(), &["command", "/new Command discovery"]).await;
@@ -501,7 +633,10 @@ async fn admin_discovers_commands_for_selected_session() {
     let native = GatewayClient::default();
     owner.connect(&native).await.unwrap();
     let resumed = native
-        .request("session.resume", json!({"session_id": session_id, "omit_messages": true}))
+        .request(
+            "session.resume",
+            json!({"session_id": session_id, "omit_messages": true}),
+        )
         .await
         .unwrap();
     assert_eq!(resumed["session_id"], session_id);
@@ -510,22 +645,43 @@ async fn admin_discovers_commands_for_selected_session() {
         .await
         .unwrap();
     let control_title = native
-        .request("command.resolve", json!({"session_id": session_id, "name": "title"}))
+        .request(
+            "command.resolve",
+            json!({"session_id": session_id, "name": "title"}),
+        )
         .await
         .unwrap();
     let control_alias = native
-        .request("command.resolve", json!({"session_id": session_id, "name": "/ctx"}))
+        .request(
+            "command.resolve",
+            json!({"session_id": session_id, "name": "/ctx"}),
+        )
         .await
         .unwrap();
     let control_completion = native
-        .request("command.complete", json!({"session_id": session_id, "prefix": ""}))
+        .request(
+            "command.complete",
+            json!({"session_id": session_id, "prefix": ""}),
+        )
         .await
         .unwrap();
 
-    assert_eq!(success(cli(), &["commands", "--params", &params]).await, control);
-    assert_eq!(success(cli(), &["resolve", "title", "--params", &params]).await, control_title);
-    assert_eq!(success(cli(), &["resolve", "/ctx", "--params", &params]).await, control_alias);
-    assert_eq!(success(cli(), &["complete", "", "--params", &params]).await, control_completion);
+    assert_eq!(
+        success(cli(), &["commands", "--params", &params]).await,
+        control
+    );
+    assert_eq!(
+        success(cli(), &["resolve", "title", "--params", &params]).await,
+        control_title
+    );
+    assert_eq!(
+        success(cli(), &["resolve", "/ctx", "--params", &params]).await,
+        control_alias
+    );
+    assert_eq!(
+        success(cli(), &["complete", "", "--params", &params]).await,
+        control_completion
+    );
 
     for (command, discovered) in [
         ("/help title", &control_title),
@@ -533,7 +689,10 @@ async fn admin_discovers_commands_for_selected_session() {
         ("/commands", &control),
     ] {
         let expected = native
-            .request("slash.exec", json!({"session_id": session_id, "command": command}))
+            .request(
+                "slash.exec",
+                json!({"session_id": session_id, "command": command}),
+            )
             .await
             .unwrap();
         assert_eq!(&expected["result"], discovered, "{command}");
@@ -545,7 +704,10 @@ async fn admin_discovers_commands_for_selected_session() {
     }
     assert_eq!(control_title["canonical"], "/title");
     assert_eq!(control_alias["canonical"], "/context");
-    assert!(control["commands"].get("/rollback").is_some(), "checkpoint gate is enabled");
+    assert!(
+        control["commands"].get("/rollback").is_some(),
+        "checkpoint gate is enabled"
+    );
 }
 
 #[tokio::test]
@@ -583,9 +745,13 @@ async fn admin_selected_help_preserves_native_drain_refusal() {
     let admitted = GatewayClient::default();
     owner.connect(&admitted).await.unwrap();
     let active = tokio::spawn(async move {
-        admitted.request("llm.oneshot", json!({"input": "Hold the owner open"})).await
+        admitted
+            .request("llm.oneshot", json!({"input": "Hold the owner open"}))
+            .await
     });
-    timeout(DEADLINE, started.notified()).await.expect("model request did not start");
+    timeout(DEADLINE, started.notified())
+        .await
+        .expect("model request did not start");
     owner.begin_drain(Duration::from_secs(30)).await.unwrap();
 
     let session_id = "01234567-89ab-cdef-0123-456789abcdef";
@@ -595,14 +761,21 @@ async fn admin_selected_help_preserves_native_drain_refusal() {
     assert_eq!(missing.reason(), Some("not_found"));
     for command in ["/help title", "/commands"] {
         let expected = native
-            .request("slash.exec", json!({"session_id": session_id, "command": command}))
+            .request(
+                "slash.exec",
+                json!({"session_id": session_id, "command": command}),
+            )
             .await
             .unwrap_err();
-        let outcome = admin_outcome(local(root, None), &["command", command, "--params", &raw]).await;
+        let outcome =
+            admin_outcome(local(root, None), &["command", command, "--params", &raw]).await;
         assert_admin_rpc_refusal(outcome, &expected, 4001, "owner_draining");
     }
     release.notify_one();
-    assert_eq!(timeout(DEADLINE, active).await.unwrap().unwrap().unwrap()["text"], "Released");
+    assert_eq!(
+        timeout(DEADLINE, active).await.unwrap().unwrap().unwrap()["text"],
+        "Released"
+    );
     provider.abort();
 }
 
@@ -610,7 +783,11 @@ async fn admin_selected_help_preserves_native_drain_refusal() {
 async fn admin_session_discovery_preserves_native_refusals() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    std::fs::write(root.join("agent-settings.json"), r#"{"checkpoints_enabled":false}"#).unwrap();
+    std::fs::write(
+        root.join("agent-settings.json"),
+        r#"{"checkpoints_enabled":false}"#,
+    )
+    .unwrap();
     let (_process, owner) = start_owner(root, None).await;
     let cli = || local(root, None);
     let native = GatewayClient::default();
@@ -625,39 +802,90 @@ async fn admin_session_discovery_preserves_native_refusals() {
     let missing_params = missing_params.to_string();
     for (args, method, mut params) in [
         (&["commands"][..], "commands.catalog", json!({})),
-        (&["resolve", "title"][..], "command.resolve", json!({"name": "title"})),
-        (&["complete", "/ti"][..], "command.complete", json!({"prefix": "/ti"})),
-        (&["command", "/help title"][..], "slash.exec", json!({"command": "/help title"})),
+        (
+            &["resolve", "title"][..],
+            "command.resolve",
+            json!({"name": "title"}),
+        ),
+        (
+            &["complete", "/ti"][..],
+            "command.complete",
+            json!({"prefix": "/ti"}),
+        ),
+        (
+            &["command", "/help title"][..],
+            "slash.exec",
+            json!({"command": "/help title"}),
+        ),
     ] {
         let profile = native.request(method, params.clone()).await.unwrap();
-        assert_eq!(success(cli(), args).await, profile, "{method} without session_id");
+        assert_eq!(
+            success(cli(), args).await,
+            profile,
+            "{method} without session_id"
+        );
         if method == "commands.catalog" {
-            assert!(profile["commands"].get("/rollback").is_none(), "checkpoint gate is disabled");
+            assert!(
+                profile["commands"].get("/rollback").is_none(),
+                "checkpoint gate is disabled"
+            );
         }
 
         params["session_id"] = Value::Null;
         let null = native.request(method, params.clone()).await.unwrap();
         assert_eq!(null, profile, "{method} native null session_id");
         let null_args = [args, &["--params", r#"{"session_id":null}"#]].concat();
-        assert_eq!(success(cli(), &null_args).await, null, "{method} with null session_id");
+        assert_eq!(
+            success(cli(), &null_args).await,
+            null,
+            "{method} with null session_id"
+        );
 
         params["session_id"] = json!(42);
         let invalid = native.request(method, params).await.unwrap_err();
         let invalid_args = [args, &["--params", r#"{"session_id":42}"#]].concat();
-        assert_admin_rpc_refusal(admin_outcome(cli(), &invalid_args).await, &invalid, -32602, "invalid_params");
+        assert_admin_rpc_refusal(
+            admin_outcome(cli(), &invalid_args).await,
+            &invalid,
+            -32602,
+            "invalid_params",
+        );
         let missing_args = [args, &["--params", missing_params.as_str()]].concat();
-        assert_admin_rpc_refusal(admin_outcome(cli(), &missing_args).await, &missing, 4004, "not_found");
+        assert_admin_rpc_refusal(
+            admin_outcome(cli(), &missing_args).await,
+            &missing,
+            4004,
+            "not_found",
+        );
     }
 
     for (key, selector, code, reason) in [
-        ("profile", json!("other-profile"), 4001, "unsupported_profile"),
-        ("profile_id", json!("other-profile"), 4001, "unsupported_profile"),
-        ("ref", json!({"profile_id": "other-profile"}), 4001, "unsupported_profile"),
+        (
+            "profile",
+            json!("other-profile"),
+            4001,
+            "unsupported_profile",
+        ),
+        (
+            "profile_id",
+            json!("other-profile"),
+            4001,
+            "unsupported_profile",
+        ),
+        (
+            "ref",
+            json!({"profile_id": "other-profile"}),
+            4001,
+            "unsupported_profile",
+        ),
         ("ref", json!({"profile_id": 42}), -32602, "invalid_params"),
     ] {
         let mut params = json!({"session_id": nonexistent});
         params[key] = selector;
-        let expected = native.request("commands.catalog", params.clone()).await.unwrap_err();
+        let expected = native
+            .request("commands.catalog", params.clone())
+            .await
+            .unwrap_err();
         let raw = params.to_string();
         let outcome = admin_outcome(cli(), &["commands", "--params", &raw]).await;
         assert_admin_rpc_refusal(outcome, &expected, code, reason);
@@ -666,12 +894,18 @@ async fn admin_session_discovery_preserves_native_refusals() {
     let created = success(cli(), &["command", "/new Discovery refusals"]).await;
     let session_id = created["result"]["session_id"].as_str().unwrap();
     native
-        .request("session.resume", json!({"session_id": session_id, "omit_messages": true}))
+        .request(
+            "session.resume",
+            json!({"session_id": session_id, "omit_messages": true}),
+        )
         .await
         .unwrap();
     let name = "/no-such-admin-command";
     let unknown = native
-        .request("command.resolve", json!({"session_id": session_id, "name": name}))
+        .request(
+            "command.resolve",
+            json!({"session_id": session_id, "name": name}),
+        )
         .await
         .unwrap_err();
     let params = json!({"session_id": session_id}).to_string();

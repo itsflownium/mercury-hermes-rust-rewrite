@@ -38,19 +38,49 @@ pub(super) fn card(
     let total = command.chars().count();
     let (text, shortened) = render(command, limit, &full_command_above(total));
     if !shortened {
-        return (Prompt::Approval { text, allow_session, allow_persistent, deny_only: false }, None);
+        return (
+            Prompt::Approval {
+                text,
+                allow_session,
+                allow_persistent,
+                deny_only: false,
+            },
+            None,
+        );
     }
     let deny_only = render(command, limit, &deny_only_notice(total)).0;
     // A ``` inside the command would close the fence early and the rest would render as markup.
     if command.contains("```") {
-        return (denied(deny_only.clone()), Some(Shortened { command: None, deny_only }));
+        return (
+            denied(deny_only.clone()),
+            Some(Shortened {
+                command: None,
+                deny_only,
+            }),
+        );
     }
-    let shortened = Shortened { command: Some(format!("```\n{command}\n```")), deny_only };
-    (Prompt::Approval { text, allow_session, allow_persistent, deny_only: false }, Some(shortened))
+    let shortened = Shortened {
+        command: Some(format!("```\n{command}\n```")),
+        deny_only,
+    };
+    (
+        Prompt::Approval {
+            text,
+            allow_session,
+            allow_persistent,
+            deny_only: false,
+        },
+        Some(shortened),
+    )
 }
 
 fn denied(text: String) -> Prompt {
-    Prompt::Approval { text, allow_session: false, allow_persistent: false, deny_only: true }
+    Prompt::Approval {
+        text,
+        allow_session: false,
+        allow_persistent: false,
+        deny_only: true,
+    }
 }
 
 fn full_command_above(total: usize) -> String {
@@ -88,7 +118,10 @@ fn render(command: &str, limit: PromptText, notice: &str) -> (String, bool) {
         }
     }
     let shown = preview(low);
-    (format!("{}{notice}", fenced(&shown, fence_width(&shown))), true)
+    (
+        format!("{}{notice}", fenced(&shown, fence_width(&shown))),
+        true,
+    )
 }
 
 fn fenced(text: &str, width: usize) -> String {
@@ -186,8 +219,12 @@ pub(super) fn permits(db: &Connection, action: &str, response: &Response) -> Res
 
 /// Before an approval card is prepared, offer Deny alone when the whole command was not delivered.
 pub(super) fn settle(db: &Connection, intent: &mut DeliveryIntent) -> Result<()> {
-    let DeliveryBody::Prompt { action_id, prompt: prompt @ Prompt::Approval { deny_only: false, .. } } =
-        &mut intent.body
+    let DeliveryBody::Prompt {
+        action_id,
+        prompt: prompt @ Prompt::Approval {
+            deny_only: false, ..
+        },
+    } = &mut intent.body
     else {
         return Ok(());
     };

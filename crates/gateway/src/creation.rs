@@ -33,7 +33,11 @@ const FIELDS: [&str; 7] = [
 /// compare after a round trip through their own default (so `{}`, an omitted
 /// object and the full serialized default are one request). Names only: a value
 /// may be a credential or a private path, so none is ever read back out.
-pub(super) fn changed_fields(saved: &str, retry: &str, committed_model: Option<&str>) -> Vec<String> {
+pub(super) fn changed_fields(
+    saved: &str,
+    retry: &str,
+    committed_model: Option<&str>,
+) -> Vec<String> {
     let (Ok(saved), Ok(retry)) = (
         serde_json::from_str::<Value>(saved),
         serde_json::from_str::<Value>(retry),
@@ -60,7 +64,10 @@ fn normalized(mut request: Value, model: Option<&str>) -> Value {
     let Some(fields) = request.as_object_mut() else {
         return request;
     };
-    for field in FIELDS.iter().filter(|field| **field != "generation_options") {
+    for field in FIELDS
+        .iter()
+        .filter(|field| **field != "generation_options")
+    {
         if fields.get(*field).is_none_or(Value::is_null) {
             fields.insert((*field).into(), Value::Null);
         }
@@ -104,8 +111,10 @@ mod tests {
 
     #[test]
     fn changed_fields_are_named_sorted_and_value_free() {
-        let saved = json!({"title":"Alpha","model":"sk-first-secret","cwd":"/srv/one","source":"gui"});
-        let retry = json!({"source":"gui","cwd":"/srv/two","model":"sk-second-secret","title":"Beta"});
+        let saved =
+            json!({"title":"Alpha","model":"sk-first-secret","cwd":"/srv/one","source":"gui"});
+        let retry =
+            json!({"source":"gui","cwd":"/srv/two","model":"sk-second-secret","title":"Beta"});
         assert_eq!(fields(saved, retry), ["cwd", "model", "title"]);
     }
 
@@ -127,7 +136,13 @@ mod tests {
         });
         assert_eq!(fields(omitted.clone(), empty.clone()), Vec::<String>::new());
         assert_eq!(fields(omitted, full), Vec::<String>::new());
-        assert_eq!(fields(empty, json!({"title":"Alpha","source":"gui","generation_options":{"reasoning_effort":"high"}})), ["generation_options"]);
+        assert_eq!(
+            fields(
+                empty,
+                json!({"title":"Alpha","source":"gui","generation_options":{"reasoning_effort":"high"}})
+            ),
+            ["generation_options"]
+        );
     }
 
     #[test]
@@ -136,9 +151,15 @@ mod tests {
         let model_a = json!({"title":"Alpha","source":"gui","model":"model-a"});
         let model_b = json!({"title":"Alpha","source":"gui","model":"model-b"});
         // An unchanged omission replays even after the provider's default moved.
-        assert_eq!(committed(omitted.clone(), omitted.clone(), "model-a"), Vec::<String>::new());
+        assert_eq!(
+            committed(omitted.clone(), omitted.clone(), "model-a"),
+            Vec::<String>::new()
+        );
         // The committed model is the evidence: naming it replays, another one conflicts.
-        assert_eq!(committed(omitted.clone(), model_a.clone(), "model-a"), Vec::<String>::new());
+        assert_eq!(
+            committed(omitted.clone(), model_a.clone(), "model-a"),
+            Vec::<String>::new()
+        );
         assert_eq!(committed(omitted.clone(), model_b, "model-a"), ["model"]);
         // Without committed evidence an omission only matches an omission.
         assert_eq!(fields(omitted.clone(), model_a.clone()), ["model"]);
@@ -149,6 +170,12 @@ mod tests {
     #[test]
     fn an_unreadable_or_unknown_difference_falls_back_to_request() {
         assert_eq!(changed_fields("not json", "{}", None), ["request"]);
-        assert_eq!(fields(json!({"title":"Alpha"}), json!({"title":"Alpha","future_field":1})), ["request"]);
+        assert_eq!(
+            fields(
+                json!({"title":"Alpha"}),
+                json!({"title":"Alpha","future_field":1})
+            ),
+            ["request"]
+        );
     }
 }

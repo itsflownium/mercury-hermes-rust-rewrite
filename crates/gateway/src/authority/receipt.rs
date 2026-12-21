@@ -18,7 +18,10 @@ pub(crate) struct Receipt {
     pub(crate) admitted_endpoint: Option<provider_catalog::ModelEndpoint>,
     pub(super) sequence: u64,
     pub(crate) generation: u64,
-    #[serde(default = "initial_route_generation", skip_serializing_if = "is_initial_route_generation")]
+    #[serde(
+        default = "initial_route_generation",
+        skip_serializing_if = "is_initial_route_generation"
+    )]
     pub(crate) route_generation: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) peer_admission: Option<PeerAdmission>,

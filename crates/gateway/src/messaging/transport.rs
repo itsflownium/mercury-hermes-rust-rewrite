@@ -57,7 +57,9 @@ impl ReceiverLease {
 
 impl SharedReceiver {
     pub fn route_verified(&self, matches: &[InstallationKey]) -> Result<Ingress, GatewayError> {
-        let route = self.match_installation(matches).ok_or(GatewayError::Forbidden)?;
+        let route = self
+            .match_installation(matches)
+            .ok_or(GatewayError::Forbidden)?;
         route.checked(true, |_| Ok(()))?;
         Ok(route.clone())
     }
@@ -65,7 +67,10 @@ impl SharedReceiver {
     pub(super) fn match_installation(&self, matches: &[InstallationKey]) -> Option<&Ingress> {
         let [installation] = matches else { return None };
         // bind_receiver rejects duplicate verified installation keys.
-        self.routes.iter().find(|(key, _)| key == installation).map(|(_, route)| route)
+        self.routes
+            .iter()
+            .find(|(key, _)| key == installation)
+            .map(|(_, route)| route)
     }
 }
 

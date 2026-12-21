@@ -136,7 +136,12 @@ impl Ingress {
                     if item.timestamp_ms == next.through_ms {
                         next.boundary_ids.insert(item.event.id.clone());
                     }
-                    candidates.push(scope.intake_candidate(&state.policy, item.event, decision, None)?);
+                    candidates.push(scope.intake_candidate(
+                        &state.policy,
+                        item.event,
+                        decision,
+                        None,
+                    )?);
                 }
                 let gap = !matches!(coverage, TimeCoverage::Complete { .. })
                     || next.boundary_ids.len() > MAX_BOUNDARY_EVENTS;

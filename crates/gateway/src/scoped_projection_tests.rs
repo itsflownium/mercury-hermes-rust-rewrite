@@ -10,7 +10,8 @@ fn identity_event_is_opaque_for_scoped_readers_at_the_same_sequence() {
     assert_eq!(projected["seq"], 17);
     assert_eq!(projected["replay_epoch"], "epoch");
     assert_eq!(project_event(&identity, false), identity);
-    let marker_only = json!({"type":"approval.request", "seq":18, "payload":{"identity_draft":"private"}});
+    let marker_only =
+        json!({"type":"approval.request", "seq":18, "payload":{"identity_draft":"private"}});
     assert_eq!(project_event(&marker_only, true)["type"], "event.redacted");
     let ordinary = json!({"type":"approval.request", "seq":19, "payload":{"tool_name":"terminal"}});
     assert_eq!(project_event(&ordinary, true), ordinary);
@@ -33,7 +34,10 @@ fn message_count_matches_transcript_row_count() {
         message_times: Vec::new(),
     });
     assert_eq!(message_count(&single_prompt), 1);
-    assert_eq!(message_count(&single_prompt), transcript("sid", &single_prompt, None).len());
+    assert_eq!(
+        message_count(&single_prompt),
+        transcript("sid", &single_prompt, None).len()
+    );
 
     let mut multi = single_prompt.clone();
     multi.turns.push(mercury_engine::Turn {
@@ -42,7 +46,11 @@ fn message_count_matches_transcript_row_count() {
         context: String::new(),
         model: "test".into(),
         entries: vec![
-            Entry::Assistant { text: "reply".into(), calls: Vec::new(), continuation: None },
+            Entry::Assistant {
+                text: "reply".into(),
+                calls: Vec::new(),
+                continuation: None,
+            },
             Entry::Tool {
                 id: "call-1".into(),
                 name: "echo".into(),

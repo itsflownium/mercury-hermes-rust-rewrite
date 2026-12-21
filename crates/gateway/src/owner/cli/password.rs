@@ -1,7 +1,7 @@
 //! Configure the standalone published listener's password before its next start.
 use super::super::discover;
-use anyhow::{Context, Result, bail, ensure};
 use super::existing_dir;
+use anyhow::{Context, Result, bail, ensure};
 use serde_yaml::{Mapping, Value};
 use std::{
     fs,

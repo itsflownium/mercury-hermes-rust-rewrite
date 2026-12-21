@@ -191,7 +191,9 @@ impl Shared {
                 if let Some(message) = result["error"]["message"].as_str() {
                     return Err(RpcError::invalid(message));
                 }
-                let output = result["text"].as_str().map(str::to_owned)
+                let output = result["text"]
+                    .as_str()
+                    .map(str::to_owned)
                     .unwrap_or_else(|| serde_json::to_string_pretty(&result).unwrap_or_default());
                 return Ok(json!({"type":"exec", "output":output}));
             }
@@ -297,7 +299,8 @@ impl Shared {
                     (id, generation)
                 };
                 let payload = json!({"session_id":sid,"prompt_id":id,"execution_generation":generation,"choice":if action == Action::Approve {"once"} else {"deny"}});
-                self.dispatch_spawned("approval.respond", &payload, peer).await?
+                self.dispatch_spawned("approval.respond", &payload, peer)
+                    .await?
             }
             _ => {
                 let (method, payload) = match action {

@@ -118,11 +118,18 @@ impl Ingress {
 
     /// Coalesce continuations of a newly admitted addressed message. Keep
     /// each original anchor in its receipt and only the first in the turn.
-    pub async fn stage_addressed_burst(&self, handoff: Handoff) -> Result<IntakeResult, GatewayError> {
+    pub async fn stage_addressed_burst(
+        &self,
+        handoff: Handoff,
+    ) -> Result<IntakeResult, GatewayError> {
         self.stage_burst(handoff, HandoffMode::AddressedBurst).await
     }
 
-    async fn stage_burst(&self, handoff: Handoff, mode: HandoffMode) -> Result<IntakeResult, GatewayError> {
+    async fn stage_burst(
+        &self,
+        handoff: Handoff,
+        mode: HandoffMode,
+    ) -> Result<IntakeResult, GatewayError> {
         let first = handoff.items.first().ok_or(GatewayError::Invalid)?;
         let addressed = mode == HandoffMode::AddressedBurst;
         let mut identities = std::collections::BTreeSet::new();
@@ -142,7 +149,11 @@ impl Ingress {
         self.stage(handoff, mode).await
     }
 
-    async fn stage(&self, handoff: Handoff, mode: HandoffMode) -> Result<IntakeResult, GatewayError> {
+    async fn stage(
+        &self,
+        handoff: Handoff,
+        mode: HandoffMode,
+    ) -> Result<IntakeResult, GatewayError> {
         if !valid_id(&handoff.id)
             || handoff.items.is_empty()
             || handoff.items.len() > MAX_BATCH
@@ -153,58 +164,75 @@ impl Ingress {
         }
         let scope = self.clone();
         let result = blocking(move || {
-            scope.checked(true, |state| scope.with_admission(|open| {
-                let Handoff { id, items, advance } = handoff;
-                if !open {
-                    if items.iter().any(|item| item.preparation.is_some()) {
-                        return Err(GatewayError::TemporarilyUnavailable);
+            scope.checked(true, |state| {
+                scope.with_admission(|open| {
+                    let Handoff { id, items, advance } = handoff;
+                    if !open {
+                        if items.iter().any(|item| item.preparation.is_some()) {
+                            return Err(GatewayError::TemporarilyUnavailable);
+                        }
+                        scope.check_drain_responses(state, items.iter().map(|item| &item.event))?;
                     }
-                    scope.check_drain_responses(state, items.iter().map(|item| &item.event))?;
-                }
-                let id = scope.scoped_transport_key("transport-handoff", &id)?;
-                let advance = scope.scoped_advance(advance)?;
-                let mut candidates = Vec::with_capacity(items.len());
-                for item in items {
-                    let decision = scope.route_candidate(
-                        &state.policy,
-                        &item.event,
-                        item.preparation.is_some(),
-                    )?;
-                    let declared = item.preparation.as_ref().and_then(|p| p.protection.as_deref());
-                    let mut candidate = scope.intake_candidate(&state.policy, item.event, decision, declared)?;
-                    if let Some(preparation) = &item.preparation
-                        && (preparation.purpose == PreparationPurpose::ProtectedContent
-                            || candidate.protection.is_some())
-                        && (candidate.protection.is_none()
-                            || !matches!(&candidate.event.body, InboundBody::Message(message)
+                    let id = scope.scoped_transport_key("transport-handoff", &id)?;
+                    let advance = scope.scoped_advance(advance)?;
+                    let mut candidates = Vec::with_capacity(items.len());
+                    for item in items {
+                        let decision = scope.route_candidate(
+                            &state.policy,
+                            &item.event,
+                            item.preparation.is_some(),
+                        )?;
+                        let declared = item
+                            .preparation
+                            .as_ref()
+                            .and_then(|p| p.protection.as_deref());
+                        let mut candidate = scope.intake_candidate(
+                            &state.policy,
+                            item.event,
+                            decision,
+                            declared,
+                        )?;
+                        if let Some(preparation) = &item.preparation
+                            && (preparation.purpose == PreparationPurpose::ProtectedContent
+                                || candidate.protection.is_some())
+                            && (candidate.protection.is_none()
+                                || !matches!(&candidate.event.body, InboundBody::Message(message)
                                 if message.text.is_empty() && message.attachments.is_empty()))
-                    {
-                        candidate.decision = candidate.decision.and(Err(Disposition::Invalid));
-                    }
-                    if let (Some(source), Ok(route)) =
-                        (item.preparation.as_ref().and_then(|p| p.purpose.context_reference()), &candidate.decision)
-                        && !scope.allows_quote(state, &candidate.event, &route.id, source)?
-                    {
-                        candidate.decision = Err(Disposition::Forbidden);
-                    }
-                    if matches!(item.preparation.as_ref().map(|p| &p.purpose), Some(PreparationPurpose::Thread { .. }))
-                        && (!scope.capabilities().effects.prepare_resources || !scope.capabilities().threads
+                        {
+                            candidate.decision = candidate.decision.and(Err(Disposition::Invalid));
+                        }
+                        if let (Some(source), Ok(route)) = (
+                            item.preparation
+                                .as_ref()
+                                .and_then(|p| p.purpose.context_reference()),
+                            &candidate.decision,
+                        ) && !scope.allows_quote(state, &candidate.event, &route.id, source)?
+                        {
+                            candidate.decision = Err(Disposition::Forbidden);
+                        }
+                        if matches!(
+                            item.preparation.as_ref().map(|p| &p.purpose),
+                            Some(PreparationPurpose::Thread { .. })
+                        ) && (!scope.capabilities().effects.prepare_resources
+                            || !scope.capabilities().threads
                             || candidate.protection.is_some())
-                    {
-                        candidate.decision = candidate.decision.and(Err(Disposition::Unsupported));
+                        {
+                            candidate.decision =
+                                candidate.decision.and(Err(Disposition::Unsupported));
+                        }
+                        candidates.push((candidate, item.preparation));
                     }
-                    candidates.push((candidate, item.preparation));
-                }
-                db(scope.store.handoff(
-                    &scope.connection,
-                    state.revision,
-                    &id,
-                    candidates,
-                    advance.as_ref(),
-                    mode,
-                    &scope.quote_transport()?,
-                ))?
-            }))
+                    db(scope.store.handoff(
+                        &scope.connection,
+                        state.revision,
+                        &id,
+                        candidates,
+                        advance.as_ref(),
+                        mode,
+                        &scope.quote_transport()?,
+                    ))?
+                })
+            })
         })
         .await?;
         self.notify();
@@ -213,7 +241,11 @@ impl Ingress {
 
     /// Record an idle stop and expire only this sender's deferred media before
     /// the route has a session. A replay must never cancel a later upload.
-    pub async fn stop_unbound_media(&self, event: InboundEvent, advance: Advance) -> Result<(), GatewayError> {
+    pub async fn stop_unbound_media(
+        &self,
+        event: InboundEvent,
+        advance: Advance,
+    ) -> Result<(), GatewayError> {
         if !valid_id(&event.id) || !valid_advance(Some(&advance)) {
             return Err(GatewayError::Invalid);
         }
@@ -267,18 +299,25 @@ impl Ingress {
     pub async fn pending_preparations(&self) -> Result<Vec<DeferredInput>, GatewayError> {
         let scope = self.clone();
         blocking(move || {
-            scope.checked(true, |state| scope.with_admission(|open| {
-                if !open {
-                    return Ok(Vec::new());
-                }
-                let mut pending = Vec::new();
-                for (route, input) in db(scope.store.preparations(&scope.connection))? {
-                    if scope.allows_preparation(state, &input.event, &route, &input.preparation.purpose)? {
-                        pending.push(input);
+            scope.checked(true, |state| {
+                scope.with_admission(|open| {
+                    if !open {
+                        return Ok(Vec::new());
                     }
-                }
-                Ok(pending)
-            }))
+                    let mut pending = Vec::new();
+                    for (route, input) in db(scope.store.preparations(&scope.connection))? {
+                        if scope.allows_preparation(
+                            state,
+                            &input.event,
+                            &route,
+                            &input.preparation.purpose,
+                        )? {
+                            pending.push(input);
+                        }
+                    }
+                    Ok(pending)
+                })
+            })
         })
         .await
     }
@@ -395,11 +434,19 @@ impl Ingress {
                     scope.check_input_protection(&state.policy, &event)?;
                 }
                 event.body = InboundBody::Message(message);
-                let decision = if expired { Err(Disposition::Expired) }
-                    else { scope.route_event(&state.policy, &event)? };
+                let decision = if expired {
+                    Err(Disposition::Expired)
+                } else {
+                    scope.route_event(&state.policy, &event)?
+                };
                 let candidate = scope.intake_candidate(&state.policy, event, decision, None)?;
                 db(scope.store.finish_preparation(
-                    &scope.connection, &event_id, &token, &content, candidate, None,
+                    &scope.connection,
+                    &event_id,
+                    &token,
+                    &content,
+                    candidate,
+                    None,
                 ))?
             })
         })
@@ -447,7 +494,11 @@ impl Store {
             .collect::<Result<Vec<_>>>()?;
         let addressed = mode == HandoffMode::AddressedBurst;
         let merge = mode != HandoffMode::Independent;
-        let kind = if addressed { "addressed-handoff" } else { "handoff" };
+        let kind = if addressed {
+            "addressed-handoff"
+        } else {
+            "handoff"
+        };
         let fingerprint = store::key(kind, &(identities, advance, merge))?;
         self.write(|tx| {
             let old = tx.query_row(
@@ -645,9 +696,20 @@ impl Store {
                 Ok(route) if old.route.as_deref() == Some(route.id.as_str()) => {
                     let event = &candidate.event;
                     if let Some(class) = &candidate.protection {
-                        super::protection::pin_input(tx, connection, id, &event.room, &event.sender.id, class)?;
+                        super::protection::pin_input(
+                            tx,
+                            connection,
+                            id,
+                            &event.room,
+                            &event.sender.id,
+                            class,
+                        )?;
                     }
-                    (Disposition::Accepted, Some(serde_json::to_string(event)?), "pending")
+                    (
+                        Disposition::Accepted,
+                        Some(serde_json::to_string(event)?),
+                        "pending",
+                    )
                 }
                 Ok(_) => (Disposition::Forbidden, None, "refused"),
                 Err(disposition) => (disposition, None, "refused"),
@@ -675,7 +737,9 @@ impl Store {
                     body
                 ],
             )?;
-            if disposition == Disposition::Accepted && let Some(quote) = quote {
+            if disposition == Disposition::Accepted
+                && let Some(quote) = quote
+            {
                 quote.persist(tx, connection, id)?;
             }
             Ok(Ok(IntakeReceipt { disposition, ..old }))

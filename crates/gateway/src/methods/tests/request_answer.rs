@@ -1,7 +1,7 @@
 use super::*;
 use crate::permissions::{Principal, SessionGrant, SessionOperation};
-use crate::{Approval, ApprovalAction, Clarification};
 use crate::socket_tests::prompt_identity;
+use crate::{Approval, ApprovalAction, Clarification};
 
 async fn started_gateway() -> (tempfile::TempDir, RunningGateway) {
     let dir = tempfile::tempdir().unwrap();
@@ -20,7 +20,11 @@ async fn started_gateway() -> (tempfile::TempDir, RunningGateway) {
 async fn created_session(shared: &std::sync::Arc<Shared>) -> String {
     let local = peer(true);
     shared
-        .dispatch("session.create", &json!({"title": "Prompt session"}), &local)
+        .dispatch(
+            "session.create",
+            &json!({"title": "Prompt session"}),
+            &local,
+        )
         .await
         .unwrap()["session_id"]
         .as_str()
@@ -46,7 +50,8 @@ async fn request_answer_settles_clarification_by_id_across_sessions() {
             Clarification {
                 identity: Some(identity),
                 payload: json!({"kind": "clarification", "request_id": "req-clarify"}),
-                deadline: PromptDeadline::after(300), timeout: CancellationToken::new(),
+                deadline: PromptDeadline::after(300),
+                timeout: CancellationToken::new(),
                 answer: send,
             },
         );
@@ -86,12 +91,18 @@ async fn request_answer_settles_clarification_by_id_across_sessions() {
         )
         .await
         .unwrap_err();
-    assert!(refused.message.contains("native gateway protocol"), "{refused:?}");
+    assert!(
+        refused.message.contains("native gateway protocol"),
+        "{refused:?}"
+    );
 
     // Unknown ids answer expired as a result, never an RPC error.
-    let unknown = call("request.answer", json!({"id": "req-missing", "result": {"answer": "x"}}))
-        .await
-        .unwrap();
+    let unknown = call(
+        "request.answer",
+        json!({"id": "req-missing", "result": {"answer": "x"}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(unknown, json!({"status": "expired"}));
 
     // Malformed results refuse without settling: the prompt stays open.
@@ -105,11 +116,17 @@ async fn request_answer_settles_clarification_by_id_across_sessions() {
         json!({"answers": {"q1": "one", "q2": 7}}),
     ] {
         assert!(
-            call("request.answer", json!({"id": "req-clarify", "result": result}))
-                .await
-                .is_err()
+            call(
+                "request.answer",
+                json!({"id": "req-clarify", "result": result})
+            )
+            .await
+            .is_err()
         );
-        assert!(recv.try_recv().is_err(), "malformed result settled the prompt");
+        assert!(
+            recv.try_recv().is_err(),
+            "malformed result settled the prompt"
+        );
     }
 
     // A one-entry stock answers map settles the single Mercury question.
@@ -123,9 +140,12 @@ async fn request_answer_settles_clarification_by_id_across_sessions() {
     assert_eq!(recv.try_recv(), Ok("batch answer".to_owned()));
 
     // Settled ids are expired from then on.
-    let again = call("request.answer", json!({"id": "req-clarify", "result": {"answer": "late"}}))
-        .await
-        .unwrap();
+    let again = call(
+        "request.answer",
+        json!({"id": "req-clarify", "result": {"answer": "late"}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(again, json!({"status": "expired"}));
 
     // An expired pending entry also answers expired, never an error.
@@ -138,23 +158,34 @@ async fn request_answer_settles_clarification_by_id_across_sessions() {
             Clarification {
                 identity: Some(identity),
                 payload: json!({}),
-                deadline: PromptDeadline::after(0), timeout: CancellationToken::new(),
+                deadline: PromptDeadline::after(0),
+                timeout: CancellationToken::new(),
                 answer: send,
             },
         );
     }
-    let stale = call("request.answer", json!({"id": "req-stale", "result": {"answer": "late"}}))
-        .await
-        .unwrap();
+    let stale = call(
+        "request.answer",
+        json!({"id": "req-stale", "result": {"answer": "late"}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(stale, json!({"status": "expired"}));
 
     // Missing or mistyped params are RPC errors, checked before any lookup.
     assert!(call("request.answer", json!({"result": {}})).await.is_err());
-    assert!(call("request.answer", json!({"id": "req-stale"})).await.is_err());
     assert!(
-        call("request.answer", json!({"id": "req-stale", "result": ["answer"]}))
+        call("request.answer", json!({"id": "req-stale"}))
             .await
             .is_err()
+    );
+    assert!(
+        call(
+            "request.answer",
+            json!({"id": "req-stale", "result": ["answer"]})
+        )
+        .await
+        .is_err()
     );
     let session = shared.session(&holder).await.unwrap();
     lock(&session.view).running = false;
@@ -172,17 +203,25 @@ async fn a_channel_losing_clarification_delivery_keeps_one_expiry_for_replay() {
     let (answer, receiver) = async_channel::bounded(1);
     let timer = CancellationToken::new();
     let request = "closing-question";
-    lock(&live.view).clarifications.insert(request.into(), Clarification {
-        payload: json!({"kind":"clarification","request_id":request}),
-        identity: Some(identity),
-        deadline: PromptDeadline::after(300),
-        timeout: timer.clone(),
-        answer,
-    });
+    lock(&live.view).clarifications.insert(
+        request.into(),
+        Clarification {
+            payload: json!({"kind":"clarification","request_id":request}),
+            identity: Some(identity),
+            deadline: PromptDeadline::after(300),
+            timeout: timer.clone(),
+            answer,
+        },
+    );
 
     let result = shared.answer_prompt_checked(
-        &live, request, generation, &crate::messaging::Response::Clarify("yes".into()),
-        None, &crate::EffectActor::operator(None), || {
+        &live,
+        request,
+        generation,
+        &crate::messaging::Response::Clarify("yes".into()),
+        None,
+        &crate::EffectActor::operator(None),
+        || {
             receiver.close();
             Ok(())
         },
@@ -194,8 +233,10 @@ async fn a_channel_losing_clarification_delivery_keeps_one_expiry_for_replay() {
         view.clarifications.get_mut(request).unwrap().deadline = PromptDeadline::after(0);
         shared.expire_prompt(&live, &sid, &mut view, request);
         shared.finish_prompts(&live, &sid, &mut view, &json!("complete"));
-        let decisions: Vec<_> = view.replay_after(0)
-            .filter(|event| event["payload"]["request_id"] == request).collect();
+        let decisions: Vec<_> = view
+            .replay_after(0)
+            .filter(|event| event["payload"]["request_id"] == request)
+            .collect();
         assert_eq!(decisions.len(), 1);
         assert_eq!(decisions[0]["payload"]["status"], "expired");
         assert!(timer.is_cancelled());
@@ -215,51 +256,88 @@ async fn request_answer_respects_deny_only_and_replays_one_expiry() {
     first.subscribe(&live, &sid);
     let identity = prompt_identity(shared, &live);
     // Ordinary text received before the reset question is queued as a prompt.
-    let input = shared.dispatch("prompt.submit", &json!({
-        "session_id":sid,"text":"yes","submission_id":"before-reset","queued":true
-    }), &first).await.unwrap();
+    let input = shared
+        .dispatch(
+            "prompt.submit",
+            &json!({
+                "session_id":sid,"text":"yes","submission_id":"before-reset","queued":true
+            }),
+            &first,
+        )
+        .await
+        .unwrap();
     let (answer, decision) = async_channel::bounded(1);
     let viewer = peer(true);
     viewer.subscribe(&live, &sid);
     let cursor = {
         let mut view = lock(&live.view);
-        view.approvals.insert("reset".into(), Approval {
-            payload: json!({"prompt_id":"reset","choices":["deny"]}),
-            action: ApprovalAction::Tool(answer),
-            tool: Some("fixture_tool".into()),
-            deadline: PromptDeadline::after(300),
-            timeout: CancellationToken::new(),
-            identity: Some(identity.clone()),
-        });
+        view.approvals.insert(
+            "reset".into(),
+            Approval {
+                payload: json!({"prompt_id":"reset","choices":["deny"]}),
+                action: ApprovalAction::Tool(answer),
+                tool: Some("fixture_tool".into()),
+                deadline: PromptDeadline::after(300),
+                timeout: CancellationToken::new(),
+                identity: Some(identity.clone()),
+            },
+        );
         json!({"session_id":sid,"last_sequence":view.sequence,"replay_epoch":view.replay_epoch})
     };
     let answer = |choice: &str| json!({"id":"reset","result":{"choice":choice}});
     for choice in ["yes", "once"] {
-        assert!(shared.dispatch("request.answer", &answer(choice), &first).await.is_err());
+        assert!(
+            shared
+                .dispatch("request.answer", &answer(choice), &first)
+                .await
+                .is_err()
+        );
     }
     let allow = json!({"session_id":sid,"prompt_id":"reset","choice":"once",
         "execution_generation":identity.execution_generation});
-    assert!(shared.dispatch("approval.respond", &allow, &first).await.is_err());
+    assert!(
+        shared
+            .dispatch("approval.respond", &allow, &first)
+            .await
+            .is_err()
+    );
     assert!(decision.try_recv().is_err());
     first.unsubscribe(&live, &sid);
-    lock(&live.view).approvals.get_mut("reset").unwrap().deadline = PromptDeadline::after(0);
+    lock(&live.view)
+        .approvals
+        .get_mut("reset")
+        .unwrap()
+        .deadline = PromptDeadline::after(0);
     shared.expire_prompt(&live, &sid, &mut lock(&live.view), "reset");
     let next = peer(true);
     next.subscribe(&live, &sid);
-    let late = shared.dispatch("request.answer", &answer("once"), &next).await.unwrap();
+    let late = shared
+        .dispatch("request.answer", &answer("once"), &next)
+        .await
+        .unwrap();
     assert_eq!(late["status"], "expired");
     shared.expire_prompt(&live, &sid, &mut lock(&live.view), "reset");
     assert_eq!(decision.try_recv(), Ok(false));
     assert!(decision.try_recv().is_err());
-    let frame = tokio::time::timeout(std::time::Duration::from_secs(2), viewer.events.next()).await.unwrap();
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(2), viewer.events.next())
+        .await
+        .unwrap();
     let seen: Value = serde_json::from_str(&frame).unwrap();
-    let replay = shared.dispatch("session.events.since", &cursor, &next).await.unwrap();
+    let replay = shared
+        .dispatch("session.events.since", &cursor, &next)
+        .await
+        .unwrap();
     assert_eq!(replay["events"], json!([seen["params"]]));
     assert_eq!(seen["params"]["type"], "approval.settled");
     assert_eq!(seen["params"]["payload"]["status"], "expired");
     {
         let mut view = lock(&live.view);
-        let row = view.authority.receipts.iter().find(|row| input["admission_id"] == row.id).unwrap();
+        let row = view
+            .authority
+            .receipts
+            .iter()
+            .find(|row| input["admission_id"] == row.id)
+            .unwrap();
         assert_eq!((row.text.as_str(), row.status.as_str()), ("yes", "queued"));
         view.running = false;
     }
@@ -364,11 +442,18 @@ async fn request_answer_settles_tool_approval_by_choice() {
     // request available to the one expiry handler, without a resolved event.
     let live = shared.session(&sid).await.unwrap();
     let generation = lock(&live.view).generation;
-    let result = shared.answer_prompt_checked(&live, "tool-keep", generation, &crate::messaging::Response::Approve,
-        None, &crate::EffectActor::operator(None), || {
+    let result = shared.answer_prompt_checked(
+        &live,
+        "tool-keep",
+        generation,
+        &crate::messaging::Response::Approve,
+        None,
+        &crate::EffectActor::operator(None),
+        || {
             keep_recv.close();
             Ok(())
-        });
+        },
+    );
     assert_eq!(result.unwrap_err().data["reason"], "prompt_stale");
     {
         let session = shared.session(&sid).await.unwrap();
@@ -379,8 +464,10 @@ async fn request_answer_settles_tool_approval_by_choice() {
         view.approvals.get_mut("tool-keep").unwrap().deadline = PromptDeadline::after(0);
         shared.finish_prompts(&live, &sid, &mut view, &json!("complete"));
         shared.expire_prompt(&live, &sid, &mut view, "tool-keep");
-        let decisions: Vec<_> = view.replay_after(0)
-            .filter(|event| event["payload"]["request_id"] == "tool-keep").collect();
+        let decisions: Vec<_> = view
+            .replay_after(0)
+            .filter(|event| event["payload"]["request_id"] == "tool-keep")
+            .collect();
         assert_eq!(decisions.len(), 1);
         assert_eq!(decisions[0]["payload"]["status"], "expired");
         view.running = false;
@@ -408,7 +495,8 @@ async fn request_answer_expires_a_stale_session_arc_without_settling() {
         Clarification {
             identity: Some(identity),
             payload: json!({"kind": "clarification", "request_id": "req-stale-arc"}),
-            deadline: PromptDeadline::after(300), timeout: CancellationToken::new(),
+            deadline: PromptDeadline::after(300),
+            timeout: CancellationToken::new(),
             answer: send,
         },
     );
@@ -430,7 +518,11 @@ async fn request_answer_expires_a_stale_session_arc_without_settling() {
     });
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     let replacement = shared.session(&other).await.unwrap();
-    shared.sessions.lock().await.insert(sid.clone(), replacement);
+    shared
+        .sessions
+        .lock()
+        .await
+        .insert(sid.clone(), replacement);
     drop(view_guard);
 
     let result = settle.await.unwrap().unwrap();

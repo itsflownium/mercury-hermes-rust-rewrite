@@ -30,7 +30,10 @@ impl<'a> AdapterStorage<'a> {
     }
 
     /// Commit provider intake while the caller holds the connection lease.
-    pub fn write_admission<T>(&self, change: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
+    pub fn write_admission<T>(
+        &self,
+        change: impl FnOnce(&Transaction<'_>) -> Result<T>,
+    ) -> Result<T> {
         self.admit(|| self.scope.store.write(change))
     }
 
@@ -40,25 +43,34 @@ impl<'a> AdapterStorage<'a> {
         candidates: Vec<Candidate>,
         advance: Option<&Advance>,
     ) -> Result<Option<IntakeResult>> {
-        self.admit(|| self.scope.store.intake(self.scope.connection_name(), revision, candidates, advance))
+        self.admit(|| {
+            self.scope
+                .store
+                .intake(self.scope.connection_name(), revision, candidates, advance)
+        })
     }
 
     fn admit<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
-        self.scope.with_admission(|open| {
-            if !open {
-                return Err(GatewayError::TemporarilyUnavailable);
-            }
-            super::runtime::db(action())
-        }).map_err(anyhow::Error::from)
+        self.scope
+            .with_admission(|open| {
+                if !open {
+                    return Err(GatewayError::TemporarilyUnavailable);
+                }
+                super::runtime::db(action())
+            })
+            .map_err(anyhow::Error::from)
     }
 
     pub fn preparation(&self, event: &str) -> Result<Option<Staged>> {
-        self.scope.store.preparation(self.scope.connection_name(), event)
+        self.scope
+            .store
+            .preparation(self.scope.connection_name(), event)
     }
 
     pub fn route(&self, id: &str) -> Result<Option<Route>> {
         Ok(self
-            .scope.store
+            .scope
+            .store
             .route(id)?
             .filter(|route| route.connection == self.scope.connection_name()))
     }
@@ -73,7 +85,9 @@ impl<'a> AdapterStorage<'a> {
 
     #[cfg(feature = "test-support")]
     pub fn put_attachment(&self, name: String, bytes: &[u8]) -> Result<super::AttachmentRef> {
-        self.scope.store.put_attachment(self.scope.connection_name(), name, bytes)
+        self.scope
+            .store
+            .put_attachment(self.scope.connection_name(), name, bytes)
     }
 
     #[cfg(feature = "test-support")]

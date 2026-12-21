@@ -131,14 +131,24 @@ fn json_bodies_are_shortened_without_losing_status_or_paging_fields() {
         tool("terminal", "{bad json"),
     ];
     bound_all(&mut rows, 6);
-    let parsed = |i: usize| serde_json::from_str::<Value>(rows[i]["content"].as_str().unwrap()).unwrap();
-    assert_eq!(parsed(0), json!({
-        "stdout":"ééé", "stderr":"war", "exit_code":7, "ok":false, "status":"exited",
-        "error":"broken", "session_id":"proc_42", "duration_s":1.5
-    }));
+    let parsed =
+        |i: usize| serde_json::from_str::<Value>(rows[i]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        parsed(0),
+        json!({
+            "stdout":"ééé", "stderr":"war", "exit_code":7, "ok":false, "status":"exited",
+            "error":"broken", "session_id":"proc_42", "duration_s":1.5
+        })
+    );
     assert_eq!(rows[0]["content_bytes"], terminal.to_string().len());
-    assert_eq!(rows[0]["content_chars"], terminal.to_string().chars().count());
-    assert_eq!(parsed(1), json!({"content":"abcdef", "next_offset":30, "truncated":true, "path":"p".repeat(256)}));
+    assert_eq!(
+        rows[0]["content_chars"],
+        terminal.to_string().chars().count()
+    );
+    assert_eq!(
+        parsed(1),
+        json!({"content":"abcdef", "next_offset":30, "truncated":true, "path":"p".repeat(256)})
+    );
     assert_eq!(parsed(2), json!({"matches_text":"abcdef", "total_count":3}));
     assert_eq!(parsed(3), json!({"snapshot":"abcdef", "title":"Example"}));
     assert_eq!(parsed(4), json!({"stdout":"abcdef", "success":true}));
@@ -201,10 +211,15 @@ fn only_the_matching_terminal_delivery_stays_whole_across_pages() {
 
 #[test]
 fn unrecognized_bodies_keep_the_text_preview_instead_of_metadata_alone() {
-    let matches = json!({"matches":[{"path":"a","line":1,"text":"x".repeat(200)}],"truncated":false}).to_string();
+    let matches =
+        json!({"matches":[{"path":"a","line":1,"text":"x".repeat(200)}],"truncated":false})
+            .to_string();
     let mut rows = vec![
         tool("search_files", &matches),
-        tool("read_file", &json!({"content":[1,2], "total_lines":2}).to_string()),
+        tool(
+            "read_file",
+            &json!({"content":[1,2], "total_lines":2}).to_string(),
+        ),
         tool("terminal", "\n{\"output\":\"example\"}"),
         tool("plugin", "ordinary"),
         assistant("plain answer"),
@@ -212,7 +227,10 @@ fn unrecognized_bodies_keep_the_text_preview_instead_of_metadata_alone() {
         tool("other", "MEDIA:photo"),
     ];
     bound(&mut rows, 0..1, 80);
-    assert_eq!(rows[0]["content"], matches.chars().take(80).collect::<String>());
+    assert_eq!(
+        rows[0]["content"],
+        matches.chars().take(80).collect::<String>()
+    );
     bound(&mut rows, 1..6, 3);
     assert_eq!(rows[1]["content"], "{\"c");
     assert_eq!(rows[2]["content"], "\n{\"");
@@ -237,7 +255,8 @@ fn a_one_row_page_keeps_delivery_and_media_context_without_leaking_neighbor_rows
                 {"role":"tool","id":"show","name":"plugin","result":"plain","approved":true}
             ]}
         ]
-    })).unwrap();
+    }))
+    .unwrap();
     for (offset, expected) in [(2, "delivery"), (3, "producer"), (6, "lis"), (7, "pla")] {
         let mut page = crate::transcript_page::project("chat", &history, None, offset..offset + 1);
         bound_page(&history, offset, &mut page, 3);

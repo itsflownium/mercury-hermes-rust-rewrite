@@ -98,8 +98,19 @@ macro_rules! def {
 
 pub(super) const DEFINITIONS: &[Definition] = &[
     #[cfg(feature = "warlock")]
-    def!("warlock", [], Warlock, Native, Profile, Always, Allow, Optional,
-        "[help [topic]]", "Read the Warlock manual or a tool reference", "Tools"),
+    def!(
+        "warlock",
+        [],
+        Warlock,
+        Native,
+        Profile,
+        Always,
+        Allow,
+        Optional,
+        "[help [topic]]",
+        "Read the Warlock manual or a tool reference",
+        "Tools"
+    ),
     def!(
         "help",
         ["commands"],
@@ -1515,8 +1526,14 @@ mod tests {
             note: None,
         };
         assert_eq!(parse_goal_command("").unwrap(), goal(LoopCommand::Status));
-        assert_eq!(parse_goal_command("Show").unwrap(), goal(LoopCommand::Status));
-        assert_eq!(parse_goal_command("pause").unwrap(), goal(LoopCommand::Pause));
+        assert_eq!(
+            parse_goal_command("Show").unwrap(),
+            goal(LoopCommand::Status)
+        );
+        assert_eq!(
+            parse_goal_command("pause").unwrap(),
+            goal(LoopCommand::Pause)
+        );
         assert_eq!(
             parse_goal_command("resume").unwrap(),
             goal(LoopCommand::Continue(None))
@@ -1525,7 +1542,10 @@ mod tests {
             parse_goal_command("continue").unwrap(),
             goal(LoopCommand::Continue(None))
         );
-        assert_eq!(parse_goal_command("clear").unwrap(), goal(LoopCommand::Stop));
+        assert_eq!(
+            parse_goal_command("clear").unwrap(),
+            goal(LoopCommand::Stop)
+        );
         assert_eq!(parse_goal_command("done").unwrap(), goal(LoopCommand::Stop));
         assert_eq!(
             parse_goal_command("fix the parser").unwrap(),
@@ -1580,7 +1600,10 @@ mod tests {
         assert!(parse_goal_command(&"x".repeat(GOAL_MAX_OBJECTIVE_BYTES)).is_ok());
 
         assert_eq!(parse_subgoal_command(" ").unwrap(), LoopCommand::Status);
-        assert_eq!(parse_subgoal_command("Clear").unwrap(), LoopCommand::ClearCriteria);
+        assert_eq!(
+            parse_subgoal_command("Clear").unwrap(),
+            LoopCommand::ClearCriteria
+        );
         assert_eq!(
             parse_subgoal_command("remove 2").unwrap(),
             LoopCommand::RemoveCriterion(2)

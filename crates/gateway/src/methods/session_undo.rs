@@ -23,11 +23,15 @@ impl Shared {
                 ));
             }
             let turns = &view.history.turns;
-            let keep = turns.iter()
+            let keep = turns
+                .iter()
                 .rposition(|turn| !turn.prompt.trim().is_empty() || !turn.attachments.is_empty())
                 .ok_or_else(|| RpcError::invalid("No user turn to undo"))?;
             // Count the fenced snapshot. A new prompt may arrive after the rewind commits.
-            let removed: usize = turns[keep..].iter().map(|turn| 1 + turn.entries.len()).sum();
+            let removed: usize = turns[keep..]
+                .iter()
+                .map(|turn| 1 + turn.entries.len())
+                .sum();
             (keep, removed, view.revision, view.generation)
         };
         let request_id = format!("undo:{}", Uuid::new_v4().simple());

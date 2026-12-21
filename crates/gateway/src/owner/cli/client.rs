@@ -5,9 +5,14 @@
 use super::Language;
 use crate::client::{ClientOptions, GatewayClient, TlsCertificate};
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
 use mercury_engine::environment::nonempty;
-use std::{fs, io::{IsTerminal, Write}, path::{Path, PathBuf}, time::Duration};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{IsTerminal, Write},
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 pub(super) fn help(language: Language) -> String {
     [
@@ -61,9 +66,14 @@ pub(super) fn resolve_token(token: Option<String>, token_file: Option<&Path>) ->
             Some(token) => Some(token),
             None => nonempty("MERCURY_GATEWAY_TOKEN")?,
         }
-            .context("Supply --token-file or set MERCURY_DASHBOARD_SESSION_TOKEN or MERCURY_GATEWAY_TOKEN")?,
+        .context(
+            "Supply --token-file or set MERCURY_DASHBOARD_SESSION_TOKEN or MERCURY_GATEWAY_TOKEN",
+        )?,
     };
-    ensure!(!token.trim().is_empty(), "The gateway token must not be empty");
+    ensure!(
+        !token.trim().is_empty(),
+        "The gateway token must not be empty"
+    );
     Ok(token)
 }
 
@@ -88,7 +98,11 @@ pub(super) async fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
                     args.next().context("--token-file requires a path")?,
                 ))
             }
-            "--tls-ca" => tls_ca = Some(PathBuf::from(args.next().context("--tls-ca requires a path")?)),
+            "--tls-ca" => {
+                tls_ca = Some(PathBuf::from(
+                    args.next().context("--tls-ca requires a path")?,
+                ))
+            }
             "--accept-cert" => accept_cert = true,
             "--method" => method = args.next().context("--method requires a name")?,
             "--params" => {
@@ -114,7 +128,9 @@ pub(super) async fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
             _ => bail!("Unknown option: {arg}. Use --help"),
         }
     }
-    if url.is_none() { url = nonempty("MERCURY_GATEWAY_URL")?; }
+    if url.is_none() {
+        url = nonempty("MERCURY_GATEWAY_URL")?;
+    }
     let url = url
         .as_deref()
         .map(str::trim)
@@ -125,7 +141,9 @@ pub(super) async fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
     let token = resolve_token(token, token_file.as_deref())?;
 
     let tls_pin = if url.starts_with("https://") && tls_ca.is_none() {
-        let TlsCertificate { fingerprint, der, .. } = crate::client::probe_tls(&url)
+        let TlsCertificate {
+            fingerprint, der, ..
+        } = crate::client::probe_tls(&url)
             .await
             .context("Could not read the gateway certificate")?;
         println!("Gateway presented certificate SHA-256 {fingerprint}");

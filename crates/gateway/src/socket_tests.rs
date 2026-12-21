@@ -10,14 +10,20 @@ use tokio_tungstenite::{
 
 /// Establish the same live scope a turn supplies when a fixture injects a
 /// pending request directly instead of starting a provider.
-pub(super) fn prompt_identity(shared: &super::Shared, session: &super::LiveSession) -> super::EffectIdentity {
+pub(super) fn prompt_identity(
+    shared: &super::Shared,
+    session: &super::LiveSession,
+) -> super::EffectIdentity {
     let sid = super::lock(&session.summary).id.clone();
     let settings = super::lock(&session.settings);
     let mut view = super::lock(&session.view);
     let identity = super::EffectIdentity {
         profile: shared.profile_id.clone(),
         session: sid,
-        workspace: settings.cwd.as_ref().map(|path| path.to_string_lossy().into_owned()),
+        workspace: settings
+            .cwd
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
         actor: super::EffectActor::operator(None),
         execution_generation: view.generation,
         route_generation: Some(view.authority.route.generation),
@@ -30,7 +36,8 @@ pub(super) fn prompt_identity(shared: &super::Shared, session: &super::LiveSessi
             "model":"fixture","options":{},"sequence":1,"generation":view.generation,
             "route_generation":view.authority.route.generation,"status":"started",
             "admitted_ns":1,"actor":identity.actor,"workspace":identity.workspace
-        })).unwrap();
+        }))
+        .unwrap();
         view.authority.receipts.push_back(receipt);
         view.current_admission = Some("test-turn".into());
     }
@@ -69,14 +76,17 @@ async fn a_scoped_controller_cannot_settle_an_operators_tool_approval() {
     let identity = prompt_identity(&gateway.shared, &session);
     {
         let mut view = super::lock(&session.view);
-        view.approvals.insert("tool-once".into(), Approval {
-            payload: json!({"prompt_id":"tool-once","choices":["once","deny"]}),
-            action: ApprovalAction::Tool(answer),
-            tool: Some("get_current_time".into()),
-            deadline: PromptDeadline::after(300),
-            timeout: tokio_util::sync::CancellationToken::new(),
-            identity: Some(identity.clone()),
-        });
+        view.approvals.insert(
+            "tool-once".into(),
+            Approval {
+                payload: json!({"prompt_id":"tool-once","choices":["once","deny"]}),
+                action: ApprovalAction::Tool(answer),
+                tool: Some("get_current_time".into()),
+                deadline: PromptDeadline::after(300),
+                timeout: tokio_util::sync::CancellationToken::new(),
+                identity: Some(identity.clone()),
+            },
+        );
     }
 
     // A scoped controller holds Control on this session but did not ask for the tool.
@@ -112,14 +122,26 @@ async fn a_scoped_controller_cannot_settle_an_operators_tool_approval() {
 
     // A grant that no longer names the current route and a read-only ticket
     // are both refused at the transport gate before any tool decision.
-    let stale = super::Principal::scoped_at_route(gateway.shared.profile_id.clone(), grant.clone(), 999);
-    let readonly = SessionGrant { operations: [SessionOperation::Read].into(), ..grant };
+    let stale =
+        super::Principal::scoped_at_route(gateway.shared.profile_id.clone(), grant.clone(), 999);
+    let readonly = SessionGrant {
+        operations: [SessionOperation::Read].into(),
+        ..grant
+    };
     for (ticket, reason) in [
-        (gateway.shared.tickets.issue_scoped(stale).unwrap(), "stale_route"),
-        (gateway.shared.issue_scoped_ticket(readonly).unwrap(), "permission_denied"),
+        (
+            gateway.shared.tickets.issue_scoped(stale).unwrap(),
+            "stale_route",
+        ),
+        (
+            gateway.shared.issue_scoped_ticket(readonly).unwrap(),
+            "permission_denied",
+        ),
     ] {
         let peer = GatewayClient::new(ClientOptions::default());
-        peer.connect_scoped_grant(&gateway.http_url(), &ticket).await.unwrap();
+        peer.connect_scoped_grant(&gateway.http_url(), &ticket)
+            .await
+            .unwrap();
         let refused = peer.request("approval.respond", json!({
             "session_id":sid, "prompt_id":"tool-once", "execution_generation":0, "choice":"once",
         })).await.unwrap_err();
@@ -130,7 +152,12 @@ async fn a_scoped_controller_cannot_settle_an_operators_tool_approval() {
 
     // A successful callback records the decision at the adapter. Scope refusals
     // must not consume the prompt or mint a reusable adapter authorization.
-    for reason in ["stale_route", "stale_workspace", "stale_generation", "unsupported_profile"] {
+    for reason in [
+        "stale_route",
+        "stale_workspace",
+        "stale_generation",
+        "unsupported_profile",
+    ] {
         let mut stale = identity.clone();
         match reason {
             "stale_route" => stale.route_generation = Some(999),
@@ -138,17 +165,32 @@ async fn a_scoped_controller_cannot_settle_an_operators_tool_approval() {
             "stale_generation" => stale.execution_generation += 1,
             _ => stale.profile = "private-profile-canary".into(),
         }
-        super::lock(&session.view).approvals.get_mut("tool-once").unwrap().identity = Some(stale);
-        let refused = gateway.shared.answer_prompt_checked(
-            &session, "tool-once", identity.execution_generation, &super::messaging::Response::Approve,
-            None, &EffectActor::operator(None),
-            || panic!("adapter persisted a refused decision"),
-        ).unwrap_err();
+        super::lock(&session.view)
+            .approvals
+            .get_mut("tool-once")
+            .unwrap()
+            .identity = Some(stale);
+        let refused = gateway
+            .shared
+            .answer_prompt_checked(
+                &session,
+                "tool-once",
+                identity.execution_generation,
+                &super::messaging::Response::Approve,
+                None,
+                &EffectActor::operator(None),
+                || panic!("adapter persisted a refused decision"),
+            )
+            .unwrap_err();
         assert_eq!(refused.data["reason"], reason);
         assert!(!refused.value().to_string().contains("canary"));
         assert!(decided.try_recv().is_err());
     }
-    super::lock(&session.view).approvals.get_mut("tool-once").unwrap().identity = Some(identity);
+    super::lock(&session.view)
+        .approvals
+        .get_mut("tool-once")
+        .unwrap()
+        .identity = Some(identity);
 
     // The operator that admitted the turn settles it on the same transport.
     let settled = native
@@ -175,30 +217,65 @@ async fn a_scoped_controller_cannot_settle_an_operators_tool_approval() {
 async fn only_the_current_parent_generation_can_stop_pending_automatic_recovery() {
     use super::client::{ClientOptions, GatewayClient};
     let profile = tempfile::tempdir().unwrap();
-    let gateway = Gateway::start(GatewayConfig::new(profile.path(), Config::default())).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(profile.path(), Config::default()))
+        .await
+        .unwrap();
     let client = GatewayClient::new(ClientOptions::default());
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
-    let created = client.request("session.create", json!({"title":"Interrupted owner"})).await.unwrap();
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
+    let created = client
+        .request("session.create", json!({"title":"Interrupted owner"}))
+        .await
+        .unwrap();
     let parent = created["session_id"].as_str().unwrap();
     let params = json!({"session_id":parent});
-    client.request("session.close", params.clone()).await.unwrap();
+    client
+        .request("session.close", params.clone())
+        .await
+        .unwrap();
     let dir = gateway.shared.library.session_dir(parent).unwrap();
     let pending = json!({"child":{
         "id":"child","delegation_id":"batch","status":"running","background":true,
         "recovery":{"scope":vec![1;32],"attempts":0,"automatic":false,"stopped":false,"recovered":false}
     }});
-    fs::write(dir.join("delegations.json"), serde_json::to_vec(&pending).unwrap()).unwrap();
-    let resumed = client.request("session.resume", params.clone()).await.unwrap();
+    fs::write(
+        dir.join("delegations.json"),
+        serde_json::to_vec(&pending).unwrap(),
+    )
+    .unwrap();
+    let resumed = client
+        .request("session.resume", params.clone())
+        .await
+        .unwrap();
     let generation = resumed["execution_generation"].as_u64().unwrap();
     let interrupt = |generation| json!({"session_id":parent,"execution_generation":generation});
-    assert!(client.request("session.interrupt", interrupt(generation + 1)).await.is_err());
-    let ready = client.request("delegation.list", params.clone()).await.unwrap();
+    assert!(
+        client
+            .request("session.interrupt", interrupt(generation + 1))
+            .await
+            .is_err()
+    );
+    let ready = client
+        .request("delegation.list", params.clone())
+        .await
+        .unwrap();
     assert_eq!(ready["results"][0]["stopped"], false);
     assert!(ready["results"][0].get("scope").is_none());
-    client.request("session.interrupt", interrupt(generation)).await.unwrap();
-    client.request("session.close", params.clone()).await.unwrap();
-    client.request("session.resume", params.clone()).await.unwrap();
+    client
+        .request("session.interrupt", interrupt(generation))
+        .await
+        .unwrap();
+    client
+        .request("session.close", params.clone())
+        .await
+        .unwrap();
+    client
+        .request("session.resume", params.clone())
+        .await
+        .unwrap();
     let saved = client.request("delegation.list", params).await.unwrap();
     assert_eq!(saved["results"][0]["stopped"], true);
     assert_eq!(saved["results"][0]["status"], "interrupted");
@@ -215,64 +292,164 @@ async fn reconnect_recovers_delegations_for_the_attached_parent_only() {
     use std::collections::BTreeMap;
 
     let profile = tempfile::tempdir().unwrap();
-    let gateway = Gateway::start(GatewayConfig::new(profile.path(), Config::from_env())).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(profile.path(), Config::from_env()))
+        .await
+        .unwrap();
     let client = GatewayClient::new(ClientOptions::default());
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
-    let created = client.request("session.create", json!({"title":"Delegating parent"})).await.unwrap();
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
+    let created = client
+        .request("session.create", json!({"title":"Delegating parent"}))
+        .await
+        .unwrap();
     let parent = created["session_id"].as_str().unwrap();
-    client.request("session.close", json!({"session_id":parent})).await.unwrap();
+    client
+        .request("session.close", json!({"session_id":parent}))
+        .await
+        .unwrap();
     let dir = gateway.shared.library.session_dir(parent).unwrap();
     let ledger = BTreeMap::from([
-        ("active".into(), Progress {
-            id:"active".into(), delegation_id:"batch".into(), status:"running".into(), ..Default::default()
-        }),
-        ("finished".into(), Progress {
-            id:"finished".into(), delegation_id:"batch".into(), status:"completed".into(),
-            summary:Some("Saved answer".into()), task_index:1, ..Default::default()
-        }),
+        (
+            "active".into(),
+            Progress {
+                id: "active".into(),
+                delegation_id: "batch".into(),
+                status: "running".into(),
+                ..Default::default()
+            },
+        ),
+        (
+            "finished".into(),
+            Progress {
+                id: "finished".into(),
+                delegation_id: "batch".into(),
+                status: "completed".into(),
+                summary: Some("Saved answer".into()),
+                task_index: 1,
+                ..Default::default()
+            },
+        ),
     ]);
     let ledger: BTreeMap<String, Progress> = ledger;
-    fs::write(dir.join("delegations.json"), serde_json::to_vec(&ledger).unwrap()).unwrap();
+    fs::write(
+        dir.join("delegations.json"),
+        serde_json::to_vec(&ledger).unwrap(),
+    )
+    .unwrap();
 
-    let resumed = client.request("session.resume", json!({"session_id":parent})).await.unwrap();
+    let resumed = client
+        .request("session.resume", json!({"session_id":parent}))
+        .await
+        .unwrap();
     assert_eq!(resumed["delegations"][0]["status"], "interrupted");
     assert_eq!(resumed["delegations"][1]["summary"], "Saved answer");
-    let batch = client.request("delegation.list", json!({"session_id":parent,"id":"batch"})).await.unwrap();
+    let batch = client
+        .request("delegation.list", json!({"session_id":parent,"id":"batch"}))
+        .await
+        .unwrap();
     assert_eq!(batch["results"].as_array().unwrap().len(), 2);
 
-    let ticket = gateway.shared.issue_scoped_ticket(SessionGrant {
-        actor: "limited reader".into(),
-        sessions: [parent.to_owned()].into(),
-        operations: [SessionOperation::Discover, SessionOperation::Read, SessionOperation::Control].into(),
-    }).unwrap();
+    let ticket = gateway
+        .shared
+        .issue_scoped_ticket(SessionGrant {
+            actor: "limited reader".into(),
+            sessions: [parent.to_owned()].into(),
+            operations: [
+                SessionOperation::Discover,
+                SessionOperation::Read,
+                SessionOperation::Control,
+            ]
+            .into(),
+        })
+        .unwrap();
     let scoped = GatewayClient::new(ClientOptions::default());
-    scoped.connect_scoped_grant(&gateway.http_url(), &ticket).await.unwrap();
-    let restricted = scoped.request("session.resume", json!({"session_id":parent})).await.unwrap();
+    scoped
+        .connect_scoped_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
+    let restricted = scoped
+        .request("session.resume", json!({"session_id":parent}))
+        .await
+        .unwrap();
     assert!(restricted.get("delegations").is_none());
     for method in ["delegation.list", "delegation.cancel"] {
-        assert!(scoped.request(method, json!({"session_id":parent,"id":"batch"})).await.is_err());
+        assert!(
+            scoped
+                .request(method, json!({"session_id":parent,"id":"batch"}))
+                .await
+                .is_err()
+        );
     }
     // A scoped principal follows the sibling session rules for its granted
     // session only: list/interrupt answer, foreign sessions and the
     // profile-wide delegation doors refuse, and the roster stays empty
     // because no granted child is live.
-    let listed = scoped.request("subagent.list", json!({"session_id":parent})).await.unwrap();
+    let listed = scoped
+        .request("subagent.list", json!({"session_id":parent}))
+        .await
+        .unwrap();
     assert_eq!(listed["subagents"], json!([]));
     assert_eq!(listed["delegations"].as_array().unwrap().len(), 1);
     assert_eq!(listed["delegations"][0]["delegation_id"], "batch");
-    let settled = scoped.request("subagent.interrupt", json!({"session_id":parent,"subagent_id":"active"})).await.unwrap();
+    let settled = scoped
+        .request(
+            "subagent.interrupt",
+            json!({"session_id":parent,"subagent_id":"active"}),
+        )
+        .await
+        .unwrap();
     assert_eq!(settled, json!({"found":false,"subagent_id":"active"}));
-    assert!(scoped.request("subagent.list", json!({"session_id":"no-such-session"})).await.is_err());
-    assert!(scoped.request("subagent.interrupt", json!({"session_id":"no-such-session","subagent_id":"active"})).await.is_err());
-    assert_eq!(scoped.request("subagent.roster", json!({})).await.unwrap()["sessions"], json!([]));
-    assert!(scoped.request("delegation.status", json!({})).await.is_err());
-    assert!(scoped.request("delegation.pause", json!({"paused":true})).await.is_err());
+    assert!(
+        scoped
+            .request("subagent.list", json!({"session_id":"no-such-session"}))
+            .await
+            .is_err()
+    );
+    assert!(
+        scoped
+            .request(
+                "subagent.interrupt",
+                json!({"session_id":"no-such-session","subagent_id":"active"})
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        scoped.request("subagent.roster", json!({})).await.unwrap()["sessions"],
+        json!([])
+    );
+    assert!(
+        scoped
+            .request("delegation.status", json!({}))
+            .await
+            .is_err()
+    );
+    assert!(
+        scoped
+            .request("delegation.pause", json!({"paused":true}))
+            .await
+            .is_err()
+    );
     scoped.close();
 
-    let other = client.request("session.create", json!({"title":"Independent conversation"})).await.unwrap();
+    let other = client
+        .request(
+            "session.create",
+            json!({"title":"Independent conversation"}),
+        )
+        .await
+        .unwrap();
     let other = other["session_id"].as_str().unwrap();
-    let result = client.request("delegation.cancel", json!({"session_id":other,"id":"batch"})).await.unwrap();
+    let result = client
+        .request(
+            "delegation.cancel",
+            json!({"session_id":other,"id":"batch"}),
+        )
+        .await
+        .unwrap();
     assert_eq!(result["results"], json!([]));
     assert_eq!(result["cancelled"], 0);
     client.close();
@@ -282,51 +459,97 @@ async fn reconnect_recovers_delegations_for_the_attached_parent_only() {
 #[tokio::test]
 async fn plugin_inventory_reports_revocation_and_keeps_the_saved_enablement() {
     use super::client::{ClientOptions, GatewayClient};
-    use mercury_engine::plugins::{CatalogEntry, Installed, PluginPolicy, PluginProvenance, PluginSource, Revocation, write_policy};
+    use mercury_engine::plugins::{
+        CatalogEntry, Installed, PluginPolicy, PluginProvenance, PluginSource, Revocation,
+        write_policy,
+    };
     let profile = tempfile::tempdir().unwrap();
     let root = profile.path();
     let checkout = root.join("plugins/portable-fixture");
     fs::create_dir_all(&checkout).unwrap();
-    fs::write(checkout.join("plugin.json"), r#"{"name":"portable-fixture"}"#).unwrap();
-    fs::write(checkout.join("mcp.json"), r#"{"mcpServers":{"fixture":{"type":"streamable-http","url":"http://127.0.0.1:1/mcp"}}}"#).unwrap();
+    fs::write(
+        checkout.join("plugin.json"),
+        r#"{"name":"portable-fixture"}"#,
+    )
+    .unwrap();
+    fs::write(
+        checkout.join("mcp.json"),
+        r#"{"mcpServers":{"fixture":{"type":"streamable-http","url":"http://127.0.0.1:1/mcp"}}}"#,
+    )
+    .unwrap();
     let source = PluginSource::from_catalog(&CatalogEntry {
         repo: "https://example.test/fixtures/portable".into(),
         sha: "f".repeat(40),
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
     let record = Installed {
-        name: "portable-fixture".into(), sha: source.commit.clone(), enabled: true,
+        name: "portable-fixture".into(),
+        sha: source.commit.clone(),
+        enabled: true,
         servers: vec!["fixture".into()],
         provenance: Some(PluginProvenance::capture(source, &checkout, &[], None).unwrap()),
         ..Default::default()
     };
-    fs::write(root.join("plugins/installed.json"), serde_json::to_vec(&[record]).unwrap()).unwrap();
-    let gateway = Gateway::start(GatewayConfig::new(root, Config::from_env())).await.unwrap();
+    fs::write(
+        root.join("plugins/installed.json"),
+        serde_json::to_vec(&[record]).unwrap(),
+    )
+    .unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(root, Config::from_env()))
+        .await
+        .unwrap();
     let client = GatewayClient::new(ClientOptions::default());
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
     let list = client.request("plugins.list", json!({})).await.unwrap();
     assert_eq!(list["plugins"][0]["provenance"]["state"], "trusted");
     assert_eq!(list["portable_mcp_servers"], json!(["fixture"]));
     assert_eq!(list["contract"]["contract"], "hermes.plugin.sdk");
     assert_eq!(list["contract"]["version"], 1);
-    assert_eq!(list["contract"]["unsupported"], json!(["model_provider", "terminal_provider",
-        "browser_provider", "secret_store", "cron", "delegation", "desktop"]),
-        "the extension contract travels with the inventory");
-    assert_eq!(list["plugins"][0]["unsupported"], json!([]),
-        "a plugin with nothing refused reports an empty list");
+    assert_eq!(
+        list["contract"]["unsupported"],
+        json!([
+            "model_provider",
+            "terminal_provider",
+            "browser_provider",
+            "secret_store",
+            "cron",
+            "delegation",
+            "desktop"
+        ]),
+        "the extension contract travels with the inventory"
+    );
+    assert_eq!(
+        list["plugins"][0]["unsupported"],
+        json!([]),
+        "a plugin with nothing refused reports an empty list"
+    );
 
-    write_policy(root, &PluginPolicy {
-        revocations: vec![Revocation::Plugin { name: "portable-fixture".into() }],
-        ..Default::default()
-    }).unwrap();
+    write_policy(
+        root,
+        &PluginPolicy {
+            revocations: vec![Revocation::Plugin {
+                name: "portable-fixture".into(),
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let list = client.request("plugins.list", json!({})).await.unwrap();
     assert_eq!(list["plugins"][0]["enabled"], true);
     assert_eq!(list["plugins"][0]["provenance"]["state"], "revoked");
     assert_eq!(list["portable_mcp_servers"], json!([]));
     let mcp = client.request("mcp.servers.list", json!({})).await.unwrap();
-    let row = mcp["servers"].as_array().unwrap().iter()
-        .find(|row| row["plugin"] == "portable-fixture").unwrap();
+    let row = mcp["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["plugin"] == "portable-fixture")
+        .unwrap();
     assert_eq!(row["enabled"], false);
     assert_eq!(row["provenance"]["state"], "revoked");
 }
@@ -351,7 +574,11 @@ async fn deleting_a_bot_releases_its_embedded_python_file_lock() {
     let plugins = home.join("plugins");
     let plugin = plugins.join("hold-file");
     fs::create_dir_all(&plugin).unwrap();
-    fs::write(plugin.join("plugin.yaml"), "name: hold-file\nversion: 1.0.0\n").unwrap();
+    fs::write(
+        plugin.join("plugin.yaml"),
+        "name: hold-file\nversion: 1.0.0\n",
+    )
+    .unwrap();
     fs::write(
         plugin.join("__init__.py"),
         r#"
@@ -366,13 +593,16 @@ def register(ctx):
 "#,
     )
     .unwrap();
-    super::install_python_fixture(&home, Installed {
-        name: "hold-file".into(),
-        title: "Hold file".into(),
-        enabled: true,
-        servers: vec!["python".into()],
-        ..Default::default()
-    });
+    super::install_python_fixture(
+        &home,
+        Installed {
+            name: "hold-file".into(),
+            title: "Hold file".into(),
+            enabled: true,
+            servers: vec!["python".into()],
+            ..Default::default()
+        },
+    );
 
     let runtime = gateway.shared.plugin_runtime(&home).await;
     let statuses = runtime.inventory().await;
@@ -382,12 +612,21 @@ def register(ctx):
     assert!(held.is_file());
     // Unix permits unlinking an open file. Only Windows can assert the sharing violation.
     #[cfg(windows)]
-    assert!(fs::remove_file(&held).is_err(), "the plugin must hold the file open");
+    assert!(
+        fs::remove_file(&held).is_err(),
+        "the plugin must hold the file open"
+    );
 
     let client = GatewayClient::new(ClientOptions::default());
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
-    let result = client.request("catalog.bot.delete", json!({"name": bot.name})).await.unwrap();
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
+    let result = client
+        .request("catalog.bot.delete", json!({"name": bot.name}))
+        .await
+        .unwrap();
     assert_eq!(result["deleted"], true);
     assert!(!home.exists());
     assert!(runtime.inventory().await.is_empty());
@@ -424,9 +663,15 @@ async fn closing_a_stalled_writer_has_a_deadline() {
     impl futures_util::Sink<()> for StalledWriter {
         type Error = Infallible;
 
-        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> { Poll::Ready(Ok(())) }
-        fn start_send(self: Pin<&mut Self>, _: ()) -> Result<(), Self::Error> { Ok(()) }
-        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> { Poll::Ready(Ok(())) }
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+        fn start_send(self: Pin<&mut Self>, _: ()) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
         fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
             self.0.fetch_add(1, Ordering::Relaxed);
             Poll::Pending
@@ -434,8 +679,12 @@ async fn closing_a_stalled_writer_has_a_deadline() {
     }
 
     let mut writer = StalledWriter(AtomicUsize::new(0));
-    timeout(super::SOCKET_CLOSE_TIMEOUT + Duration::from_secs(1), super::close_websocket(&mut writer))
-        .await.expect("a peer that stops reading must not stall teardown");
+    timeout(
+        super::SOCKET_CLOSE_TIMEOUT + Duration::from_secs(1),
+        super::close_websocket(&mut writer),
+    )
+    .await
+    .expect("a peer that stops reading must not stall teardown");
     assert!(writer.0.load(Ordering::Relaxed) > 0);
 }
 
@@ -597,22 +846,44 @@ async fn a_backed_up_subscription_gets_a_recoverable_gap_while_its_sibling_conti
     });
     let mut events = client.subscribe();
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
-    client.request("session.resume", json!({"session_id":a})).await.unwrap();
-    client.request("session.resume", json!({"session_id":b})).await.unwrap();
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
+    client
+        .request("session.resume", json!({"session_id":a}))
+        .await
+        .unwrap();
+    client
+        .request("session.resume", json!({"session_id":b}))
+        .await
+        .unwrap();
 
     let session_a = gateway.shared.session(&a).await.unwrap();
     let session_b = gateway.shared.session(&b).await.unwrap();
     for index in 0..300 {
-        gateway.shared.emit(&session_a, "message.delta", json!({"text":"a","offset":index}));
+        gateway.shared.emit(
+            &session_a,
+            "message.delta",
+            json!({"text":"a","offset":index}),
+        );
     }
-    gateway.shared.emit(&session_b, "message.complete", json!({"status":"complete","text":"Sibling B"}));
+    gateway.shared.emit(
+        &session_b,
+        "message.complete",
+        json!({"status":"complete","text":"Sibling B"}),
+    );
 
     let mut gap = None;
     let mut sibling = None;
     while gap.is_none() || sibling.is_none() {
-        let message = timeout(Duration::from_secs(5), events.recv()).await.expect("gateway event timed out").expect("gateway event stream closed");
-        let ClientMessage::Event(event) = message else { continue };
+        let message = timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("gateway event timed out")
+            .expect("gateway event stream closed");
+        let ClientMessage::Event(event) = message else {
+            continue;
+        };
         if event["type"] == "session.replay_gap" && event["session_id"] == a {
             gap = Some(event);
         } else if event["type"] == "message.complete" && event["session_id"] == b {
@@ -627,15 +898,30 @@ async fn a_backed_up_subscription_gets_a_recoverable_gap_while_its_sibling_conti
     assert!(gap["payload"]["latest_seq"].as_u64().unwrap() >= 257);
     assert!(gap["payload"]["replay_epoch"].is_string());
     assert_eq!(sibling.unwrap()["payload"]["text"], "Sibling B");
-    assert_eq!(client.request("gateway.ping", json!({})).await.unwrap()["ok"], true);
+    assert_eq!(
+        client.request("gateway.ping", json!({})).await.unwrap()["ok"],
+        true
+    );
 
-    let resumed = client.request("session.resume", json!({"session_id":a})).await.unwrap();
+    let resumed = client
+        .request("session.resume", json!({"session_id":a}))
+        .await
+        .unwrap();
     assert_eq!(resumed["session_id"], a);
     assert_eq!(resumed["snapshot_required"], true);
-    gateway.shared.emit(&session_a, "message.complete", json!({"status":"complete","text":"A after gap"}));
+    gateway.shared.emit(
+        &session_a,
+        "message.complete",
+        json!({"status":"complete","text":"A after gap"}),
+    );
     loop {
-        let message = timeout(Duration::from_secs(5), events.recv()).await.expect("post-resume event timed out").expect("post-resume event stream closed");
-        let ClientMessage::Event(event) = message else { continue };
+        let message = timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("post-resume event timed out")
+            .expect("post-resume event stream closed");
+        let ClientMessage::Event(event) = message else {
+            continue;
+        };
         if event["type"] == "message.complete" && event["session_id"] == a {
             assert_eq!(event["payload"]["text"], "A after gap");
             break;
@@ -670,8 +956,14 @@ async fn prompt_background_admits_a_background_receipt() {
         ..ClientOptions::default()
     });
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
-    let created = client.request("session.create", json!({"title":"Background target"})).await.unwrap();
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
+    let created = client
+        .request("session.create", json!({"title":"Background target"}))
+        .await
+        .unwrap();
     let sid = created["session_id"].as_str().unwrap().to_owned();
 
     let receipt = client
@@ -715,18 +1007,37 @@ async fn prompt_background_admits_a_background_receipt() {
 
     // Identical content from a different actor cannot read back the owner's
     // admission by reusing its key, even through the foreground RPC.
-    let ticket = gateway.shared.issue_scoped_ticket(super::SessionGrant {
-        actor: "foreign-actor-canary".into(),
-        sessions: [sid.clone()].into(),
-        operations: [super::SessionOperation::Read, super::SessionOperation::Submit].into(),
-    }).unwrap();
+    let ticket = gateway
+        .shared
+        .issue_scoped_ticket(super::SessionGrant {
+            actor: "foreign-actor-canary".into(),
+            sessions: [sid.clone()].into(),
+            operations: [
+                super::SessionOperation::Read,
+                super::SessionOperation::Submit,
+            ]
+            .into(),
+        })
+        .unwrap();
     let scoped = GatewayClient::new(ClientOptions::default());
-    scoped.connect_scoped_grant(&gateway.http_url(), &ticket).await.unwrap();
-    scoped.request("session.resume", json!({"session_id":sid})).await.unwrap();
+    scoped
+        .connect_scoped_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
+    scoped
+        .request("session.resume", json!({"session_id":sid}))
+        .await
+        .unwrap();
     for method in ["prompt.background", "prompt.submit"] {
-        let error = scoped.request(method, json!({
-            "session_id":sid, "submission_id":"bg-test-1", "text":"run in background",
-        })).await.unwrap_err();
+        let error = scoped
+            .request(
+                method,
+                json!({
+                    "session_id":sid, "submission_id":"bg-test-1", "text":"run in background",
+                }),
+            )
+            .await
+            .unwrap_err();
         assert_eq!(error.reason(), Some("admission_conflict"));
         assert!(!error.to_string().contains("foreign-actor-canary"));
     }
@@ -744,11 +1055,12 @@ async fn prompt_background_admits_a_background_receipt() {
     assert!(task_id.starts_with("bg_"), "{generated}");
     {
         let view = lock(&live.view);
-        assert!(view
-            .authority
-            .receipts
-            .iter()
-            .any(|receipt| receipt.input_id.as_deref() == Some(task_id)));
+        assert!(
+            view.authority
+                .receipts
+                .iter()
+                .any(|receipt| receipt.input_id.as_deref() == Some(task_id))
+        );
     }
 
     for params in [
@@ -756,7 +1068,10 @@ async fn prompt_background_admits_a_background_receipt() {
         json!({"session_id":sid,"text":"  "}),
         json!({"session_id":sid,"text":"ok","submission_id":"x".repeat(257)}),
     ] {
-        let error = client.request("prompt.background", params).await.unwrap_err();
+        let error = client
+            .request("prompt.background", params)
+            .await
+            .unwrap_err();
         assert!(
             matches!(&error, ClientError::Rpc { code: Some(-32602), data, .. } if data["reason"] == "invalid_params"),
             "expected invalid_params like prompt.submit, got {error:?}"
@@ -789,52 +1104,110 @@ async fn session_cwd_set_reroots_the_live_engine_and_resume_honors_it() {
     let canonical_new = new_dir.path().canonicalize().unwrap();
     let canonical_old = old_dir.path().canonicalize().unwrap();
 
-    let gateway = Gateway::start(GatewayConfig::new(&root, Config::from_env())).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(&root, Config::from_env()))
+        .await
+        .unwrap();
     let client = GatewayClient::new(ClientOptions::default());
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
-    let created = client.request("session.create", json!({
-        "title":"Cwd fixture", "cwd": old_dir.path().to_str().unwrap()
-    })).await.unwrap();
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
+    let created = client
+        .request(
+            "session.create",
+            json!({
+                "title":"Cwd fixture", "cwd": old_dir.path().to_str().unwrap()
+            }),
+        )
+        .await
+        .unwrap();
     let sid = created["session_id"].as_str().unwrap().to_owned();
-    client.request("session.resume", json!({"session_id":sid})).await.unwrap();
+    client
+        .request("session.resume", json!({"session_id":sid}))
+        .await
+        .unwrap();
     let live = gateway.shared.session(&sid).await.unwrap();
-    assert_eq!(live.engine.lock().await.workspace_root(), canonical_old.as_path());
+    assert_eq!(
+        live.engine.lock().await.workspace_root(),
+        canonical_old.as_path()
+    );
 
     // A missing directory and an unknown session fail like sibling mutations.
-    let error = client.request("session.cwd.set", json!({
-        "session_id":sid, "cwd": new_dir.path().join("missing")
-    })).await.unwrap_err();
+    let error = client
+        .request(
+            "session.cwd.set",
+            json!({
+                "session_id":sid, "cwd": new_dir.path().join("missing")
+            }),
+        )
+        .await
+        .unwrap_err();
     assert!(
         matches!(&error, ClientError::Rpc { code: Some(-32602), data, .. } if data["reason"] == "invalid_params"),
         "expected invalid_params for a missing cwd, got {error:?}"
     );
-    assert!(client.request("session.cwd.set", json!({
-        "session_id":"no-such-session", "cwd": new_dir.path()
-    })).await.is_err());
+    assert!(
+        client
+            .request(
+                "session.cwd.set",
+                json!({
+                    "session_id":"no-such-session", "cwd": new_dir.path()
+                })
+            )
+            .await
+            .is_err()
+    );
     // Shape probe: {} lacks session_id/cwd and is refused before any effect.
     assert!(client.request("session.cwd.set", json!({})).await.is_err());
-    assert_eq!(live.engine.lock().await.workspace_root(), canonical_old.as_path());
+    assert_eq!(
+        live.engine.lock().await.workspace_root(),
+        canonical_old.as_path()
+    );
 
     // A running turn refuses the move and the live root stays put.
     lock(&live.view).running = true;
-    let error = client.request("session.cwd.set", json!({
-        "session_id":sid, "cwd": new_dir.path()
-    })).await.unwrap_err();
+    let error = client
+        .request(
+            "session.cwd.set",
+            json!({
+                "session_id":sid, "cwd": new_dir.path()
+            }),
+        )
+        .await
+        .unwrap_err();
     assert!(
         matches!(&error, ClientError::Rpc { code: Some(4001), data, .. } if data["reason"] == "session_busy"),
         "expected session_busy, got {error:?}"
     );
     lock(&live.view).running = false;
-    assert_eq!(live.engine.lock().await.workspace_root(), canonical_old.as_path());
+    assert_eq!(
+        live.engine.lock().await.workspace_root(),
+        canonical_old.as_path()
+    );
 
-    let info = client.request("session.cwd.set", json!({
-        "session_id":sid, "cwd": new_dir.path()
-    })).await.unwrap();
-    assert_eq!(info["cwd"].as_str().unwrap(), canonical_new.to_string_lossy());
+    let info = client
+        .request(
+            "session.cwd.set",
+            json!({
+                "session_id":sid, "cwd": new_dir.path()
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        info["cwd"].as_str().unwrap(),
+        canonical_new.to_string_lossy()
+    );
     // The accessor real turns read now reports the new root.
-    assert_eq!(live.engine.lock().await.workspace_root(), canonical_new.as_path());
-    let readback = client.request("session.info", json!({"session_id":sid})).await.unwrap();
+    assert_eq!(
+        live.engine.lock().await.workspace_root(),
+        canonical_new.as_path()
+    );
+    let readback = client
+        .request("session.info", json!({"session_id":sid}))
+        .await
+        .unwrap();
     assert_eq!(readback["cwd"], info["cwd"]);
 
     let dir = gateway.shared.library.session_dir(&sid).unwrap();
@@ -847,14 +1220,28 @@ async fn session_cwd_set_reroots_the_live_engine_and_resume_honors_it() {
     drop(live);
 
     // Reopen from disk in a fresh gateway: the explicit cwd wins.
-    let gateway = Gateway::start(GatewayConfig::new(&root, Config::from_env())).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(&root, Config::from_env()))
+        .await
+        .unwrap();
     let client = GatewayClient::new(ClientOptions::default());
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
-    let resumed = client.request("session.resume", json!({"session_id":sid})).await.unwrap();
-    assert_eq!(resumed["info"]["cwd"].as_str().unwrap(), canonical_new.to_string_lossy());
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
+    let resumed = client
+        .request("session.resume", json!({"session_id":sid}))
+        .await
+        .unwrap();
+    assert_eq!(
+        resumed["info"]["cwd"].as_str().unwrap(),
+        canonical_new.to_string_lossy()
+    );
     let reopened = gateway.shared.session(&sid).await.unwrap();
-    assert_eq!(reopened.engine.lock().await.workspace_root(), canonical_new.as_path());
+    assert_eq!(
+        reopened.engine.lock().await.workspace_root(),
+        canonical_new.as_path()
+    );
     client.close();
     gateway.shutdown().await.unwrap();
 }
@@ -870,27 +1257,58 @@ async fn session_cwd_set_on_a_project_session_survives_resume() {
     let canonical_project = project_dir.path().canonicalize().unwrap();
     let canonical_outside = outside_dir.path().canonicalize().unwrap();
 
-    let gateway = Gateway::start(GatewayConfig::new(&root, Config::from_env())).await.unwrap();
-    let project = gateway.shared.library
+    let gateway = Gateway::start(GatewayConfig::new(&root, Config::from_env()))
+        .await
+        .unwrap();
+    let project = gateway
+        .shared
+        .library
         .create_project(&canonical_project, Some("Cwd project"), false)
         .unwrap();
     let client = GatewayClient::new(ClientOptions::default());
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
-    let created = client.request("session.create", json!({
-        "title":"Project cwd fixture", "project_id": project.id
-    })).await.unwrap();
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
+    let created = client
+        .request(
+            "session.create",
+            json!({
+                "title":"Project cwd fixture", "project_id": project.id
+            }),
+        )
+        .await
+        .unwrap();
     let sid = created["session_id"].as_str().unwrap().to_owned();
-    client.request("session.resume", json!({"session_id":sid})).await.unwrap();
+    client
+        .request("session.resume", json!({"session_id":sid}))
+        .await
+        .unwrap();
     let live = gateway.shared.session(&sid).await.unwrap();
-    assert_eq!(live.engine.lock().await.workspace_root(), canonical_project.as_path());
+    assert_eq!(
+        live.engine.lock().await.workspace_root(),
+        canonical_project.as_path()
+    );
 
-    let info = client.request("session.cwd.set", json!({
-        "session_id":sid, "cwd": outside_dir.path()
-    })).await.unwrap();
-    assert_eq!(info["cwd"].as_str().unwrap(), canonical_outside.to_string_lossy());
+    let info = client
+        .request(
+            "session.cwd.set",
+            json!({
+                "session_id":sid, "cwd": outside_dir.path()
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        info["cwd"].as_str().unwrap(),
+        canonical_outside.to_string_lossy()
+    );
     assert_eq!(info["project_id"].as_str().unwrap(), project.id);
-    assert_eq!(live.engine.lock().await.workspace_root(), canonical_outside.as_path());
+    assert_eq!(
+        live.engine.lock().await.workspace_root(),
+        canonical_outside.as_path()
+    );
 
     client.close();
     gateway.shutdown().await.unwrap();
@@ -898,15 +1316,29 @@ async fn session_cwd_set_on_a_project_session_survives_resume() {
 
     // Upstream pins an explicit cwd across resume, so the project workspace
     // does not reclaim this session; membership is unchanged.
-    let gateway = Gateway::start(GatewayConfig::new(&root, Config::from_env())).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(&root, Config::from_env()))
+        .await
+        .unwrap();
     let client = GatewayClient::new(ClientOptions::default());
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
-    let resumed = client.request("session.resume", json!({"session_id":sid})).await.unwrap();
-    assert_eq!(resumed["info"]["cwd"].as_str().unwrap(), canonical_outside.to_string_lossy());
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
+    let resumed = client
+        .request("session.resume", json!({"session_id":sid}))
+        .await
+        .unwrap();
+    assert_eq!(
+        resumed["info"]["cwd"].as_str().unwrap(),
+        canonical_outside.to_string_lossy()
+    );
     assert_eq!(resumed["info"]["project_id"].as_str().unwrap(), project.id);
     let reopened = gateway.shared.session(&sid).await.unwrap();
-    assert_eq!(reopened.engine.lock().await.workspace_root(), canonical_outside.as_path());
+    assert_eq!(
+        reopened.engine.lock().await.workspace_root(),
+        canonical_outside.as_path()
+    );
     client.close();
     gateway.shutdown().await.unwrap();
 }
@@ -924,7 +1356,10 @@ async fn replacing_the_provider_announces_a_stale_model_catalog() {
     let client = GatewayClient::new(ClientOptions::default());
     let mut events = client.subscribe();
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
 
     let applied = client
         .request(
@@ -941,7 +1376,9 @@ async fn replacing_the_provider_announces_a_stale_model_catalog() {
     let event = timeout(Duration::from_secs(5), async {
         loop {
             match events.recv().await {
-                Ok(ClientMessage::Event(event)) if event["type"] == "model_catalog.changed" => return event,
+                Ok(ClientMessage::Event(event)) if event["type"] == "model_catalog.changed" => {
+                    return event;
+                }
                 Ok(_) => {}
                 Err(error) => panic!("the client stopped receiving: {error}"),
             }
@@ -949,13 +1386,19 @@ async fn replacing_the_provider_announces_a_stale_model_catalog() {
     })
     .await
     .expect("provider.set must announce the replaced model catalog");
-    assert_eq!(event["payload"], json!({}), "the payload names nothing a client must trust");
-    assert!(event["session_id"].is_null(), "the notice belongs to the gateway, not one session");
+    assert_eq!(
+        event["payload"],
+        json!({}),
+        "the payload names nothing a client must trust"
+    );
+    assert!(
+        event["session_id"].is_null(),
+        "the notice belongs to the gateway, not one session"
+    );
 
     client.close();
     gateway.shutdown().await.unwrap();
 }
-
 
 /// The notice is about the catalog's owner, not about every write: applying the record the
 /// gateway already holds, or only moving the selected model, leaves open pickers alone; a new
@@ -970,7 +1413,7 @@ async fn reapplying_the_same_provider_does_not_announce_the_catalog_again() {
             loop {
                 match events.recv().await {
                     Ok(ClientMessage::Event(event)) if event["type"] == "model_catalog.changed" => {
-                        return Some(event)
+                        return Some(event);
                     }
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
@@ -989,7 +1432,10 @@ async fn reapplying_the_same_provider_does_not_announce_the_catalog_again() {
     let client = GatewayClient::new(ClientOptions::default());
     let mut events = client.subscribe();
     let ticket = gateway.shared.issue_ticket().unwrap();
-    client.connect_local_grant(&gateway.http_url(), &ticket).await.unwrap();
+    client
+        .connect_local_grant(&gateway.http_url(), &ticket)
+        .await
+        .unwrap();
 
     let record = json!({
         "base_url": "https://opencode.ai/inference/go",
@@ -1000,7 +1446,10 @@ async fn reapplying_the_same_provider_does_not_announce_the_catalog_again() {
         "api_base_url": "https://opencode.ai/inference/go/openai/v1",
         "reasoning_efforts": ["low", "high"]
     });
-    client.request("provider.set", record.clone()).await.unwrap();
+    client
+        .request("provider.set", record.clone())
+        .await
+        .unwrap();
     assert!(
         notice(&mut events, Duration::from_secs(5)).await.is_some(),
         "the first write replaces the provider record"
@@ -1009,7 +1458,9 @@ async fn reapplying_the_same_provider_does_not_announce_the_catalog_again() {
     // The identical endpoint, model and credential again: nothing changed, no notice.
     client.request("provider.set", record).await.unwrap();
     assert!(
-        notice(&mut events, Duration::from_millis(750)).await.is_none(),
+        notice(&mut events, Duration::from_millis(750))
+            .await
+            .is_none(),
         "an identical write leaves the catalog alone"
     );
 
@@ -1030,7 +1481,9 @@ async fn reapplying_the_same_provider_does_not_announce_the_catalog_again() {
         .await
         .unwrap();
     assert!(
-        notice(&mut events, Duration::from_millis(750)).await.is_none(),
+        notice(&mut events, Duration::from_millis(750))
+            .await
+            .is_none(),
         "moving the selected model is not a catalog change"
     );
 
@@ -1053,8 +1506,15 @@ async fn reapplying_the_same_provider_does_not_announce_the_catalog_again() {
     let event = notice(&mut events, Duration::from_secs(5))
         .await
         .expect("a changed route announces the catalog");
-    assert_eq!(event["payload"], json!({}), "the payload names nothing a client must trust");
-    assert!(event["session_id"].is_null(), "the notice belongs to the gateway, not one session");
+    assert_eq!(
+        event["payload"],
+        json!({}),
+        "the payload names nothing a client must trust"
+    );
+    assert!(
+        event["session_id"].is_null(),
+        "the notice belongs to the gateway, not one session"
+    );
 
     client.close();
     gateway.shutdown().await.unwrap();

@@ -90,7 +90,8 @@ impl Shared {
         let prepared_request = request.clone();
         let prepared_target = target_name.map(str::to_owned);
         let (retained, target, description_limit) = tokio::task::spawn_blocking(move || {
-            let description_limit = mercury_engine::managed_skills::description_limit(&prepared_root);
+            let description_limit =
+                mercury_engine::managed_skills::description_limit(&prepared_root);
             if let Some((key, fingerprint)) = &prepared_request
                 && let Some(review) = prepared_store
                     .command_review(key, fingerprint)

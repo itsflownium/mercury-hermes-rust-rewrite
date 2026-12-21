@@ -50,15 +50,21 @@ fn hello_watermarks(params: &Value) -> Result<BTreeMap<String, u64>, RpcError> {
         Some(Value::Object(fields)) if fields.len() <= MAX_HELLO_MAP => {
             for (session_id, cursor) in fields {
                 if session_id.is_empty() || session_id.len() > MAX_HELLO_FIELD_BYTES {
-                    return Err(RpcError::invalid("watermark session identifiers must contain 1–256 bytes"));
+                    return Err(RpcError::invalid(
+                        "watermark session identifiers must contain 1–256 bytes",
+                    ));
                 }
-                let cursor = cursor
-                    .as_u64()
-                    .ok_or_else(|| RpcError::invalid("watermarks must map sessions to integer sequences"))?;
+                let cursor = cursor.as_u64().ok_or_else(|| {
+                    RpcError::invalid("watermarks must map sessions to integer sequences")
+                })?;
                 watermarks.insert(session_id.clone(), cursor);
             }
         }
-        _ => return Err(RpcError::invalid("watermarks must map sessions to integer sequences")),
+        _ => {
+            return Err(RpcError::invalid(
+                "watermarks must map sessions to integer sequences",
+            ));
+        }
     }
     Ok(watermarks)
 }
@@ -70,16 +76,26 @@ fn hello_strings(params: &Value, field: &str) -> Result<BTreeMap<String, String>
         Some(Value::Object(fields)) if fields.len() <= MAX_HELLO_MAP => {
             for (key, value) in fields {
                 if key.is_empty() || key.len() > MAX_HELLO_FIELD_BYTES {
-                    return Err(RpcError::invalid("hello session identifiers must contain 1–256 bytes"));
+                    return Err(RpcError::invalid(
+                        "hello session identifiers must contain 1–256 bytes",
+                    ));
                 }
                 let value = value
                     .as_str()
                     .filter(|value| value.len() <= MAX_HELLO_FIELD_BYTES)
-                    .ok_or_else(|| RpcError::invalid("hello session maps must map sessions to strings of up to 256 bytes"))?;
+                    .ok_or_else(|| {
+                        RpcError::invalid(
+                            "hello session maps must map sessions to strings of up to 256 bytes",
+                        )
+                    })?;
                 values.insert(key.clone(), value.to_owned());
             }
         }
-        _ => return Err(RpcError::invalid("hello session maps must map sessions to strings")),
+        _ => {
+            return Err(RpcError::invalid(
+                "hello session maps must map sessions to strings",
+            ));
+        }
     }
     Ok(values)
 }
@@ -93,7 +109,10 @@ fn hello_capabilities(params: &Value) -> Result<(), RpcError> {
     match params.get("capabilities") {
         None | Some(Value::Null) => Ok(()),
         Some(Value::Object(fields)) => {
-            if fields.keys().any(|key| !CAPABILITY_KEYS.contains(&key.as_str())) {
+            if fields
+                .keys()
+                .any(|key| !CAPABILITY_KEYS.contains(&key.as_str()))
+            {
                 return Err(invalid());
             }
             for flag in ["server_requests", "desktop_local"] {
@@ -109,7 +128,9 @@ fn hello_capabilities(params: &Value) -> Result<(), RpcError> {
                 let Some(client) = client.as_object() else {
                     return Err(invalid());
                 };
-                if client.keys().any(|key| !CLIENT_KEYS.contains(&key.as_str()))
+                if client
+                    .keys()
+                    .any(|key| !CLIENT_KEYS.contains(&key.as_str()))
                     || client.values().any(|value| !value.is_string())
                 {
                     return Err(invalid());
@@ -147,7 +168,9 @@ impl Shared {
                 value
                     .as_str()
                     .filter(|epoch| epoch.len() <= MAX_HELLO_FIELD_BYTES)
-                    .ok_or_else(|| RpcError::invalid("replay_epoch must be a string of up to 256 bytes"))
+                    .ok_or_else(|| {
+                        RpcError::invalid("replay_epoch must be a string of up to 256 bytes")
+                    })
             })
             .transpose()?;
         let watermarks = hello_watermarks(params)?;
@@ -158,7 +181,10 @@ impl Shared {
         let mut rows = Vec::new();
         let mut bytes_left = MAX_HELLO_REPLAY_BYTES;
         for (session_id, cursor) in watermarks {
-            if peer.grant().is_some_and(|grant| !grant.sessions.contains(&session_id)) {
+            if peer
+                .grant()
+                .is_some_and(|grant| !grant.sessions.contains(&session_id))
+            {
                 continue;
             }
             if peer
@@ -167,9 +193,9 @@ impl Shared {
             {
                 continue;
             }
-            let profile_stale = session_profiles
-                .get(&session_id)
-                .is_some_and(|profile| profile != &self.profile_id && profile != &self.profile_name);
+            let profile_stale = session_profiles.get(&session_id).is_some_and(|profile| {
+                profile != &self.profile_id && profile != &self.profile_name
+            });
             let live = self.sessions.lock().await.get(&session_id).cloned();
             match live {
                 Some(session) => {

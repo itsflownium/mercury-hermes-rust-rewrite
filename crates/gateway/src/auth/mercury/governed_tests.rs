@@ -1,4 +1,5 @@
 use super::*;
+use crate::teams::{general_scope, resource_scope};
 use mercury_reliquary_plugin::{
     ConfiguredRuntime, CoreEmbeddingNormalization, EmbeddingEndpoint, EmbeddingEndpointError,
     GeneralEndpoint, GeneralEndpointError, GovernedClient, GovernedDaemon, GovernedRelOperation,
@@ -6,7 +7,6 @@ use mercury_reliquary_plugin::{
     HostedEmbeddingInputSemantics, HostedInferenceIdentity, MemoryFixtureGateway, OwnerGrant,
     OwnerId, Phylactery, Rel, SwitchboardEmbeddingMode, TrustedHostAdmission, enrolled_fixture_rel,
 };
-use crate::teams::{general_scope, resource_scope};
 use reliquary_governance::{
     Assignment, HostAction, MemberId, MembershipSource, Permission, PhyOwnerId, PolicyChange,
     PolicyMutation, RelOwnerId, RequestId, RoleDefinition, RoleId, ScopeDefinition, ScopeKind,
@@ -176,10 +176,7 @@ async fn check_governed_roster_capture(legacy_settled_receipt: bool) {
         .teams
         .initialize(
             ISSUER,
-            reliquary_governance::VerifiedIdentity::from_verified_claims(
-                ISSUER,
-                "verified-owner",
-            ),
+            reliquary_governance::VerifiedIdentity::from_verified_claims(ISSUER, "verified-owner"),
         )
         .unwrap();
     let recovery = policy.trusted_recovery_actor().unwrap();
@@ -524,7 +521,13 @@ async fn check_governed_roster_capture(legacy_settled_receipt: bool) {
             let session = shared.session(&group.id).await.unwrap();
             let mut view = lock(&session.view);
             let mut authority = view.authority.clone();
-            let first = authority.receipts.front_mut().unwrap().capture.as_mut().unwrap();
+            let first = authority
+                .receipts
+                .front_mut()
+                .unwrap()
+                .capture
+                .as_mut()
+                .unwrap();
             assert!(first.receipt.is_some() && !first.settled);
             first.settled = true;
             authority.persist(&session.writer, None).unwrap();
@@ -539,7 +542,10 @@ async fn check_governed_roster_capture(legacy_settled_receipt: bool) {
     assert_eq!(bot_source.owner, bot_rel);
     assert_eq!(group_source.owner, group_rel);
 
-    for (chat, source, text) in [(&bot, &bot_source, bot_text), (&group, &group_source, group_text)] {
+    for (chat, source, text) in [
+        (&bot, &bot_source, bot_text),
+        (&group, &group_source, group_text),
+    ] {
         let exact = rpc(
             "plugins.memory.source_read",
             json!({"session_id":chat.id,"admission_id":source.first_admission}),
@@ -553,16 +559,27 @@ async fn check_governed_roster_capture(legacy_settled_receipt: bool) {
         );
     }
 
-    let group_archive_params = json!({"session_id":group.id,"query":group_text,"include_related":true});
-    let group_archive = rpc("plugins.memory.archive_search", group_archive_params.clone()).await.unwrap();
-    assert!(
-        group_archive["hits"].as_array().unwrap().iter().any(|hit| {
-            hit["text"].as_str().is_some_and(|text| text.contains(group_text) && !text.contains(bot_text))
-        })
-    );
+    let group_archive_params =
+        json!({"session_id":group.id,"query":group_text,"include_related":true});
+    let group_archive = rpc(
+        "plugins.memory.archive_search",
+        group_archive_params.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(group_archive["hits"].as_array().unwrap().iter().any(|hit| {
+        hit["text"]
+            .as_str()
+            .is_some_and(|text| text.contains(group_text) && !text.contains(bot_text))
+    }));
     assert_eq!(
-        rpc("plugins.memory.archive_search", json!({"session_id":general.id,"query":group_text}))
-            .await.unwrap_err().code,
+        rpc(
+            "plugins.memory.archive_search",
+            json!({"session_id":general.id,"query":group_text})
+        )
+        .await
+        .unwrap_err()
+        .code,
         4403
     );
 
@@ -597,8 +614,13 @@ async fn check_governed_roster_capture(legacy_settled_receipt: bool) {
         4403
     );
     assert_eq!(
-        rpc("plugins.memory.archive_search", group_archive_params.clone())
-            .await.unwrap_err().code,
+        rpc(
+            "plugins.memory.archive_search",
+            group_archive_params.clone()
+        )
+        .await
+        .unwrap_err()
+        .code,
         4403
     );
     let bot_source_params = json!({"session_id":bot.id,"admission_id":bot_source.first_admission});
@@ -610,12 +632,29 @@ async fn check_governed_roster_capture(legacy_settled_receipt: bool) {
 
     let params = json!({"session_id":group.id});
     rpc("session.close", params.clone()).await.unwrap();
-    rpc("catalog.session.set", json!({"session_id":group.id,"archived":true})).await.unwrap();
-    let archived = rpc("plugins.memory.archive_search", group_archive_params.clone()).await.unwrap();
+    rpc(
+        "catalog.session.set",
+        json!({"session_id":group.id,"archived":true}),
+    )
+    .await
+    .unwrap();
+    let archived = rpc(
+        "plugins.memory.archive_search",
+        group_archive_params.clone(),
+    )
+    .await
+    .unwrap();
     assert!(archived["hits"].as_array().unwrap().iter().any(|hit| {
-        hit["text"].as_str().is_some_and(|text| text.contains(group_text))
+        hit["text"]
+            .as_str()
+            .is_some_and(|text| text.contains(group_text))
     }));
-    rpc("catalog.session.set", json!({"session_id":group.id,"archived":false})).await.unwrap();
+    rpc(
+        "catalog.session.set",
+        json!({"session_id":group.id,"archived":false}),
+    )
+    .await
+    .unwrap();
     let snapshot = rpc("session.resume", params.clone()).await.unwrap();
     let rewind = json!({
         "session_id":group.id, "operation":"rewind", "request_id":"fixture-group-rewind",
@@ -658,13 +697,17 @@ async fn check_governed_roster_capture(legacy_settled_receipt: bool) {
     .await
     .unwrap();
     assert_eq!(
-        rpc("plugins.memory.source_read", group_source_params.clone()).await.unwrap(),
+        rpc("plugins.memory.source_read", group_source_params.clone())
+            .await
+            .unwrap(),
         prior,
     );
     let deleted = rpc("catalog.session.delete", params).await.unwrap();
     assert_eq!(
         rpc("plugins.memory.archive_search", group_archive_params)
-            .await.unwrap_err().code,
+            .await
+            .unwrap_err()
+            .code,
         4403
     );
     assert_eq!(deleted["deleted"], true);
@@ -686,7 +729,11 @@ async fn check_governed_roster_capture(legacy_settled_receipt: bool) {
             .is_null()
     );
     assert!(shared.library.session(&group.id).is_err());
-    assert!(rpc("plugins.memory.source_read", group_source_params).await.is_err());
+    assert!(
+        rpc("plugins.memory.source_read", group_source_params)
+            .await
+            .is_err()
+    );
     let surviving_bot = rpc("plugins.memory.source_read", bot_source_params)
         .await
         .unwrap();
@@ -732,7 +779,9 @@ async fn await_capture_marker(
         loop {
             if let Some(record) = memory_capture::read_committed(summary).unwrap()
                 && let Some(authority) = record.authority
-                && authority.receipts.get(index)
+                && authority
+                    .receipts
+                    .get(index)
                     .and_then(|receipt| receipt.capture.as_ref())
                     .is_some_and(&ready)
             {

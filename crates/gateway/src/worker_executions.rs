@@ -487,9 +487,11 @@ fn settle_receipt(
     operation: &str,
     result: &Value,
 ) {
-    if let Some(receipt) = file.receipts.iter_mut().find(|receipt| {
-        receipt.execution_id == execution_id && receipt.sequence == sequence
-    }) {
+    if let Some(receipt) = file
+        .receipts
+        .iter_mut()
+        .find(|receipt| receipt.execution_id == execution_id && receipt.sequence == sequence)
+    {
         receipt.result = result.clone();
         receipt.pending = false;
     }
@@ -619,12 +621,11 @@ impl Registry {
             // An existing but empty file means the registry was truncated
             // outside the atomic save: forgetting terminal fences and
             // sequence state would silently reopen settled writes.
-            Ok(raw) if raw.trim().is_empty() => Err(RpcError::internal(
-                "Worker registry file is empty",
-            )),
+            Ok(raw) if raw.trim().is_empty() => {
+                Err(RpcError::internal("Worker registry file is empty"))
+            }
             Ok(raw) => {
-                let file: RegistryFile =
-                    serde_json::from_str(&raw).map_err(RpcError::internal)?;
+                let file: RegistryFile = serde_json::from_str(&raw).map_err(RpcError::internal)?;
                 if file.version > 1 {
                     return Err(RpcError::internal(format!(
                         "Worker registry format {} is newer than this build supports",
@@ -1032,7 +1033,14 @@ impl Registry {
                     return Err(error);
                 }
             };
-            settle_receipt(file, execution_id, session_id, sequence, &operation, &result);
+            settle_receipt(
+                file,
+                execution_id,
+                session_id,
+                sequence,
+                &operation,
+                &result,
+            );
             Ok(result)
         })
     }
@@ -1448,7 +1456,12 @@ impl Shared {
                     let admissions = lock(&shared.admissions);
                     shared.require_admission()?;
                     let view = lock(&session.view);
-                    let busy = view.running || view.authority.receipts.iter().any(|r| r.status != "terminal");
+                    let busy = view.running
+                        || view
+                            .authority
+                            .receipts
+                            .iter()
+                            .any(|r| r.status != "terminal");
                     let generation = view.generation;
                     guards = Some((admissions, view));
                     Ok((generation, busy))

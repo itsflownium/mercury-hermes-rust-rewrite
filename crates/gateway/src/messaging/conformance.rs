@@ -2,32 +2,27 @@ use super::{store, test_support::Model, *};
 use crate::{RunningGateway, Settings, lock};
 use mercury_engine::CancellationToken;
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
+use std::{fs, path::Path, sync::Arc, time::Duration};
 use tempfile::TempDir;
 use tokio::{
     sync::oneshot,
     time::{Instant, sleep, timeout},
 };
 
-#[path = "conformance_stock.rs"]
-mod stock;
-#[path = "conformance_quotes.rs"]
-mod quote_conformance;
-#[path = "media_conformance.rs"]
-mod media_conformance;
-#[path = "reply_file_conformance.rs"]
-mod reply_file_conformance;
-#[path = "protection_conformance.rs"]
-mod protection_conformance;
 #[path = "effects_conformance.rs"]
 mod effects_conformance;
 #[path = "import_review_conformance.rs"]
 mod import_review_conformance;
+#[path = "media_conformance.rs"]
+mod media_conformance;
+#[path = "protection_conformance.rs"]
+mod protection_conformance;
+#[path = "conformance_quotes.rs"]
+mod quote_conformance;
+#[path = "reply_file_conformance.rs"]
+mod reply_file_conformance;
+#[path = "conformance_stock.rs"]
+mod stock;
 
 const LIMIT: Duration = Duration::from_secs(12);
 
@@ -220,7 +215,12 @@ impl Adapter for Fixture {
             .map(|(index, body)| DeliveryPart {
                 room: intent.room.clone(),
                 effect: match &body {
-                    DeliveryBody::Retire { marker } => Effect { operation: EffectOperation::Retire { marker: marker.clone() }, ..Default::default() },
+                    DeliveryBody::Retire { marker } => Effect {
+                        operation: EffectOperation::Retire {
+                            marker: marker.clone(),
+                        },
+                        ..Default::default()
+                    },
                     _ => Effect::default(),
                 },
                 body,
@@ -376,9 +376,15 @@ fn prompt_id(attempt: &SendAttempt) -> &str {
 
 mod report_fixture {
     use futures_util::future::BoxFuture;
-    use mercury_engine::{Config, models::{ConfiguredEndpoint, Model as CatalogModel, ModelRoute, ProviderCatalog}};
+    use mercury_engine::{
+        Config,
+        models::{ConfiguredEndpoint, Model as CatalogModel, ModelRoute, ProviderCatalog},
+    };
     use reqwest::Client;
-    use std::{path::Path, sync::atomic::{AtomicUsize, Ordering}};
+    use std::{
+        path::Path,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
     use tokio::sync::Semaphore;
 
     pub(super) struct ReportFixture {
@@ -388,25 +394,56 @@ mod report_fixture {
     }
 
     impl ProviderCatalog for ReportFixture {
-        fn cached(&self, _: &Config) -> Option<Vec<CatalogModel>> { None }
-        fn discover<'a>(&self, _: &'a Config, _: &'a Client, _: bool) -> BoxFuture<'a, anyhow::Result<Vec<CatalogModel>>> {
+        fn cached(&self, _: &Config) -> Option<Vec<CatalogModel>> {
+            None
+        }
+        fn discover<'a>(
+            &self,
+            _: &'a Config,
+            _: &'a Client,
+            _: bool,
+        ) -> BoxFuture<'a, anyhow::Result<Vec<CatalogModel>>> {
             Box::pin(async { Ok(Vec::new()) })
         }
-        fn route<'a>(&self, _: &'a Config, _: &'a Client, _: Option<&'a str>) -> BoxFuture<'a, ModelRoute> {
+        fn route<'a>(
+            &self,
+            _: &'a Config,
+            _: &'a Client,
+            _: Option<&'a str>,
+        ) -> BoxFuture<'a, ModelRoute> {
             Box::pin(async { ModelRoute::default() })
         }
-        fn context_length(&self, _: &Config) -> Option<u64> { None }
+        fn context_length(&self, _: &Config) -> Option<u64> {
+            None
+        }
         fn identity(&self, config: &Config) -> Option<[u8; 32]> {
             (config.api_key == "proxy-fixture").then_some([7; 32])
         }
-        fn group_label<'a>(&self, group: &'a str) -> &'a str { group }
-        fn report<'a>(&self, _: &'a Config, _: &'a Client, _: Option<&'a str>, _: bool, _: bool)
-            -> BoxFuture<'a, anyhow::Result<String>> {
+        fn group_label<'a>(&self, group: &'a str) -> &'a str {
+            group
+        }
+        fn report<'a>(
+            &self,
+            _: &'a Config,
+            _: &'a Client,
+            _: Option<&'a str>,
+            _: bool,
+            _: bool,
+        ) -> BoxFuture<'a, anyhow::Result<String>> {
             Box::pin(async { unreachable!("The gateway should dispatch the provider command") })
         }
-        fn endpoints(&self, _: &Path) -> Vec<ConfiguredEndpoint> { Vec::new() }
-        fn credential_variables(&self, _: &Path) -> Vec<String> { Vec::new() }
-        fn command<'a>(&self, _: &'a Path, _: Config, args: &'a str) -> BoxFuture<'a, anyhow::Result<String>> {
+        fn endpoints(&self, _: &Path) -> Vec<ConfiguredEndpoint> {
+            Vec::new()
+        }
+        fn credential_variables(&self, _: &Path) -> Vec<String> {
+            Vec::new()
+        }
+        fn command<'a>(
+            &self,
+            _: &'a Path,
+            _: Config,
+            args: &'a str,
+        ) -> BoxFuture<'a, anyhow::Result<String>> {
             Box::pin(async move {
                 assert_eq!(args, "quota lab devin");
                 if REPORT.calls.fetch_add(1, Ordering::SeqCst) == 0 {
@@ -437,22 +474,43 @@ async fn cpa_channel_report_is_operator_only_and_keeps_other_messages_moving() {
     let driver = Driver::new(Transport::Push, "cpa-account", false);
     let mut access = policy();
     access.users.insert("bob".into());
-    let gateway = model.gateway(root.path(), vec![driver.config(access)]).await;
+    let gateway = model
+        .gateway(root.path(), vec![driver.config(access)])
+        .await;
     let ingress = driver.ready().await;
     let report = |id, private| InboundEvent {
-        body: InboundBody::Command(Command::Cpa { args: "quota lab devin".into(), private }),
+        body: InboundBody::Command(Command::Cpa {
+            args: "quota lab devin".into(),
+            private,
+        }),
         ..dm(id, "dm", "")
     };
 
     let mut denied = report("denied-cpa", false);
     denied.sender.id = "bob".into();
-    assert_eq!(driver.push(denied).await.disposition, Disposition::Forbidden);
+    assert_eq!(
+        driver.push(denied).await.disposition,
+        Disposition::Forbidden
+    );
     assert_eq!(REPORT.calls.load(Ordering::SeqCst), 0);
 
     let public = report("public-cpa", false);
-    assert_eq!(driver.push(public.clone()).await.disposition, Disposition::Accepted);
-    timeout(LIMIT, REPORT.started.acquire()).await.unwrap().unwrap().forget();
-    assert_eq!(driver.push(dm("independent-chat", "other-dm", "hello")).await.disposition, Disposition::Accepted);
+    assert_eq!(
+        driver.push(public.clone()).await.disposition,
+        Disposition::Accepted
+    );
+    timeout(LIMIT, REPORT.started.acquire())
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    assert_eq!(
+        driver
+            .push(dm("independent-chat", "other-dm", "hello"))
+            .await
+            .disposition,
+        Disposition::Accepted
+    );
     assert_eq!(reply(&driver.sent().await.attempt), "answer hello");
     assert_eq!(model.requests().len(), 1);
 
@@ -464,37 +522,74 @@ async fn cpa_channel_report_is_operator_only_and_keeps_other_messages_moving() {
     assert!(driver.push(public).await.repeated);
 
     let private = report("private-cpa", true);
-    assert_eq!(driver.push(private.clone()).await.disposition, Disposition::Accepted);
+    assert_eq!(
+        driver.push(private.clone()).await.disposition,
+        Disposition::Accepted
+    );
     let outcome = timeout(LIMIT, async {
         loop {
-            if let Some(outcome) = ingress.invocation_outcome(private.id.clone(), private.room.clone(), private.sender.clone()).await.unwrap() {
+            if let Some(outcome) = ingress
+                .invocation_outcome(
+                    private.id.clone(),
+                    private.room.clone(),
+                    private.sender.clone(),
+                )
+                .await
+                .unwrap()
+            {
                 break outcome;
             }
             sleep(Duration::from_millis(20)).await;
         }
-    }).await.unwrap();
-    assert!(matches!(outcome, InvocationOutcome::CpaReport { text } if text.contains("day 41% used")));
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(outcome, InvocationOutcome::CpaReport { text } if text.contains("day 41% used"))
+    );
     assert_eq!(REPORT.calls.load(Ordering::SeqCst), 2);
     assert_eq!(model.requests().len(), 1);
     assert!(driver.sent.try_recv().is_err());
 
-    assert_eq!(driver.push(dm("active-turn", "dm", "steer wait")).await.disposition, Disposition::Accepted);
+    assert_eq!(
+        driver
+            .push(dm("active-turn", "dm", "steer wait"))
+            .await
+            .disposition,
+        Disposition::Accepted
+    );
     timeout(LIMIT, async {
         while model.requests().len() < 2 {
             sleep(Duration::from_millis(20)).await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let busy = report("busy-cpa", true);
-    assert_eq!(driver.push(busy.clone()).await.disposition, Disposition::Accepted);
+    assert_eq!(
+        driver.push(busy.clone()).await.disposition,
+        Disposition::Accepted
+    );
     let outcome = timeout(LIMIT, async {
         loop {
-            if let Some(outcome) = ingress.invocation_outcome(busy.id.clone(), busy.room.clone(), busy.sender.clone()).await.unwrap() {
+            if let Some(outcome) = ingress
+                .invocation_outcome(busy.id.clone(), busy.room.clone(), busy.sender.clone())
+                .await
+                .unwrap()
+            {
                 break outcome;
             }
             sleep(Duration::from_millis(20)).await;
         }
-    }).await.unwrap();
-    assert_eq!(outcome, InvocationOutcome::CpaReport { text: crate::cpa_status::BUSY.into() });
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        outcome,
+        InvocationOutcome::CpaReport {
+            text: crate::cpa_status::BUSY.into()
+        }
+    );
     assert_eq!(REPORT.calls.load(Ordering::SeqCst), 2);
 
     let mut idle = report("idle-cpa", false);
@@ -617,9 +712,16 @@ async fn drain_fences_channel_intake_while_a_committed_send_settles() {
     let root = TempDir::new().unwrap();
     let model = Model::new().await;
     let poll = Driver::new(Transport::Poll, "drain-account", true);
-    let gateway = model.gateway(root.path(), vec![poll.config(policy())]).await;
+    let gateway = model
+        .gateway(root.path(), vec![poll.config(policy())])
+        .await;
     let ingress = poll.ready().await;
-    assert_eq!(poll.push(dm("before-drain", "one", "before drain")).await.disposition, Disposition::Accepted);
+    assert_eq!(
+        poll.push(dm("before-drain", "one", "before drain"))
+            .await
+            .disposition,
+        Disposition::Accepted
+    );
     let sent = poll.sent().await;
     let delivery_id = sent.attempt.delivery_id.clone();
 
@@ -627,19 +729,29 @@ async fn drain_fences_channel_intake_while_a_committed_send_settles() {
         let _admissions = lock(&gateway.shared.admissions);
         gateway.shared.admission_paused.cancel();
     }
-    let refused = poll.frame(vec![dm("during-drain", "two", "during drain")], Some(Advance {
-        stream: "drain".into(),
-        previous: None,
-        checkpoint: "would-be-next".into(),
-    })).await;
+    let refused = poll
+        .frame(
+            vec![dm("during-drain", "two", "during drain")],
+            Some(Advance {
+                stream: "drain".into(),
+                previous: None,
+                checkpoint: "would-be-next".into(),
+            }),
+        )
+        .await;
     assert!(matches!(refused, Err(GatewayError::TemporarilyUnavailable)));
     assert_eq!(ingress.checkpoint("drain".into()).await.unwrap(), None);
-    assert!(timeout(LIMIT, gateway.shared.messaging.drain_pending()).await.unwrap());
+    assert!(
+        timeout(LIMIT, gateway.shared.messaging.drain_pending())
+            .await
+            .unwrap()
+    );
 
     sent.finish(confirmed("drained"));
     status(&gateway, |s| {
         delivery(s, &delivery_id, 0).is_some_and(|part| part["part_state"] == "sent")
-    }).await;
+    })
+    .await;
     timeout(LIMIT, async {
         while gateway.shared.messaging.drain_pending().await {
             sleep(Duration::from_millis(20)).await;
@@ -857,12 +969,15 @@ async fn channel_room_approval_override_is_reported_while_running_then_profile_m
     assert_eq!(active["running"], true);
     {
         let view = lock(&session.view);
-        let mut updates = view.replay.iter().filter(|event| {
-            event["type"] == "session.info" && event["payload"]["running"] == true
-        });
+        let mut updates = view
+            .replay
+            .iter()
+            .filter(|event| event["type"] == "session.info" && event["payload"]["running"] == true);
         let preparing = updates.next().expect("session info while preparing");
         assert_eq!(preparing["payload"]["approval_mode"], "unknown");
-        let executing = updates.next_back().expect("session info after selecting settings");
+        let executing = updates
+            .next_back()
+            .expect("session info after selecting settings");
         assert_eq!(executing["payload"]["approval_mode"], "manual");
     }
 
@@ -1347,11 +1462,7 @@ async fn reopens_durable_intake_queue_claim_and_committed_result() {
         if index >= 2 {
             let claimed = before
                 .shared
-                .claim_channel(
-                    &session,
-                    &id,
-                    crate::authority::ChannelExecution::default(),
-                )
+                .claim_channel(&session, &id, crate::authority::ChannelExecution::default())
                 .unwrap()
                 .unwrap();
             if index == 3 {
@@ -1390,19 +1501,25 @@ async fn reopens_durable_intake_queue_claim_and_committed_result() {
     .unwrap();
     let pending = db.ready_deliveries(&connection, 1).unwrap().remove(0);
     assert_eq!(
-        db.claim(&connection, "crashed-generation", &pending, &store::OutboundPolicy {
-            now: 1,
-            installation: None,
-            visibility: EffectVisibility::default(),
-            protection: None,
-            submitted: false,
-            transport: None,
-            subsets: false,
-            retransmission: false,
-        }, true)
-            .unwrap()
-            .unwrap()
-            .attempt,
+        db.claim(
+            &connection,
+            "crashed-generation",
+            &pending,
+            &store::OutboundPolicy {
+                now: 1,
+                installation: None,
+                visibility: EffectVisibility::default(),
+                protection: None,
+                submitted: false,
+                transport: None,
+                subsets: false,
+                retransmission: false,
+            },
+            true
+        )
+        .unwrap()
+        .unwrap()
+        .attempt,
         1
     );
     db.mark(route, "sending", "done", None).unwrap();
@@ -1599,98 +1716,277 @@ async fn scheduled_inbox_and_channel_jobs_isolate_destinations_and_sync_across_c
     let other_client = make_peer("other", true);
 
     // 1. Schedule one Inbox job and one channel-bound job.
-    let inbox_job = gateway.shared.dispatch("cron.manage", &json!({
-        "action": "create", "name": "Daily Inbox Digest", "prompt": "inbox summary",
-        "schedule": "every 1h", "deliver": "inbox"
-    }), &client_a).await.unwrap();
+    let inbox_job = gateway
+        .shared
+        .dispatch(
+            "cron.manage",
+            &json!({
+                "action": "create", "name": "Daily Inbox Digest", "prompt": "inbox summary",
+                "schedule": "every 1h", "deliver": "inbox"
+            }),
+            &client_a,
+        )
+        .await
+        .unwrap();
     let inbox_job_id = inbox_job["job_id"].as_str().unwrap().to_owned();
-    let channel_job = gateway.shared.dispatch("cron.manage", &json!({
-        "action": "create", "name": "Channel Alert", "prompt": "channel alert",
-        "schedule": "every 1h", "deliver": destination
-    }), &client_a).await.unwrap();
+    let channel_job = gateway
+        .shared
+        .dispatch(
+            "cron.manage",
+            &json!({
+                "action": "create", "name": "Channel Alert", "prompt": "channel alert",
+                "schedule": "every 1h", "deliver": destination
+            }),
+            &client_a,
+        )
+        .await
+        .unwrap();
     let channel_job_id = channel_job["job_id"].as_str().unwrap().to_owned();
 
-    gateway.shared.dispatch("cron.manage", &json!({"action": "run", "name": inbox_job_id}), &client_a).await.unwrap();
+    gateway
+        .shared
+        .dispatch(
+            "cron.manage",
+            &json!({"action": "run", "name": inbox_job_id}),
+            &client_a,
+        )
+        .await
+        .unwrap();
     let inbox_item = timeout(Duration::from_secs(10), async {
         loop {
-            let list = gateway.shared.dispatch("inbox.list", &json!({}), &client_a).await.unwrap();
-            if list["items"].as_array().is_some_and(|items| !items.is_empty()) {
+            let list = gateway
+                .shared
+                .dispatch("inbox.list", &json!({}), &client_a)
+                .await
+                .unwrap();
+            if list["items"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+            {
                 break list;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     assert_eq!(inbox_item["items"].as_array().unwrap().len(), 1);
     assert_eq!(inbox_item["unread_count"], 1);
     let item = &inbox_item["items"][0];
     assert_eq!(item["job_id"], inbox_job_id);
     assert_eq!(item["job_name"], "Daily Inbox Digest");
-    assert!(item["output"].as_str().unwrap().contains("answer inbox summary"));
-    assert!(item["session_id"].as_str().is_some(), "item links its run chat");
-    assert!(item["routine_session_id"].as_str().is_some(), "item links its originating routine chat");
-    assert!(timeout(Duration::from_millis(250), push.sent.recv()).await.is_err(), "Inbox job must not emit to external channel");
+    assert!(
+        item["output"]
+            .as_str()
+            .unwrap()
+            .contains("answer inbox summary")
+    );
+    assert!(
+        item["session_id"].as_str().is_some(),
+        "item links its run chat"
+    );
+    assert!(
+        item["routine_session_id"].as_str().is_some(),
+        "item links its originating routine chat"
+    );
+    assert!(
+        timeout(Duration::from_millis(250), push.sent.recv())
+            .await
+            .is_err(),
+        "Inbox job must not emit to external channel"
+    );
 
     // Channel-bound job delivers only to its channel and creates no Inbox item.
-    gateway.shared.dispatch("cron.manage", &json!({"action": "run", "name": channel_job_id}), &client_a).await.unwrap();
+    gateway
+        .shared
+        .dispatch(
+            "cron.manage",
+            &json!({"action": "run", "name": channel_job_id}),
+            &client_a,
+        )
+        .await
+        .unwrap();
     let sent = push.sent().await;
     assert_eq!(sent.attempt.payload.room.chat, "destination");
     assert_eq!(reply(&sent.attempt), "answer channel alert");
-    assert_eq!(gateway.shared.dispatch("inbox.list", &json!({}), &client_a).await.unwrap()["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        gateway
+            .shared
+            .dispatch("inbox.list", &json!({}), &client_a)
+            .await
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     // 2. Two clients on the same profile share read state; another profile cannot see or acknowledge it.
     let item_id = item["id"].as_str().unwrap().to_owned();
-    let seen_by_b = gateway.shared.dispatch("inbox.list", &json!({}), &client_b).await.unwrap();
+    let seen_by_b = gateway
+        .shared
+        .dispatch("inbox.list", &json!({}), &client_b)
+        .await
+        .unwrap();
     assert_eq!(seen_by_b["unread_count"], 1);
     assert_eq!(seen_by_b["items"][0]["id"], item_id);
 
-    let ack = gateway.shared.dispatch("inbox.read", &json!({"id": item_id, "read": true}), &client_a).await.unwrap();
+    let ack = gateway
+        .shared
+        .dispatch(
+            "inbox.read",
+            &json!({"id": item_id, "read": true}),
+            &client_a,
+        )
+        .await
+        .unwrap();
     assert_eq!(ack["unread"], false);
-    assert_eq!(gateway.shared.dispatch("inbox.list", &json!({}), &client_b).await.unwrap()["unread_count"], 0);
+    assert_eq!(
+        gateway
+            .shared
+            .dispatch("inbox.list", &json!({}), &client_b)
+            .await
+            .unwrap()["unread_count"],
+        0
+    );
 
-    assert_eq!(other_gateway.shared.dispatch("inbox.list", &json!({}), &other_client).await.unwrap()["items"].as_array().unwrap().len(), 0);
-    let foreign_ack = other_gateway.shared.dispatch("inbox.read", &json!({"id": item_id, "read": false}), &other_client).await.unwrap_err();
+    assert_eq!(
+        other_gateway
+            .shared
+            .dispatch("inbox.list", &json!({}), &other_client)
+            .await
+            .unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let foreign_ack = other_gateway
+        .shared
+        .dispatch(
+            "inbox.read",
+            &json!({"id": item_id, "read": false}),
+            &other_client,
+        )
+        .await
+        .unwrap_err();
     assert_eq!(foreign_ack.data["reason"], "not_found");
 
     // 3. Interrupt an Inbox run after output commits and before publication; restart resolves to one item.
-    let pending_job = gateway.shared.scheduler.create(Draft {
-        name: "Crash Recovery Brief".into(),
-        script: "absent.py".into(),
-        no_agent: true,
-        deliver: "inbox".into(),
-        paused: true,
-        ..Default::default()
-    }, chrono::Utc::now()).unwrap();
-    let pending_claim = gateway.shared.scheduler.claim_gateway_now(&pending_job.id, "crash-inbox-once", chrono::Utc::now()).unwrap();
-    gateway.shared.scheduler.begin(&pending_claim, chrono::Utc::now()).unwrap();
-    gateway.shared.scheduler.finish_gateway_output(&pending_claim, "recovered inbox result".into(), chrono::Utc::now()).unwrap();
+    let pending_job = gateway
+        .shared
+        .scheduler
+        .create(
+            Draft {
+                name: "Crash Recovery Brief".into(),
+                script: "absent.py".into(),
+                no_agent: true,
+                deliver: "inbox".into(),
+                paused: true,
+                ..Default::default()
+            },
+            chrono::Utc::now(),
+        )
+        .unwrap();
+    let pending_claim = gateway
+        .shared
+        .scheduler
+        .claim_gateway_now(&pending_job.id, "crash-inbox-once", chrono::Utc::now())
+        .unwrap();
+    gateway
+        .shared
+        .scheduler
+        .begin(&pending_claim, chrono::Utc::now())
+        .unwrap();
+    gateway
+        .shared
+        .scheduler
+        .finish_gateway_output(
+            &pending_claim,
+            "recovered inbox result".into(),
+            chrono::Utc::now(),
+        )
+        .unwrap();
     gateway.shutdown().await.unwrap();
     other_gateway.shutdown().await.unwrap();
 
     let push_after = Driver::new(Transport::Push, "inbox-isolation", false);
-    let restarted = model.gateway(root.path(), vec![push_after.config(policy())]).await;
+    let restarted = model
+        .gateway(root.path(), vec![push_after.config(policy())])
+        .await;
     restarted.shared.scheduler_notify.notify_one();
     let after = timeout(Duration::from_secs(10), async {
         loop {
-            let list = restarted.shared.dispatch("inbox.list", &json!({}), &client_a).await.unwrap();
-            if list["items"].as_array().is_some_and(|items| items.len() == 2) {
+            let list = restarted
+                .shared
+                .dispatch("inbox.list", &json!({}), &client_a)
+                .await
+                .unwrap();
+            if list["items"]
+                .as_array()
+                .is_some_and(|items| items.len() == 2)
+            {
                 break list;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-    }).await.unwrap();
-    assert_eq!(after["unread_count"], 1, "first item stays read, recovered item is unread");
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        after["unread_count"], 1,
+        "first item stays read, recovered item is unread"
+    );
     assert_eq!(after["total_count"], 2);
     assert_eq!(after["offset"], 0);
-    let page1 = restarted.shared.dispatch("inbox.list", &json!({"limit": 1, "offset": 0}), &client_a).await.unwrap();
-    assert_eq!((page1["items"].as_array().unwrap().len(), page1["next_offset"].as_u64()), (1, Some(1)));
-    let page2 = restarted.shared.dispatch("inbox.list", &json!({"limit": 1, "offset": 1}), &client_a).await.unwrap();
-    assert_eq!((page2["items"].as_array().unwrap().len(), page2["next_offset"].is_null()), (1, true));
+    let page1 = restarted
+        .shared
+        .dispatch("inbox.list", &json!({"limit": 1, "offset": 0}), &client_a)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            page1["items"].as_array().unwrap().len(),
+            page1["next_offset"].as_u64()
+        ),
+        (1, Some(1))
+    );
+    let page2 = restarted
+        .shared
+        .dispatch("inbox.list", &json!({"limit": 1, "offset": 1}), &client_a)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            page2["items"].as_array().unwrap().len(),
+            page2["next_offset"].is_null()
+        ),
+        (1, true)
+    );
     assert_ne!(page1["items"][0]["id"], page2["items"][0]["id"]);
-    assert!(restarted.shared.dispatch("inbox.list", &json!({"offset": -1}), &client_a).await.is_err());
-    let recovered_run = restarted.shared.scheduler.runs(&pending_job.id).unwrap().remove(0);
+    assert!(
+        restarted
+            .shared
+            .dispatch("inbox.list", &json!({"offset": -1}), &client_a)
+            .await
+            .is_err()
+    );
+    let recovered_run = restarted
+        .shared
+        .scheduler
+        .runs(&pending_job.id)
+        .unwrap()
+        .remove(0);
     assert_eq!(recovered_run.status, RunStatus::Completed);
-    assert_eq!(recovered_run.delivery.as_ref().map(|d| d.status), Some(DeliveryStatus::Delivered));
-    assert!(timeout(Duration::from_millis(250), push_after.sent.recv()).await.is_err());
+    assert_eq!(
+        recovered_run.delivery.as_ref().map(|d| d.status),
+        Some(DeliveryStatus::Delivered)
+    );
+    assert!(
+        timeout(Duration::from_millis(250), push_after.sent.recv())
+            .await
+            .is_err()
+    );
     restarted.shutdown().await.unwrap();
 }
 
@@ -1740,7 +2036,10 @@ async fn webhook_redelivery_across_restart_produces_one_turn_and_one_routed_effe
         .unwrap();
     assert_eq!(first.status(), 202);
     let first_json: Value = first.json().await.unwrap();
-    let first_admission = first_json["receipt"]["admission_id"].as_str().unwrap().to_owned();
+    let first_admission = first_json["receipt"]["admission_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let sent = push.sent().await;
     assert_eq!(sent.attempt.payload.room.chat, "destination");
     assert!(reply(&sent.attempt).starts_with("answer deploy event"));
@@ -1748,8 +2047,15 @@ async fn webhook_redelivery_across_restart_produces_one_turn_and_one_routed_effe
     let retry_before = post(url, chrono::Utc::now().timestamp()).await.unwrap();
     assert_eq!(retry_before.status(), 202);
     let retry_before_json: Value = retry_before.json().await.unwrap();
-    assert_eq!(retry_before_json["receipt"]["admission_id"], first_admission);
-    assert!(timeout(Duration::from_millis(250), push.sent.recv()).await.is_err());
+    assert_eq!(
+        retry_before_json["receipt"]["admission_id"],
+        first_admission
+    );
+    assert!(
+        timeout(Duration::from_millis(250), push.sent.recv())
+            .await
+            .is_err()
+    );
     gateway.shutdown().await.unwrap();
 
     // Restart the gateway on the same profile root and redeliver the same upstream ID.
@@ -1778,7 +2084,11 @@ async fn webhook_redelivery_across_restart_produces_one_turn_and_one_routed_effe
         .session(saved_hook.session_id.as_deref().unwrap())
         .unwrap();
     let history = mercury_engine::read_history(&session.directory).unwrap();
-    assert_eq!(history.turns.len(), 1, "exactly one admitted turn across restart");
+    assert_eq!(
+        history.turns.len(),
+        1,
+        "exactly one admitted turn across restart"
+    );
     restarted.shutdown().await.unwrap();
 }
 
@@ -1880,7 +2190,11 @@ async fn webhook_filters_coalescing_and_multi_profile_routes_isolate_destination
     .await
     .unwrap();
     assert_eq!(filtered.status(), 200);
-    assert!(timeout(Duration::from_millis(200), push_a.sent.recv()).await.is_err());
+    assert!(
+        timeout(Duration::from_millis(200), push_a.sent.recv())
+            .await
+            .is_err()
+    );
 
     // Rapid distinct events on Profile A coalesce into one routed message on alpha-dest only.
     let ev1 = post(
@@ -1910,7 +2224,11 @@ async fn webhook_filters_coalescing_and_multi_profile_routes_isolate_destination
         "coalesced reply carries latest event and count: {}",
         reply(&delivered_a.attempt)
     );
-    assert!(timeout(Duration::from_millis(250), push_b.sent.recv()).await.is_err());
+    assert!(
+        timeout(Duration::from_millis(250), push_b.sent.recv())
+            .await
+            .is_err()
+    );
 
     // Profile B's identically named route delivers exclusively to beta-dest.
     let ev_b = post(
@@ -1925,7 +2243,11 @@ async fn webhook_filters_coalescing_and_multi_profile_routes_isolate_destination
     let delivered_b = push_b.sent().await;
     assert_eq!(delivered_b.attempt.payload.room.chat, "beta-dest");
     assert!(reply(&delivered_b.attempt).contains("beta-only"));
-    assert!(timeout(Duration::from_millis(250), push_a.sent.recv()).await.is_err());
+    assert!(
+        timeout(Duration::from_millis(250), push_a.sent.recv())
+            .await
+            .is_err()
+    );
 
     gw_a.shutdown().await.unwrap();
     gw_b.shutdown().await.unwrap();
@@ -2056,28 +2378,39 @@ async fn deleted_saved_routes_keep_script_and_agent_output_and_report_missing_ro
     .unwrap();
     let model = Model::new().await;
     let push = Driver::new(Transport::Push, "missing-route", false);
-    let gateway = model.gateway(root.path(), vec![push.config(policy())]).await;
+    let gateway = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     let ingress = push.ready().await;
     let view = Store::open_view(root.path()).unwrap();
     let scheduler = gateway.shared.scheduler.clone();
     let cases = [
-        ("script", "saved script output", Draft {
-            script: "report.py".into(),
-            no_agent: true,
-            prompt: String::new(),
-            deliver: String::new(),
-            paused: true,
-            ..Default::default()
-        }),
-        ("agent", "answer saved agent output", Draft {
-            prompt: "saved agent output".into(),
-            paused: true,
-            ..Default::default()
-        }),
+        (
+            "script",
+            "saved script output",
+            Draft {
+                script: "report.py".into(),
+                no_agent: true,
+                prompt: String::new(),
+                deliver: String::new(),
+                paused: true,
+                ..Default::default()
+            },
+        ),
+        (
+            "agent",
+            "answer saved agent output",
+            Draft {
+                prompt: "saved agent output".into(),
+                paused: true,
+                ..Default::default()
+            },
+        ),
     ];
     let mut claimed = Vec::new();
     for (name, expected, mut draft) in cases {
-        let route = saved_fixture_route(root.path(), &ingress.connection, &format!("missing-{name}"));
+        let route =
+            saved_fixture_route(root.path(), &ingress.connection, &format!("missing-{name}"));
         draft.deliver = format!("channel:{}", route.id);
         let job = scheduler.create(draft, chrono::Utc::now()).unwrap();
         // This route has no inbound/session/outbox dependents, so the deletion is a real
@@ -2148,9 +2481,19 @@ async fn failed_notification_insert_recovers_saved_script_output_once() {
     .unwrap();
     let model = Model::new().await;
     let push = Driver::new(Transport::Push, "script-before-outbox", false);
-    let mut gateway = model.gateway(root.path(), vec![push.config(policy())]).await;
+    let mut gateway = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     push.ready().await;
-    let route = push.push(dm("script-recovery-route", "script-recovery", "create route")).await.route.unwrap();
+    let route = push
+        .push(dm(
+            "script-recovery-route",
+            "script-recovery",
+            "create route",
+        ))
+        .await
+        .route
+        .unwrap();
     push.sent().await;
     let view = Store::open_view(root.path()).unwrap();
     let job = gateway
@@ -2192,14 +2535,22 @@ async fn failed_notification_insert_recovers_saved_script_output_once() {
     assert_eq!(wire["output"].as_str(), Some("saved script output"));
     assert_eq!(wire["delivery"]["status"], "pending");
     let intent = store::key("notification", &("cron", &claim.run.id)).unwrap();
-    assert!(store::Store::open(root.path()).unwrap().notification_text(&route, &intent).unwrap().is_none());
+    assert!(
+        store::Store::open(root.path())
+            .unwrap()
+            .notification_text(&route, &intent)
+            .unwrap()
+            .is_none()
+    );
     let scheduler = gateway.scheduler_task.take().unwrap();
     scheduler.abort();
     let _ = scheduler.await;
     gateway.shutdown().await.unwrap();
     set_notification_insert_failure(root.path(), false);
 
-    let restarted = model.gateway(root.path(), vec![push.config(policy())]).await;
+    let restarted = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     push.ready().await;
     let sent = push.sent().await;
     assert_eq!(reply(&sent.attempt), "saved script output");
@@ -2221,8 +2572,15 @@ async fn failed_notification_insert_recovers_saved_script_output_once() {
     .await
     .unwrap();
     assert_eq!(sent.attempt.delivery_id, intent);
-    assert_eq!(fs::read_to_string(root.path().join("scripts/starts")).unwrap(), "1");
-    assert!(timeout(Duration::from_millis(300), push.sent.recv()).await.is_err());
+    assert_eq!(
+        fs::read_to_string(root.path().join("scripts/starts")).unwrap(),
+        "1"
+    );
+    assert!(
+        timeout(Duration::from_millis(300), push.sent.recv())
+            .await
+            .is_err()
+    );
     restarted.shutdown().await.unwrap();
 }
 
@@ -2232,14 +2590,27 @@ async fn blocked_saved_route_keeps_one_held_notification_intent() {
 
     let root = TempDir::new().unwrap();
     fs::create_dir(root.path().join("scripts")).unwrap();
-    fs::write(root.path().join("scripts/held.py"), "print('held script output')\n").unwrap();
+    fs::write(
+        root.path().join("scripts/held.py"),
+        "print('held script output')\n",
+    )
+    .unwrap();
     let model = Model::new().await;
     let push = Driver::new(Transport::Push, "held-route", false);
-    let gateway = model.gateway(root.path(), vec![push.config(policy())]).await;
+    let gateway = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     push.ready().await;
-    let route = push.push(dm("held-route-seed", "held-route", "create route")).await.route.unwrap();
+    let route = push
+        .push(dm("held-route-seed", "held-route", "create route"))
+        .await
+        .route
+        .unwrap();
     push.sent().await;
-    store::Store::open(root.path()).unwrap().block_route(&route).unwrap();
+    store::Store::open(root.path())
+        .unwrap()
+        .block_route(&route)
+        .unwrap();
     let view = Store::open_view(root.path()).unwrap();
     let job = gateway
         .shared
@@ -2284,7 +2655,8 @@ async fn blocked_saved_route_keeps_one_held_notification_intent() {
     let status = status(&gateway, |state| {
         delivery(state, &intent, 0).is_none()
             && state["deliveries"].as_array().is_some_and(|rows| {
-                rows.iter().any(|row| row["id"] == intent && row["state"] == "pending")
+                rows.iter()
+                    .any(|row| row["id"] == intent && row["state"] == "pending")
             })
     })
     .await;
@@ -2311,13 +2683,20 @@ async fn scheduler_recovers_only_committed_routine_results_after_handoff() {
     let root = TempDir::new().unwrap();
     let model = Model::new().await;
     let push = Driver::new(Transport::Push, "routine-recovery", false);
-    let mut gateway = model.gateway(root.path(), vec![push.config(policy())]).await;
+    let mut gateway = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     push.ready().await;
-    let route = push.push(dm("route", "destination", "create route")).await.route.unwrap();
+    let route = push
+        .push(dm("route", "destination", "create route"))
+        .await
+        .route
+        .unwrap();
     let initial = push.sent().await.attempt.delivery_id;
     status(&gateway, |state| {
         delivery(state, &initial, 0).is_some_and(|part| part["part_state"] == "sent")
-    }).await;
+    })
+    .await;
     let scheduler = gateway.scheduler_task.take().unwrap();
     scheduler.abort();
     let _ = scheduler.await;
@@ -2331,49 +2710,96 @@ async fn scheduler_recovers_only_committed_routine_results_after_handoff() {
         ("uncommitted result", false, false),
     ] {
         let now = chrono::Utc::now();
-        let job = store.create(Draft {
-            prompt: prompt.into(), paused: true, deliver: format!("channel:{route}"),
-            ..Draft::default()
-        }, now).unwrap();
+        let job = store
+            .create(
+                Draft {
+                    prompt: prompt.into(),
+                    paused: true,
+                    deliver: format!("channel:{route}"),
+                    ..Draft::default()
+                },
+                now,
+            )
+            .unwrap();
         let claim = store.claim_gateway_now(&job.id, prompt, now).unwrap();
         let run_chat = gateway.shared.library.create_session(None, None).unwrap();
-        store.bind_gateway_session(&claim.run.id, &run_chat.id).unwrap();
+        store
+            .bind_gateway_session(&claim.run.id, &run_chat.id)
+            .unwrap();
         store.begin(&claim, now).unwrap();
         let run_session = gateway.shared.session(&run_chat.id).await.unwrap();
         let submission = format!("cron:{}", claim.run.id);
-        gateway.shared.submit_background(run_session.clone(), prompt.into(), submission.clone(), true, None, None)
-            .await.unwrap();
+        gateway
+            .shared
+            .submit_background(
+                run_session.clone(),
+                prompt.into(),
+                submission.clone(),
+                true,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
         timeout(LIMIT, async {
             loop {
-                if gateway.shared.submission_receipt(&run_session, &submission)
+                if gateway
+                    .shared
+                    .submission_receipt(&run_session, &submission)
                     .is_some_and(|receipt| receipt["status"] == "terminal")
                 {
                     break;
                 }
                 sleep(Duration::from_millis(20)).await;
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
 
         let routine = gateway.shared.library.create_session(None, None).unwrap();
         let routine_session = gateway.shared.session(&routine.id).await.unwrap();
-        store.bind_gateway_routine(&claim.run.id, &routine.id).unwrap();
-        let turn = crate::read_record(&run_chat.directory).unwrap().history.turns.remove(0);
+        store
+            .bind_gateway_routine(&claim.run.id, &routine.id)
+            .unwrap();
+        let turn = crate::read_record(&run_chat.directory)
+            .unwrap()
+            .history
+            .turns
+            .remove(0);
         let output = format!("answer {prompt}");
         if committed {
-            assert!(gateway.shared.try_publish_background_turn(&routine_session, &submission, &turn, || Ok(())).unwrap());
+            assert!(
+                gateway
+                    .shared
+                    .try_publish_background_turn(&routine_session, &submission, &turn, || Ok(()))
+                    .unwrap()
+            );
         }
         if notified {
-            gateway.shared.messaging.notify_route(&route, &("cron", &claim.run.id), output.clone()).unwrap();
+            gateway
+                .shared
+                .messaging
+                .notify_route(&route, &("cron", &claim.run.id), output.clone())
+                .unwrap();
         }
         gateway.shared.handoff_route(&json!({
             "session_id":routine.id,"request_id":"change-owner","expected_route_generation":1,
             "peer":{"agent":"fixture-agent","tenant":"fixture-tenant","actor":"fixture-actor","context_id":"fixture-context"}
         })).await.unwrap();
-        cases.push((job.id, claim.run.id, routine.directory, output, committed, notified));
+        cases.push((
+            job.id,
+            claim.run.id,
+            routine.directory,
+            output,
+            committed,
+            notified,
+        ));
     }
     gateway.shutdown().await.unwrap();
 
-    let restarted = model.gateway(root.path(), vec![push.config(policy())]).await;
+    let restarted = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     push.ready().await;
     for (job, run_id, routine, output, committed, notified) in &cases {
         let run = timeout(LIMIT, async {
@@ -2384,14 +2810,19 @@ async fn scheduler_recovers_only_committed_routine_results_after_handoff() {
                 }
                 sleep(Duration::from_millis(20)).await;
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         if *notified {
             assert_eq!(run.status, RunStatus::Completed);
             assert_eq!(&run.output, output);
             let checkpoint = run.delivery.unwrap();
             assert_eq!(checkpoint.status, DeliveryStatus::Queued);
             assert_eq!(checkpoint.route, route);
-            assert_eq!(checkpoint.intent_id.unwrap(), store::key("notification", &("cron", run_id)).unwrap());
+            assert_eq!(
+                checkpoint.intent_id.unwrap(),
+                store::key("notification", &("cron", run_id)).unwrap()
+            );
         } else {
             assert_eq!(run.status, RunStatus::Failed);
             let error = run.error.unwrap();
@@ -2403,14 +2834,29 @@ async fn scheduler_recovers_only_committed_routine_results_after_handoff() {
             }
             assert!(error.contains("changed ownership"));
         }
-        assert_eq!(crate::read_record(routine).unwrap().history.turns.len(), usize::from(*committed));
         assert_eq!(
-            restarted.shared.messaging.notification_text(&route, &("cron", run_id)).unwrap().as_deref(),
+            crate::read_record(routine).unwrap().history.turns.len(),
+            usize::from(*committed)
+        );
+        assert_eq!(
+            restarted
+                .shared
+                .messaging
+                .notification_text(&route, &("cron", run_id))
+                .unwrap()
+                .as_deref(),
             notified.then_some(output.as_str()),
         );
     }
-    assert_eq!(reply(&push.sent().await.attempt), "answer committed notification");
-    assert_eq!(model.requests().len(), 4, "recovery must reuse the original executions");
+    assert_eq!(
+        reply(&push.sent().await.attempt),
+        "answer committed notification"
+    );
+    assert_eq!(
+        model.requests().len(),
+        4,
+        "recovery must reuse the original executions"
+    );
     restarted.shutdown().await.unwrap();
 }
 
@@ -2544,12 +2990,19 @@ async fn attachment_and_reply_artifact_stay_with_the_verified_account() {
     let gateway = model.gateway(root.path(), vec![push.config(access)]).await;
     let ingress = push.ready().await;
     let metadata = dm("attachment", "destination", "");
-    let grant = ingress.authorize_media(
-        MediaSource::from(&metadata),
-        AttachmentManifest { name: "note.txt".into(), size: Some(11), sha256: None },
-        MediaPurpose::Attachment,
-        Duration::from_secs(10),
-    ).await.unwrap();
+    let grant = ingress
+        .authorize_media(
+            MediaSource::from(&metadata),
+            AttachmentManifest {
+                name: "note.txt".into(),
+                size: Some(11),
+                sha256: None,
+            },
+            MediaPurpose::Attachment,
+            Duration::from_secs(10),
+        )
+        .await
+        .unwrap();
     let attachment = ingress
         .stage_attachment(grant, || async { Ok(&b"staged text"[..]) })
         .await
@@ -2600,7 +3053,9 @@ async fn withdrawing_a_queued_member_frees_the_shared_conversation() {
     let mut access = policy();
     access.users.insert("bob".into());
     access.rooms.get_mut("group").unwrap().per_participant = false;
-    let gateway = model.gateway(root.path(), vec![push.config(access.clone())]).await;
+    let gateway = model
+        .gateway(root.path(), vec![push.config(access.clone())])
+        .await;
     push.ready().await;
     let group = |id, actor: &str, text| {
         let mut event = dm(id, "group", text);
@@ -2609,17 +3064,23 @@ async fn withdrawing_a_queued_member_frees_the_shared_conversation() {
         event
     };
     push.push(group("active", "alice", "steer wait")).await;
-    status(&gateway, |s| input(s,"active").is_some_and(|i| i["state"]=="admitted")).await;
+    status(&gateway, |s| {
+        input(s, "active").is_some_and(|i| i["state"] == "admitted")
+    })
+    .await;
     push.push(group("removed", "bob", "queued")).await;
-    status(&gateway, |s| input(s,"removed").is_some_and(|i| i["state"]=="admitted")).await;
+    status(&gateway, |s| {
+        input(s, "removed").is_some_and(|i| i["state"] == "admitted")
+    })
+    .await;
     access.users.remove("bob");
     gateway.set_adapter_policy("fixture", access).await.unwrap();
     model.release_waiting_turn();
     let _first = push.sent().await;
-    push.push(group("next","alice","still allowed")).await;
+    push.push(group("next", "alice", "still allowed")).await;
     assert_eq!(reply(&push.sent().await.attempt), "answer still allowed");
     let state = gateway.messaging_status().await.unwrap();
-    assert_eq!(input(&state,"removed").unwrap()["state"], "refused");
+    assert_eq!(input(&state, "removed").unwrap()["state"], "refused");
     assert_eq!(model.requests().len(), 2);
     gateway.shutdown().await.unwrap();
 }
@@ -2629,22 +3090,49 @@ async fn expiry_discards_a_held_final_and_delivers_the_following_reply() {
     let root = TempDir::new().unwrap();
     let model = Model::new().await;
     let push = Driver::new(Transport::Push, "expired", false);
-    let gateway = model.gateway(root.path(), vec![push.config(policy())]).await;
+    let gateway = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     let ingress = push.ready().await;
-    let held = dm("held","destination","steer wait");
+    let held = dm("held", "destination", "steer wait");
     push.push(held.clone()).await;
-    status(&gateway, |s| input(s,"held").is_some_and(|i| i["state"]=="admitted")).await;
+    status(&gateway, |s| {
+        input(s, "held").is_some_and(|i| i["state"] == "admitted")
+    })
+    .await;
     let deadline = runtime::now() + 300;
-    let action = ingress.defer_result(held.id, held.room.clone(), held.sender.clone(), deadline).await.unwrap();
+    let action = ingress
+        .defer_result(held.id, held.room.clone(), held.sender.clone(), deadline)
+        .await
+        .unwrap();
     sleep(Duration::from_millis(360)).await;
     model.release_waiting_turn();
-    push.push(dm("next","destination","send this")).await;
+    push.push(dm("next", "destination", "send this")).await;
     assert_eq!(reply(&push.sent().await.attempt), "answer send this");
-    let fetch = InboundEvent { body:InboundBody::Command(Command::FetchResult {action:action.id.clone()}), ..dm("fetch","destination","") };
+    let fetch = InboundEvent {
+        body: InboundBody::Command(Command::FetchResult {
+            action: action.id.clone(),
+        }),
+        ..dm("fetch", "destination", "")
+    };
     push.push(fetch.clone()).await;
-    status(&gateway, |s| input(s,"fetch").is_some_and(|i| i["state"]=="done")).await;
-    assert_eq!(ingress.invocation_outcome(fetch.id.clone(), fetch.room.clone(), fetch.sender.clone()).await.unwrap(),Some(InvocationOutcome::Expired));
-    assert!(!ingress.release_result(action.id, fetch.id, fetch.room, fetch.sender).await.unwrap());
+    status(&gateway, |s| {
+        input(s, "fetch").is_some_and(|i| i["state"] == "done")
+    })
+    .await;
+    assert_eq!(
+        ingress
+            .invocation_outcome(fetch.id.clone(), fetch.room.clone(), fetch.sender.clone())
+            .await
+            .unwrap(),
+        Some(InvocationOutcome::Expired)
+    );
+    assert!(
+        !ingress
+            .release_result(action.id, fetch.id, fetch.room, fetch.sender)
+            .await
+            .unwrap()
+    );
     gateway.shutdown().await.unwrap();
 }
 
@@ -2656,18 +3144,39 @@ async fn progress_confirmed_after_interruption_retires_the_original_marker() {
     push.fixture.capabilities.progress = true;
     push.fixture.capabilities.editing = true;
     push.fixture.capabilities.effects.durable_presentation = true;
-    let gateway = model.gateway(root.path(), vec![push.config(policy())]).await;
+    let gateway = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     let ingress = push.ready().await;
-    let event = dm("held","destination","hold");
+    let event = dm("held", "destination", "hold");
     push.push(event.clone()).await;
     let working = push.sent().await;
-    let generation = ingress.active_execution(&event.room,&event.sender).await.unwrap().unwrap();
-    push.push(control("stop","destination",Control::Interrupt {execution_generation:generation})).await;
-    status(&gateway, |s| input(s,"held").is_some_and(|i| i["state"]=="done")).await;
+    let generation = ingress
+        .active_execution(&event.room, &event.sender)
+        .await
+        .unwrap()
+        .unwrap();
+    push.push(control(
+        "stop",
+        "destination",
+        Control::Interrupt {
+            execution_generation: generation,
+        },
+    ))
+    .await;
+    status(&gateway, |s| {
+        input(s, "held").is_some_and(|i| i["state"] == "done")
+    })
+    .await;
     let id = working.attempt.delivery_id.clone();
-    working.finish(DeliveryResult::Confirmed { receipt:"receipt".into(), editable_message:Some("marker".into()) });
+    working.finish(DeliveryResult::Confirmed {
+        receipt: "receipt".into(),
+        editable_message: Some("marker".into()),
+    });
     let cleanup = push.sent().await;
-    assert!(matches!(&cleanup.attempt.payload.body, DeliveryBody::Retire{marker} if marker.delivery == id && marker.part == 0));
+    assert!(
+        matches!(&cleanup.attempt.payload.body, DeliveryBody::Retire{marker} if marker.delivery == id && marker.part == 0)
+    );
     cleanup.finish(confirmed("retired"));
     gateway.shutdown().await.unwrap();
 }
@@ -2678,37 +3187,94 @@ async fn restart_publishes_a_completed_webhook_outside_the_display_log() {
     let root = TempDir::new().unwrap();
     let model = Model::new().await;
     let push = Driver::new(Transport::Push, "recover-hook", false);
-    let gateway = model.gateway(root.path(), vec![push.config(policy())]).await;
+    let gateway = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     push.ready().await;
-    let route = push.push(dm("route", "destination", "establish route")).await.route.unwrap();
+    let route = push
+        .push(dm("route", "destination", "establish route"))
+        .await
+        .route
+        .unwrap();
     let _initial = push.sent().await;
     let library = &gateway.shared.library;
-    let hook = library.create_webhook(Webhook {
-        name:"recover".into(), deliver:format!("channel:{route}"), ..Default::default()
-    }).unwrap();
-    let summary = library.create_background_session("Webhook fixture", "webhook-fixture", |_| Ok(())).unwrap();
+    let hook = library
+        .create_webhook(Webhook {
+            name: "recover".into(),
+            deliver: format!("channel:{route}"),
+            ..Default::default()
+        })
+        .unwrap();
+    let summary = library
+        .create_background_session("Webhook fixture", "webhook-fixture", |_| Ok(()))
+        .unwrap();
     let session = gateway.shared.session(&summary.id).await.unwrap();
-    library.record_delivery_checked(&hook.name,&hook.secret,Delivery {id:Some("first".into()),status:"received".into(),..Default::default()},Some(summary.id)).unwrap();
+    library
+        .record_delivery_checked(
+            &hook.name,
+            &hook.secret,
+            Delivery {
+                id: Some("first".into()),
+                status: "received".into(),
+                ..Default::default()
+            },
+            Some(summary.id),
+        )
+        .unwrap();
     let id = "webhook:recover:first";
-    gateway.shared.submit_background(session.clone(), "durable reply".into(), id.into(), true, None, None).await.unwrap();
+    gateway
+        .shared
+        .submit_background(
+            session.clone(),
+            "durable reply".into(),
+            id.into(),
+            true,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
     timeout(LIMIT, async {
-        while !gateway.shared.submission_receipt(&session,id).is_some_and(|r| r["status"]=="terminal") {
+        while !gateway
+            .shared
+            .submission_receipt(&session, id)
+            .is_some_and(|r| r["status"] == "terminal")
+        {
             sleep(Duration::from_millis(20)).await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     for n in 0..20 {
-        library.record_delivery_checked(&hook.name,&hook.secret,Delivery {
-            id:Some(format!("later-{n}")),status:"ran (complete)".into(),..Default::default()
-        },None).unwrap();
+        library
+            .record_delivery_checked(
+                &hook.name,
+                &hook.secret,
+                Delivery {
+                    id: Some(format!("later-{n}")),
+                    status: "ran (complete)".into(),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap();
     }
     drop(session);
     gateway.shutdown().await.unwrap();
-    let restarted = model.gateway(root.path(),vec![push.config(policy())]).await;
+    let restarted = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     push.ready().await;
-    assert_eq!(reply(&push.sent().await.attempt),"answer durable reply");
+    assert_eq!(reply(&push.sent().await.attempt), "answer durable reply");
     restarted.shutdown().await.unwrap();
-    let again = model.gateway(root.path(),vec![push.config(policy())]).await;
+    let again = model
+        .gateway(root.path(), vec![push.config(policy())])
+        .await;
     push.ready().await;
-    assert!(timeout(Duration::from_millis(400),push.sent.recv()).await.is_err());
+    assert!(
+        timeout(Duration::from_millis(400), push.sent.recv())
+            .await
+            .is_err()
+    );
     again.shutdown().await.unwrap();
 }

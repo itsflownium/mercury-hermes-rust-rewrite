@@ -76,11 +76,11 @@ mod tests {
         };
 
         std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let error = config(&tls).await.err().expect("world-readable key is rejected");
-        assert!(
-            error.to_string().contains("must be private"),
-            "{error}"
-        );
+        let error = config(&tls)
+            .await
+            .err()
+            .expect("world-readable key is rejected");
+        assert!(error.to_string().contains("must be private"), "{error}");
 
         std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
         config(&tls).await.unwrap();

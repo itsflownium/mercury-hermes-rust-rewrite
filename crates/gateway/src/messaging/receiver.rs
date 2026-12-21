@@ -74,8 +74,10 @@ impl SharedReceiver {
                 .collect::<Result<Vec<_>>>();
             let digest = db(fingerprints.and_then(|items| store::key("receiver-items", &items)))?;
             let (bindings, repeated) = live.checked_admission(|_| {
-                db(live.store.bind_envelope(&receiver, &envelope, &digest, &proposed))?
-                    .ok_or(GatewayError::Conflict)
+                db(live
+                    .store
+                    .bind_envelope(&receiver, &envelope, &digest, &proposed))?
+                .ok_or(GatewayError::Conflict)
             })?;
             Ok((items, bindings, repeated))
         })

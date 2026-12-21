@@ -63,9 +63,7 @@ pub(crate) async fn address_holder(home: &Path, bind: SocketAddr) -> Option<Addr
         let Some(owner) = probe(&candidate).await else {
             continue;
         };
-        if owner.listen.port() != bind.port()
-            || !addresses_overlap(owner.listen.ip(), bind.ip())
-        {
+        if owner.listen.port() != bind.port() || !addresses_overlap(owner.listen.ip(), bind.ip()) {
             continue;
         }
         return Some(AddressHolder {
@@ -331,7 +329,9 @@ mod tests {
         let mut listener = super::super::transport::Listener::bind(home).unwrap();
         tokio::spawn(async move {
             let mut stream = listener.accept().await.unwrap();
-            let request = super::super::read_line(&mut stream, 64 * 1024).await.unwrap();
+            let request = super::super::read_line(&mut stream, 64 * 1024)
+                .await
+                .unwrap();
             super::super::send_line(
                 &mut stream,
                 &json!({"protocol":1,"id":request["id"],"ok":true,"result":reply}),
@@ -396,7 +396,10 @@ mod tests {
             .expect("the draining owner still listens on the attempted address");
         assert_eq!(holder.profile, "first");
         assert_eq!(holder.state, "draining");
-        assert!(!holder.accepting_work, "a draining owner does not accept work");
+        assert!(
+            !holder.accepting_work,
+            "a draining owner does not accept work"
+        );
 
         drop(admission);
         stop_owner(gateway, stop, task).await;
@@ -537,7 +540,10 @@ mod tests {
             !addresses_overlap("::1".parse().unwrap(), loopback),
             "across families nothing is proven"
         );
-        assert!(addresses_overlap("::1".parse().unwrap(), "::1".parse().unwrap()));
+        assert!(addresses_overlap(
+            "::1".parse().unwrap(),
+            "::1".parse().unwrap()
+        ));
     }
 
     #[test]
@@ -550,7 +556,11 @@ mod tests {
             listener_of("https://[::1]:8765"),
             Some("[::1]:8765".parse().unwrap())
         );
-        assert_eq!(listener_of("127.0.0.1:8765"), None, "an origin needs a scheme");
+        assert_eq!(
+            listener_of("127.0.0.1:8765"),
+            None,
+            "an origin needs a scheme"
+        );
         assert_eq!(listener_of("http://localhost"), None);
     }
 
@@ -575,7 +585,10 @@ mod tests {
             gateway.http_url(),
             "the origin clients dial stays the advertised loopback"
         );
-        assert!(!holder.shared, "a profile's own listener is not a shared host");
+        assert!(
+            !holder.shared,
+            "a profile's own listener is not a shared host"
+        );
 
         stop_owner(gateway, stop, task).await;
         drop(wildcard);
@@ -598,7 +611,10 @@ mod tests {
             .await
             .expect("a shared host's listener is published by every mounted profile");
         assert_eq!(holder.profile, "first");
-        assert!(holder.shared, "a mounted profile listens through the shared host");
+        assert!(
+            holder.shared,
+            "a mounted profile listens through the shared host"
+        );
 
         let text = format!(
             "{:#}",
@@ -664,13 +680,25 @@ mod tests {
         };
         let error = bind_error(
             "127.0.0.1:8765".parse().unwrap(),
-            std::io::Error::new(std::io::ErrorKind::AddrInUse, "the fixture socket is in use"),
+            std::io::Error::new(
+                std::io::ErrorKind::AddrInUse,
+                "the fixture socket is in use",
+            ),
             Some(&holder),
         );
         let text = format!("{error:#}");
-        assert!(text.contains("127.0.0.1:8765"), "the attempted address is named");
-        assert!(text.contains("profile 'first'"), "the owning profile is named");
-        assert!(text.contains("state: ready"), "the readiness state is named");
+        assert!(
+            text.contains("127.0.0.1:8765"),
+            "the attempted address is named"
+        );
+        assert!(
+            text.contains("profile 'first'"),
+            "the owning profile is named"
+        );
+        assert!(
+            text.contains("state: ready"),
+            "the readiness state is named"
+        );
         assert!(
             text.contains("the fixture socket is in use"),
             "the OS error stays the cause"
@@ -689,7 +717,10 @@ mod tests {
                 Some(&draining)
             )
         );
-        assert!(text.contains("state: draining, not accepting work"), "{text}");
+        assert!(
+            text.contains("state: draining, not accepting work"),
+            "{text}"
+        );
     }
 
     #[test]

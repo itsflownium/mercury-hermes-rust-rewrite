@@ -23,18 +23,31 @@ async fn pending_text_before_reset_remains_ordinary_input() {
     let root = TempDir::new().unwrap();
     let model = Model::new().await;
     let driver = Driver::new(Transport::Poll, "reset-order", false);
-    let gateway = model.gateway(root.path(), vec![driver.config(policy())]).await;
+    let gateway = model
+        .gateway(root.path(), vec![driver.config(policy())])
+        .await;
     let ingress = driver.ready().await;
     let reset = InboundEvent {
         body: InboundBody::Command(Command::Reset),
         ..dm("reset", "one", "")
     };
     // Controls are processed first, even when earlier text arrived in the same batch.
-    ingress.stage_handoff(handoff("batch", vec![dm("earlier", "one", "yes"), reset.clone()],
-        Some(advance(None, "next")))).await.unwrap();
+    ingress
+        .stage_handoff(handoff(
+            "batch",
+            vec![dm("earlier", "one", "yes"), reset.clone()],
+            Some(advance(None, "next")),
+        ))
+        .await
+        .unwrap();
     applied(&gateway, "reset", "command_complete").await;
-    assert_eq!(ingress.invocation_outcome(reset.id, reset.room, reset.sender).await.unwrap(),
-        Some(InvocationOutcome::Busy));
+    assert_eq!(
+        ingress
+            .invocation_outcome(reset.id, reset.room, reset.sender)
+            .await
+            .unwrap(),
+        Some(InvocationOutcome::Busy)
+    );
     assert_eq!(reply(&driver.sent().await.attempt), "answer yes");
     assert_eq!(model.requests().len(), 1);
     gateway.shutdown().await.unwrap();
@@ -1007,7 +1020,10 @@ async fn a_muted_chat_drops_messages_until_mute_is_sent_again_or_it_expires() {
     let outcome = |event: InboundEvent| {
         let ingress = ingress.clone();
         async move {
-            ingress.invocation_outcome(event.id, event.room, event.sender).await.unwrap()
+            ingress
+                .invocation_outcome(event.id, event.room, event.sender)
+                .await
+                .unwrap()
         }
     };
     let disposition = |event: InboundEvent| {
@@ -1018,9 +1034,18 @@ async fn a_muted_chat_drops_messages_until_mute_is_sent_again_or_it_expires() {
     let on = mute("mute-on", MuteChange::Toggle);
     driver.push(on.clone()).await;
     applied(&gateway, "mute-on", "command_complete").await;
-    assert_eq!(outcome(on).await, Some(InvocationOutcome::Muted { until_ms: None }));
-    assert_eq!(disposition(dm("quiet", "chat", "hello")).await, Disposition::Muted);
-    assert_eq!(disposition(dm("elsewhere", "other", "elsewhere")).await, Disposition::Accepted);
+    assert_eq!(
+        outcome(on).await,
+        Some(InvocationOutcome::Muted { until_ms: None })
+    );
+    assert_eq!(
+        disposition(dm("quiet", "chat", "hello")).await,
+        Disposition::Muted
+    );
+    assert_eq!(
+        disposition(dm("elsewhere", "other", "elsewhere")).await,
+        Disposition::Accepted
+    );
     assert_eq!(reply(&driver.sent().await.attempt), "answer elsewhere");
 
     let typo = mute("mute-typo", MuteChange::parse("soon"));
@@ -1034,22 +1059,37 @@ async fn a_muted_chat_drops_messages_until_mute_is_sent_again_or_it_expires() {
         applied(&gateway, &id, "command_complete").await;
         assert_eq!(outcome(invalid).await, Some(InvocationOutcome::MuteUsage));
     }
-    assert_eq!(disposition(dm("still-quiet", "chat", "hello")).await, Disposition::Muted);
+    assert_eq!(
+        disposition(dm("still-quiet", "chat", "hello")).await,
+        Disposition::Muted
+    );
 
     let off = mute("mute-off", MuteChange::Toggle);
     driver.push(off.clone()).await;
     applied(&gateway, "mute-off", "command_complete").await;
     assert_eq!(outcome(off).await, Some(InvocationOutcome::Unmuted));
-    assert_eq!(disposition(dm("heard", "chat", "back")).await, Disposition::Accepted);
+    assert_eq!(
+        disposition(dm("heard", "chat", "back")).await,
+        Disposition::Accepted
+    );
     assert_eq!(reply(&driver.sent().await.attempt), "answer back");
 
     let timed = mute("mute-timed", MuteChange::For { seconds: 1 });
     driver.push(timed.clone()).await;
     applied(&gateway, "mute-timed", "command_complete").await;
-    assert!(matches!(outcome(timed).await, Some(InvocationOutcome::Muted { until_ms: Some(_) })));
-    assert_eq!(disposition(dm("timed-quiet", "chat", "hello")).await, Disposition::Muted);
+    assert!(matches!(
+        outcome(timed).await,
+        Some(InvocationOutcome::Muted { until_ms: Some(_) })
+    ));
+    assert_eq!(
+        disposition(dm("timed-quiet", "chat", "hello")).await,
+        Disposition::Muted
+    );
     tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
-    assert_eq!(disposition(dm("expired", "chat", "later")).await, Disposition::Accepted);
+    assert_eq!(
+        disposition(dm("expired", "chat", "later")).await,
+        Disposition::Accepted
+    );
     assert_eq!(reply(&driver.sent().await.attempt), "answer later");
     gateway.shutdown().await.unwrap();
 }
@@ -1067,11 +1107,16 @@ fn approval_policy() -> AccessPolicy {
 }
 
 async fn start_card_turn(
-    model: &Model, root: &Path, account: &str, limit: usize,
+    model: &Model,
+    root: &Path,
+    account: &str,
+    limit: usize,
 ) -> (Driver, RunningGateway) {
     let mut driver = Driver::new(Transport::Push, account, true);
     driver.fixture.capabilities.prompt_text.limit = limit;
-    let gateway = model.gateway(root, vec![driver.config(approval_policy())]).await;
+    let gateway = model
+        .gateway(root, vec![driver.config(approval_policy())])
+        .await;
     driver.ready().await;
     driver.push(dm("first", "one", "approval")).await;
     (driver, gateway)
@@ -1079,7 +1124,13 @@ async fn start_card_turn(
 
 fn approval_card(attempt: &SendAttempt) -> (&str, bool, bool, bool) {
     let DeliveryBody::Prompt {
-        prompt: Prompt::Approval { text, allow_session, allow_persistent, deny_only },
+        prompt:
+            Prompt::Approval {
+                text,
+                allow_session,
+                allow_persistent,
+                deny_only,
+            },
         ..
     } = &attempt.payload.body
     else {
@@ -1089,10 +1140,22 @@ fn approval_card(attempt: &SendAttempt) -> (&str, bool, bool, bool) {
 }
 
 async fn answer_card(
-    driver: &Driver, gateway: &RunningGateway, id: &str, action: &str, response: Response, outcome: &str,
+    driver: &Driver,
+    gateway: &RunningGateway,
+    id: &str,
+    action: &str,
+    response: Response,
+    outcome: &str,
 ) {
     driver
-        .push(control(id, "one", Control::Respond { action_id: action.into(), response }))
+        .push(control(
+            id,
+            "one",
+            Control::Respond {
+                action_id: action.into(),
+                response,
+            },
+        ))
         .await;
     applied(gateway, id, outcome).await;
 }
@@ -1102,31 +1165,56 @@ async fn a_failed_channel_receipt_write_keeps_the_original_reply_claimed() {
     let root = TempDir::new().unwrap();
     let model = Model::new().await;
     let driver = Driver::new(Transport::Push, "receipt-write", true);
-    let gateway = model.gateway(root.path(), vec![driver.config(approval_policy())]).await;
+    let gateway = model
+        .gateway(root.path(), vec![driver.config(approval_policy())])
+        .await;
     let ingress = driver.ready().await;
     driver.push(dm("first", "one", "approval")).await;
     let card = driver.sent().await;
     let action = prompt_id(&card.attempt).to_owned();
     card.finish(confirmed("card"));
-    ingress.store.write(|tx| {
-        tx.execute_batch("CREATE TRIGGER reject_reuse BEFORE INSERT ON messaging_tool_approvals
-            BEGIN SELECT RAISE(ABORT, 'fixture rejected final write'); END;")?;
-        Ok(())
-    }).unwrap();
-    let response = control("approve", "one", Control::Respond {
-        action_id: action, response: Response::ApprovePersistently,
-    });
+    ingress
+        .store
+        .write(|tx| {
+            tx.execute_batch(
+                "CREATE TRIGGER reject_reuse BEFORE INSERT ON messaging_tool_approvals
+            BEGIN SELECT RAISE(ABORT, 'fixture rejected final write'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let response = control(
+        "approve",
+        "one",
+        Control::Respond {
+            action_id: action,
+            response: Response::ApprovePersistently,
+        },
+    );
     // The failed write restarts the adapter, which can drop its frame acknowledgement.
     let intake = ingress.submit(vec![response.clone()], None).await.unwrap();
     assert!(!intake.receipts[0].repeated);
     let ingress = driver.ready().await;
     applied(&gateway, "approve", "already_claimed").await;
     assert!(driver.push(response.clone()).await.repeated);
-    assert_eq!(ingress.invocation_outcome(response.id, response.room, response.sender).await.unwrap(),
-        Some(InvocationOutcome::AlreadyClaimed));
-    assert_eq!(ingress.store.read(|db| Ok(db.query_row(
-        "SELECT COUNT(*) FROM messaging_tool_approvals", [], |row| row.get::<_, i64>(0),
-    )?)).unwrap(), 0);
+    assert_eq!(
+        ingress
+            .invocation_outcome(response.id, response.room, response.sender)
+            .await
+            .unwrap(),
+        Some(InvocationOutcome::AlreadyClaimed)
+    );
+    assert_eq!(
+        ingress
+            .store
+            .read(|db| Ok(db.query_row(
+                "SELECT COUNT(*) FROM messaging_tool_approvals",
+                [],
+                |row| row.get::<_, i64>(0),
+            )?))
+            .unwrap(),
+        0
+    );
     driver.sent().await.finish(confirmed("reply"));
     gateway.shutdown().await.unwrap();
 }
@@ -1136,10 +1224,16 @@ async fn a_late_channel_answer_cannot_turn_an_expiry_into_an_applied_receipt() {
     let root = TempDir::new().unwrap();
     let model = Model::new().await;
     mercury_engine::settings::ProfileSettings::update(
-        root.path(), serde_json::json!({"approval_timeout":2}).as_object().unwrap(),
-    ).unwrap();
+        root.path(),
+        serde_json::json!({"approval_timeout":2})
+            .as_object()
+            .unwrap(),
+    )
+    .unwrap();
     let driver = Driver::new(Transport::Push, "late-card", true);
-    let gateway = model.gateway(root.path(), vec![driver.config(approval_policy())]).await;
+    let gateway = model
+        .gateway(root.path(), vec![driver.config(approval_policy())])
+        .await;
     let ingress = driver.ready().await;
     driver.push(dm("first", "one", "approval")).await;
     let card = driver.sent().await;
@@ -1148,11 +1242,32 @@ async fn a_late_channel_answer_cannot_turn_an_expiry_into_an_applied_receipt() {
     // A native timeout closes the card with a denial marker. A late denial
     // must not be mistaken for a successful reply just because it matches.
     driver.sent().await.finish(confirmed("reply"));
-    answer_card(&driver, &gateway, "late-deny", &action, Response::Deny, "expired").await;
-    answer_card(&driver, &gateway, "late-approve", &action, Response::ApprovePersistently, "expired").await;
+    answer_card(
+        &driver,
+        &gateway,
+        "late-deny",
+        &action,
+        Response::Deny,
+        "expired",
+    )
+    .await;
+    answer_card(
+        &driver,
+        &gateway,
+        "late-approve",
+        &action,
+        Response::ApprovePersistently,
+        "expired",
+    )
+    .await;
     let event = dm("late-approve", "one", "");
-    assert_eq!(ingress.invocation_outcome(event.id, event.room, event.sender).await.unwrap(),
-        Some(InvocationOutcome::Expired));
+    assert_eq!(
+        ingress
+            .invocation_outcome(event.id, event.room, event.sender)
+            .await
+            .unwrap(),
+        Some(InvocationOutcome::Expired)
+    );
     gateway.shutdown().await.unwrap();
 }
 
@@ -1160,12 +1275,29 @@ async fn a_late_channel_answer_cannot_turn_an_expiry_into_an_applied_receipt() {
 async fn a_command_that_fits_the_card_is_shown_whole_and_approved() {
     let root = TempDir::new().unwrap();
     let model = Model::new().await;
-    let (driver, gateway) = start_card_turn(&model, root.path(), "approval-whole", CARD_WHOLE).await;
+    let (driver, gateway) =
+        start_card_turn(&model, root.path(), "approval-whole", CARD_WHOLE).await;
     let card = driver.sent().await;
     let action = prompt_id(&card.attempt).to_owned();
-    assert_eq!(approval_card(&card.attempt), (format!("```\n{CARD_COMMAND}\n```").as_str(), true, true, false));
+    assert_eq!(
+        approval_card(&card.attempt),
+        (
+            format!("```\n{CARD_COMMAND}\n```").as_str(),
+            true,
+            true,
+            false
+        )
+    );
     card.finish(confirmed("card"));
-    answer_card(&driver, &gateway, "approve", &action, Response::ApprovePersistently, "applied").await;
+    answer_card(
+        &driver,
+        &gateway,
+        "approve",
+        &action,
+        Response::ApprovePersistently,
+        "applied",
+    )
+    .await;
     driver.sent().await.finish(confirmed("reply"));
     gateway.shutdown().await.unwrap();
 }
@@ -1174,7 +1306,8 @@ async fn a_command_that_fits_the_card_is_shown_whole_and_approved() {
 async fn a_shortened_card_follows_the_whole_command_and_can_then_be_approved() {
     let root = TempDir::new().unwrap();
     let model = Model::new().await;
-    let (driver, gateway) = start_card_turn(&model, root.path(), "approval-above", CARD_WHOLE - 1).await;
+    let (driver, gateway) =
+        start_card_turn(&model, root.path(), "approval-above", CARD_WHOLE - 1).await;
     let command = driver.sent().await;
     assert_eq!(reply(&command.attempt), format!("```\n{CARD_COMMAND}\n```"));
     command.finish(confirmed("command"));
@@ -1182,9 +1315,20 @@ async fn a_shortened_card_follows_the_whole_command_and_can_then_be_approved() {
     let action = prompt_id(&card.attempt).to_owned();
     let (text, allow_session, allow_persistent, deny_only) = approval_card(&card.attempt);
     assert!(text.ends_with("the full command (20 characters) is in the message above."));
-    assert_eq!((allow_session, allow_persistent, deny_only), (true, true, false));
+    assert_eq!(
+        (allow_session, allow_persistent, deny_only),
+        (true, true, false)
+    );
     card.finish(confirmed("card"));
-    answer_card(&driver, &gateway, "approve", &action, Response::ApproveForSession, "applied").await;
+    answer_card(
+        &driver,
+        &gateway,
+        "approve",
+        &action,
+        Response::ApproveForSession,
+        "applied",
+    )
+    .await;
     driver.sent().await.finish(confirmed("reply"));
     gateway.shutdown().await.unwrap();
 }
@@ -1193,20 +1337,59 @@ async fn a_shortened_card_follows_the_whole_command_and_can_then_be_approved() {
 async fn a_card_whose_command_was_not_delivered_whole_can_only_be_denied() {
     let root = TempDir::new().unwrap();
     let model = Model::new().await;
-    let (driver, gateway) = start_card_turn(&model, root.path(), "approval-denied", CARD_WHOLE - 1).await;
+    let (driver, gateway) =
+        start_card_turn(&model, root.path(), "approval-denied", CARD_WHOLE - 1).await;
     let command = driver.sent().await;
-    assert!(matches!(command.attempt.payload.body, DeliveryBody::Reply(_)));
+    assert!(matches!(
+        command.attempt.payload.body,
+        DeliveryBody::Reply(_)
+    ));
     command.finish(DeliveryResult::Rejected);
     let card = driver.sent().await;
     let action = prompt_id(&card.attempt).to_owned();
     let (text, allow_session, allow_persistent, deny_only) = approval_card(&card.attempt);
     assert!(text.ends_with("so only Deny is offered. Review it in the CLI or Desktop app."));
-    assert_eq!((allow_session, allow_persistent, deny_only), (false, false, true));
+    assert_eq!(
+        (allow_session, allow_persistent, deny_only),
+        (false, false, true)
+    );
     card.finish(confirmed("card"));
-    answer_card(&driver, &gateway, "approve", &action, Response::Approve, "forbidden").await;
-    answer_card(&driver, &gateway, "session", &action, Response::ApproveForSession, "forbidden").await;
-    answer_card(&driver, &gateway, "persistent", &action, Response::ApprovePersistently, "forbidden").await;
-    answer_card(&driver, &gateway, "deny", &action, Response::Deny, "applied").await;
+    answer_card(
+        &driver,
+        &gateway,
+        "approve",
+        &action,
+        Response::Approve,
+        "forbidden",
+    )
+    .await;
+    answer_card(
+        &driver,
+        &gateway,
+        "session",
+        &action,
+        Response::ApproveForSession,
+        "forbidden",
+    )
+    .await;
+    answer_card(
+        &driver,
+        &gateway,
+        "persistent",
+        &action,
+        Response::ApprovePersistently,
+        "forbidden",
+    )
+    .await;
+    answer_card(
+        &driver,
+        &gateway,
+        "deny",
+        &action,
+        Response::Deny,
+        "applied",
+    )
+    .await;
     driver.sent().await.finish(confirmed("reply"));
     gateway.shutdown().await.unwrap();
 }

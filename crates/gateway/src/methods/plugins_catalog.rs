@@ -34,7 +34,9 @@ impl Shared {
             .keys()
             .any(|key| !PLUGINS_CATALOG_LOOKUP_KEYS.contains(&key.as_str()))
         {
-            return Err(RpcError::invalid("Unknown plugins.catalog.lookup parameter"));
+            return Err(RpcError::invalid(
+                "Unknown plugins.catalog.lookup parameter",
+            ));
         }
         let _profile = optional_string(params, "profile")?;
         let name = required_string(params, "name")?.trim();

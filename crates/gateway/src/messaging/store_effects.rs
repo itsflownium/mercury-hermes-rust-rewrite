@@ -1,10 +1,11 @@
 use super::{PendingDelivery, Store, enqueue, key, read_route};
 use crate::messaging::{
-    profile::VerifiedInstallation, provision::ProvisionScope, ConsentUpdate, DeliveryBody, DeliveryIntent, DeliveryPart, EffectDependency, EffectIdentity,
+    ConsentUpdate, DeliveryBody, DeliveryIntent, DeliveryPart, EffectDependency, EffectIdentity,
     EffectObservation, EffectOperation, EffectReceipt, EffectTransportPin, EffectTransportRef,
     EffectVisibility, MarkerRef, ObservationResult, PresentationPhase, ProviderDeliveryState,
     ReceiptKind, RecipientOutcome, RecipientResults, ReplayScope, ReplyGrant, ReplyOperation,
-    ResolvedEffect, RetryScope, Room, SendAttempt, Sender,
+    ResolvedEffect, RetryScope, Room, SendAttempt, Sender, profile::VerifiedInstallation,
+    provision::ProvisionScope,
 };
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -326,11 +327,7 @@ fn load_grant(tx: &Connection, connection: &str, id: &str) -> Result<Option<Repl
     .transpose()
 }
 
-fn enqueue_retirement(
-    tx: &Transaction<'_>,
-    connection: &str,
-    marker: &MarkerRef,
-) -> Result<bool> {
+fn enqueue_retirement(tx: &Transaction<'_>, connection: &str, marker: &MarkerRef) -> Result<bool> {
     let row: Option<(String, String)> = tx
         .query_row(
             "SELECT d.route,d.intent FROM messaging_effect_markers m
@@ -374,15 +371,26 @@ fn enqueue_retirement(
 }
 
 pub(super) fn retire_ended_progress(
-    tx: &Transaction<'_>, connection: &str, delivery: &str, part: u32,
+    tx: &Transaction<'_>,
+    connection: &str,
+    delivery: &str,
+    part: u32,
 ) -> Result<()> {
     let ended: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM messaging_effect_sources s JOIN messaging_ingress i
          ON i.event=s.event AND i.connection=?1 WHERE s.delivery=?2 AND i.reason='no_final_reply')",
-        params![connection, delivery], |row| row.get(0),
+        params![connection, delivery],
+        |row| row.get(0),
     )?;
     if ended {
-        enqueue_retirement(tx, connection, &MarkerRef { delivery: delivery.to_owned(), part })?;
+        enqueue_retirement(
+            tx,
+            connection,
+            &MarkerRef {
+                delivery: delivery.to_owned(),
+                part,
+            },
+        )?;
     }
     Ok(())
 }
@@ -554,9 +562,13 @@ fn authorize_effect(
     let original = super::super::protection::delivery_protection(tx, connection, id)?;
     if original.as_ref().is_some_and(|pin| {
         pin.room != part.room || effect.protection.as_deref() != Some(pin.class.as_str())
-    }) || !protection_matches(tx, connection, generation, &part.room, [
-        effect.protection.as_deref(), policy.protection.as_deref(),
-    ])? {
+    }) || !protection_matches(
+        tx,
+        connection,
+        generation,
+        &part.room,
+        [effect.protection.as_deref(), policy.protection.as_deref()],
+    )? {
         return Ok(Err("eligibility_protection"));
     }
     if !eligible_consent(tx, connection, &part.room, effect.consent_required)? {
@@ -613,8 +625,13 @@ fn authorize_effect(
                 params![marker.delivery, marker.part],
                 |row| row.get(0),
             )?)?;
-            if !protection_matches(tx, connection, generation, &part.room, [original.effect.protection.as_deref()])?
-            {
+            if !protection_matches(
+                tx,
+                connection,
+                generation,
+                &part.room,
+                [original.effect.protection.as_deref()],
+            )? {
                 return Ok(Err("eligibility_protection"));
             }
             Some(receipt)
@@ -851,8 +868,17 @@ pub(super) fn claim(
         }
     };
     let provision = if matches!(payload.effect.operation, EffectOperation::Provision { .. }) {
-        let current = ProvisionScope::capture(tx, &pending.route, connection, &payload.room, policy.installation.as_ref())?;
-        if current.is_none() || retransmission && current != ProvisionScope::for_attempt(tx, id, ordinal, old_attempt)? {
+        let current = ProvisionScope::capture(
+            tx,
+            &pending.route,
+            connection,
+            &payload.room,
+            policy.installation.as_ref(),
+        )?;
+        if current.is_none()
+            || retransmission
+                && current != ProvisionScope::for_attempt(tx, id, ordinal, old_attempt)?
+        {
             block(tx, id, ordinal, "eligibility_provision_scope")?;
             return Ok(None);
         }
@@ -933,12 +959,16 @@ pub(super) fn recheck(
         params![connection,send.delivery_id,send.part,send.attempt,generation],
         |r| Ok((r.get(0)?,r.get(1)?)),
     ).optional()?;
-    let Some((body, retransmission)) = evidence else { return Ok(false) };
+    let Some((body, retransmission)) = evidence else {
+        return Ok(false);
+    };
     let part = json::<DeliveryPart>(body)?;
-    if part != send.payload || send.reply_anchor != pending.intent.reply_anchor
+    if part != send.payload
+        || send.reply_anchor != pending.intent.reply_anchor
         || send.effect.retransmission != retransmission
         || send.effect.transport.as_ref() != policy.transport.as_ref()
-        || recorded_transport(tx, &send.delivery_id, send.part, send.attempt)?.as_ref() != policy.transport.as_ref()
+        || recorded_transport(tx, &send.delivery_id, send.part, send.attempt)?.as_ref()
+            != policy.transport.as_ref()
     {
         return Ok(false);
     }
@@ -950,12 +980,24 @@ pub(super) fn recheck(
         return Ok(false);
     }
     if matches!(part.effect.operation, EffectOperation::Provision { .. }) {
-        let current = ProvisionScope::capture(tx, &pending.route, connection, &part.room, policy.installation.as_ref())?;
-        if current.is_none() || current != ProvisionScope::for_attempt(tx, &send.delivery_id, send.part, send.attempt)? {
+        let current = ProvisionScope::capture(
+            tx,
+            &pending.route,
+            connection,
+            &part.room,
+            policy.installation.as_ref(),
+        )?;
+        if current.is_none()
+            || current
+                != ProvisionScope::for_attempt(tx, &send.delivery_id, send.part, send.attempt)?
+        {
             return Ok(false);
         }
     }
-    let Ok(authorized) = authorize_effect(tx, connection, generation, pending, send.part, &part, policy)? else {
+    let Ok(authorized) = authorize_effect(
+        tx, connection, generation, pending, send.part, &part, policy,
+    )?
+    else {
         return Ok(false);
     };
     Ok(authorized.dependencies == send.effect.dependencies
@@ -1109,10 +1151,14 @@ fn recipient_state(
 }
 
 fn part_retry_at(tx: &Connection, delivery: &str, ordinal: u32) -> Result<Option<i64>> {
-    Ok(tx.query_row(
-        "SELECT retry_after_ms FROM messaging_effect_parts WHERE delivery=?1 AND ordinal=?2",
-        params![delivery, ordinal], |row| row.get::<_, Option<i64>>(0),
-    ).optional()?.flatten())
+    Ok(tx
+        .query_row(
+            "SELECT retry_after_ms FROM messaging_effect_parts WHERE delivery=?1 AND ordinal=?2",
+            params![delivery, ordinal],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 fn defer_part(
@@ -1728,7 +1774,10 @@ pub(super) fn record(
             if generation.is_some()
                 && !exact_replay
                 && receipts.is_empty()
-                && matches!(part.effect.operation, EffectOperation::Message | EffectOperation::Publish { .. }) =>
+                && matches!(
+                    part.effect.operation,
+                    EffectOperation::Message | EffectOperation::Publish { .. }
+                ) =>
         {
             if pending_publication(tx, connection, &dest, id, ordinal)? {
                 RecordedEffect::uncertain()
@@ -1801,7 +1850,8 @@ pub(super) fn record(
     if stage.stage == "sent" && matches!(intent.body, DeliveryBody::Progress { .. }) {
         retire_ended_progress(tx, connection, id, ordinal)?;
     }
-    if prompt_cleanup && stage.stage == "sent" && matches!(intent.body, DeliveryBody::Prompt { .. }) {
+    if prompt_cleanup && stage.stage == "sent" && matches!(intent.body, DeliveryBody::Prompt { .. })
+    {
         retire_decided_prompt(tx, connection, id)?;
     }
     Ok(true)

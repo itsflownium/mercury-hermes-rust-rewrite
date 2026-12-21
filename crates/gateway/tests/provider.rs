@@ -223,7 +223,12 @@ async fn deployment_token_manages_the_provider_over_a_real_remote_peer_and_survi
         .unwrap();
     let remote = format!("https://{}", authority(ip, port));
 
-    assert!(client_with_ca(&cert).connect_remote(&remote, "").await.is_err());
+    assert!(
+        client_with_ca(&cert)
+            .connect_remote(&remote, "")
+            .await
+            .is_err()
+    );
     let local_token = owner.local_token().await.unwrap();
     assert!(
         client_with_ca(&cert)
@@ -318,7 +323,12 @@ struct Capture {
     zdr: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
-fn capture_request(capture: &Capture, headers: &axum::http::HeaderMap, path: &str, request: &Value) {
+fn capture_request(
+    capture: &Capture,
+    headers: &axum::http::HeaderMap,
+    path: &str,
+    request: &Value,
+) {
     *capture.authorization.lock().unwrap() = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -479,15 +489,26 @@ async fn the_next_turn_uses_the_provider_saved_over_the_gateway_rpc() {
     let usage = &reported["usage"];
     assert_eq!(reported["latest"], true);
     assert_eq!(
-        (&usage["model"], &usage["input"], &usage["output"], &usage["cache_read"]),
+        (
+            &usage["model"],
+            &usage["input"],
+            &usage["output"],
+            &usage["cache_read"]
+        ),
         (&json!("saved-model"), &json!(100), &json!(9), &json!(300))
     );
-    assert_eq!((&usage["prompt"], &usage["cache_hit_pct"]), (&json!(400), &json!(75)));
+    assert_eq!(
+        (&usage["prompt"], &usage["cache_hit_pct"]),
+        (&json!(400), &json!(75))
+    );
     let totals = gateway_client
         .request("session.usage", json!({"session_id":sid}))
         .await
         .unwrap();
-    assert_eq!((&totals["prompt"], &totals["cache_hit_pct"]), (&json!(400), &json!(75)));
+    assert_eq!(
+        (&totals["prompt"], &totals["cache_hit_pct"]),
+        (&json!(400), &json!(75))
+    );
 
     assert_eq!(
         provider.authorization.lock().unwrap().as_deref(),
@@ -563,12 +584,14 @@ async fn opencode_go_remote_inference_sends_the_session_and_bare_model() {
         Some("Bearer go-remote-key")
     );
     assert_eq!(provider.model.lock().unwrap().as_deref(), Some("kimi-k3"));
-    assert!(provider
-        .session
-        .lock()
-        .unwrap()
-        .as_deref()
-        .is_some_and(|session| session.starts_with("ses_")));
+    assert!(
+        provider
+            .session
+            .lock()
+            .unwrap()
+            .as_deref()
+            .is_some_and(|session| session.starts_with("ses_"))
+    );
 
     gateway_client.close();
     gateway.shutdown().await.unwrap();
@@ -604,7 +627,10 @@ async fn opencode_go_remote_native_protocol_routes_to_responses() {
         )
         .await
         .unwrap();
-    let current = gateway_client.request("provider.get", json!({})).await.unwrap();
+    let current = gateway_client
+        .request("provider.get", json!({}))
+        .await
+        .unwrap();
     assert_eq!(current["protocol"], "responses");
     assert_eq!(current["reasoning_field"], "reasoning_content");
     assert_eq!(current["reasoning_efforts"], json!(["low", "high"]));
@@ -637,18 +663,26 @@ async fn opencode_go_remote_native_protocol_routes_to_responses() {
     .await
     .unwrap();
 
-    assert_eq!(provider.path.lock().unwrap().as_deref(), Some("/openai/v1/responses"));
+    assert_eq!(
+        provider.path.lock().unwrap().as_deref(),
+        Some("/openai/v1/responses")
+    );
     assert_eq!(
         provider.authorization.lock().unwrap().as_deref(),
         Some("Bearer go-remote-key")
     );
-    assert_eq!(provider.model.lock().unwrap().as_deref(), Some("gpt-6-luna"));
-    assert!(provider
-        .session
-        .lock()
-        .unwrap()
-        .as_deref()
-        .is_some_and(|session| session.starts_with("ses_")));
+    assert_eq!(
+        provider.model.lock().unwrap().as_deref(),
+        Some("gpt-6-luna")
+    );
+    assert!(
+        provider
+            .session
+            .lock()
+            .unwrap()
+            .as_deref()
+            .is_some_and(|session| session.starts_with("ses_"))
+    );
 
     gateway_client.close();
     gateway.shutdown().await.unwrap();
@@ -686,7 +720,10 @@ async fn provider_set_accepts_commandcode_with_native_route_and_zdr() {
     assert_eq!(saved["zdr"], false);
     assert!(!saved.to_string().contains("cc-remote-key"));
 
-    let current = gateway_client.request("provider.get", json!({})).await.unwrap();
+    let current = gateway_client
+        .request("provider.get", json!({}))
+        .await
+        .unwrap();
     assert_eq!(current["kind"], "commandcode");
     assert_eq!(current["reasoning_efforts"], json!(["low", "high"]));
     assert_eq!(current["zdr"], false);
@@ -711,7 +748,10 @@ async fn commandcode_remote_turn_sends_zdr_bearer_and_route() {
         .connect_native(&gateway.http_url(), gateway.token())
         .await
         .unwrap();
-    let active = gateway_client.request("provider.get", json!({})).await.unwrap();
+    let active = gateway_client
+        .request("provider.get", json!({}))
+        .await
+        .unwrap();
     assert_eq!(active["source"], "environment");
     assert_eq!(active["zdr"], false);
     gateway_client
@@ -728,7 +768,10 @@ async fn commandcode_remote_turn_sends_zdr_bearer_and_route() {
         )
         .await
         .unwrap();
-    let active = gateway_client.request("provider.get", json!({})).await.unwrap();
+    let active = gateway_client
+        .request("provider.get", json!({}))
+        .await
+        .unwrap();
     assert_eq!(active["source"], "profile");
     assert_eq!(active["zdr"], true);
 
@@ -741,22 +784,42 @@ async fn commandcode_remote_turn_sends_zdr_bearer_and_route() {
         .unwrap()
         .to_owned();
     gateway_client
-        .request("prompt.submit", json!({"session_id":sid,"submission_id":"cc-turn","text":"hello"}))
+        .request(
+            "prompt.submit",
+            json!({"session_id":sid,"submission_id":"cc-turn","text":"hello"}),
+        )
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            let Ok(ClientMessage::Event(event)) = events.recv().await else { continue };
-            if event["type"] == "message.complete" { break; }
+            let Ok(ClientMessage::Event(event)) = events.recv().await else {
+                continue;
+            };
+            if event["type"] == "message.complete" {
+                break;
+            }
         }
     })
     .await
     .unwrap();
 
-    assert_eq!(provider.path.lock().unwrap().as_deref(), Some("/provider/v1/responses"));
-    assert_eq!(provider.authorization.lock().unwrap().as_deref(), Some("Bearer cc-remote-key"));
-    assert_eq!(provider.model.lock().unwrap().as_deref(), Some("gpt-6-luna"));
-    assert_eq!(provider.zdr.lock().unwrap().as_deref(), Some("1"), "ZDR on sends x-cmd-zdr: 1");
+    assert_eq!(
+        provider.path.lock().unwrap().as_deref(),
+        Some("/provider/v1/responses")
+    );
+    assert_eq!(
+        provider.authorization.lock().unwrap().as_deref(),
+        Some("Bearer cc-remote-key")
+    );
+    assert_eq!(
+        provider.model.lock().unwrap().as_deref(),
+        Some("gpt-6-luna")
+    );
+    assert_eq!(
+        provider.zdr.lock().unwrap().as_deref(),
+        Some("1"),
+        "ZDR on sends x-cmd-zdr: 1"
+    );
 
     gateway_client.close();
     gateway.shutdown().await.unwrap();

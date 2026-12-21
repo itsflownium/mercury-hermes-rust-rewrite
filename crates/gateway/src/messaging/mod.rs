@@ -8,8 +8,8 @@ mod effects;
 mod input_aliases;
 mod intake;
 pub mod media;
-mod observations;
 mod mutes;
+mod observations;
 mod policy;
 pub mod prepared_threads;
 mod producer_results;
@@ -47,9 +47,13 @@ mod profile_tests;
 pub use acknowledgements::{AcknowledgementLease, AcknowledgementOperation, LeasedAcknowledgement};
 pub(crate) use approvals::{ToolApprovalContext, tool_key};
 pub use commands::*;
+pub use effects::*;
 pub use input_aliases::InputAlias;
-pub use mutes::MuteChange;
 pub use intake::*;
+pub use media::{
+    ArtifactFetch, AttachmentManifest, AudioService, MediaPurpose, MediaRead, MediaSource,
+};
+pub use mutes::MuteChange;
 pub use observations::ConnectionObservation;
 pub use policy::*;
 pub use profile::*;
@@ -58,10 +62,8 @@ pub use quotes::{
 };
 pub use receiver::ReceiverItem;
 pub use repair::*;
-pub use media::{ArtifactFetch, AttachmentManifest, AudioService, MediaPurpose, MediaRead, MediaSource};
-pub(crate) use runtime::{Host, RouteNotification};
-pub use effects::*;
 pub use runtime::Ingress;
+pub(crate) use runtime::{Host, RouteNotification};
 pub use stock::{StockAdapter, StockConfiguration};
 pub use timed::*;
 pub use transport::*;

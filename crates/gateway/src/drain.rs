@@ -15,7 +15,8 @@ pub(super) fn validate_grace(grace: Duration) -> Result<()> {
 pub(super) fn starts_operation(method: &str, action: Option<&str>) -> bool {
     match method {
         "cron.manage" | "memory.notes" => action.is_some_and(|action| action != "list"),
-        "inbox.read" | "shell.exec"
+        "inbox.read"
+        | "shell.exec"
         | "llm.oneshot"
         | "a2a.forward"
         | "file.attach"
@@ -132,13 +133,9 @@ impl Shared {
     async fn settle_admitted_work(&self) {
         loop {
             let turns_running = lock(&self.turns).iter().any(|turn| !turn.is_finished());
-            let sessions_busy = self
-                .sessions
-                .lock()
-                .await
-                .values()
-                .any(|session| !lock(&session.view).approvals.is_empty()
-                    || session.delegations.has_running_jobs());
+            let sessions_busy = self.sessions.lock().await.values().any(|session| {
+                !lock(&session.view).approvals.is_empty() || session.delegations.has_running_jobs()
+            });
             let webhooks_pending = !self.webhook_watches.lock().await.is_empty();
             if !turns_running
                 && !sessions_busy

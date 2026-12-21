@@ -49,7 +49,9 @@ async fn answer(State(model): State<Arc<Model>>, Json(request): Json<Value>) -> 
             .as_array()
             .unwrap()
             .iter()
-            .map(|criterion| json!({"criterion":criterion["criterion"],"evidence":"fixture output"}))
+            .map(
+                |criterion| json!({"criterion":criterion["criterion"],"evidence":"fixture output"}),
+            )
             .collect();
         json!({"verdict":"complete","revision":input["revision"],"met":met,"reason":"Fixture evidence"})
             .to_string()
@@ -510,13 +512,20 @@ async fn a_goal_records_evidence_for_each_criterion_and_survives_restart() {
     let done = wait_status(&client, &sid, "completed", 1).await;
     let criteria = done["goal"]["criteria"].as_array().unwrap();
     assert_eq!(criteria.len(), 2);
-    assert!(criteria.iter().all(|criterion| criterion["evidence"]["wakeup"] == 1));
+    assert!(
+        criteria
+            .iter()
+            .all(|criterion| criterion["evidence"]["wakeup"] == 1)
+    );
     {
         let requests = model.requests.lock().unwrap();
         let wakeup = requests[1]["messages"].as_array().unwrap().last().unwrap()["content"]
             .as_str()
             .unwrap();
-        assert!(wakeup.contains("2. [open] the fixture tests pass"), "{wakeup}");
+        assert!(
+            wakeup.contains("2. [open] the fixture tests pass"),
+            "{wakeup}"
+        );
     }
     client.close();
     owner.stop().await.unwrap();

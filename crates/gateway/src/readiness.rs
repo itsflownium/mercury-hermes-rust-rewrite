@@ -142,8 +142,14 @@ impl Readiness {
             ));
         }
         let platforms = crate::status_report::payload::platforms(
-            messaging.as_ref().ok().and_then(|result| result.as_ref().ok()),
-            telegram.as_ref().ok().and_then(|result| result.as_ref().ok()),
+            messaging
+                .as_ref()
+                .ok()
+                .and_then(|result| result.as_ref().ok()),
+            telegram
+                .as_ref()
+                .ok()
+                .and_then(|result| result.as_ref().ok()),
         );
         match messaging {
             Ok(Ok(status)) => adapter_reasons(&status, &mut reasons),
@@ -229,7 +235,11 @@ impl Readiness {
                 "Wait for profile release before starting a replacement.",
             ));
         }
-        Snapshot { state, reasons, platforms: observation.platforms.clone() }
+        Snapshot {
+            state,
+            reasons,
+            platforms: observation.platforms.clone(),
+        }
     }
 }
 

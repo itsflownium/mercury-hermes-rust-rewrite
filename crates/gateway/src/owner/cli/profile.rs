@@ -5,7 +5,7 @@
 use super::existing_dir;
 use anyhow::{Context, Result, bail};
 use mercury_library::{Library, distribution::Report};
-use std::{path::{Path, PathBuf}};
+use std::path::{Path, PathBuf};
 
 const HELP: &str = "Usage: mercury-gateway profile <install|update|show> [options]
 
@@ -42,10 +42,18 @@ pub(super) fn execute(root: &Path, args: &[String]) -> Result<String> {
     let mut args = args.iter();
     while let Some(argument) = args.next() {
         match argument.as_str() {
-            "--data-dir" => store = PathBuf::from(args.next().context("--data-dir requires a path")?),
+            "--data-dir" => {
+                store = PathBuf::from(args.next().context("--data-dir requires a path")?)
+            }
             "--json" => json = true,
             "--force-config" => force_config = true,
-            "--name" => name = Some(args.next().context("--name requires a profile name")?.to_owned()),
+            "--name" => {
+                name = Some(
+                    args.next()
+                        .context("--name requires a profile name")?
+                        .to_owned(),
+                )
+            }
             "--help" | "-h" => return Ok(HELP.to_owned()),
             word => words.push(word.to_owned()),
         }
@@ -64,10 +72,23 @@ pub(super) fn execute(root: &Path, args: &[String]) -> Result<String> {
         [] => return Ok(HELP.to_owned()),
     };
     match (command, subject) {
-        ("install", Some(source)) => Ok(summary(&library.install_distribution(source, name.as_deref())?, json)?),
-        ("update", Some(profile)) => Ok(summary(&library.update_distribution(profile, force_config)?, json)?),
+        ("install", Some(source)) => Ok(summary(
+            &library.install_distribution(source, name.as_deref())?,
+            json,
+        )?),
+        ("update", Some(profile)) => Ok(summary(
+            &library.update_distribution(profile, force_config)?,
+            json,
+        )?),
         ("show", Some(profile)) => show(&library, profile, json),
-        ("install" | "update" | "show", None) => bail!("Usage: mercury-gateway profile {command} takes a {}", if command == "install" { "source" } else { "profile name" }),
+        ("install" | "update" | "show", None) => bail!(
+            "Usage: mercury-gateway profile {command} takes a {}",
+            if command == "install" {
+                "source"
+            } else {
+                "profile name"
+            }
+        ),
         _ => Ok(HELP.to_owned()),
     }
 }
@@ -76,23 +97,39 @@ fn summary(report: &Report, json: bool) -> Result<String> {
     if json {
         return Ok(format!("{}\n", serde_json::to_string_pretty(report)?));
     }
-    let mut lines = vec![format!("Installed {} {} from {}", report.name, report.version, report.source)];
-    for (label, paths) in [("written", &report.written), ("kept", &report.kept), ("excluded", &report.excluded)] {
+    let mut lines = vec![format!(
+        "Installed {} {} from {}",
+        report.name, report.version, report.source
+    )];
+    for (label, paths) in [
+        ("written", &report.written),
+        ("kept", &report.kept),
+        ("excluded", &report.excluded),
+    ] {
         if !paths.is_empty() {
             lines.push(format!("  {label}: {}", paths.join(", ")));
         }
     }
     if !report.review.is_empty() {
-        lines.push(format!("  Review local edits against {} (local copies kept): {}", report.source, report.review.join(", ")));
+        lines.push(format!(
+            "  Review local edits against {} (local copies kept): {}",
+            report.source,
+            report.review.join(", ")
+        ));
     }
     if !report.managed_reviews.is_empty() {
-        lines.push(format!("  Pending managed skill reviews: {}", report.managed_reviews.join(", ")));
+        lines.push(format!(
+            "  Pending managed skill reviews: {}",
+            report.managed_reviews.join(", ")
+        ));
     }
     if !report.jobs.is_empty() {
         lines.push(format!("  cron jobs: {}", report.jobs.join(", ")));
     }
     if report.env_example {
-        lines.push(format!("  wrote {ENV_EXAMPLE} from the manifest's env_requires"));
+        lines.push(format!(
+            "  wrote {ENV_EXAMPLE} from the manifest's env_requires"
+        ));
     }
     Ok(format!("{}\n", lines.join("\n")))
 }
@@ -116,8 +153,15 @@ fn show(library: &Library, profile: &str, json: bool) -> Result<String> {
         format!("Requires: {}", manifest.hermes_requires),
     ];
     for requirement in &manifest.env_requires {
-        let kind = if requirement.required { "required" } else { "optional" };
-        lines.push(format!("  {} ({kind}) {}", requirement.name, requirement.description));
+        let kind = if requirement.required {
+            "required"
+        } else {
+            "optional"
+        };
+        lines.push(format!(
+            "  {} ({kind}) {}",
+            requirement.name, requirement.description
+        ));
     }
     Ok(format!("{}\n", lines.join("\n")))
 }
@@ -166,22 +210,47 @@ env_requires:
         fs::create_dir_all(&source).unwrap();
         authored(&source, "First.\n");
 
-        let installed = execute(&store, &words(&["install", &source.to_string_lossy(), "--json"])).unwrap();
+        let installed = execute(
+            &store,
+            &words(&["install", &source.to_string_lossy(), "--json"]),
+        )
+        .unwrap();
         let report: serde_json::Value = serde_json::from_str(&installed).unwrap();
         assert_eq!(report["name"], serde_json::json!("research"), "{installed}");
-        assert_eq!(report["written"], serde_json::json!(["SOUL.md", "config.yaml"]), "{installed}");
-        assert_eq!(report["excluded"], serde_json::json!([".env"]), "{installed}");
-        assert!(!installed.contains("fixture-value-not-a-key"), "the report carries no shipped value: {installed}");
+        assert_eq!(
+            report["written"],
+            serde_json::json!(["SOUL.md", "config.yaml"]),
+            "{installed}"
+        );
+        assert_eq!(
+            report["excluded"],
+            serde_json::json!([".env"]),
+            "{installed}"
+        );
+        assert!(
+            !installed.contains("fixture-value-not-a-key"),
+            "the report carries no shipped value: {installed}"
+        );
 
         fs::write(source.join("SOUL.md"), "Second.\n").unwrap();
-        let recorded = Library::open(&store).unwrap().distribution("research").unwrap().unwrap();
+        let recorded = Library::open(&store)
+            .unwrap()
+            .distribution("research")
+            .unwrap()
+            .unwrap();
         let updated = execute(&store, &words(&["update", "research"])).unwrap();
         assert_eq!(
             updated,
-            format!("Installed research 1.0.0 from {}\n  written: SOUL.md\n  kept: config.yaml\n  excluded: .env\n", recorded.source),
+            format!(
+                "Installed research 1.0.0 from {}\n  written: SOUL.md\n  kept: config.yaml\n  excluded: .env\n",
+                recorded.source
+            ),
             "{updated}"
         );
-        assert_eq!(fs::read_to_string(store.join("profiles/research/SOUL.md")).unwrap(), "Second.\n");
+        assert_eq!(
+            fs::read_to_string(store.join("profiles/research/SOUL.md")).unwrap(),
+            "Second.\n"
+        );
     }
 
     #[test]
@@ -195,8 +264,14 @@ env_requires:
         fs::write(source.join("config.yaml"), "model: two\n").unwrap();
 
         let updated = execute(&store, &words(&["update", "research", "--force-config"])).unwrap();
-        assert!(updated.contains("written: SOUL.md, config.yaml"), "the author's configuration is written: {updated}");
-        assert_eq!(fs::read_to_string(store.join("profiles/research/config.yaml")).unwrap(), "model: two\n");
+        assert!(
+            updated.contains("written: SOUL.md, config.yaml"),
+            "the author's configuration is written: {updated}"
+        );
+        assert_eq!(
+            fs::read_to_string(store.join("profiles/research/config.yaml")).unwrap(),
+            "model: two\n"
+        );
     }
 
     #[test]
@@ -206,12 +281,18 @@ env_requires:
         let source = temporary.path().join("source");
         fs::create_dir_all(&source).unwrap();
         authored(&source, "First.\n");
-        execute(&store, &words(&["install", &source.to_string_lossy(), "--name", "desk"])).unwrap();
+        execute(
+            &store,
+            &words(&["install", &source.to_string_lossy(), "--name", "desk"]),
+        )
+        .unwrap();
 
         let shown = execute(&store, &words(&["show", "desk"])).unwrap();
         let lines: Vec<&str> = shown.lines().collect();
         assert_eq!(
-            (lines[0], lines[1], lines[2], lines[3], lines[6], lines[7], lines[8]),
+            (
+                lines[0], lines[1], lines[2], lines[3], lines[6], lines[7], lines[8]
+            ),
             (
                 "Distribution: desk",
                 "Version: 1.0.0",
@@ -223,19 +304,27 @@ env_requires:
             ),
             "{shown}"
         );
-        let recorded = Library::open(&store).unwrap().distribution("desk").unwrap().unwrap();
+        let recorded = Library::open(&store)
+            .unwrap()
+            .distribution("desk")
+            .unwrap()
+            .unwrap();
         assert_eq!(lines[4], format!("Source: {}", recorded.source), "{shown}");
-        assert!(lines[5].starts_with("Installed: ") && lines[5].ends_with('Z'), "{shown}");
+        assert!(
+            lines[5].starts_with("Installed: ") && lines[5].ends_with('Z'),
+            "{shown}"
+        );
         assert_eq!(lines.len(), 9, "{shown}");
         let json = execute(&store, &words(&["show", "desk", "--json"])).unwrap();
         let manifest: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!((manifest["name"].as_str(), manifest["author"].as_str()), (Some("desk"), Some("Ada")));
+        assert_eq!(
+            (manifest["name"].as_str(), manifest["author"].as_str()),
+            (Some("desk"), Some("Ada"))
+        );
 
         let plain = execute(&store, &words(&["show", "default"])).unwrap();
         assert_eq!(plain, "default is not a distribution\n");
     }
-
-
 
     #[test]
     fn summary_names_kept_conflicts_and_pending_reviews_in_both_formats() {
@@ -247,7 +336,8 @@ env_requires:
         let human = summary(&report, false).unwrap();
         assert!(human.contains("local copies kept") && human.contains(&report.review[0]));
         assert!(human.contains("review-1"));
-        let json: serde_json::Value = serde_json::from_str(&summary(&report, true).unwrap()).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&summary(&report, true).unwrap()).unwrap();
         assert_eq!(json["review"][0], report.review[0]);
         assert_eq!(json["managed_reviews"][0], "review-1");
     }
@@ -259,14 +349,21 @@ env_requires:
         let source = temporary.path().join("source");
         fs::create_dir_all(&source).unwrap();
         for (path, body) in [
-            ("distribution.yaml", "name: agent\nversion: 1.0.0\nenv_requires:\n  - name: OPENAI_API_KEY\n    description: Model access\n"),
+            (
+                "distribution.yaml",
+                "name: agent\nversion: 1.0.0\nenv_requires:\n  - name: OPENAI_API_KEY\n    description: Model access\n",
+            ),
             ("SOUL.md", "Run.\n"),
         ] {
             fs::write(source.join(path), body).unwrap();
         }
 
         let text = execute(&store, &words(&["install", &source.to_string_lossy()])).unwrap();
-        let recorded = Library::open(&store).unwrap().distribution("agent").unwrap().unwrap();
+        let recorded = Library::open(&store)
+            .unwrap()
+            .distribution("agent")
+            .unwrap()
+            .unwrap();
         assert_eq!(
             text,
             format!(
@@ -287,9 +384,19 @@ env_requires:
         let library = Library::open(&store).unwrap();
         library.create_profile("desk").unwrap();
 
-        execute(&store.join("profiles").join("desk"), &words(&["install", &source.to_string_lossy()])).unwrap();
-        assert!(store.join("profiles/research/SOUL.md").is_file(), "the profile lands in the registry");
-        assert!(!store.join("profiles/desk/profiles").exists(), "no nested registry is created");
+        execute(
+            &store.join("profiles").join("desk"),
+            &words(&["install", &source.to_string_lossy()]),
+        )
+        .unwrap();
+        assert!(
+            store.join("profiles/research/SOUL.md").is_file(),
+            "the profile lands in the registry"
+        );
+        assert!(
+            !store.join("profiles/desk/profiles").exists(),
+            "no nested registry is created"
+        );
     }
 
     #[test]
@@ -297,13 +404,22 @@ env_requires:
         let temporary = tempfile::tempdir().unwrap();
         let store = temporary.path().join("store");
         assert_eq!(execute(&store, &words(&[])).unwrap(), HELP.to_owned());
-        assert_eq!(execute(&store, &words(&["--help"])).unwrap(), HELP.to_owned());
-        assert_eq!(execute(&store, &words(&["wibble"])).unwrap(), HELP.to_owned());
+        assert_eq!(
+            execute(&store, &words(&["--help"])).unwrap(),
+            HELP.to_owned()
+        );
+        assert_eq!(
+            execute(&store, &words(&["wibble"])).unwrap(),
+            HELP.to_owned()
+        );
         for command in ["install", "update", "show"] {
             let error = format!("{:#}", execute(&store, &words(&[command])).unwrap_err());
             assert!(error.contains("takes a"), "{error}");
         }
-        let error = format!("{:#}", execute(&store, &words(&["show", "desk", "extra"])).unwrap_err());
+        let error = format!(
+            "{:#}",
+            execute(&store, &words(&["show", "desk", "extra"])).unwrap_err()
+        );
         assert!(error.contains("--help"), "{error}");
         let error = format!("{:#}", execute(&store, &words(&["install"])).unwrap_err());
         assert!(error.contains("takes a source"), "{error}");

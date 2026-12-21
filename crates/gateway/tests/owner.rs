@@ -22,7 +22,14 @@ impl Drop for Process {
 fn gateway_command(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mercury-gateway"));
     command
-        .args(["gateway", "run", "--ephemeral-token", "--port", "0", "--data-dir"])
+        .args([
+            "gateway",
+            "run",
+            "--ephemeral-token",
+            "--port",
+            "0",
+            "--data-dir",
+        ])
         .arg(root)
         .env("MERCURY_DATA_DIR", root)
         .env("MERCURY_BASE_URL", "http://127.0.0.1:1/v1")
@@ -52,8 +59,14 @@ fn profile_cli(home: &Path, one_shot: bool) -> tokio::process::Command {
     } else {
         command.args(["admin", "profiles", "describe"]);
     }
-    for key in ["MERCURY_GATEWAY_URL", "MERCURY_DASHBOARD_SESSION_TOKEN", "MERCURY_GATEWAY_TOKEN"] {
-        command.env_remove(key).env_remove(mercury_engine::environment::legacy(key).unwrap());
+    for key in [
+        "MERCURY_GATEWAY_URL",
+        "MERCURY_DASHBOARD_SESSION_TOKEN",
+        "MERCURY_GATEWAY_TOKEN",
+    ] {
+        command
+            .env_remove(key)
+            .env_remove(mercury_engine::environment::legacy(key).unwrap());
     }
     command
         .env("MERCURY_DATA_DIR", home)
@@ -66,37 +79,60 @@ fn profile_cli(home: &Path, one_shot: bool) -> tokio::process::Command {
 
 async fn cli_output(command: &mut tokio::process::Command) -> Output {
     tokio::time::timeout(Duration::from_secs(10), command.output())
-        .await.expect("profile CLI did not exit").unwrap()
+        .await
+        .expect("profile CLI did not exit")
+        .unwrap()
 }
 
 #[tokio::test]
 async fn invalid_provider_never_creates_the_gateway_home() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("uninitialized");
-    let output = cli_output(tokio::process::Command::new(env!("CARGO_BIN_EXE_mercury-gateway"))
-        .args(["gateway", "run", "--ephemeral-token", "--port", "0"])
-        .env("MERCURY_DATA_DIR", &root)
-        .env("MERCURY_PROVIDER_KIND", "auto")
-        .env("MERCURY_COMMANDCODE_ZDR", "on")
-        .env(mercury_engine::environment::legacy("MERCURY_BASE_URL").unwrap(), "http://127.0.0.1:1")
-        .env("MERCURY_BASE_URL", "file:///invalid")
-        .kill_on_drop(true)).await;
+    let output = cli_output(
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_mercury-gateway"))
+            .args(["gateway", "run", "--ephemeral-token", "--port", "0"])
+            .env("MERCURY_DATA_DIR", &root)
+            .env("MERCURY_PROVIDER_KIND", "auto")
+            .env("MERCURY_COMMANDCODE_ZDR", "on")
+            .env(
+                mercury_engine::environment::legacy("MERCURY_BASE_URL").unwrap(),
+                "http://127.0.0.1:1",
+            )
+            .env("MERCURY_BASE_URL", "file:///invalid")
+            .kill_on_drop(true),
+    )
+    .await;
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success() && stderr.contains("Invalid MERCURY_BASE_URL"), "{stderr}");
+    assert!(
+        !output.status.success() && stderr.contains("Invalid MERCURY_BASE_URL"),
+        "{stderr}"
+    );
     assert!(!root.try_exists().unwrap());
 }
 
 async fn assert_cli_profile(command: &mut tokio::process::Command, expected: &str) {
     let output = cli_output(command).await;
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["name"], expected, "{reply}");
 }
 
 async fn cli_refusal(command: &mut tokio::process::Command, stage: &str) -> Value {
     let output = cli_output(command).await;
-    assert!(!output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
-    assert!(output.stdout.is_empty(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(
+        !output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
     let reply: Value = serde_json::from_slice(&output.stderr)
         .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)));
     assert_eq!(reply["error"]["stage"], stage, "{reply}");
@@ -118,7 +154,10 @@ async fn operator_profile_selection_uses_the_owning_registry() {
     assert_cli_profile(&mut cli(), "work").await;
     for blank in ["", " \t "] {
         let refusal = cli_refusal(cli().env("MERCURY_GATEWAY_URL", blank), "arguments").await;
-        assert_eq!(refusal["error"]["message"], "MERCURY_GATEWAY_URL must not be empty");
+        assert_eq!(
+            refusal["error"]["message"],
+            "MERCURY_GATEWAY_URL must not be empty"
+        );
     }
     assert_cli_profile(cli().args(["--profile", "work"]), "work").await;
     let configured = || {
@@ -129,11 +168,18 @@ async fn operator_profile_selection_uses_the_owning_registry() {
     assert_cli_profile(configured().args(["--profile", "default"]), "default").await;
     assert_cli_profile(configured().args(["--profile", "sibling"]), "sibling").await;
     assert_cli_profile(configured().arg("--data-dir").arg(&sibling), "sibling").await;
-    cli_refusal(configured().env("MERCURY_GATEWAY_TOKEN", "fixture"), "connect").await;
     cli_refusal(
-        cli().args(["--url", " \t "]).env("MERCURY_GATEWAY_TOKEN", "fixture"),
+        configured().env("MERCURY_GATEWAY_TOKEN", "fixture"),
         "connect",
-    ).await;
+    )
+    .await;
+    cli_refusal(
+        cli()
+            .args(["--url", " \t "])
+            .env("MERCURY_GATEWAY_TOKEN", "fixture"),
+        "connect",
+    )
+    .await;
 
     cli_refusal(cli().args(["--profile", "missing"]), "profile").await;
     assert!(!root.join("profiles/missing").exists());
@@ -141,8 +187,13 @@ async fn operator_profile_selection_uses_the_owning_registry() {
     cli_refusal(
         cli().args(["--profile", "sibling", "--url", "http://127.0.0.1:1"]),
         "arguments",
-    ).await;
-    cli_refusal(configured().args(["--profile", "sibling", "--tls-ca", "unused.pem"]), "arguments").await;
+    )
+    .await;
+    cli_refusal(
+        configured().args(["--profile", "sibling", "--tls-ca", "unused.pem"]),
+        "arguments",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -160,10 +211,15 @@ async fn operator_configured_gateway_shares_token_order_and_requires_tls_trust()
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
-    let _gateway = Process(gateway_command(home)
-        .arg("--tls-cert").arg(&ca)
-        .arg("--tls-key").arg(&key)
-        .spawn().unwrap());
+    let _gateway = Process(
+        gateway_command(home)
+            .arg("--tls-cert")
+            .arg(&ca)
+            .arg("--tls-key")
+            .arg(&key)
+            .spawn()
+            .unwrap(),
+    );
     let owner = ready(home).await;
     let url = owner.api_base_url();
     let token = owner.local_token().await.unwrap();
@@ -175,39 +231,71 @@ async fn operator_configured_gateway_shares_token_order_and_requires_tls_trust()
     for one_shot in [false, true] {
         let configured = || {
             let mut command = cli(one_shot);
-            command.env("MERCURY_GATEWAY_URL", &url).arg("--tls-ca").arg(&ca);
+            command
+                .env("MERCURY_GATEWAY_URL", &url)
+                .arg("--tls-ca")
+                .arg(&ca);
             command
         };
         assert_cli_profile(configured().env("MERCURY_GATEWAY_TOKEN", &token), "default").await;
         let legacy = |key| mercury_engine::environment::legacy(key).unwrap();
-        assert_cli_profile(cli(one_shot)
-            .env(legacy("MERCURY_GATEWAY_URL"), &url)
-            .env(legacy("MERCURY_GATEWAY_TOKEN"), &token)
-            .arg("--tls-ca").arg(&ca), "default").await;
-        assert_cli_profile(configured()
-            .env(legacy("MERCURY_GATEWAY_URL"), "invalid")
-            .env(legacy("MERCURY_GATEWAY_TOKEN"), "wrong")
-            .env("MERCURY_GATEWAY_TOKEN", &token), "default").await;
-        assert_cli_profile(configured()
-            .env("MERCURY_DASHBOARD_SESSION_TOKEN", &token)
-            .env("MERCURY_GATEWAY_TOKEN", "wrong"), "default").await;
-        assert_cli_profile(cli(one_shot)
-            .env("MERCURY_GATEWAY_URL", "not a gateway URL")
-            .env("MERCURY_DASHBOARD_SESSION_TOKEN", "wrong")
-            .env("MERCURY_GATEWAY_TOKEN", "wrong")
-            .args(["--url", &url]).arg("--tls-ca").arg(&ca)
-            .arg("--token-file").arg(&token_file), "default").await;
+        assert_cli_profile(
+            cli(one_shot)
+                .env(legacy("MERCURY_GATEWAY_URL"), &url)
+                .env(legacy("MERCURY_GATEWAY_TOKEN"), &token)
+                .arg("--tls-ca")
+                .arg(&ca),
+            "default",
+        )
+        .await;
+        assert_cli_profile(
+            configured()
+                .env(legacy("MERCURY_GATEWAY_URL"), "invalid")
+                .env(legacy("MERCURY_GATEWAY_TOKEN"), "wrong")
+                .env("MERCURY_GATEWAY_TOKEN", &token),
+            "default",
+        )
+        .await;
+        assert_cli_profile(
+            configured()
+                .env("MERCURY_DASHBOARD_SESSION_TOKEN", &token)
+                .env("MERCURY_GATEWAY_TOKEN", "wrong"),
+            "default",
+        )
+        .await;
+        assert_cli_profile(
+            cli(one_shot)
+                .env("MERCURY_GATEWAY_URL", "not a gateway URL")
+                .env("MERCURY_DASHBOARD_SESSION_TOKEN", "wrong")
+                .env("MERCURY_GATEWAY_TOKEN", "wrong")
+                .args(["--url", &url])
+                .arg("--tls-ca")
+                .arg(&ca)
+                .arg("--token-file")
+                .arg(&token_file),
+            "default",
+        )
+        .await;
     }
 
-    let refused = cli_refusal(cli(false)
-        .env("MERCURY_GATEWAY_URL", &url)
-        .env("MERCURY_DASHBOARD_SESSION_TOKEN", "wrong")
-        .env("MERCURY_GATEWAY_TOKEN", &token)
-        .arg("--tls-ca").arg(&ca), "connect").await;
+    let refused = cli_refusal(
+        cli(false)
+            .env("MERCURY_GATEWAY_URL", &url)
+            .env("MERCURY_DASHBOARD_SESSION_TOKEN", "wrong")
+            .env("MERCURY_GATEWAY_TOKEN", &token)
+            .arg("--tls-ca")
+            .arg(&ca),
+        "connect",
+    )
+    .await;
     assert_eq!(refused["error"]["reason"], "unauthorized");
-    let untrusted = cli_refusal(cli(false)
-        .env("MERCURY_GATEWAY_URL", &url)
-        .env("MERCURY_GATEWAY_TOKEN", &token), "connect").await;
+    let untrusted = cli_refusal(
+        cli(false)
+            .env("MERCURY_GATEWAY_URL", &url)
+            .env("MERCURY_GATEWAY_TOKEN", &token),
+        "connect",
+    )
+    .await;
     assert_ne!(untrusted["error"]["reason"], "unauthorized", "{untrusted}");
 }
 
@@ -219,15 +307,19 @@ async fn managed_skill_cli_uses_the_private_owner_and_exact_review() {
     let gateway = launch(dir.path());
     let owner = ready(dir.path()).await;
     let store = Store::new(dir.path());
-    let review = store.propose(vec![Operation {
-        name: "fixture".into(),
-        action: SkillAction::Create,
-        expected_revision: None,
-        files: vec![FileEdit::Put {
-            path: "SKILL.md".into(),
-            content: "---\nname: fixture\ndescription: Review fixture\n---\nRead this fixture.\n".into(),
-        }],
-    }]).unwrap();
+    let review = store
+        .propose(vec![Operation {
+            name: "fixture".into(),
+            action: SkillAction::Create,
+            expected_revision: None,
+            files: vec![FileEdit::Put {
+                path: "SKILL.md".into(),
+                content:
+                    "---\nname: fixture\ndescription: Review fixture\n---\nRead this fixture.\n"
+                        .into(),
+            }],
+        }])
+        .unwrap();
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_mercury-gateway"))
             .args(["gateway", "skills"])
@@ -238,25 +330,45 @@ async fn managed_skill_cli_uses_the_private_owner_and_exact_review() {
             .unwrap()
     };
     let show = invoke(&["show", &review.id]);
-    assert!(show.status.success(), "{}", String::from_utf8_lossy(&show.stderr));
+    assert!(
+        show.status.success(),
+        "{}",
+        String::from_utf8_lossy(&show.stderr)
+    );
     let detail: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
     assert_eq!(detail["revision"], review.revision);
-    assert!(detail["changes"][0]["changed_files"][0]["after"]
-        .as_str().unwrap().contains("Read this fixture."));
+    assert!(
+        detail["changes"][0]["changed_files"][0]["after"]
+            .as_str()
+            .unwrap()
+            .contains("Read this fixture.")
+    );
 
     assert!(!invoke(&["approve", &review.id, "stale"]).status.success());
     assert!(store.list(false).unwrap().is_empty());
     let revision = detail["revision"].as_str().unwrap();
     let approve = invoke(&["approve", &review.id, revision]);
-    assert!(approve.status.success(), "{}", String::from_utf8_lossy(&approve.stderr));
+    assert!(
+        approve.status.success(),
+        "{}",
+        String::from_utf8_lossy(&approve.stderr)
+    );
     assert_eq!(store.list(false).unwrap()[0].name, "fixture");
 
     let protect = invoke(&["protect", "fixture", "1"]);
-    assert!(protect.status.success(), "{}", String::from_utf8_lossy(&protect.stderr));
+    assert!(
+        protect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&protect.stderr)
+    );
     assert!(!invoke(&["unprotect", "fixture", "1"]).status.success());
     assert!(store.list(false).unwrap()[0].protected);
     let unprotect = invoke(&["unprotect", "fixture", "2"]);
-    assert!(unprotect.status.success(), "{}", String::from_utf8_lossy(&unprotect.stderr));
+    assert!(
+        unprotect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&unprotect.stderr)
+    );
     assert!(!store.list(false).unwrap()[0].protected);
 
     owner.stop().await.unwrap();
@@ -277,12 +389,18 @@ async fn bundled_gateway_registers_discord_for_the_profile_owner() {
         assert!(methods.contains(&json!(format!("messaging.profile.discord.{method}"))));
     }
     let connection = client
-        .request("messaging.profile.discord.create", json!({"name":"discord","settings":{}}))
+        .request(
+            "messaging.profile.discord.create",
+            json!({"name":"discord","settings":{}}),
+        )
         .await
         .unwrap();
     assert_eq!(connection["platform"], "discord");
     assert_eq!(connection["enabled"], false);
-    let listed = client.request("messaging.profile.discord.list", json!({})).await.unwrap();
+    let listed = client
+        .request("messaging.profile.discord.list", json!({}))
+        .await
+        .unwrap();
     assert_eq!(listed["connections"][0], connection);
 
     client.close();
@@ -578,7 +696,10 @@ async fn bundled_gateway_host_registers_teams_and_core_host_omits_it_from_discov
         .filter_map(Value::as_str)
         .collect();
     for method in teams_methods {
-        assert!(methods.contains(&method), "bundled GatewayHost must advertise {method}");
+        assert!(
+            methods.contains(&method),
+            "bundled GatewayHost must advertise {method}"
+        );
     }
     let status = client.request("teams.status", json!({})).await.unwrap();
     assert_eq!(status["initialized"], false);
@@ -596,13 +717,17 @@ async fn bundled_gateway_host_registers_teams_and_core_host_omits_it_from_discov
     let core_host = mercury_gateway_core::GatewayHost::bind("127.0.0.1:0".parse().unwrap())
         .await
         .unwrap();
-    let mut core_cfg = mercury_gateway_core::GatewayConfig::new("core-host-token", Default::default());
+    let mut core_cfg =
+        mercury_gateway_core::GatewayConfig::new("core-host-token", Default::default());
     core_cfg.library_root = core_fresh.path().to_path_buf();
     let core_owner = core_host.start_profile(core_cfg).await.unwrap();
     let core_client = GatewayClient::new(ClientOptions::default());
     core_owner.connect(&core_client).await.unwrap();
 
-    let core_discovered = core_client.request("rpc.discover", json!({})).await.unwrap();
+    let core_discovered = core_client
+        .request("rpc.discover", json!({}))
+        .await
+        .unwrap();
     let core_methods: Vec<&str> = core_discovered["methods"]
         .as_array()
         .unwrap()
@@ -611,13 +736,21 @@ async fn bundled_gateway_host_registers_teams_and_core_host_omits_it_from_discov
         .collect();
     assert!(core_methods.contains(&"ping"));
     for method in teams_methods {
-        assert!(!core_methods.contains(&method), "core-only host must not advertise {method}");
+        assert!(
+            !core_methods.contains(&method),
+            "core-only host must not advertise {method}"
+        );
     }
     core_client.close();
 
     let governed = tempfile::tempdir().unwrap();
-    std::fs::write(governed.path().join("governance.sqlite3"), b"existing-policy").unwrap();
-    let mut governed_cfg = mercury_gateway_core::GatewayConfig::new("governed-token", Default::default());
+    std::fs::write(
+        governed.path().join("governance.sqlite3"),
+        b"existing-policy",
+    )
+    .unwrap();
+    let mut governed_cfg =
+        mercury_gateway_core::GatewayConfig::new("governed-token", Default::default());
     governed_cfg.library_root = governed.path().to_path_buf();
     let refused = core_host
         .start_profile(governed_cfg)
@@ -638,26 +771,86 @@ async fn private_catalog_controls_coordinate_viewers_and_preserve_user_workspace
     let owner = ready(dir.path()).await;
     let client = GatewayClient::new(ClientOptions::default());
     owner.connect(&client).await.unwrap();
-    let id = client.request("session.create",json!({})).await.unwrap()["session_id"].as_str().unwrap().to_owned();
+    let id = client.request("session.create", json!({})).await.unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let workspace = dir.path().join("sessions").join(&id).join("workspace");
-    std::fs::write(workspace.join("keep.txt"),"user data").unwrap();
+    std::fs::write(workspace.join("keep.txt"), "user data").unwrap();
 
     let web = GatewayClient::new(ClientOptions::default());
-    web.connect_native(&owner.origin,&owner.local_token().await.unwrap()).await.unwrap();
-    assert!(web.request("catalog.session.set",json!({"session_id":id,"archived":true})).await.is_err());
-    let flags=client.request("catalog.session.set",json!({"session_id":id,"archived":true,"pinned":true})).await.unwrap();
-    assert_eq!(flags["session"]["archived"],true);
-    assert_eq!(flags["session"]["pinned"],true);
-    assert!(client.request("catalog.session.delete",json!({"session_id":id})).await.is_err());
-    client.request("catalog.session.set",json!({"session_id":id,"archived":false})).await.unwrap();
-    client.request("session.close",json!({"session_id":id})).await.unwrap();
-    assert!(client.request("catalog.session.delete",json!({"session_id":id})).await.is_err());
-    client.request("catalog.session.set",json!({"session_id":id,"archived":true})).await.unwrap();
+    web.connect_native(&owner.origin, &owner.local_token().await.unwrap())
+        .await
+        .unwrap();
+    assert!(
+        web.request(
+            "catalog.session.set",
+            json!({"session_id":id,"archived":true})
+        )
+        .await
+        .is_err()
+    );
+    let flags = client
+        .request(
+            "catalog.session.set",
+            json!({"session_id":id,"archived":true,"pinned":true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(flags["session"]["archived"], true);
+    assert_eq!(flags["session"]["pinned"], true);
+    assert!(
+        client
+            .request("catalog.session.delete", json!({"session_id":id}))
+            .await
+            .is_err()
+    );
+    client
+        .request(
+            "catalog.session.set",
+            json!({"session_id":id,"archived":false}),
+        )
+        .await
+        .unwrap();
+    client
+        .request("session.close", json!({"session_id":id}))
+        .await
+        .unwrap();
+    assert!(
+        client
+            .request("catalog.session.delete", json!({"session_id":id}))
+            .await
+            .is_err()
+    );
+    client
+        .request(
+            "catalog.session.set",
+            json!({"session_id":id,"archived":true}),
+        )
+        .await
+        .unwrap();
     for _ in 0..2 {
-        assert_eq!(client.request("catalog.session.delete",json!({"session_id":id})).await.unwrap()["deleted"],true);
+        assert_eq!(
+            client
+                .request("catalog.session.delete", json!({"session_id":id}))
+                .await
+                .unwrap()["deleted"],
+            true
+        );
     }
-    assert_eq!(std::fs::read(dir.path().join("retained-workspaces").join(&id).join("keep.txt")).unwrap(),b"user data");
-    web.close(); client.close(); owner.stop().await.unwrap();
+    assert_eq!(
+        std::fs::read(
+            dir.path()
+                .join("retained-workspaces")
+                .join(&id)
+                .join("keep.txt")
+        )
+        .unwrap(),
+        b"user data"
+    );
+    web.close();
+    client.close();
+    owner.stop().await.unwrap();
 }
 
 fn seed_search_chat(
@@ -669,9 +862,12 @@ fn seed_search_chat(
     assistant: &str,
     tool_result: &str,
 ) -> String {
-    let session = library.create_session(Some(project_id), Some(title)).unwrap();
+    let session = library
+        .create_session(Some(project_id), Some(title))
+        .unwrap();
     let mut history = mercury_engine::History::default();
-    history.turns.push(mercury_engine::Turn { message_times: vec![],
+    history.turns.push(mercury_engine::Turn {
+        message_times: vec![],
         attachments: Vec::new(),
         prompt: prompt.to_owned(),
         context: String::new(),
@@ -752,7 +948,8 @@ async fn native_history_search_is_profile_scoped_filtered_and_rebuildable() {
     let bot = library.create_bot("Hidden Search Bot", "", "", "").unwrap();
     let bot_chat = library.bot_chat(&bot.name).unwrap();
     let mut bot_history = mercury_engine::History::default();
-    bot_history.turns.push(mercury_engine::Turn { message_times: vec![],
+    bot_history.turns.push(mercury_engine::Turn {
+        message_times: vec![],
         attachments: Vec::new(),
         prompt: "moonstone finch hidden bot marker".into(),
         context: String::new(),
@@ -799,7 +996,10 @@ async fn native_history_search_is_profile_scoped_filtered_and_rebuildable() {
 
     let viewer = GatewayClient::new(ClientOptions::default());
     viewer
-        .connect_native(&primary_owner.origin, &primary_owner.local_token().await.unwrap())
+        .connect_native(
+            &primary_owner.origin,
+            &primary_owner.local_token().await.unwrap(),
+        )
         .await
         .unwrap();
     let discovery = viewer.request("rpc.discover", json!({})).await.unwrap();
@@ -830,9 +1030,17 @@ async fn native_history_search_is_profile_scoped_filtered_and_rebuildable() {
     let scoped_hits = scoped["hits"].as_array().unwrap();
     assert_eq!(scoped_hits.len(), 1);
     assert_eq!(scoped["next_offset"], 1);
-    assert!(scoped_hits.iter().all(|hit| hit["project_id"] == project_one.id));
+    assert!(
+        scoped_hits
+            .iter()
+            .all(|hit| hit["project_id"] == project_one.id)
+    );
     assert!(scoped_hits.iter().all(|hit| hit["session_id"] != archived));
-    assert!(scoped_hits.iter().all(|hit| hit["session_id"] != second_active));
+    assert!(
+        scoped_hits
+            .iter()
+            .all(|hit| hit["session_id"] != second_active)
+    );
     let scoped_second_page = viewer
         .request(
             "session.search",
@@ -848,8 +1056,14 @@ async fn native_history_search_is_profile_scoped_filtered_and_rebuildable() {
     assert_eq!(second_hit["session_id"], first_active);
     assert_ne!(first_hit["role"], second_hit["role"]);
     assert_ne!(
-        (first_hit["turn_index"].clone(), first_hit["message_index"].clone()),
-        (second_hit["turn_index"].clone(), second_hit["message_index"].clone()),
+        (
+            first_hit["turn_index"].clone(),
+            first_hit["message_index"].clone()
+        ),
+        (
+            second_hit["turn_index"].clone(),
+            second_hit["message_index"].clone()
+        ),
     );
 
     let all_archives = viewer
@@ -860,9 +1074,13 @@ async fn native_history_search_is_profile_scoped_filtered_and_rebuildable() {
         .await
         .unwrap();
     assert_eq!(all_archives["hits"].as_array().unwrap().len(), 4);
-    assert!(all_archives["hits"].as_array().unwrap().iter().any(|hit| {
-        hit["session_id"] == archived && hit["archived"] == true
-    }));
+    assert!(
+        all_archives["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| { hit["session_id"] == archived && hit["archived"] == true })
+    );
 
     let default_roles = viewer
         .request("session.search", json!({"query":"cobalt wrench"}))
@@ -949,58 +1167,168 @@ async fn a_dragged_pin_moves_before_its_target_or_to_the_end() {
     owner.connect(&client).await.unwrap();
     let mut ids = Vec::new();
     for _ in 0..3 {
-        let id = client.request("session.create",json!({})).await.unwrap()["session_id"].as_str().unwrap().to_owned();
-        client.request("catalog.session.set",json!({"session_id":id,"pinned":true})).await.unwrap();
+        let id = client.request("session.create", json!({})).await.unwrap()["session_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        client
+            .request(
+                "catalog.session.set",
+                json!({"session_id":id,"pinned":true}),
+            )
+            .await
+            .unwrap();
         ids.push(id);
     }
-    let moved = client.request("catalog.session.move_pin",json!({"session_id":ids[2],"before_session_id":ids[0]})).await.unwrap();
-    assert_eq!(moved["moved"],ids[2]);
-    let pinned = || mercury_library::Library::open(dir.path()).unwrap()
-        .list_sessions(&mercury_library::SessionQuery{pinned:Some(true),..Default::default()}).unwrap()
-        .into_iter().map(|s|s.id).collect::<Vec<_>>();
-    assert_eq!(pinned(),[ids[2].clone(),ids[0].clone(),ids[1].clone()]);
+    let moved = client
+        .request(
+            "catalog.session.move_pin",
+            json!({"session_id":ids[2],"before_session_id":ids[0]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(moved["moved"], ids[2]);
+    let pinned = || {
+        mercury_library::Library::open(dir.path())
+            .unwrap()
+            .list_sessions(&mercury_library::SessionQuery {
+                pinned: Some(true),
+                ..Default::default()
+            })
+            .unwrap()
+            .into_iter()
+            .map(|s| s.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pinned(), [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
     // No target is the end of the list.
-    client.request("catalog.session.move_pin",json!({"session_id":ids[2]})).await.unwrap();
-    assert_eq!(pinned(),ids);
-    let loose = client.request("session.create",json!({})).await.unwrap()["session_id"].as_str().unwrap().to_owned();
-    assert!(client.request("catalog.session.move_pin",json!({"session_id":ids[0],"before_session_id":loose})).await.is_err());
-    assert!(client.request("catalog.session.move_pin",json!({"before_session_id":ids[0]})).await.is_err());
-    client.close(); owner.stop().await.unwrap();
+    client
+        .request("catalog.session.move_pin", json!({"session_id":ids[2]}))
+        .await
+        .unwrap();
+    assert_eq!(pinned(), ids);
+    let loose = client.request("session.create", json!({})).await.unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        client
+            .request(
+                "catalog.session.move_pin",
+                json!({"session_id":ids[0],"before_session_id":loose})
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .request(
+                "catalog.session.move_pin",
+                json!({"before_session_id":ids[0]})
+            )
+            .await
+            .is_err()
+    );
+    client.close();
+    owner.stop().await.unwrap();
 }
 
 #[tokio::test]
 async fn the_free_tier_answers_from_local_state_and_only_its_owner_changes_it() {
     let dir = tempfile::tempdir().unwrap();
     let data = tempfile::tempdir().unwrap();
-    let _gateway = Process(Command::new(env!("CARGO_BIN_EXE_mercury-gateway"))
-        .args(["gateway", "run", "--ephemeral-token", "--port", "0", "--data-dir"]).arg(dir.path())
-        .env("MERCURY_DATA_DIR", data.path())
-        .env("MERCURY_BASE_URL","http://127.0.0.1:1/v1").env("MERCURY_MODEL","owner-test").env_remove("MERCURY_API_KEY")
-        .stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap());
+    let _gateway = Process(
+        Command::new(env!("CARGO_BIN_EXE_mercury-gateway"))
+            .args([
+                "gateway",
+                "run",
+                "--ephemeral-token",
+                "--port",
+                "0",
+                "--data-dir",
+            ])
+            .arg(dir.path())
+            .env("MERCURY_DATA_DIR", data.path())
+            .env("MERCURY_BASE_URL", "http://127.0.0.1:1/v1")
+            .env("MERCURY_MODEL", "owner-test")
+            .env_remove("MERCURY_API_KEY")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     let owner = ready(dir.path()).await;
     let client = GatewayClient::new(ClientOptions::default());
     owner.connect(&client).await.unwrap();
     let methods = client.request("rpc.discover", json!({})).await.unwrap()["methods"].clone();
     for method in ["status", "provision", "ack_notice", "challenge_result"] {
-        assert!(methods.as_array().unwrap().contains(&json!(format!("free_tier.{method}"))));
+        assert!(
+            methods
+                .as_array()
+                .unwrap()
+                .contains(&json!(format!("free_tier.{method}")))
+        );
     }
     // Another provider carries inference, so the trial is neither on nor claimable, and asking for it
     // sends nothing anywhere.
     let status = client.request("free_tier.status", json!({})).await.unwrap();
-    assert_eq!(status, json!({"has_guest":false,"enabled":false,"available":false,"notice_pending":false,"model":"nous/welcome","label":"Nous · free tier"}));
-    assert_eq!(client.request("free_tier.provision", json!({})).await.unwrap(), json!({"has_guest":false,"enabled":false}));
-    assert_eq!(client.request("free_tier.ack_notice", json!({})).await.unwrap(), json!({"acked":false}));
-    assert_eq!(client.request("free_tier.challenge_result", json!({"url":"https://portal.nousresearch.com/c","outcome":"passed"})).await.unwrap(), json!({"accepted":false}));
-    let written: Vec<_> = std::fs::read_dir(data.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
-    assert!(written.iter().all(|name| !name.to_string_lossy().contains("guest") && !name.to_string_lossy().contains("free-tier")), "free tier wrote {written:?}");
+    assert_eq!(
+        status,
+        json!({"has_guest":false,"enabled":false,"available":false,"notice_pending":false,"model":"nous/welcome","label":"Nous · free tier"})
+    );
+    assert_eq!(
+        client
+            .request("free_tier.provision", json!({}))
+            .await
+            .unwrap(),
+        json!({"has_guest":false,"enabled":false})
+    );
+    assert_eq!(
+        client
+            .request("free_tier.ack_notice", json!({}))
+            .await
+            .unwrap(),
+        json!({"acked":false})
+    );
+    assert_eq!(
+        client
+            .request(
+                "free_tier.challenge_result",
+                json!({"url":"https://portal.nousresearch.com/c","outcome":"passed"})
+            )
+            .await
+            .unwrap(),
+        json!({"accepted":false})
+    );
+    let written: Vec<_> = std::fs::read_dir(data.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(
+        written
+            .iter()
+            .all(|name| !name.to_string_lossy().contains("guest")
+                && !name.to_string_lossy().contains("free-tier")),
+        "free tier wrote {written:?}"
+    );
 
     let web = GatewayClient::new(ClientOptions::default());
-    web.connect_native(&owner.origin, &owner.local_token().await.unwrap()).await.unwrap();
-    assert_eq!(web.request("free_tier.status", json!({})).await.unwrap()["model"], "nous/welcome");
+    web.connect_native(&owner.origin, &owner.local_token().await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        web.request("free_tier.status", json!({})).await.unwrap()["model"],
+        "nous/welcome"
+    );
     for method in ["free_tier.provision", "free_tier.ack_notice"] {
-        assert!(web.request(method, json!({})).await.is_err(), "{method} is the owner's");
+        assert!(
+            web.request(method, json!({})).await.is_err(),
+            "{method} is the owner's"
+        );
     }
-    web.close(); client.close(); owner.stop().await.unwrap();
+    web.close();
+    client.close();
+    owner.stop().await.unwrap();
 }
 
 #[tokio::test]
@@ -1025,15 +1353,30 @@ async fn competing_processes_converge_and_secondary_profile_is_isolated() {
     let response = client.request("runtime.describe", json!({})).await.unwrap();
     assert_eq!(response["profile_id"], owner::profile_id(&named).unwrap());
     assert_ne!(response["instance_id"], identity["instance_id"]);
-    let created = client.request("session.create", json!({"request_id":"profile-bound-chat","source":"gui"})).await.unwrap();
+    let created = client
+        .request(
+            "session.create",
+            json!({"request_id":"profile-bound-chat","source":"gui"}),
+        )
+        .await
+        .unwrap();
     let sid = &created["session_id"];
-    client.request("session.resume", json!({"session_id":sid})).await.unwrap();
+    client
+        .request("session.resume", json!({"session_id":sid}))
+        .await
+        .unwrap();
     let receipt = client.request("prompt.submit",json!({"session_id":sid,"submission_id":"profile-bound-turn","text":"hello","queued":true})).await.unwrap();
-    assert_eq!(receipt["ref"]["profile_id"],response["profile_id"]);
-    let persisted = client.request("prompt.receipt",json!({"session_id":sid,"ref":receipt["ref"],"admission_id":receipt["admission_id"]})).await.unwrap();
-    assert_eq!(persisted["ref"],receipt["ref"]);
-    assert_eq!(receipt["authority_epoch"],response["authority_epoch"]);
-    assert_eq!(persisted["authority_epoch"],response["authority_epoch"]);
+    assert_eq!(receipt["ref"]["profile_id"], response["profile_id"]);
+    let persisted = client
+        .request(
+            "prompt.receipt",
+            json!({"session_id":sid,"ref":receipt["ref"],"admission_id":receipt["admission_id"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(persisted["ref"], receipt["ref"]);
+    assert_eq!(receipt["authority_epoch"], response["authority_epoch"]);
+    assert_eq!(persisted["authority_epoch"], response["authority_epoch"]);
     assert!(
         client
             .request(
@@ -1067,10 +1410,16 @@ async fn competing_processes_converge_and_secondary_profile_is_isolated() {
     let restarted = ready(root).await;
     let restored = GatewayClient::new(ClientOptions::default());
     restarted.connect(&restored).await.unwrap();
-    let new_identity = restored.request("runtime.describe", json!({})).await.unwrap();
+    let new_identity = restored
+        .request("runtime.describe", json!({}))
+        .await
+        .unwrap();
     assert_eq!(new_identity["profile_id"], identity["profile_id"]);
     assert_ne!(new_identity["instance_id"], identity["instance_id"]);
-    assert!(new_identity["authority_epoch"].as_u64().unwrap() > identity["authority_epoch"].as_u64().unwrap());
+    assert!(
+        new_identity["authority_epoch"].as_u64().unwrap()
+            > identity["authority_epoch"].as_u64().unwrap()
+    );
     restored.close();
     restarted.stop().await.unwrap();
 
@@ -1099,7 +1448,10 @@ async fn private_owner_reports_saved_approval_mode_for_attached_session() {
     let client = GatewayClient::new(ClientOptions::default());
     owner.connect(&client).await.unwrap();
 
-    let created = client.request("session.create", json!({"title":"Approval mode"})).await.unwrap();
+    let created = client
+        .request("session.create", json!({"title":"Approval mode"}))
+        .await
+        .unwrap();
     let session_id = created["session_id"].as_str().unwrap();
     assert_eq!(created["info"]["approval_mode"], "smart");
 
@@ -1108,20 +1460,32 @@ async fn private_owner_reports_saved_approval_mode_for_attached_session() {
         let saved = ProfileSettings::update(dir.path(), changes.as_object().unwrap()).unwrap();
         assert_eq!(saved.approval_mode, mode);
 
-        let info = client.request("session.info", json!({"session_id":session_id})).await.unwrap();
+        let info = client
+            .request("session.info", json!({"session_id":session_id}))
+            .await
+            .unwrap();
         assert_eq!(info["approval_mode"], mode);
 
-        let snapshot = client.request("session.resume", json!({"session_id":session_id})).await.unwrap();
+        let snapshot = client
+            .request("session.resume", json!({"session_id":session_id}))
+            .await
+            .unwrap();
         assert_eq!(snapshot["info"]["approval_mode"], mode);
 
         let mut events = client.subscribe();
-        client.request("session.mutate", json!({
-            "session_id":session_id,
-            "request_id":format!("rename-{mode}"),
-            "operation":"rename",
-            "expected_revision":snapshot["revision"],
-            "payload":{"title":title}
-        })).await.unwrap();
+        client
+            .request(
+                "session.mutate",
+                json!({
+                    "session_id":session_id,
+                    "request_id":format!("rename-{mode}"),
+                    "operation":"rename",
+                    "expected_revision":snapshot["revision"],
+                    "payload":{"title":title}
+                }),
+            )
+            .await
+            .unwrap();
         let event = tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 if let ClientMessage::Event(event) = events.recv().await.unwrap()
@@ -1130,7 +1494,9 @@ async fn private_owner_reports_saved_approval_mode_for_attached_session() {
                     break event;
                 }
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert_eq!(event["payload"]["approval_mode"], mode);
     }
 
@@ -1172,7 +1538,10 @@ async fn a_bind_failure_names_the_address_and_an_unrelated_listener() {
     let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = held.local_addr().unwrap().port();
     let output = command(directory.path(), port).output().unwrap();
-    assert!(!output.status.success(), "a held address must fail the startup");
+    assert!(
+        !output.status.success(),
+        "a held address must fail the startup"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains(&format!("Could not bind gateway to 127.0.0.1:{port}")),
@@ -1183,7 +1552,10 @@ async fn a_bind_failure_names_the_address_and_an_unrelated_listener() {
         !stderr.contains("Mercury gateway for profile"),
         "an unrelated listener is not attributed to a profile: {stderr}"
     );
-    assert!(stderr.contains("os error"), "the OS socket error is preserved: {stderr}");
+    assert!(
+        stderr.contains("os error"),
+        "the OS socket error is preserved: {stderr}"
+    );
     drop(held);
 }
 
@@ -1203,14 +1575,20 @@ fn a_shared_listener_bind_failure_names_the_address() {
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    assert!(!output.status.success(), "a held address must fail the shared bind");
+    assert!(
+        !output.status.success(),
+        "a held address must fail the shared bind"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains(&format!("Could not bind gateway to 127.0.0.1:{port}")),
         "the attempted address is named: {stderr}"
     );
     assert!(stderr.contains("occupied by another process"), "{stderr}");
-    assert!(stderr.contains("os error"), "the OS socket error is preserved: {stderr}");
+    assert!(
+        stderr.contains("os error"),
+        "the OS socket error is preserved: {stderr}"
+    );
     drop(held);
 }
 
@@ -1222,7 +1600,11 @@ async fn a_bind_failure_names_the_sibling_owner_and_its_readiness() {
     let second = store.join("second");
     std::fs::create_dir_all(&first).unwrap();
     std::fs::create_dir_all(&second).unwrap();
-    let mut owner = command(&first, 0).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut owner = command(&first, 0)
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
     let (origin, port) = read_announcement(&mut owner);
     let mut owner = Process(owner);
     // The announcement follows the bound listener; wait until the private owner answers.
@@ -1230,16 +1612,31 @@ async fn a_bind_failure_names_the_sibling_owner_and_its_readiness() {
     assert_eq!(connection.api_base_url(), origin);
 
     let output = command(&second, port).output().unwrap();
-    assert!(!output.status.success(), "the second profile cannot share the address");
+    assert!(
+        !output.status.success(),
+        "the second profile cannot share the address"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains(&format!("Could not bind gateway to 127.0.0.1:{port}")),
         "the attempted address is named: {stderr}"
     );
-    assert!(stderr.contains("Mercury gateway for profile 'first'"), "{stderr}");
-    assert!(stderr.contains("state: ready"), "the owner's readiness is shown: {stderr}");
-    assert!(stderr.contains(&origin), "the owner's listener is shown: {stderr}");
-    assert!(stderr.contains("os error"), "the OS socket error is preserved: {stderr}");
+    assert!(
+        stderr.contains("Mercury gateway for profile 'first'"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("state: ready"),
+        "the owner's readiness is shown: {stderr}"
+    );
+    assert!(
+        stderr.contains(&origin),
+        "the owner's listener is shown: {stderr}"
+    );
+    assert!(
+        stderr.contains("os error"),
+        "the OS socket error is preserved: {stderr}"
+    );
 
     connection.stop().await.unwrap();
     let _ = owner.0.kill();
@@ -1293,7 +1690,10 @@ async fn a_bind_failure_names_a_named_owner_from_the_default_profile_home() {
         "a named owner in the default home's own store is named: {stderr}"
     );
     assert!(stderr.contains("state: ready"), "{stderr}");
-    assert!(stderr.contains(&origin), "the owner's listener is shown: {stderr}");
+    assert!(
+        stderr.contains(&origin),
+        "the owner's listener is shown: {stderr}"
+    );
 
     connection.stop().await.unwrap();
     let _ = owner.0.kill();
@@ -1341,7 +1741,10 @@ async fn a_shared_host_listener_is_named_with_what_releases_it() {
     // so the diagnostic must keep naming the host rather than the next profile.
     first_owner.drain(Duration::from_secs(1)).await.unwrap();
     let output = command(&third, port).output().unwrap();
-    assert!(!output.status.success(), "the drained host still keeps the listener");
+    assert!(
+        !output.status.success(),
+        "the drained host still keeps the listener"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("the address is held by the shared gateway host"),
@@ -1412,10 +1815,19 @@ async fn a_wildcard_bind_failure_names_the_owner_through_gateway_startup() {
         stderr.contains(&format!("Could not bind gateway to 127.0.0.2:{port}")),
         "the attempted address is named: {stderr}"
     );
-    assert!(stderr.contains("Mercury gateway for profile 'first'"), "{stderr}");
+    assert!(
+        stderr.contains("Mercury gateway for profile 'first'"),
+        "{stderr}"
+    );
     assert!(stderr.contains("state: ready"), "{stderr}");
-    assert!(stderr.contains(&origin), "the owner's listener is shown: {stderr}");
-    assert!(stderr.contains("os error"), "the OS socket error is preserved: {stderr}");
+    assert!(
+        stderr.contains(&origin),
+        "the owner's listener is shown: {stderr}"
+    );
+    assert!(
+        stderr.contains("os error"),
+        "the OS socket error is preserved: {stderr}"
+    );
 
     connection.stop().await.unwrap();
     let _ = owner.0.kill();

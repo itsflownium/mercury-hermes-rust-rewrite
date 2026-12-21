@@ -35,16 +35,18 @@ const IMAGE_EXTENSIONS: &[&str] = &[".png", ".jpg", ".jpeg", ".gif", ".webp", ".
 /// Strict contract keys (pinned `ImageAttachParams` / `ImageAttachBytesParams`
 /// / `ImageDetachParams`, all `additionalProperties: false`), like the
 /// worker handlers' exact-key rule.
-pub(super) fn image_params(params: &Value, allowed: &[&str], required: &[&str]) -> std::result::Result<(), RpcError> {
+pub(super) fn image_params(
+    params: &Value,
+    allowed: &[&str],
+    required: &[&str],
+) -> std::result::Result<(), RpcError> {
     let object = params
         .as_object()
         .ok_or_else(|| RpcError::invalid("params must be an object"))?;
     if object.keys().any(|key| !allowed.contains(&key.as_str()))
         || required.iter().any(|name| !object.contains_key(*name))
     {
-        return Err(RpcError::invalid(
-            "params carry missing or unexpected keys",
-        ));
+        return Err(RpcError::invalid("params carry missing or unexpected keys"));
     }
     // `profile` is string-or-null in every schema; the dispatch gate above
     // already refused a foreign profile label.
@@ -52,7 +54,11 @@ pub(super) fn image_params(params: &Value, allowed: &[&str], required: &[&str]) 
     Ok(())
 }
 
-fn required_text(params: &Value, name: &str, message: &str) -> std::result::Result<String, RpcError> {
+fn required_text(
+    params: &Value,
+    name: &str,
+    message: &str,
+) -> std::result::Result<String, RpcError> {
     let value = required_string(params, name)?.trim();
     if value.is_empty() {
         Err(RpcError::invalid(message.to_owned()))
@@ -113,7 +119,10 @@ fn decode_base64_payload(text: &str) -> std::result::Result<Vec<u8>, PayloadErro
 /// errors: refusal messages are static apart from the byte count.
 fn decode_image_base64(raw: &str) -> std::result::Result<Vec<u8>, RpcError> {
     let mut text = raw.trim();
-    if text.get(..5).is_some_and(|head| head.eq_ignore_ascii_case("data:")) {
+    if text
+        .get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("data:"))
+    {
         let rest = &text[5..];
         let valid = rest.find(',').is_some_and(|comma| {
             let header = &rest[..comma];
@@ -141,7 +150,8 @@ fn decode_image_base64(raw: &str) -> std::result::Result<Vec<u8>, RpcError> {
 /// against the magic-byte media type, exactly like the OpenAI adapter.
 fn data_url_declared_media(raw: &str) -> Option<String> {
     let text = raw.trim();
-    text.get(..5).filter(|head| head.eq_ignore_ascii_case("data:"))?;
+    text.get(..5)
+        .filter(|head| head.eq_ignore_ascii_case("data:"))?;
     let (header, _) = text[5..].split_once(',')?;
     let header = header.to_ascii_lowercase();
     let declared = header.strip_suffix(";base64")?;
@@ -251,22 +261,31 @@ pub(super) fn image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
                 marker_at += 1;
             }
             let marker = *data.get(marker_at)?;
-            if marker == 0xd8 || marker == 0xd9 || marker == 0x01 || (0xd0..=0xd7).contains(&marker) {
+            if marker == 0xd8 || marker == 0xd9 || marker == 0x01 || (0xd0..=0xd7).contains(&marker)
+            {
                 at = marker_at + 1;
                 continue;
             }
-            let segment = usize::from(
-                u16::from_be_bytes([
-                    *data.get(marker_at + 1)?,
-                    *data.get(marker_at + 2)?,
-                ]),
-            );
+            let segment = usize::from(u16::from_be_bytes([
+                *data.get(marker_at + 1)?,
+                *data.get(marker_at + 2)?,
+            ]));
             if segment < 2 {
                 return None;
             }
             if matches!(marker, 0xc0 | 0xc1 | 0xc2) {
-                let height = u32::from_be_bytes([0, 0, *data.get(marker_at + 4)?, *data.get(marker_at + 5)?]);
-                let width = u32::from_be_bytes([0, 0, *data.get(marker_at + 6)?, *data.get(marker_at + 7)?]);
+                let height = u32::from_be_bytes([
+                    0,
+                    0,
+                    *data.get(marker_at + 4)?,
+                    *data.get(marker_at + 5)?,
+                ]);
+                let width = u32::from_be_bytes([
+                    0,
+                    0,
+                    *data.get(marker_at + 6)?,
+                    *data.get(marker_at + 7)?,
+                ]);
                 return Some((width, height));
             }
             at = marker_at + 1 + segment;
@@ -280,7 +299,13 @@ pub(super) fn image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
 /// so `path` is the staged snapshot path `file.attach` returns and
 /// `prompt.submit` hands to the admitted turn, and `count` is the staged
 /// set size.
-fn attached_image_result(path: &str, name: &str, count: usize, data: &[u8], extra: &[(&str, Value)]) -> Value {
+fn attached_image_result(
+    path: &str,
+    name: &str,
+    count: usize,
+    data: &[u8],
+    extra: &[(&str, Value)],
+) -> Value {
     let mut result = json!({
         "attached": true,
         "path": path,
@@ -322,30 +347,52 @@ impl Shared {
         capture: impl FnOnce() -> std::result::Result<Attachment, RpcError>,
     ) -> std::result::Result<(String, usize, Attachment), RpcError> {
         let mut view = lock(&session.view);
-        crate::authority::require_attachment_route(&view, crate::peer_routes::initial_route_generation())?;
-        self.member_session_publication(peer.member, summary, &["view_session", "attach_files"], || {
-            let preview_key = preview.blob_path(&session.dir).to_string_lossy().into_owned();
-            if let Some(error) = crate::authority::staged_cap_error(&view.authority.staged, &preview_key, preview) {
-                return Err(error);
-            }
-            let attachment = capture()?;
-            let key = attachment.blob_path(&session.dir).to_string_lossy().into_owned();
-            // The capture closures re-derive the same identity from the
-            // same in-memory bytes; re-check if one ever diverged.
-            if attachment != *preview
-                && let Some(error) = crate::authority::staged_cap_error(&view.authority.staged, &key, &attachment)
-            {
-                return Err(error);
-            }
-            if view.authority.staged.get(&key) != Some(&attachment) {
-                let mut next = view.authority.clone();
-                next.staged.insert(key.clone(), attachment.clone());
-                next.persist(&session.writer, None)
-                    .map_err(RpcError::internal)?;
-                view.authority = next;
-            }
-            Ok((key, view.authority.staged.len(), attachment))
-        })
+        crate::authority::require_attachment_route(
+            &view,
+            crate::peer_routes::initial_route_generation(),
+        )?;
+        self.member_session_publication(
+            peer.member,
+            summary,
+            &["view_session", "attach_files"],
+            || {
+                let preview_key = preview
+                    .blob_path(&session.dir)
+                    .to_string_lossy()
+                    .into_owned();
+                if let Some(error) = crate::authority::staged_cap_error(
+                    &view.authority.staged,
+                    &preview_key,
+                    preview,
+                ) {
+                    return Err(error);
+                }
+                let attachment = capture()?;
+                let key = attachment
+                    .blob_path(&session.dir)
+                    .to_string_lossy()
+                    .into_owned();
+                // The capture closures re-derive the same identity from the
+                // same in-memory bytes; re-check if one ever diverged.
+                if attachment != *preview
+                    && let Some(error) = crate::authority::staged_cap_error(
+                        &view.authority.staged,
+                        &key,
+                        &attachment,
+                    )
+                {
+                    return Err(error);
+                }
+                if view.authority.staged.get(&key) != Some(&attachment) {
+                    let mut next = view.authority.clone();
+                    next.staged.insert(key.clone(), attachment.clone());
+                    next.persist(&session.writer, None)
+                        .map_err(RpcError::internal)?;
+                    view.authority = next;
+                }
+                Ok((key, view.authority.staged.len(), attachment))
+            },
+        )
     }
 
     /// Upstream `image.attach_bytes`: queue an image uploaded as base64
@@ -356,17 +403,29 @@ impl Shared {
     pub(super) async fn native_image_attach_bytes(&self, params: &Value, peer: &Peer) -> RpcResult {
         image_params(
             params,
-            &["session_id", "profile", "content_base64", "data", "filename", "ext"],
+            &[
+                "session_id",
+                "profile",
+                "content_base64",
+                "data",
+                "filename",
+                "ext",
+            ],
             &["session_id"],
         )?;
-        let raw = [optional_string(params, "content_base64")?, optional_string(params, "data")?]
-            .into_iter()
-            .flatten()
-            .find(|value| !value.trim().is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| RpcError::invalid("content_base64 required"))?;
+        let raw = [
+            optional_string(params, "content_base64")?,
+            optional_string(params, "data")?,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| RpcError::invalid("content_base64 required"))?;
         let data = decode_image_base64(&raw)?;
-        let filename = optional_string(params, "filename")?.unwrap_or("").to_owned();
+        let filename = optional_string(params, "filename")?
+            .unwrap_or("")
+            .to_owned();
         let ext_hint = optional_string(params, "ext")?
             .unwrap_or("")
             .trim()
@@ -448,7 +507,11 @@ impl Shared {
     /// remote peers. Mercury stages a snapshot copy (like `file.attach`),
     /// so the reply `path` is the staged snapshot, not the host path.
     pub(super) async fn native_image_attach(&self, params: &Value, peer: &Peer) -> RpcResult {
-        image_params(params, &["session_id", "profile", "path"], &["session_id", "path"])?;
+        image_params(
+            params,
+            &["session_id", "profile", "path"],
+            &["session_id", "path"],
+        )?;
         if peer.grant().is_some() || peer.member.is_some() || !peer.local_native {
             return Err(RpcError::new(
                 4403,
@@ -474,16 +537,13 @@ impl Shared {
         // Read and validate the host file in memory before any blob
         // write, so the extension-versus-magic check and the staged caps
         // both run ahead of capture.
-        let opened = std::fs::File::open(source)
-            .map_err(|e| RpcError::invalid(e.to_string()))?;
+        let opened = std::fs::File::open(source).map_err(|e| RpcError::invalid(e.to_string()))?;
         let data = Attachment::read_validated(&file_name, opened)
             .map_err(|e| RpcError::invalid(e.to_string()))?;
         let media = Attachment::validate_bytes(&file_name, &data)
             .map_err(|e| RpcError::invalid(e.to_string()))?;
         if !media.starts_with("image/") {
-            return Err(RpcError::invalid(format!(
-                "unsupported image: {file_name}"
-            )));
+            return Err(RpcError::invalid(format!("unsupported image: {file_name}")));
         }
         if extension_media(&ext) != Some(media) {
             return Err(RpcError::invalid(format!(
@@ -495,10 +555,11 @@ impl Shared {
         let _admissions = lock(&self.admissions);
         self.require_admission()?;
         let summary = lock(&session.summary).clone();
-        let (path, count, attachment) = self.stage_image(&session, peer, &summary, &preview, || {
-            Attachment::capture_bytes(&session.dir, file_name.clone(), &data)
-                .map_err(|e| RpcError::invalid(e.to_string()))
-        })?;
+        let (path, count, attachment) =
+            self.stage_image(&session, peer, &summary, &preview, || {
+                Attachment::capture_bytes(&session.dir, file_name.clone(), &data)
+                    .map_err(|e| RpcError::invalid(e.to_string()))
+            })?;
         let name = attachment.name.clone();
         Ok(attached_image_result(
             &path,
@@ -516,30 +577,41 @@ impl Shared {
     /// sent. `path` is the staged snapshot path the attach reply returned;
     /// an unmatched path answers `detached: false`, never an error.
     pub(super) async fn native_image_detach(&self, params: &Value, peer: &Peer) -> RpcResult {
-        image_params(params, &["session_id", "profile", "path"], &["session_id", "path"])?;
+        image_params(
+            params,
+            &["session_id", "profile", "path"],
+            &["session_id", "path"],
+        )?;
         let raw = required_text(params, "path", "path required")?;
         let session = self.attached(params, peer).await?;
         let _admissions = lock(&self.admissions);
         self.require_admission()?;
         let summary = lock(&session.summary).clone();
         let mut view = lock(&session.view);
-        crate::authority::require_attachment_route(&view, crate::peer_routes::initial_route_generation())?;
-        self.member_session_publication(peer.member, &summary, &["view_session", "attach_files"], || {
-            let detached = view.authority.staged.contains_key(&raw);
-            if detached {
-                let mut next = view.authority.clone();
-                next.staged.remove(&raw);
-                next.persist(&session.writer, None)
-                    .map_err(RpcError::internal)?;
-                view.authority = next;
-            }
-            Ok(json!({
-                "detached": detached,
-                "count": view.authority.staged.len(),
-            }))
-        })
+        crate::authority::require_attachment_route(
+            &view,
+            crate::peer_routes::initial_route_generation(),
+        )?;
+        self.member_session_publication(
+            peer.member,
+            &summary,
+            &["view_session", "attach_files"],
+            || {
+                let detached = view.authority.staged.contains_key(&raw);
+                if detached {
+                    let mut next = view.authority.clone();
+                    next.staged.remove(&raw);
+                    next.persist(&session.writer, None)
+                        .map_err(RpcError::internal)?;
+                    view.authority = next;
+                }
+                Ok(json!({
+                    "detached": detached,
+                    "count": view.authority.staged.len(),
+                }))
+            },
+        )
     }
-
 }
 
 fn clip_extension_media(ext: &str) -> Option<&'static str> {
@@ -553,7 +625,10 @@ fn clip_extension_media(ext: &str) -> Option<&'static str> {
 /// The wrapper's declared type and the base64 text of a payload. A bare payload declares nothing.
 fn unwrap_data_url(raw: &str) -> std::result::Result<(Option<String>, &str), RpcError> {
     let text = raw.trim();
-    if !text.get(..5).is_some_and(|head| head.eq_ignore_ascii_case("data:")) {
+    if !text
+        .get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("data:"))
+    {
         return Ok((None, text));
     }
     let invalid = || RpcError::invalid("data is not valid base64");
@@ -561,7 +636,10 @@ fn unwrap_data_url(raw: &str) -> std::result::Result<(Option<String>, &str), Rpc
     let header = header.to_ascii_lowercase();
     let declared = header.strip_suffix(";base64").ok_or_else(invalid)?;
     let subtype = declared.strip_prefix("audio/").ok_or_else(invalid)?;
-    if !subtype.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-')) {
+    if !subtype
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-'))
+    {
         return Err(invalid());
     }
     Ok((Some(declared.to_owned()), encoded))
@@ -570,7 +648,10 @@ fn unwrap_data_url(raw: &str) -> std::result::Result<(Option<String>, &str), Rpc
 /// The types a wrapper may call a clip of this media type.
 fn declares(declared: &str, media: &str) -> bool {
     match media {
-        "audio/wav" => matches!(declared, "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave"),
+        "audio/wav" => matches!(
+            declared,
+            "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave"
+        ),
         "audio/mpeg" => matches!(declared, "audio/mpeg" | "audio/mp3"),
         _ => false,
     }
@@ -578,7 +659,12 @@ fn declares(declared: &str, media: &str) -> bool {
 
 impl Shared {
     /// The methods that stage an image or a clip for the next turn, or drop one.
-    pub(super) async fn staging_method(&self, method: &str, params: &Value, peer: &Peer) -> RpcResult {
+    pub(super) async fn staging_method(
+        &self,
+        method: &str,
+        params: &Value,
+        peer: &Peer,
+    ) -> RpcResult {
         match method {
             "image.attach" => self.native_image_attach(params, peer).await,
             "image.attach_bytes" => self.native_image_attach_bytes(params, peer).await,
@@ -589,15 +675,25 @@ impl Shared {
     }
 
     /// Stage `data` as the clip `name`. `declared` is a type a wrapper claimed for it.
-    async fn stage_clip(&self, params: &Value, peer: &Peer, name: String, data: &[u8], declared: Option<&str>) -> RpcResult {
+    async fn stage_clip(
+        &self,
+        params: &Value,
+        peer: &Peer,
+        name: String,
+        data: &[u8],
+        declared: Option<&str>,
+    ) -> RpcResult {
         let invalid = |error: anyhow::Error| RpcError::invalid(error.to_string());
         let media = Attachment::validate_bytes(&name, data).map_err(invalid)?;
         if !media.starts_with("audio/") {
             return Err(RpcError::invalid(format!("unsupported audio: {name}")));
         }
-        let honest_name = extension_of(&name).is_none_or(|ext| clip_extension_media(&ext) == Some(media));
+        let honest_name =
+            extension_of(&name).is_none_or(|ext| clip_extension_media(&ext) == Some(media));
         if !honest_name || declared.is_some_and(|declared| !declares(declared, media)) {
-            return Err(RpcError::invalid(format!("declared audio type does not match the clip: {name}")));
+            return Err(RpcError::invalid(format!(
+                "declared audio type does not match the clip: {name}"
+            )));
         }
         let preview = Attachment::preview_bytes(name.clone(), data).map_err(invalid)?;
         let session = self.attached(params, peer).await?;
@@ -623,21 +719,38 @@ impl Shared {
     /// Upstream `media.attach`: stage a clip from a file on this host, so only the local-native
     /// peer may ask. The reply `path` is the staged snapshot, not the host path.
     pub(super) async fn native_media_attach(&self, params: &Value, peer: &Peer) -> RpcResult {
-        image_params(params, &["session_id", "profile", "path"], &["session_id", "path"])?;
+        image_params(
+            params,
+            &["session_id", "profile", "path"],
+            &["session_id", "path"],
+        )?;
         if peer.grant().is_some() || peer.member.is_some() || !peer.local_native {
-            return Err(RpcError::new(4403, "permission_denied", "This needs the private profile client"));
+            return Err(RpcError::new(
+                4403,
+                "permission_denied",
+                "This needs the private profile client",
+            ));
         }
         let raw = required_text(params, "path", "path required")?;
         let source = Path::new(&raw);
         if !source.is_file() {
             return Err(RpcError::invalid(format!("audio not found: {raw}")));
         }
-        let name = source.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_owned();
-        if extension_of(&name).and_then(|ext| clip_extension_media(&ext)).is_none() {
+        let name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        if extension_of(&name)
+            .and_then(|ext| clip_extension_media(&ext))
+            .is_none()
+        {
             return Err(RpcError::invalid(format!("unsupported audio: {name}")));
         }
-        let opened = std::fs::File::open(source).map_err(|error| RpcError::invalid(error.to_string()))?;
-        let data = Attachment::read_validated(&name, opened).map_err(|error| RpcError::invalid(error.to_string()))?;
+        let opened =
+            std::fs::File::open(source).map_err(|error| RpcError::invalid(error.to_string()))?;
+        let data = Attachment::read_validated(&name, opened)
+            .map_err(|error| RpcError::invalid(error.to_string()))?;
         self.stage_clip(params, peer, name, &data, None).await
     }
 
@@ -645,12 +758,26 @@ impl Shared {
     /// `data` alias, with an optional `data:audio/...;base64,` wrapper), for any peer that may
     /// attach files to the session. `filename` and `ext` only name the clip.
     pub(super) async fn native_media_attach_bytes(&self, params: &Value, peer: &Peer) -> RpcResult {
-        image_params(params, &["session_id", "profile", "content_base64", "data", "filename", "ext"], &["session_id"])?;
-        let raw = [optional_string(params, "content_base64")?, optional_string(params, "data")?]
-            .into_iter()
-            .flatten()
-            .find(|value| !value.trim().is_empty())
-            .ok_or_else(|| RpcError::invalid("content_base64 required"))?;
+        image_params(
+            params,
+            &[
+                "session_id",
+                "profile",
+                "content_base64",
+                "data",
+                "filename",
+                "ext",
+            ],
+            &["session_id"],
+        )?;
+        let raw = [
+            optional_string(params, "content_base64")?,
+            optional_string(params, "data")?,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|value| !value.trim().is_empty())
+        .ok_or_else(|| RpcError::invalid("content_base64 required"))?;
         let (declared, encoded) = unwrap_data_url(raw)?;
         let data = decode_base64_payload(encoded).map_err(|error| match error {
             PayloadError::Invalid(message) => RpcError::invalid(message),
@@ -661,7 +788,11 @@ impl Shared {
             )),
         })?;
         let filename = optional_string(params, "filename")?.unwrap_or("").trim();
-        let ext = optional_string(params, "ext")?.unwrap_or("").trim().trim_start_matches('.').to_ascii_lowercase();
+        let ext = optional_string(params, "ext")?
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase();
         let name = match (filename.is_empty(), ext.is_empty()) {
             (false, _) => sanitize_image_name(filename),
             (true, false) => sanitize_image_name(&format!("audio.{ext}")),
@@ -669,7 +800,8 @@ impl Shared {
             (true, true) if data.starts_with(b"RIFF") => "audio.wav".into(),
             (true, true) => "audio.mp3".into(),
         };
-        self.stage_clip(params, peer, name, &data, declared.as_deref()).await
+        self.stage_clip(params, peer, name, &data, declared.as_deref())
+            .await
     }
 }
 
@@ -837,29 +969,46 @@ impl Shared {
     ) -> std::result::Result<usize, RpcError> {
         let summary = lock(&session.summary).clone();
         let mut view = lock(&session.view);
-        crate::authority::require_attachment_route(&view, crate::peer_routes::initial_route_generation())?;
+        crate::authority::require_attachment_route(
+            &view,
+            crate::peer_routes::initial_route_generation(),
+        )?;
         let mut created = Vec::new();
-        let result = self.member_session_publication(peer.member, &summary, &["view_session", "attach_files"], || {
-            let mut next = view.authority.clone();
-            next.staged = previews_fit(&session.dir, &next.staged, previews)?;
-            for (page, preview) in rendered.iter().zip(previews) {
-                let opened = std::fs::File::open(&page.path)
-                    .map_err(|_| RpcError::invalid("rendered PDF page could not be read"))?;
-                let data = Attachment::read_validated(&preview.name, opened)
-                    .map_err(|_| RpcError::invalid("rendered PDF page could not be read"))?;
-                let (attachment, fresh) = Attachment::capture_bytes_with_status(&session.dir, preview.name.clone(), &data)
+        let result = self.member_session_publication(
+            peer.member,
+            &summary,
+            &["view_session", "attach_files"],
+            || {
+                let mut next = view.authority.clone();
+                next.staged = previews_fit(&session.dir, &next.staged, previews)?;
+                for (page, preview) in rendered.iter().zip(previews) {
+                    let opened = std::fs::File::open(&page.path)
+                        .map_err(|_| RpcError::invalid("rendered PDF page could not be read"))?;
+                    let data = Attachment::read_validated(&preview.name, opened)
+                        .map_err(|_| RpcError::invalid("rendered PDF page could not be read"))?;
+                    let (attachment, fresh) = Attachment::capture_bytes_with_status(
+                        &session.dir,
+                        preview.name.clone(),
+                        &data,
+                    )
                     .map_err(|_| RpcError::internal("could not store rendered PDF page"))?;
-                if fresh { created.push(attachment.blob_path(&session.dir)); }
-                if attachment != *preview {
-                    return Err(RpcError::invalid("rendered PDF page changed before staging"));
+                    if fresh {
+                        created.push(attachment.blob_path(&session.dir));
+                    }
+                    if attachment != *preview {
+                        return Err(RpcError::invalid(
+                            "rendered PDF page changed before staging",
+                        ));
+                    }
                 }
-            }
-            if next.staged != view.authority.staged {
-                next.persist(&session.writer, None).map_err(RpcError::internal)?;
-                view.authority = next;
-            }
-            Ok(view.authority.staged.len())
-        });
+                if next.staged != view.authority.staged {
+                    next.persist(&session.writer, None)
+                        .map_err(RpcError::internal)?;
+                    view.authority = next;
+                }
+                Ok(view.authority.staged.len())
+            },
+        );
         if result.is_err() {
             for path in created {
                 let _ = std::fs::remove_file(path);
@@ -975,7 +1124,10 @@ impl Shared {
         let count = self.stage_pdf_pages(&session, peer, &rendered, &previews)?;
         let mut pages: Vec<Value> = Vec::with_capacity(rendered.len());
         for (index, (page, attachment)) in rendered.iter().zip(&previews).enumerate() {
-            let staged_path = attachment.blob_path(&session.dir).to_string_lossy().into_owned();
+            let staged_path = attachment
+                .blob_path(&session.dir)
+                .to_string_lossy()
+                .into_owned();
             let mut entry = json!({
                 "path": staged_path,
                 "page": page.page,
@@ -1070,7 +1222,6 @@ fn blocking_source(
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1092,17 +1243,26 @@ mod tests {
         let spaced = format!("{} {}", &encoded[..4], &encoded[4..]);
         assert_eq!(decode_image_base64(&spaced).unwrap(), png(2, 3));
         assert_eq!(
-            decode_image_base64("data:text/plain;base64,aGVsbG8=").unwrap_err().message,
+            decode_image_base64("data:text/plain;base64,aGVsbG8=")
+                .unwrap_err()
+                .message,
             "data is not valid base64"
         );
         assert_eq!(
             decode_image_base64("!!!").unwrap_err().message,
             "data is not valid base64"
         );
-        assert_eq!(decode_image_base64("").unwrap_err().message, "image is empty");
+        assert_eq!(
+            decode_image_base64("").unwrap_err().message,
+            "image is empty"
+        );
         let oversize = "A".repeat(4 * mercury_engine::MAX_ATTACHMENT_BYTES as usize / 3 + 8);
         let error = decode_image_base64(&oversize).unwrap_err();
-        assert!(error.message.contains("image too large"), "{}", error.message);
+        assert!(
+            error.message.contains("image too large"),
+            "{}",
+            error.message
+        );
     }
 
     #[test]
@@ -1114,12 +1274,21 @@ mod tests {
         let error = decode_image_base64(&oversize).unwrap_err();
         assert_eq!(error.message, "data is not valid base64");
         let wrapped = format!("data:image/png;base64,{oversize}");
-        assert_eq!(decode_image_base64(&wrapped).unwrap_err().message, "data is not valid base64");
+        assert_eq!(
+            decode_image_base64(&wrapped).unwrap_err().message,
+            "data is not valid base64"
+        );
         // More than two padding characters refuse at any size; honest
         // padding still decodes.
-        assert_eq!(decode_image_base64("aGVsbG8===").unwrap_err().message, "data is not valid base64");
+        assert_eq!(
+            decode_image_base64("aGVsbG8===").unwrap_err().message,
+            "data is not valid base64"
+        );
         assert_eq!(decode_image_base64("aGVsbG8=").unwrap(), b"hello");
-        assert_eq!(data_url_declared_media("data:image/PNG;base64,AA==").as_deref(), Some("image/png"));
+        assert_eq!(
+            data_url_declared_media("data:image/PNG;base64,AA==").as_deref(),
+            Some("image/png")
+        );
         assert_eq!(data_url_declared_media("aGVsbG8="), None);
     }
 
@@ -1159,7 +1328,6 @@ mod tests {
         assert_eq!(sanitize_image_name("/tmp/../evil.png"), "evil.png");
         assert_eq!(sanitize_image_name(".."), "attachment");
     }
-
 }
 
 #[cfg(test)]

@@ -508,7 +508,8 @@ async fn unacknowledged_hosted_mcp_effect_stays_unknown_until_operator_resolutio
     mercury_engine::connector::save(&home, &format!("http://{}/mcp", model.address), "", false)
         .unwrap();
     let settings = json!({"approval_mode":"off"});
-    mercury_engine::settings::ProfileSettings::update(&home, settings.as_object().unwrap()).unwrap();
+    mercury_engine::settings::ProfileSettings::update(&home, settings.as_object().unwrap())
+        .unwrap();
     let mut config = model.config(&home);
     config.hosted_rooms = true;
     let owner = host.start_profile(config).await.unwrap();

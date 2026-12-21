@@ -4,9 +4,14 @@ use super::*;
 impl Receipt {
     // A legacy Teams key identifies member work but cannot prove its grant.
     fn unverified_member_background(&self) -> bool {
-        !self.internal_background && self.submitter.is_none() && self.member_turn.is_none()
+        !self.internal_background
+            && self.submitter.is_none()
+            && self.member_turn.is_none()
             && matches!(&self.actor, Some(EffectActor::Producer { class }) if class == "delegated")
-            && self.input_id.as_deref().is_some_and(|id| id.starts_with("teams:"))
+            && self
+                .input_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("teams:"))
     }
 }
 
@@ -27,12 +32,22 @@ impl Authority {
     // Group children have their own keys. Their original Teams key belongs to
     // the round root, which may already be terminal when recovery starts.
     pub(super) fn unverified_background(&self, receipt: &Receipt) -> bool {
-        receipt.unverified_member_background() || receipt.group.as_ref().is_some_and(|member| {
-            !member.first && self.round_receipts(&member.round).next().is_some_and(Receipt::unverified_member_background)
-        })
+        receipt.unverified_member_background()
+            || receipt.group.as_ref().is_some_and(|member| {
+                !member.first
+                    && self
+                        .round_receipts(&member.round)
+                        .next()
+                        .is_some_and(Receipt::unverified_member_background)
+            })
     }
 
-    pub(super) fn restore_queue_bindings(&mut self, dir: &Path, settings: &Settings, relocated_from: Option<&Path>) -> bool {
+    pub(super) fn restore_queue_bindings(
+        &mut self,
+        dir: &Path,
+        settings: &Settings,
+        relocated_from: Option<&Path>,
+    ) -> bool {
         let mut changed = false;
         for index in 0..self.receipts.len() {
             let receipt = &self.receipts[index];
@@ -157,7 +172,11 @@ mod tests {
 // receipt records the member and the verified account that ticket proved; the claim
 // resolves that permission again before the text runs.
 impl Shared {
-    pub(crate) async fn submit_background_rpc(self: &Arc<Self>, params: &Value, peer: &Peer) -> RpcResult {
+    pub(crate) async fn submit_background_rpc(
+        self: &Arc<Self>,
+        params: &Value,
+        peer: &Peer,
+    ) -> RpcResult {
         reject_options(
             params,
             &[
@@ -197,11 +216,23 @@ impl Shared {
             let identity = peer
                 .verified_identity
                 .as_ref()
-                .ok_or_else(|| RpcError::new(4001, "untrusted_submitter", "A member submission needs a verified sign-in"))?
+                .ok_or_else(|| {
+                    RpcError::new(
+                        4001,
+                        "untrusted_submitter",
+                        "A member submission needs a verified sign-in",
+                    )
+                })?
                 .identity()
                 .clone();
             let input_id = format!("teams:{}:{submission_id}", actor.member());
-            (input_id, Some(Submitter { member: actor.member().to_string(), identity }))
+            (
+                input_id,
+                Some(Submitter {
+                    member: actor.member().to_string(),
+                    identity,
+                }),
+            )
         } else {
             (submission_id.clone(), None)
         };
@@ -209,9 +240,23 @@ impl Shared {
             return Err(RpcError::invalid("Invalid background submission"));
         }
         let origin = AdmissionOrigin::Background {
-            unattended: false, scheduled_route: None, submitter, client: Some(peer),
+            unattended: false,
+            scheduled_route: None,
+            submitter,
+            client: Some(peer),
         };
-        let receipt = self.admit(session, text, Vec::new(), Some(input_id), true, &Default::default(), origin, None).await?;
+        let receipt = self
+            .admit(
+                session,
+                text,
+                Vec::new(),
+                Some(input_id),
+                true,
+                &Default::default(),
+                origin,
+                None,
+            )
+            .await?;
         let mut result = if peer.canonical {
             receipt
         } else {
@@ -221,12 +266,38 @@ impl Shared {
         Ok(result)
     }
 
-    pub(crate) async fn submit_background(self: &Arc<Self>, session: Arc<LiveSession>, text: String, submission_id: String, unattended: bool, scheduled_route: Option<&provider_catalog::Selection>, submitter: Option<Submitter>) -> RpcResult {
-        if !mercury_engine::text::valid_prompt(&text) || submission_id.is_empty() || submission_id.len() > 256 {
+    pub(crate) async fn submit_background(
+        self: &Arc<Self>,
+        session: Arc<LiveSession>,
+        text: String,
+        submission_id: String,
+        unattended: bool,
+        scheduled_route: Option<&provider_catalog::Selection>,
+        submitter: Option<Submitter>,
+    ) -> RpcResult {
+        if !mercury_engine::text::valid_prompt(&text)
+            || submission_id.is_empty()
+            || submission_id.len() > 256
+        {
             return Err(RpcError::invalid("Invalid background submission"));
         }
-        let origin = AdmissionOrigin::Background { unattended, scheduled_route, submitter, client: None };
-        self.admit(session, text, Vec::new(), Some(submission_id), true, &Default::default(), origin, None).await
+        let origin = AdmissionOrigin::Background {
+            unattended,
+            scheduled_route,
+            submitter,
+            client: None,
+        };
+        self.admit(
+            session,
+            text,
+            Vec::new(),
+            Some(submission_id),
+            true,
+            &Default::default(),
+            origin,
+            None,
+        )
+        .await
     }
 
     /// Whether a submission's trusted submitter still holds this conversation.
@@ -242,13 +313,17 @@ impl Shared {
             return false;
         };
         actor.member().to_string() == submitter.member
-            && self.authorize_member_session(&actor, summary, &["use_session"]).is_ok()
+            && self
+                .authorize_member_session(&actor, summary, &["use_session"])
+                .is_ok()
     }
 
     /// Settle queued background work whose submitter lost this conversation, so the
     /// queue advances to the next sender instead of running text for a lost actor.
     pub(super) fn settle_unadmitted_queue(
-        writer: &ConversationWriter, view: &mut View, admits: &dyn Fn(&Receipt) -> bool,
+        writer: &ConversationWriter,
+        view: &mut View,
+        admits: &dyn Fn(&Receipt) -> bool,
     ) -> Result<()> {
         let mut next = view.authority.clone();
         if next.refuse_unadmitted_submitters(admits) {
@@ -262,7 +337,9 @@ impl Shared {
 
 impl Settings {
     pub(super) fn private_workspace(&self, dir: &Path) -> bool {
-        !self.cwd_explicit && self.source != "scheduled" && self.cwd.as_ref() == Some(&dir.join("workspace"))
+        !self.cwd_explicit
+            && self.source != "scheduled"
+            && self.cwd.as_ref() == Some(&dir.join("workspace"))
     }
 }
 
@@ -282,7 +359,12 @@ impl Receipt {
         ))
     }
 
-    pub(super) fn check_retry(&self, candidate: &Receipt, view: &View, local_background: bool) -> Result<(), RpcError> {
+    pub(super) fn check_retry(
+        &self,
+        candidate: &Receipt,
+        view: &View,
+        local_background: bool,
+    ) -> Result<(), RpcError> {
         if !view.authority.route.matches_receipt(self) {
             return Err(stale_route(view));
         }
@@ -317,12 +399,15 @@ impl Receipt {
         // is the only evidence. An unrelated missing folder may share its suffix.
         let old = self.workspace.as_deref().map(Path::new);
         let moved = relocated_from.is_some() && old == relocated_from;
-        let marked = self.private_workspace && settings.private_workspace(dir)
+        let marked = self.private_workspace
+            && settings.private_workspace(dir)
             && old.zip(dir.file_name()).is_some_and(|(path, id)| {
-                path.is_absolute() && path.ends_with(Path::new("sessions").join(id).join("workspace"))
+                path.is_absolute()
+                    && path.ends_with(Path::new("sessions").join(id).join("workspace"))
             });
         let portable = settings.cwd.as_deref() == Some(target.as_path())
-            && settings.source != "scheduled" && (moved || marked);
+            && settings.source != "scheduled"
+            && (moved || marked);
         if portable {
             self.private_workspace = true;
             self.workspace = Some(target.to_string_lossy().into_owned());

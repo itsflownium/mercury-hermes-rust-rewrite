@@ -54,12 +54,19 @@ impl Provider {
                 bodies.lock().unwrap().push(request.clone());
                 let messages = request["messages"].as_array().unwrap();
                 let last = messages.last().unwrap();
-                if last["content"].as_str()==Some("provider refusal fixture"){
-                    return Response::builder().status(400)
+                if last["content"].as_str() == Some("provider refusal fixture") {
+                    return Response::builder()
+                        .status(400)
                         .header(header::CONTENT_TYPE, "application/json")
-                        .body(Body::from(json!({"error":{"message":"fixture refusal"}}).to_string())).unwrap();
+                        .body(Body::from(
+                            json!({"error":{"message":"fixture refusal"}}).to_string(),
+                        ))
+                        .unwrap();
                 }
-                let body = if last["content"].as_str().is_some_and(|text| text.starts_with("sdk text")) {
+                let body = if last["content"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("sdk text"))
+                {
                     let first = json!({"choices":[{"index":0,"delta":{"content":"Hello from "},"finish_reason":null}]});
                     let second = json!({"choices":[{"index":0,"delta":{"content":"Mercury."},"finish_reason":"stop"}]});
                     if last["content"] == "sdk text slowly" {
@@ -75,24 +82,49 @@ impl Provider {
                                     }
                                     _ => return None,
                                 };
-                                Some((Ok::<_,std::convert::Infallible>(part),step+1))
+                                Some((Ok::<_, std::convert::Infallible>(part), step + 1))
                             }
                         });
                         return Response::builder()
                             .header(header::CONTENT_TYPE, "text/event-stream")
-                            .body(Body::from_stream(frames)).unwrap();
+                            .body(Body::from_stream(frames))
+                            .unwrap();
                     }
                     format!("data: {first}\n\ndata: {second}\n\ndata: [DONE]\n\n")
-                } else if last["role"]=="tool" && last["content"].as_str().is_some_and(|s|s.contains("choice-blue")){
-                    format!("data: {}\n\ndata: [DONE]\n\n",json!({"choices":[{"index":0,"delta":{"content":"Blue confirmed."},"finish_reason":"stop"}]}))
-                }else if last["content"].as_str()==Some("ask my choice"){
-                    let call=json!({"index":0,"id":"choose","function":{"name":"clarify","arguments":json!({"question":"Which colour?"}).to_string()}});
-                    format!("data: {}\n\ndata: [DONE]\n\n",json!({"choices":[{"index":0,"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]}))
-                } else if last["role"] == "tool" && last["content"].as_str().is_some_and(|s| s.contains("approval expired") || s.contains("Clarification expired")) {
-                    format!("data: {}\n\ndata: [DONE]\n\n",json!({"choices":[{"index":0,"delta":{"content":"Request expired."},"finish_reason":"stop"}]}))
-                } else if last["role"] == "tool" && last["content"].as_str().is_some_and(|s| s.contains("Tool is unavailable for this turn")) {
-                    format!("data: {}\n\ndata: [DONE]\n\n",json!({"choices":[{"index":0,"delta":{"content":"Permission withdrawn."},"finish_reason":"stop"}]}))
-                }else if last["role"] == "tool" {
+                } else if last["role"] == "tool"
+                    && last["content"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("choice-blue"))
+                {
+                    format!(
+                        "data: {}\n\ndata: [DONE]\n\n",
+                        json!({"choices":[{"index":0,"delta":{"content":"Blue confirmed."},"finish_reason":"stop"}]})
+                    )
+                } else if last["content"].as_str() == Some("ask my choice") {
+                    let call = json!({"index":0,"id":"choose","function":{"name":"clarify","arguments":json!({"question":"Which colour?"}).to_string()}});
+                    format!(
+                        "data: {}\n\ndata: [DONE]\n\n",
+                        json!({"choices":[{"index":0,"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]})
+                    )
+                } else if last["role"] == "tool"
+                    && last["content"].as_str().is_some_and(|s| {
+                        s.contains("approval expired") || s.contains("Clarification expired")
+                    })
+                {
+                    format!(
+                        "data: {}\n\ndata: [DONE]\n\n",
+                        json!({"choices":[{"index":0,"delta":{"content":"Request expired."},"finish_reason":"stop"}]})
+                    )
+                } else if last["role"] == "tool"
+                    && last["content"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("Tool is unavailable for this turn"))
+                {
+                    format!(
+                        "data: {}\n\ndata: [DONE]\n\n",
+                        json!({"choices":[{"index":0,"delta":{"content":"Permission withdrawn."},"finish_reason":"stop"}]})
+                    )
+                } else if last["role"] == "tool" {
                     let result: Value =
                         serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
                     assert_eq!(result["exit_code"], 0, "terminal failed: {result}");
@@ -138,8 +170,12 @@ impl Provider {
                     body
                 } else {
                     let command = match last["content"].as_str() {
-                        Some("tool write marker") if cfg!(windows) => r#"echo http-run-fixture >> sdk-executions.txt && powershell.exe -NoProfile -Command "Start-Sleep -Seconds 1" && echo http-run-fixture"#,
-                        Some("tool write marker") => "echo http-run-fixture >> sdk-executions.txt && sleep 1 && echo http-run-fixture",
+                        Some("tool write marker") if cfg!(windows) => {
+                            r#"echo http-run-fixture >> sdk-executions.txt && powershell.exe -NoProfile -Command "Start-Sleep -Seconds 1" && echo http-run-fixture"#
+                        }
+                        Some("tool write marker") => {
+                            "echo http-run-fixture >> sdk-executions.txt && sleep 1 && echo http-run-fixture"
+                        }
                         _ => "echo http-run-fixture",
                     };
                     let call = json!({"index":0,"id":"http_run_echo","function":{
@@ -910,8 +946,15 @@ async fn evicted_active_run_replay_returns_its_native_transcript_snapshot() {
     // exact run active while the GET has to fall back to its canonical transcript.
     let recovered = wait_for_open_request(&client, &gateway, &session, admission).await;
     assert_eq!(recovered["snapshot_required"], true);
-    let events = format!("{}/api/sessions/{session}/runs/{admission}/events", gateway.http_url());
-    let (_, snapshot) = public::frame(client.get(events).bearer_auth(gateway.token()), "run.snapshot").await;
+    let events = format!(
+        "{}/api/sessions/{session}/runs/{admission}/events",
+        gateway.http_url()
+    );
+    let (_, snapshot) = public::frame(
+        client.get(events).bearer_auth(gateway.token()),
+        "run.snapshot",
+    )
+    .await;
     assert_eq!(snapshot["receipt"], recovered["receipt"]);
     assert_eq!(snapshot["messages"], recovered["messages"]);
     assert_eq!(snapshot["pending_controls"], recovered["open_requests"]);

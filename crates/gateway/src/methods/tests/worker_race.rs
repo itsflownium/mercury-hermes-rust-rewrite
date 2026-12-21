@@ -16,12 +16,27 @@ async fn queued_worker_operations_refuse_a_stale_generation_after_a_new_prompt()
     let birth = crate::worker_executions::live_birth(pid).unwrap();
 
     let dir = tempfile::tempdir().unwrap();
-    let config = Config { base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new(), ..Default::default() };
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap();
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".into(),
+        model: "fixture".into(),
+        api_key: String::new(),
+        ..Default::default()
+    };
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config))
+        .await
+        .unwrap();
     let local = peer(true);
-    let call = async |method: &str, params: Value| gateway.shared.dispatch(method, &params, &local).await;
-    let sid = call("session.create", json!({"title":"Original Title"})).await.unwrap()["session_id"].as_str().unwrap().to_owned();
-    let resumed = call("session.resume", json!({"session_id":sid})).await.unwrap();
+    let call =
+        async |method: &str, params: Value| gateway.shared.dispatch(method, &params, &local).await;
+    let sid = call("session.create", json!({"title":"Original Title"}))
+        .await
+        .unwrap()["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let resumed = call("session.resume", json!({"session_id":sid}))
+        .await
+        .unwrap();
     let generation = resumed["execution_generation"].as_u64().unwrap();
     let profile_id = gateway.shared.profile_id.clone();
     let epoch = gateway.shared.authority_epoch;
@@ -39,7 +54,9 @@ async fn queued_worker_operations_refuse_a_stale_generation_after_a_new_prompt()
     };
     let mut register_params = scope("compute-race");
     register_params["kind"] = json!("compute");
-    call("worker.register", register_params.clone()).await.unwrap();
+    call("worker.register", register_params.clone())
+        .await
+        .unwrap();
     call("worker.adopt", scope("compute-race")).await.unwrap();
 
     // Hold the registry file lock: the persist call blocks inside the
@@ -77,9 +94,14 @@ async fn queued_worker_operations_refuse_a_stale_generation_after_a_new_prompt()
     )
     .await
     .unwrap();
-    let resumed = call("session.resume", json!({"session_id":sid})).await.unwrap();
+    let resumed = call("session.resume", json!({"session_id":sid}))
+        .await
+        .unwrap();
     let advanced = resumed["execution_generation"].as_u64().unwrap();
-    assert!(advanced > generation, "prompt must advance the generation ({generation} -> {advanced})");
+    assert!(
+        advanced > generation,
+        "prompt must advance the generation ({generation} -> {advanced})"
+    );
 
     registry_lock.unlock().unwrap();
     drop(registry_lock);
@@ -87,7 +109,10 @@ async fn queued_worker_operations_refuse_a_stale_generation_after_a_new_prompt()
         let refused = job.await.unwrap().unwrap_err();
         assert_eq!(refused.data["reason"], "stale_generation", "{refused:?}");
     }
-    assert_eq!(gateway.shared.library.session(&sid).unwrap().title, "Original Title");
+    assert_eq!(
+        gateway.shared.library.session(&sid).unwrap().title,
+        "Original Title"
+    );
     // No receipt was committed for the refused sequence.
     let registry_file: Value = serde_json::from_str(
         &std::fs::read_to_string(dir.path().join("workers").join("executions.json")).unwrap(),

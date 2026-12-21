@@ -35,7 +35,12 @@ fn route(run: &Value) -> String {
     format!("/v1/runs/{}", run["run_id"].as_str().unwrap())
 }
 
-pub(super) async fn wait(client: &reqwest::Client, g: &RunningGateway, path: &str, want: &str) -> Value {
+pub(super) async fn wait(
+    client: &reqwest::Client,
+    g: &RunningGateway,
+    path: &str,
+    want: &str,
+) -> Value {
     timeout(Duration::from_secs(15), async {
         loop {
             let value = send(get(client, g, path), StatusCode::OK).await;

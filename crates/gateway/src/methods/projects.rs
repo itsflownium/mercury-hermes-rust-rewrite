@@ -71,9 +71,14 @@ fn saved_workspace(dir: &std::path::Path) -> Option<PathBuf> {
     Some(std::fs::canonicalize(&cwd).unwrap_or(cwd))
 }
 
-fn matching_folder(folders: &[mercury_library::ProjectFolder], cwd: &std::path::Path) -> Option<usize> {
+fn matching_folder(
+    folders: &[mercury_library::ProjectFolder],
+    cwd: &std::path::Path,
+) -> Option<usize> {
     // The most specific folder owns a nested workspace, independent of the primary folder.
-    folders.iter().enumerate()
+    folders
+        .iter()
+        .enumerate()
         .filter(|(_, folder)| mercury_library::path_within(&folder.path, cwd))
         .max_by_key(|(_, folder)| mercury_library::path_depth(&folder.path))
         .map(|(index, _)| index)
@@ -98,12 +103,16 @@ fn project_node(
     let folders = project.folder_list();
     let mut grouped = vec![Vec::new(); folders.len()];
     for (session, row) in sessions.iter().zip(&rows) {
-        let Some(cwd) = cwds.get(&session.id) else { continue; };
+        let Some(cwd) = cwds.get(&session.id) else {
+            continue;
+        };
         if let Some(index) = matching_folder(&folders, cwd) {
             grouped[index].push(row);
         }
     }
-    let groups: Vec<Value> = folders.iter().zip(grouped)
+    let groups: Vec<Value> = folders
+        .iter()
+        .zip(grouped)
         .map(|(folder, rows)| {
             json!({
                 "id": format!("{}:{}", project.id, folder.path.display()),
@@ -246,10 +255,17 @@ fn discovered_rows(
         let Some(project) = projects.iter().find(|project| &project.id == project_id) else {
             continue;
         };
-        let Some(cwd) = saved_workspace(&session.directory) else { continue; };
+        let Some(cwd) = saved_workspace(&session.directory) else {
+            continue;
+        };
         let folders = project.folder_list();
         if let Some(index) = matching_folder(&folders, &cwd) {
-            add(folders[index].path.clone(), String::new(), 1, epoch(session.recency()));
+            add(
+                folders[index].path.clone(),
+                String::new(),
+                1,
+                epoch(session.recency()),
+            );
         }
     }
     let mut rows: Vec<Value> = by_root
@@ -279,8 +295,13 @@ impl Shared {
     pub(super) async fn projects_list(&self, params: &Value, peer: &Peer) -> RpcResult {
         let library = self.library.clone();
         let (revision, mut projects, mut active) = blocking(move || {
-            Ok((library.catalog_revision(), library.projects()?, library.selected_project()?))
-        }).await?;
+            Ok((
+                library.catalog_revision(),
+                library.projects()?,
+                library.selected_project()?,
+            ))
+        })
+        .await?;
         if let Some(actor) = peer.member {
             projects.retain(|project| self.member_views_project(&actor, &project.id));
             active = active.filter(|project| projects.iter().any(|shown| shown.id == project.id));
@@ -298,28 +319,43 @@ impl Shared {
 
     /// Resolve on the chat's host even if the workspace prevents resume.
     /// Check the source scope before reading its saved directory.
-    async fn chat_workspace_status(&self, id: &str, peer: &Peer, projects: &[Project]) -> RpcResult {
+    async fn chat_workspace_status(
+        &self,
+        id: &str,
+        peer: &Peer,
+        projects: &[Project],
+    ) -> RpcResult {
         if !peer.local_native && peer.member.is_none() {
             return Err(crate::teams::denied());
         }
-        let summary = self.library.session(id).map_err(|_| crate::teams::denied())?;
+        let summary = self
+            .library
+            .session(id)
+            .map_err(|_| crate::teams::denied())?;
         if let Some(actor) = &peer.member {
             self.authorize_member_session(actor, &summary, &["view_session", "set_session_cwd"])?;
         }
-        let root = projects.iter().find(|p| Some(&p.id) == summary.project_id.as_ref())
+        let root = projects
+            .iter()
+            .find(|p| Some(&p.id) == summary.project_id.as_ref())
             .map(Project::primary_path);
         blocking(move || {
             let settings = Settings::read_for_open(&summary.directory, &summary.id)?;
             if summary.bot.is_some() || settings.source == "scheduled" {
                 return Ok(Value::Null);
             }
-            let cwd = if settings.cwd_explicit { settings.cwd } else { root.clone().or(settings.cwd) };
+            let cwd = if settings.cwd_explicit {
+                settings.cwd
+            } else {
+                root.clone().or(settings.cwd)
+            };
             let missing = cwd.as_ref().is_some_and(|path| !path.is_dir());
             Ok(json!({
                 "session_id": summary.id, "project_id": summary.project_id,
                 "root": root, "cwd": cwd, "missing": missing,
             }))
-        }).await
+        })
+        .await
     }
 
     pub(super) async fn projects_tree(&self, params: &Value, peer: &Peer) -> RpcResult {
@@ -372,15 +408,20 @@ impl Shared {
                 Some(_) => {}
             }
         }
-        let cwd_sources: Vec<_> = by_project.values().flatten().chain(homeless.iter())
+        let cwd_sources: Vec<_> = by_project
+            .values()
+            .flatten()
+            .chain(homeless.iter())
             .map(|session| (session.id.clone(), session.directory.clone()))
             .collect();
         let cwds = blocking(move || {
-            let cwds: BTreeMap<_, _> = cwd_sources.into_iter()
+            let cwds: BTreeMap<_, _> = cwd_sources
+                .into_iter()
                 .filter_map(|(id, dir)| saved_workspace(&dir).map(|cwd| (id, cwd)))
                 .collect();
             Ok(cwds)
-        }).await?;
+        })
+        .await?;
         // A row names its parent only when the peer may view that parent:
         // member peers get `null` for a parent outside their session scope
         // (or unknown), so a branch cannot leak a hidden parent's id.
@@ -471,8 +512,14 @@ impl Shared {
             sessions.retain(|session| self.member_views_session(actor, session));
         }
         let rows = blocking(move || {
-            Ok(discovered_rows(&recorded, &projects, &sessions, visible_projects.as_ref()))
-        }).await?;
+            Ok(discovered_rows(
+                &recorded,
+                &projects,
+                &sessions,
+                visible_projects.as_ref(),
+            ))
+        })
+        .await?;
         Ok(json!({"repos": rows, "discovery_policy": null}))
     }
 
@@ -511,19 +558,29 @@ impl Shared {
         let library = self.library.clone();
         let rows = blocking(move || {
             let recorded = library.record_discovered_repos(repos)?;
-            Ok(discovered_rows(&recorded, &library.projects()?, &library.sessions(None)?, None))
-        }).await?;
+            Ok(discovered_rows(
+                &recorded,
+                &library.projects()?,
+                &library.sessions(None)?,
+                None,
+            ))
+        })
+        .await?;
         Ok(json!({"repos": rows, "discovery_policy": policy, "accepted": true}))
     }
 
     pub(super) async fn visible_project_for_folder(
-        &self, folder: PathBuf, peer: &Peer,
+        &self,
+        folder: PathBuf,
+        peer: &Peer,
     ) -> std::result::Result<Option<Project>, RpcError> {
         let library = self.library.clone();
         let found = blocking(move || library.project_for_cwd(&folder)).await?;
         // A folder can change owners between the first policy check and lookup.
         if let Some(actor) = peer.member
-            && !found.as_ref().is_some_and(|p| self.member_views_project(&actor, &p.id))
+            && !found
+                .as_ref()
+                .is_some_and(|p| self.member_views_project(&actor, &p.id))
         {
             return Err(crate::teams::denied());
         }
@@ -533,12 +590,18 @@ impl Shared {
     /// A private client can select a specific checkout within its project.
     /// Discovery never grants a member access to a new working directory.
     pub(crate) async fn pins_project_folder(
-        &self, peer: &Peer, project: Option<&str>, cwd: Option<&Path>,
+        &self,
+        peer: &Peer,
+        project: Option<&str>,
+        cwd: Option<&Path>,
     ) -> std::result::Result<bool, RpcError> {
-        let (true, None, Some(id), Some(cwd)) = (peer.local_native, peer.member, project, cwd) else {
+        let (true, None, Some(id), Some(cwd)) = (peer.local_native, peer.member, project, cwd)
+        else {
             return Ok(false);
         };
-        let owner = self.visible_project_for_folder(cwd.to_owned(), peer).await?;
+        let owner = self
+            .visible_project_for_folder(cwd.to_owned(), peer)
+            .await?;
         Ok(owner.is_some_and(|owner| owner.id == id))
     }
 

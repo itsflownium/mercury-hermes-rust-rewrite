@@ -14,6 +14,11 @@ impl Shared {
 
     pub(super) async fn cpa_report(&self, args: &str) -> Result<String> {
         anyhow::ensure!(self.cpa_command_enabled(), "{UNAVAILABLE}");
-        mercury_engine::models::run_cliproxyapi_command(self.library.root(), self.profile_model().config, args).await
+        mercury_engine::models::run_cliproxyapi_command(
+            self.library.root(),
+            self.profile_model().config,
+            args,
+        )
+        .await
     }
 }

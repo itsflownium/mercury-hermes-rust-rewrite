@@ -339,9 +339,15 @@ async fn pause_an_armed_native_loop_before_handoff() {
     assert_eq!(loop_state["result"]["loop"]["status"], "running");
 
     let identity = peer("agent-a", "alice");
-    let blocked = try_handoff(&client, &session_id, 1, "blocked-loop", Some(identity.clone()))
-        .await
-        .unwrap_err();
+    let blocked = try_handoff(
+        &client,
+        &session_id,
+        1,
+        "blocked-loop",
+        Some(identity.clone()),
+    )
+    .await
+    .unwrap_err();
     assert_reason(blocked, &["session_busy"]);
     assert_eq!(
         client
@@ -352,7 +358,10 @@ async fn pause_an_armed_native_loop_before_handoff() {
     );
 
     let paused = client
-        .request("slash.exec", json!({"session_id":session_id,"command":"/loop pause"}))
+        .request(
+            "slash.exec",
+            json!({"session_id":session_id,"command":"/loop pause"}),
+        )
         .await
         .unwrap();
     assert_eq!(paused["result"]["loop"]["status"], "paused");
@@ -713,7 +722,9 @@ async fn peer_cancel_settles_only_the_queued_request_and_replays_its_receipt() {
         &["permission_denied"],
     );
     assert_reason(
-        peer_cancel(&client, "other-session", 2, "active").await.unwrap_err(),
+        peer_cancel(&client, "other-session", 2, "active")
+            .await
+            .unwrap_err(),
         &["permission_denied"],
     );
     assert_reason(
@@ -733,8 +744,14 @@ async fn peer_cancel_settles_only_the_queued_request_and_replays_its_receipt() {
     assert_eq!(cancelled["outcome"], "cancelled");
     assert_eq!(cancelled["request_id"], "queued");
     assert_eq!(cancelled["peer"], identity);
-    assert_eq!(peer_result(&client, &sid, 2, "queued").await.unwrap(), cancelled);
-    assert_eq!(peer_cancel(&client, &sid, 2, "queued").await.unwrap(), cancelled);
+    assert_eq!(
+        peer_result(&client, &sid, 2, "queued").await.unwrap(),
+        cancelled
+    );
+    assert_eq!(
+        peer_cancel(&client, &sid, 2, "queued").await.unwrap(),
+        cancelled
+    );
     assert_eq!(
         peer_submit(&client, &sid, 2, "queued", &identity, "never execute")
             .await
@@ -742,7 +759,10 @@ async fn peer_cancel_settles_only_the_queued_request_and_replays_its_receipt() {
         cancelled
     );
     model.state.release_held.notify_one();
-    assert_eq!(wait_for_result(&client, &sid, 2, "active").await["outcome"], "complete");
+    assert_eq!(
+        wait_for_result(&client, &sid, 2, "active").await["outcome"],
+        "complete"
+    );
     drop(client);
     drop(native);
     assert!(host.stop_profile(home.path()).await.unwrap());
@@ -774,19 +794,32 @@ async fn peer_cancel_interrupts_the_active_claim_but_refuses_unknown_recovery() 
     timeout(Duration::from_secs(5), model.state.held_started.notified())
         .await
         .expect("fixture did not receive the active turn");
-    let directory = Library::open(home.path()).unwrap().session(&sid).unwrap().directory;
+    let directory = Library::open(home.path())
+        .unwrap()
+        .session(&sid)
+        .unwrap()
+        .directory;
     let (history, authority) = read_conversation(&directory).unwrap();
     let next = peer_submit(&client, &sid, 2, "next", &identity, "run after interrupt")
         .await
         .unwrap();
     assert_eq!(next["status"], "queued");
-    assert_eq!(peer_cancel(&client, &sid, 2, "active").await.unwrap(), active);
+    assert_eq!(
+        peer_cancel(&client, &sid, 2, "active").await.unwrap(),
+        active
+    );
     let interrupted = wait_for_result(&client, &sid, 2, "active").await;
     assert_eq!(interrupted["outcome"], "interrupted");
-    assert_eq!(peer_cancel(&client, &sid, 2, "active").await.unwrap(), interrupted);
+    assert_eq!(
+        peer_cancel(&client, &sid, 2, "active").await.unwrap(),
+        interrupted
+    );
     let complete = wait_for_result(&client, &sid, 2, "next").await;
     assert_eq!(complete["outcome"], "complete");
-    assert_eq!(peer_cancel(&client, &sid, 2, "next").await.unwrap(), complete);
+    assert_eq!(
+        peer_cancel(&client, &sid, 2, "next").await.unwrap(),
+        complete
+    );
     drop(client);
     drop(native);
     assert!(host.stop_profile(home.path()).await.unwrap());
@@ -804,7 +837,10 @@ async fn peer_cancel_interrupts_the_active_claim_but_refuses_unknown_recovery() 
         peer_cancel(&client, &sid, 2, "active").await.unwrap_err(),
         &["unknown_execution"],
     );
-    assert_eq!(peer_result(&client, &sid, 2, "active").await.unwrap(), unknown);
+    assert_eq!(
+        peer_result(&client, &sid, 2, "active").await.unwrap(),
+        unknown
+    );
     assert_eq!(model.state.requests.load(Ordering::Relaxed), 2);
     drop(client);
     assert!(host.stop_profile(home.path()).await.unwrap());

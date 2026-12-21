@@ -1,4 +1,7 @@
-use super::{SpokenReplyMode, types::{AccessPolicy, Room, RoomKind, RoomPolicy, Sender}};
+use super::{
+    SpokenReplyMode,
+    types::{AccessPolicy, Room, RoomKind, RoomPolicy, Sender},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -122,7 +125,8 @@ pub struct ResourcePolicy {
 
 impl AccessPolicy {
     pub(super) fn spoken_reply_default(&self, room: &Room) -> Option<SpokenReplyMode> {
-        self.room_policy(room).filter(|policy| policy.spoken_replies)?;
+        self.room_policy(room)
+            .filter(|policy| policy.spoken_replies)?;
         self.scope.spoken_reply_default
     }
 
@@ -140,7 +144,10 @@ impl AccessPolicy {
 
     pub(super) fn room_policy(&self, room: &Room) -> Option<RoomPolicy> {
         if self.scope.denied_destinations.contains(&room.chat)
-            || room.thread.as_ref().is_some_and(|thread| self.scope.denied_destinations.contains(thread))
+            || room
+                .thread
+                .as_ref()
+                .is_some_and(|thread| self.scope.denied_destinations.contains(thread))
         {
             return None;
         }
@@ -176,11 +183,18 @@ impl AccessPolicy {
     }
 
     pub fn grants_sender(&self, room: &Room, sender: &Sender, paired: bool) -> bool {
-        let grant = self.rules(room).filter_map(|rule| rule.grant.as_ref()).last();
+        let grant = self
+            .rules(room)
+            .filter_map(|rule| rule.grant.as_ref())
+            .last();
         let allowed = grant.map_or_else(
             || paired || self.allows(sender),
-            |grant| grant.open || (grant.paired && paired) || grant.users.contains(&sender.id)
-                || !grant.roles.is_disjoint(&sender.roles),
+            |grant| {
+                grant.open
+                    || (grant.paired && paired)
+                    || grant.users.contains(&sender.id)
+                    || !grant.roles.is_disjoint(&sender.roles)
+            },
         );
         self.room_policy(room).is_some()
             && (!self.scope.denied_users.contains(&sender.id)
@@ -204,7 +218,9 @@ impl AccessPolicy {
     pub(super) fn permits_membership_lookup(&self, room: &Room, actor: &str) -> bool {
         self.room_policy(room).is_some()
             && !self.scope.denied_users.contains(actor)
-            && self.rules(room).all(|rule| !rule.denied_users.contains(actor))
+            && self
+                .rules(room)
+                .all(|rule| !rule.denied_users.contains(actor))
     }
 
     pub fn allows_scoped_command(&self, room: &Room, actor: &Sender) -> bool {
@@ -215,20 +231,26 @@ impl AccessPolicy {
     }
 
     fn requester_commands_for(&self, room: &Room) -> Option<&RequesterCommandGrant> {
-        self.rules(room).filter_map(|rule| rule.requester_commands.as_ref()).last()
+        self.rules(room)
+            .filter_map(|rule| rule.requester_commands.as_ref())
+            .last()
     }
 
     pub fn requester_command_grant(
-        &self, room: &Room, actor: &Sender,
+        &self,
+        room: &Room,
+        actor: &Sender,
     ) -> Option<&RequesterCommandGrant> {
         let grant = self.requester_commands_for(room)?;
         (self.room_policy(room).is_some()
             && !self.scope.denied_users.contains(&actor.id)
             && self.scope.denied_roles.is_disjoint(&actor.roles)
-            && self.rules(room).all(|rule| !rule.denied_users.contains(&actor.id)
-                && rule.denied_roles.is_disjoint(&actor.roles))
+            && self.rules(room).all(|rule| {
+                !rule.denied_users.contains(&actor.id)
+                    && rule.denied_roles.is_disjoint(&actor.roles)
+            })
             && (grant.users.contains(&actor.id) || !grant.roles.is_disjoint(&actor.roles)))
-            .then_some(grant)
+        .then_some(grant)
     }
 
     pub fn turn_policy(&self, room: &Room) -> TurnPolicy {

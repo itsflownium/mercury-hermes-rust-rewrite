@@ -69,7 +69,10 @@ impl Shared {
         if method == "groups.list_all" {
             return self.host_groups(params, peer);
         }
-        let methods: Vec<_> = METHODS.iter().filter(|m| peer.canonical && m.starts_with("groups.")).collect();
+        let methods: Vec<_> = METHODS
+            .iter()
+            .filter(|m| peer.canonical && m.starts_with("groups."))
+            .collect();
         Ok(json!({
             "protocol_version":0,"driver":false,"persistent_process":false,
             "authority_gateway_id":self.profile_id,
@@ -129,13 +132,21 @@ impl Shared {
         }
         rows.sort_by(|(left_name, left), (right_name, right)| {
             let key = |row: &Value| (row["profile"].to_string(), row["id"].to_string());
-            left_name.cmp(right_name).then_with(|| key(left).cmp(&key(right)))
+            left_name
+                .cmp(right_name)
+                .then_with(|| key(left).cmp(&key(right)))
         });
         let total = rows.len();
-        let page: Vec<Value> =
-            rows.into_iter().skip(offset).take(limit).map(|(_, row)| row).collect();
+        let page: Vec<Value> = rows
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .map(|(_, row)| row)
+            .collect();
         let end = offset.saturating_add(page.len());
-        Ok(json!({"groups":page,"next_offset":(end < total).then_some(end),"unread_profiles":unread}))
+        Ok(
+            json!({"groups":page,"next_offset":(end < total).then_some(end),"unread_profiles":unread}),
+        )
     }
 
     fn check_roster_access(&self, peer: &Peer) -> Result<(), RpcError> {
@@ -160,7 +171,9 @@ impl Shared {
         peer: &Peer,
     ) -> RpcResult {
         // Mobile probes before opening a chat. No group operations are available on this socket.
-        if method == "groups.capabilities" && peer.legacy_owner(crate::permissions::SocketAuth::DirectLocalToken) {
+        if method == "groups.capabilities"
+            && peer.legacy_owner(crate::permissions::SocketAuth::DirectLocalToken)
+        {
             return self.group_directory(method, params, peer);
         }
         self.check_roster_access(peer)?;
@@ -192,11 +205,7 @@ impl Shared {
                 .or(optional_string(params, "name")?)
             {
                 Some(value) if !value.trim().is_empty() => value.trim().to_owned(),
-                _ => {
-                    return Err(RpcError::invalid(
-                        "A bot name is required",
-                    ))
-                }
+                _ => return Err(RpcError::invalid("A bot name is required")),
             };
             let description = optional_string(params, "description")?.unwrap_or_default();
             let instructions = optional_string(params, "instructions")?.unwrap_or_default();
@@ -744,9 +753,13 @@ mod tests {
             .unwrap();
         let listed = host["groups"].as_array().unwrap();
         assert_eq!(listed.len(), library.groups().unwrap().len());
-        assert!(listed.iter().all(|row| row["profile"] == shared.profile_name
-            && row["profile_id"] == shared.profile_id
-            && row["scope_id"].is_null()));
+        assert!(
+            listed
+                .iter()
+                .all(|row| row["profile"] == shared.profile_name
+                    && row["profile_id"] == shared.profile_id
+                    && row["scope_id"].is_null())
+        );
         assert!(listed.iter().any(|row| row["id"] == hidden.id));
         assert_eq!(host["unread_profiles"], json!([]));
         assert!(
@@ -805,12 +818,23 @@ mod tests {
             .await
             .unwrap();
         let live = shared.session(&old_group_chat.id).await.unwrap();
-        shared.emit(&live, "approval.requested", json!({"prompt_id":"owner-only"}));
+        shared.emit(
+            &live,
+            "approval.requested",
+            json!({"prompt_id":"owner-only"}),
+        );
         shared
-            .dispatch("session.resume", &json!({"session_id":old_group_chat.id}), &reconnect)
+            .dispatch(
+                "session.resume",
+                &json!({"session_id":old_group_chat.id}),
+                &reconnect,
+            )
             .await
             .unwrap();
-        let generation = reconnect.events.paused_generation(&old_group_chat.id).unwrap();
+        let generation = reconnect
+            .events
+            .paused_generation(&old_group_chat.id)
+            .unwrap();
         reconnect.events.unpause(&old_group_chat.id, generation);
         let frame = tokio::time::timeout(Duration::from_secs(3), reconnect.events.next())
             .await
@@ -932,7 +956,11 @@ mod tests {
         };
         let created = gateway
             .shared
-            .dispatch("bots.create", &json!({"display_name":"Ada","description":"lead","emoji":"A"}), &peer)
+            .dispatch(
+                "bots.create",
+                &json!({"display_name":"Ada","description":"lead","emoji":"A"}),
+                &peer,
+            )
             .await
             .unwrap();
         assert_eq!(created["bot"]["name"], "ada");
@@ -946,16 +974,33 @@ mod tests {
                 .is_err(),
             "duplicate bot create must error"
         );
-        let listed = gateway.shared.dispatch("bots.list", &json!({}), &peer).await.unwrap();
+        let listed = gateway
+            .shared
+            .dispatch("bots.list", &json!({}), &peer)
+            .await
+            .unwrap();
         assert_eq!(listed["bots"].as_array().unwrap().len(), 1);
         let updated = gateway
             .shared
-            .dispatch("bots.update", &json!({"bot_id":bot_id,"display_name":"Ada Lovelace"}), &peer)
+            .dispatch(
+                "bots.update",
+                &json!({"bot_id":bot_id,"display_name":"Ada Lovelace"}),
+                &peer,
+            )
             .await
             .unwrap();
-        assert_eq!(updated["bot"]["id"], bot_id, "registration id survives rename");
-        assert_eq!(updated["bot"]["name"], "ada", "profile slug survives rename");
-        assert_eq!(updated["bot"]["description"], "lead", "omitted fields are preserved");
+        assert_eq!(
+            updated["bot"]["id"], bot_id,
+            "registration id survives rename"
+        );
+        assert_eq!(
+            updated["bot"]["name"], "ada",
+            "profile slug survives rename"
+        );
+        assert_eq!(
+            updated["bot"]["description"], "lead",
+            "omitted fields are preserved"
+        );
         let removed = gateway
             .shared
             .dispatch("bots.delete", &json!({"bot_id":bot_id}), &peer)

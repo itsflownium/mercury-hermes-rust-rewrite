@@ -57,7 +57,10 @@ async fn git_info(cwd: &std::path::Path) -> (Option<String>, Option<String>) {
 /// The addressed session: `session_id` wins over `session_key`, matching
 /// member authorization, and a request carrying both names for different
 /// chats is refused rather than resolved by precedence.
-pub(super) fn session_address(params: &Value, missing: &str) -> std::result::Result<String, RpcError> {
+pub(super) fn session_address(
+    params: &Value,
+    missing: &str,
+) -> std::result::Result<String, RpcError> {
     let by_id = optional_string(params, "session_id")?.filter(|value| !value.is_empty());
     let by_key = optional_string(params, "session_key")?.filter(|value| !value.is_empty());
     match (by_id, by_key) {
@@ -72,7 +75,9 @@ pub(super) fn session_address(params: &Value, missing: &str) -> std::result::Res
 
 /// Absolute-path validation shared with `session.cwd.set` and with
 /// member authorization's destination resolution (`normalize_cwd`).
-pub(super) fn workspace_target(params: &Value) -> std::result::Result<std::path::PathBuf, RpcError> {
+pub(super) fn workspace_target(
+    params: &Value,
+) -> std::result::Result<std::path::PathBuf, RpcError> {
     normalize_cwd(required_string(params, "cwd")?)
 }
 
@@ -94,12 +99,25 @@ impl Shared {
         cwd: &std::path::Path,
         actions: &[&str],
     ) -> std::result::Result<Option<String>, RpcError> {
-        let Some(actor) = &peer.member else { return Ok(None) };
-        let project = self.library.projects().map_err(RpcError::internal)?
-            .into_iter().find(|project| project.folder_list().iter().any(|folder| folder.path == cwd))
+        let Some(actor) = &peer.member else {
+            return Ok(None);
+        };
+        let project = self
+            .library
+            .projects()
+            .map_err(RpcError::internal)?
+            .into_iter()
+            .find(|project| {
+                project
+                    .folder_list()
+                    .iter()
+                    .any(|folder| folder.path == cwd)
+            })
             .ok_or_else(crate::teams::denied)?;
         let scope = crate::teams::resource_scope(
-            actor.profile(), reliquary_governance::ScopeKind::Project, &project.id,
+            actor.profile(),
+            reliquary_governance::ScopeKind::Project,
+            &project.id,
         );
         self.member_scope_access(actor, scope, actions)?;
         Ok(Some(project.id))
@@ -114,13 +132,14 @@ impl Shared {
         let target = session_address(params, "session_key required")?;
         let cwd = workspace_target(params)?;
         let revision = match params.get("expected_catalog_revision") {
-            Some(value) => Some(value.as_i64().ok_or_else(|| RpcError::invalid(
-                "expected_catalog_revision must be an integer",
-            ))?),
+            Some(value) => Some(value.as_i64().ok_or_else(|| {
+                RpcError::invalid("expected_catalog_revision must be an integer")
+            })?),
             None => self.library.catalog_revision(),
         };
         let expected = self.authorize_workspace_destination(peer, &cwd, &["set_session_cwd"])?;
-        self.move_session_to_workspace(target, cwd, peer, expected, revision).await
+        self.move_session_to_workspace(target, cwd, peer, expected, revision)
+            .await
     }
 
     /// Rehome an explicitly addressed chat or the child of a stored branch.
@@ -135,9 +154,12 @@ impl Shared {
         let library = self.library.clone();
         let target_for_store = target.clone();
         let original = blocking(move || {
-            library.resolve_session_id(&target_for_store)?
-                .map(|id| library.session(&id)).transpose()
-        }).await?;
+            library
+                .resolve_session_id(&target_for_store)?
+                .map(|id| library.session(&id))
+                .transpose()
+        })
+        .await?;
         if let Some(actor) = &peer.member {
             let source = original.as_ref().ok_or_else(crate::teams::denied)?;
             self.authorize_member_session(actor, source, &["set_session_cwd"])?;
@@ -146,9 +168,19 @@ impl Shared {
             let live = self.sessions.lock().await.get(&original.id).cloned();
             let metadata = match live {
                 Some(session) => lock(&session.settings).metadata_revision,
-                None => Settings::read(&original.directory).map_err(RpcError::internal)?.metadata_revision,
+                None => {
+                    Settings::read(&original.directory)
+                        .map_err(RpcError::internal)?
+                        .metadata_revision
+                }
             };
-            Some(WorkspaceMove { library: self.library.clone(), original, metadata, expected_project, revision })
+            Some(WorkspaceMove {
+                library: self.library.clone(),
+                original,
+                metadata,
+                expected_project,
+                revision,
+            })
         } else {
             None
         };
@@ -158,13 +190,15 @@ impl Shared {
         if let Some(session) = sessions.get(id).cloned() {
             // Pin the live writer, but never block other chats on a running turn.
             drop(sessions);
-            session.change_workspace(&cwd, false, |previous, saved| {
-                if let Some(plan) = stored {
-                    return plan.commit(&cwd, previous, saved).map(Some);
-                }
-                saved.save(&session.dir)?;
-                Ok(None)
-            }).await?;
+            session
+                .change_workspace(&cwd, false, |previous, saved| {
+                    if let Some(plan) = stored {
+                        return plan.commit(&cwd, previous, saved).map(Some);
+                    }
+                    saved.save(&session.dir)?;
+                    Ok(None)
+                })
+                .await?;
             self.emit(&session, "session.info", self.info(&session));
         } else {
             let plan = stored.ok_or_else(|| not_found("session not found"))?;
@@ -196,10 +230,17 @@ impl WorkspaceMove {
     }
 
     fn commit(&self, cwd: &Path, previous: &Settings, saved: &Settings) -> Result<SessionSummary> {
-        ensure!(previous.metadata_revision == self.metadata, "The chat changed. Retry the workspace move.");
+        ensure!(
+            previous.metadata_revision == self.metadata,
+            "The chat changed. Retry the workspace move."
+        );
         let dir = &self.original.directory;
         self.library.move_session_workspace_at(
-            &self.original.id, cwd, self.expected_project.as_deref(), self.revision, || {
+            &self.original.id,
+            cwd,
+            self.expected_project.as_deref(),
+            self.revision,
+            || {
                 let path = dir.join("gateway.json");
                 let on_disk = path.is_file().then(|| Settings::read(dir)).transpose()?;
                 saved.save(dir)?;
@@ -238,7 +279,9 @@ impl LiveSession {
         let mut view = lock(&self.view);
         if require_idle && view.running {
             return Err(RpcError::fenced(
-                "session_busy", "Change the working directory after the turn finishes", &view,
+                "session_busy",
+                "Change the working directory after the turn finishes",
+                &view,
             ));
         }
         // Queued and parked receipts retain their own workspace. A controller
@@ -246,10 +289,13 @@ impl LiveSession {
         // Claim, resume and steer each recheck that binding under the view lock.
         if view.authority.receipts.iter().any(|receipt| {
             !matches!(receipt.status.as_str(), "terminal" | "queued" | "parked")
-                && receipt.workspace.is_some() && !receipt.matches_workspace(Some(cwd))
+                && receipt.workspace.is_some()
+                && !receipt.matches_workspace(Some(cwd))
         }) {
             return Err(RpcError::fenced(
-                "session_busy", "Resolve the pending turns before changing the workspace", &view,
+                "session_busy",
+                "Resolve the pending turns before changing the workspace",
+                &view,
             ));
         }
         let saved = settings_at_workspace(settings.clone(), cwd);

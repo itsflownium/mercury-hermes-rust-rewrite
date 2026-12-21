@@ -85,7 +85,9 @@ impl Ingress {
                     return Err(GatewayError::Forbidden);
                 }
                 let route = db(Route::new(&scope.connection, room, None))?;
-                db(scope.store.verify_destination(&route, expires_ms, &scope.transport_scope()?))?;
+                db(scope
+                    .store
+                    .verify_destination(&route, expires_ms, &scope.transport_scope()?))?;
                 Ok(route.id)
             })
         })
@@ -117,7 +119,7 @@ impl Store {
             tx.execute(
                 "INSERT INTO messaging_destination_scope(route,scope) VALUES (?1,?2)
                  ON CONFLICT(route) DO UPDATE SET scope=excluded.scope",
-                params![route.id,scope],
+                params![route.id, scope],
             )?;
             Ok(())
         })
@@ -160,7 +162,12 @@ pub fn insert_route(tx: &Transaction<'_>, route: &Route) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn destination_permission(db: &Connection, route: &str, now: i64, scope: &str) -> Result<Option<bool>> {
+pub(super) fn destination_permission(
+    db: &Connection,
+    route: &str,
+    now: i64,
+    scope: &str,
+) -> Result<Option<bool>> {
     Ok(db.query_row(
         "SELECT d.expires > ?2 AND COALESCE(s.scope, '') = ?3 FROM messaging_verified_destinations d
          LEFT JOIN messaging_destination_scope s USING(route) WHERE d.route = ?1",

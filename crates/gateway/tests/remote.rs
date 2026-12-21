@@ -134,7 +134,8 @@ fn client_prefers_flags_and_rejects_invalid_canonical_settings() {
     let token = "MERCURY_GATEWAY_TOKEN";
     let dashboard = "MERCURY_DASHBOARD_SESSION_TOKEN";
     let mut client = Command::new(env!("CARGO_BIN_EXE_mercury-gateway"));
-    client.arg("client")
+    client
+        .arg("client")
         .env_remove(dashboard)
         .env_remove(legacy(dashboard).unwrap())
         .env(legacy(url).unwrap(), "http://127.0.0.1:1")
@@ -145,7 +146,9 @@ fn client_prefers_flags_and_rejects_invalid_canonical_settings() {
     client.env_remove(url);
     failed(&mut client, "mercury_gateway_token must not be empty");
     let root = TempDir::new().unwrap();
-    client.env(url, " ").args(["--url", "http://127.0.0.1:1", "--token-file"])
+    client
+        .env(url, " ")
+        .args(["--url", "http://127.0.0.1:1", "--token-file"])
         .arg(root.path().join("absent"));
     failed(&mut client, "could not read gateway token file");
 }
@@ -157,7 +160,10 @@ fn malformed_provider_setting_never_falls_back_to_the_legacy_value() {
     let key_name = "MERCURY_BASE_URL";
     failed(
         remote_command(home.path(), &cert, &key)
-            .env(mercury_engine::environment::legacy(key_name).unwrap(), "http://127.0.0.1:1")
+            .env(
+                mercury_engine::environment::legacy(key_name).unwrap(),
+                "http://127.0.0.1:1",
+            )
             .env(key_name, "invalid"),
         "invalid mercury_base_url",
     );
@@ -376,12 +382,23 @@ async fn a_probed_certificate_can_be_pinned_and_a_changed_pin_is_refused() {
 
     // The CLI accepts the probed certificate without a CA file.
     let output = Command::new(env!("CARGO_BIN_EXE_mercury-gateway"))
-        .args(["client", "--url", &remote, "--accept-cert", "--method", "rpc.discover"])
+        .args([
+            "client",
+            "--url",
+            &remote,
+            "--accept-cert",
+            "--method",
+            "rpc.discover",
+        ])
         .env("MERCURY_DASHBOARD_SESSION_TOKEN", TOKEN)
         .env_remove("MERCURY_GATEWAY_URL")
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("presented certificate SHA-256"));
     assert!(stdout.contains("mercury"));

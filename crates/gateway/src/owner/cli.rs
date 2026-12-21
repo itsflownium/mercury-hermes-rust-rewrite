@@ -2,10 +2,10 @@ mod admin;
 mod chat;
 mod client;
 mod operator;
-mod skills;
-mod profile;
-mod telegram;
 mod password;
+mod profile;
+mod skills;
+mod telegram;
 
 use super::{default_dir, discover, migration::existing_dir, serve_control, transport};
 use crate::{Gateway, GatewayConfig, GatewayHost, TlsConfig};
@@ -27,7 +27,10 @@ pub fn operator_error_json(error: &anyhow::Error) -> Option<serde_json::Value> {
 /// Handle shared command-line roles before starting the desktop or gateway.
 pub fn dispatch_role() -> Option<i32> {
     #[cfg(feature = "reliquary")]
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--licenses") {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--licenses")
+    {
         println!("{}", include_str!("../../../../RELIQUARY-NOTICE"));
         return Some(mercury_engine::herdr::dispatch_role().unwrap_or(0));
     }
@@ -167,11 +170,16 @@ pub async fn serve(
         args.next();
         return serve_host(args, configure_stock_plugins).await;
     }
-    if args.peek().is_some_and(|argument| matches!(argument.as_str(), "status" | "drain")) {
+    if args
+        .peek()
+        .is_some_and(|argument| matches!(argument.as_str(), "status" | "drain"))
+    {
         let command = args.next().expect("matched a command");
         return control(&command, args).await;
     }
-    if args.peek().is_some_and(|argument| argument == "run") { args.next(); }
+    if args.peek().is_some_and(|argument| argument == "run") {
+        args.next();
+    }
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--ephemeral-token" => ephemeral = true,
@@ -266,7 +274,9 @@ pub async fn serve(
     } else if let Some(file) = token_file {
         config.token = read_or_create_token(&file)?;
         Some(file)
-    } else if let Some(token) = mercury_engine::environment::nonempty("MERCURY_GATEWAY_SERVER_TOKEN")? {
+    } else if let Some(token) =
+        mercury_engine::environment::nonempty("MERCURY_GATEWAY_SERVER_TOKEN")?
+    {
         config.token = token;
         None
     } else {
@@ -346,8 +356,8 @@ pub async fn serve(
 /// a registration failure is logged distinctly. A setup error degrades
 /// to a pending future (teardown keeps its full bound) instead of
 /// reading as an impatient second signal.
-async fn register_second_signal(
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> {
+async fn register_second_signal()
+-> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> {
     use futures_util::future::FutureExt;
     let mut signal = Box::pin(shutdown_signal());
     match signal.as_mut().now_or_never() {
@@ -368,17 +378,28 @@ async fn control(command: &str, mut args: impl Iterator<Item = String>) -> Resul
     let mut grace = crate::drain::DEFAULT_GRACE;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--data-dir" => root = Some(PathBuf::from(args.next().context("--data-dir requires a path")?)),
+            "--data-dir" => {
+                root = Some(PathBuf::from(
+                    args.next().context("--data-dir requires a path")?,
+                ))
+            }
             "--grace-seconds" if drain => {
-                let seconds = args.next().context("--grace-seconds requires a duration")?
-                    .parse().context("Invalid grace period")?;
+                let seconds = args
+                    .next()
+                    .context("--grace-seconds requires a duration")?
+                    .parse()
+                    .context("Invalid grace period")?;
                 grace = Duration::from_secs(seconds);
                 crate::drain::validate_grace(grace)?;
             }
             "--help" | "-h" => {
                 let options = if drain { " [--grace-seconds 0-60]" } else { "" };
                 let title = if drain {
-                    Language::detect().select("", "等待当前任务完成后停止网关。\n", "等待目前工作完成後停止閘道。\n")
+                    Language::detect().select(
+                        "",
+                        "等待当前任务完成后停止网关。\n",
+                        "等待目前工作完成後停止閘道。\n",
+                    )
                 } else {
                     Language::detect().select("", "查看网关就绪状态。\n", "檢視閘道就緒狀態。\n")
                 };
@@ -392,12 +413,24 @@ async fn control(command: &str, mut args: impl Iterator<Item = String>) -> Resul
         Some(root) => root,
         None => existing_dir()?,
     };
-    let owner = discover(&root).await?.context("No gateway owns this profile")?;
+    let owner = discover(&root)
+        .await?
+        .context("No gateway owns this profile")?;
     if drain {
         owner.drain(grace).await?;
-        println!("{}", Language::detect().select("Gateway stopped and released the profile", "网关已停止，配置已释放。", "閘道已停止，設定檔已釋出。"));
+        println!(
+            "{}",
+            Language::detect().select(
+                "Gateway stopped and released the profile",
+                "网关已停止，配置已释放。",
+                "閘道已停止，設定檔已釋出。"
+            )
+        );
     } else {
-        println!("{}", serde_json::to_string_pretty(&owner.readiness().await?)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&owner.readiness().await?)?
+        );
     }
     Ok(())
 }
@@ -421,7 +454,8 @@ fn hosted_profiles_inherit_only_the_configured_stock_plugins() {
         _first: u32,
         _last: u32,
         _timeout: std::time::Duration,
-    ) -> Result<Vec<crate::stock_plugins::RenderedPage>, crate::stock_plugins::DocumentRenderError> {
+    ) -> Result<Vec<crate::stock_plugins::RenderedPage>, crate::stock_plugins::DocumentRenderError>
+    {
         Ok(Vec::new())
     }
     let mut plugins = GatewayConfig::new("first", Config::default());
@@ -430,10 +464,7 @@ fn hosted_profiles_inherit_only_the_configured_stock_plugins() {
         prepare_summary: |_, _| false,
     });
     plugins.peer_adapter = Some(|_, _| Ok(Default::default()));
-    plugins.document_plugin = Some(crate::stock_plugins::DocumentPlugin {
-        available,
-        render,
-    });
+    plugins.document_plugin = Some(crate::stock_plugins::DocumentPlugin { available, render });
     for home in ["first", "second"] {
         let mut profile = GatewayConfig::new(home, Config::default());
         assert!(profile.optimization_plugin.is_none());
@@ -441,8 +472,15 @@ fn hosted_profiles_inherit_only_the_configured_stock_plugins() {
         assert!(profile.peer_adapter.is_none());
         install_host_plugins(&mut profile, &plugins);
         assert!(profile.peer_adapter.is_some());
-        assert_eq!((profile.optimization_plugin.unwrap().refresh)([0; 2], [0.0; 4], 0, 0).2, "fixture");
-        assert!(profile.document_plugin.is_some_and(|plugin| (plugin.available)()));
+        assert_eq!(
+            (profile.optimization_plugin.unwrap().refresh)([0; 2], [0.0; 4], 0, 0).2,
+            "fixture"
+        );
+        assert!(
+            profile
+                .document_plugin
+                .is_some_and(|plugin| (plugin.available)())
+        );
         let bare = GatewayConfig::new(home, Config::default());
         install_host_plugins(&mut profile, &bare);
         assert!(profile.peer_adapter.is_none());
@@ -474,8 +512,14 @@ async fn serve_host(
             )),
             "--hosted-rooms" => hosted_rooms = true,
             "--help" | "-h" => {
-                let title = Language::detect().select("", "托管一个或多个配置。\n", "託管一或多個設定檔。\n");
-                println!("{title}mercury-gateway gateway host [--host 127.0.0.1] [--port 8765] [--hosted-rooms] --profile PATH [--profile PATH ...]");
+                let title = Language::detect().select(
+                    "",
+                    "托管一个或多个配置。\n",
+                    "託管一或多個設定檔。\n",
+                );
+                println!(
+                    "{title}mercury-gateway gateway host [--host 127.0.0.1] [--port 8765] [--hosted-rooms] --profile PATH [--profile PATH ...]"
+                );
                 return Ok(());
             }
             _ => bail!("Unknown host option {arg}. Use --help"),
@@ -505,7 +549,10 @@ async fn serve_host(
             Err(error) => json!({"home":home,"state":"error","message":error.to_string()}),
         });
     }
-    println!("{}", json!({"implementation":"mercury","http_url":format!("http://{}", gateway.address()),"profiles":profiles}));
+    println!(
+        "{}",
+        json!({"implementation":"mercury","http_url":format!("http://{}", gateway.address()),"profiles":profiles})
+    );
     if served == 0 {
         shutdown_host(gateway).await?;
         bail!("Could not start any requested profile");
@@ -652,9 +699,7 @@ fn resolve_host(cli: Option<IpAddr>, env: Option<String>) -> Result<IpAddr> {
     let env_host = env
         .map(|value| {
             value.trim().parse().map_err(|_| {
-                anyhow::anyhow!(
-                    "Invalid MERCURY_GATEWAY_HOST '{value}': expected an IP address"
-                )
+                anyhow::anyhow!("Invalid MERCURY_GATEWAY_HOST '{value}': expected an IP address")
             })
         })
         .transpose()?;
@@ -695,9 +740,7 @@ fn parse_drain_timeout(env: Option<String>) -> Result<Duration> {
         return Ok(crate::drain::DEFAULT_GRACE);
     };
     let seconds: u64 = value.trim().parse().map_err(|_| {
-        anyhow::anyhow!(
-            "Invalid MERCURY_DRAIN_TIMEOUT_SECS '{value}': expected whole seconds 0-60"
-        )
+        anyhow::anyhow!("Invalid MERCURY_DRAIN_TIMEOUT_SECS '{value}': expected whole seconds 0-60")
     })?;
     let grace = Duration::from_secs(seconds);
     crate::drain::validate_grace(grace).map_err(|error| {
@@ -710,10 +753,7 @@ fn parse_drain_timeout(env: Option<String>) -> Result<Duration> {
 /// grace window returns `true` ("impatient"): the operator asked to stop
 /// now, so the caller bounds the remaining teardown instead of waiting
 /// on it indefinitely.
-async fn drain_on_signal(
-    shared: std::sync::Arc<crate::Shared>,
-    grace: Duration,
-) -> Result<bool> {
+async fn drain_on_signal(shared: std::sync::Arc<crate::Shared>, grace: Duration) -> Result<bool> {
     shutdown_signal().await?;
     // start_drain fences new work and cancels `shutdown` once admitted work
     // settles or the grace deadline passes. A repeat call (or one racing an
@@ -814,9 +854,7 @@ mod tests {
     #[test]
     fn invalid_env_refuses_even_with_cli_flag() {
         assert!(resolve_port(Some(1234), some_env("abc")).is_err());
-        assert!(
-            resolve_host(Some("127.0.0.1".parse().unwrap()), some_env("localhost")).is_err()
-        );
+        assert!(resolve_host(Some("127.0.0.1".parse().unwrap()), some_env("localhost")).is_err());
     }
 
     #[test]
@@ -898,14 +936,40 @@ mod tests {
     #[test]
     fn chinese_help_preserves_command_syntax_and_protocol_names() {
         for (language, gateway, client, chat, session) in [
-            (Language::English, "Mercury gateway", "gateway client", "Target: ", "Inspect one session"),
-            (Language::Simplified, "Mercury 网关", "网关客户端", "目标：", "查看会话"),
-            (Language::Traditional, "Mercury 閘道", "閘道用戶端", "目標：", "檢視工作階段"),
+            (
+                Language::English,
+                "Mercury gateway",
+                "gateway client",
+                "Target: ",
+                "Inspect one session",
+            ),
+            (
+                Language::Simplified,
+                "Mercury 网关",
+                "网关客户端",
+                "目标：",
+                "查看会话",
+            ),
+            (
+                Language::Traditional,
+                "Mercury 閘道",
+                "閘道用戶端",
+                "目標：",
+                "檢視工作階段",
+            ),
         ] {
             for (page, prose, syntax) in [
-                (help(language), gateway, "mercury-gateway [--host 127.0.0.1]"),
+                (
+                    help(language),
+                    gateway,
+                    "mercury-gateway [--host 127.0.0.1]",
+                ),
                 (client::help(language), client, "--params JSON"),
-                (chat::help(language), chat, "--session ID --respond PROMPT_ID --generation N --choice once|deny"),
+                (
+                    chat::help(language),
+                    chat,
+                    "--session ID --respond PROMPT_ID --generation N --choice once|deny",
+                ),
                 (admin::help(language), session, "sessions get --params JSON"),
             ] {
                 assert!(page.contains(prose), "{language:?}: {prose}");
@@ -937,14 +1001,8 @@ mod tests {
         let bound = Duration::from_millis(10);
         let mut stuck = tokio::spawn(std::future::pending::<Result<()>>());
         let timed_out = tokio::time::timeout(bound, &mut stuck).await;
-        let error = teardown_outcome(
-            timed_out,
-            bound,
-            &mut stuck,
-            "test teardown",
-            false,
-        )
-        .unwrap_err();
+        let error =
+            teardown_outcome(timed_out, bound, &mut stuck, "test teardown", false).unwrap_err();
         assert!(
             error.to_string().contains("did not finish within"),
             "{error}"

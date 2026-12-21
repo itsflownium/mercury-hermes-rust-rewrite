@@ -17,7 +17,11 @@ mercury-gateway gateway skills pin|unpin|restore NAME SKILL_REVISION [--data-dir
 mercury-gateway gateway skills rollback NAME SKILL_REVISION [--data-dir PATH] [--bot NAME]";
 
 fn print_help() {
-    let title = super::Language::detect().select("Review managed skills in a running native profile", "审核运行中的本地配置所管理的技能", "檢閱執行中本機設定檔所管理的技能");
+    let title = super::Language::detect().select(
+        "Review managed skills in a running native profile",
+        "审核运行中的本地配置所管理的技能",
+        "檢閱執行中本機設定檔所管理的技能",
+    );
     println!("{title}\n\n{HELP}");
 }
 

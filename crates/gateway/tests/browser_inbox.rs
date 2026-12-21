@@ -44,7 +44,10 @@ async fn request(mut socket: WebSocket, state: Fixture) {
         match call["method"].as_str().unwrap() {
             "inbox.list" if store.saved.is_none() => {
                 store.empty_reads += 1;
-                (json!({"items":[],"offset":0,"unread_count":0,"total_count":0}), false)
+                (
+                    json!({"items":[],"offset":0,"unread_count":0,"total_count":0}),
+                    false,
+                )
             }
             "inbox.list" => {
                 assert_eq!(params["limit"], 50);
@@ -121,8 +124,11 @@ async fn create(
     let id = draft["request_id"].as_str().unwrap();
     assert_eq!(id.len(), 36);
     assert_eq!(&id[14..15], "7");
-    assert_eq!(draft, json!({"request_id":id,"scope":"__INBOX_SCOPE__",
-        "name":"Daily","prompt":"Report","schedule":"in 5m"}));
+    assert_eq!(
+        draft,
+        json!({"request_id":id,"scope":"__INBOX_SCOPE__",
+        "name":"Daily","prompt":"Report","schedule":"in 5m"})
+    );
     let first = {
         let mut store = state.lock().unwrap();
         store.attempts += 1;
@@ -233,6 +239,9 @@ async fn browser_inbox_shares_reads_and_keeps_exact_navigation_after_drop() {
         assert_eq!(store.runs, 1);
         assert_eq!(store.chats, ["result", "source"]);
         assert!(store.pages >= 6);
-        assert_eq!(store.tickets, store.empty_reads + store.pages + store.reads + store.runs);
+        assert_eq!(
+            store.tickets,
+            store.empty_reads + store.pages + store.reads + store.runs
+        );
     }
 }

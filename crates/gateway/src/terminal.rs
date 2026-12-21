@@ -67,7 +67,10 @@ pub(super) async fn upgrade(
     if !rest::profile_matches(&shared, req.profile.as_deref(), false) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let Some(ticket) = shared.terminal.tickets.redeem(&req.ticket, audience, &shared.profile_id, false)
+    let Some(ticket) = shared
+        .terminal
+        .tickets
+        .redeem(&req.ticket, audience, &shared.profile_id, false)
         .filter(|ticket| ticket.member().is_none() && shared.auth.permits_ticket(ticket))
     else {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -86,7 +89,10 @@ pub(super) async fn upgrade(
 }
 /// Bounded: a viewer that stopped reading must not hold the handler, and so gateway shutdown, open.
 async fn close(ws: &mut WebSocket, code: u16, reason: &'static str) {
-    let frame = Message::Close(Some(CloseFrame { code, reason: reason.into() }));
+    let frame = Message::Close(Some(CloseFrame {
+        code,
+        reason: reason.into(),
+    }));
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, ws.send(frame)).await;
 }
 const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -96,7 +102,8 @@ async fn meta(ws: &mut WebSocket, value: Value) -> bool {
         .is_ok()
 }
 async fn serve(shared: Arc<Shared>, mut ws: WebSocket, req: Request, revoked: CancellationToken) {
-    if revoked.is_cancelled() || !rest::profile_matches(&shared, req.profile.as_deref(), false)
+    if revoked.is_cancelled()
+        || !rest::profile_matches(&shared, req.profile.as_deref(), false)
         || (req.attach.is_some() && req.launch_key.is_some())
         || req
             .action

@@ -12,7 +12,12 @@ pub struct SessionGrant {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SessionOperation { Discover, Read, Submit, Control }
+pub enum SessionOperation {
+    Discover,
+    Read,
+    Submit,
+    Control,
+}
 
 impl SessionGrant {
     /// Bound the grant and reject malformed identifiers before checking existence.
@@ -20,8 +25,14 @@ impl SessionGrant {
         fn valid(s: &str) -> bool {
             !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
         }
-        anyhow::ensure!(valid(&self.actor) && !self.sessions.is_empty() && self.sessions.len() <= 256
-            && self.sessions.iter().all(|id| valid(id)) && !self.operations.is_empty(), "invalid session grant");
+        anyhow::ensure!(
+            valid(&self.actor)
+                && !self.sessions.is_empty()
+                && self.sessions.len() <= 256
+                && self.sessions.iter().all(|id| valid(id))
+                && !self.operations.is_empty(),
+            "invalid session grant"
+        );
         Ok(())
     }
 }
@@ -32,7 +43,10 @@ impl SessionGrant {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum EffectActor {
     /// A local operator, optionally the verified account that signed in.
-    Operator { #[serde(default, skip_serializing_if = "Option::is_none")] account: Option<String> },
+    Operator {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
     /// A governed member of this profile's shared workspace.
     Member { account: String },
     /// A delegated peer request, bound by its route grant.
@@ -164,10 +178,21 @@ mod identity_tests {
     #[test]
     fn an_operator_settles_its_own_turn_on_any_transport() {
         let owner = identity(operator(Some("issuer/subject")), 7);
-        assert_eq!(owner.admit_settlement(&operator(Some("issuer/subject")), "profile-a", "session-a", 7), Ok(()));
+        assert_eq!(
+            owner.admit_settlement(
+                &operator(Some("issuer/subject")),
+                "profile-a",
+                "session-a",
+                7
+            ),
+            Ok(())
+        );
         // A local client with no sign-in is its own actor and settles its own work.
         let local = identity(operator(None), 3);
-        assert_eq!(local.admit_settlement(&operator(None), "profile-a", "session-a", 3), Ok(()));
+        assert_eq!(
+            local.admit_settlement(&operator(None), "profile-a", "session-a", 3),
+            Ok(())
+        );
     }
 
     #[test]
@@ -177,66 +202,215 @@ mod identity_tests {
             owner.admit_settlement(&operator(Some("issuer/other")), "profile-a", "session-a", 7),
             Err(Refusal::OtherActor)
         );
-        assert_eq!(owner.admit_settlement(&operator(None), "profile-a", "session-a", 7), Err(Refusal::OtherActor));
+        assert_eq!(
+            owner.admit_settlement(&operator(None), "profile-a", "session-a", 7),
+            Err(Refusal::OtherActor)
+        );
         // A signed-in client cannot inherit an anonymous operator's approval either.
         let local = identity(operator(None), 3);
-        assert_eq!(local.admit_settlement(&operator(Some("issuer/subject")), "profile-a", "session-a", 3), Err(Refusal::OtherActor));
+        assert_eq!(
+            local.admit_settlement(
+                &operator(Some("issuer/subject")),
+                "profile-a",
+                "session-a",
+                3
+            ),
+            Err(Refusal::OtherActor)
+        );
     }
 
     #[test]
     fn a_stale_generation_is_refused_before_any_other_rule() {
         let owner = identity(operator(Some("issuer/subject")), 7);
         assert_eq!(
-            owner.admit_settlement(&operator(Some("issuer/subject")), "profile-a", "session-a", 8),
+            owner.admit_settlement(
+                &operator(Some("issuer/subject")),
+                "profile-a",
+                "session-a",
+                8
+            ),
             Err(Refusal::StaleGeneration)
         );
-        assert_eq!(owner.admit_settlement(&operator(Some("issuer/other")), "profile-a", "session-a", 8), Err(Refusal::StaleGeneration));
-        assert_eq!(owner.admit_settlement(&operator(None), "profile-b", "session-a", 9), Err(Refusal::OtherProfile));
-        assert_eq!(owner.admit_settlement(&operator(None), "profile-a", "session-b", 9), Err(Refusal::OtherProfile));
+        assert_eq!(
+            owner.admit_settlement(&operator(Some("issuer/other")), "profile-a", "session-a", 8),
+            Err(Refusal::StaleGeneration)
+        );
+        assert_eq!(
+            owner.admit_settlement(&operator(None), "profile-b", "session-a", 9),
+            Err(Refusal::OtherProfile)
+        );
+        assert_eq!(
+            owner.admit_settlement(&operator(None), "profile-a", "session-b", 9),
+            Err(Refusal::OtherProfile)
+        );
         assert_eq!(Refusal::StaleGeneration.reason(), "stale_generation");
         assert_eq!(Refusal::OtherProfile.reason(), "unsupported_profile");
     }
 
     #[test]
     fn a_read_only_peer_never_settles_and_only_the_same_member_does() {
-        let member = identity(EffectActor::Member { account: "issuer/member-a".into() }, 4);
-        assert_eq!(member.admit_settlement(&EffectActor::Peer { actor: "issuer/member-a".into() }, "profile-a", "session-a", 4), Err(Refusal::ReadOnly));
-        assert_eq!(member.admit_settlement(&EffectActor::Member { account: "issuer/member-a".into() }, "profile-a", "session-a", 4), Ok(()));
-        assert_eq!(member.admit_settlement(&EffectActor::Member { account: "issuer/member-b".into() }, "profile-a", "session-a", 4), Err(Refusal::OtherActor));
+        let member = identity(
+            EffectActor::Member {
+                account: "issuer/member-a".into(),
+            },
+            4,
+        );
+        assert_eq!(
+            member.admit_settlement(
+                &EffectActor::Peer {
+                    actor: "issuer/member-a".into()
+                },
+                "profile-a",
+                "session-a",
+                4
+            ),
+            Err(Refusal::ReadOnly)
+        );
+        assert_eq!(
+            member.admit_settlement(
+                &EffectActor::Member {
+                    account: "issuer/member-a".into()
+                },
+                "profile-a",
+                "session-a",
+                4
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            member.admit_settlement(
+                &EffectActor::Member {
+                    account: "issuer/member-b".into()
+                },
+                "profile-a",
+                "session-a",
+                4
+            ),
+            Err(Refusal::OtherActor)
+        );
         // A trusted operator supervises a member's turn.
-        assert_eq!(member.admit_settlement(&operator(None), "profile-a", "session-a", 4), Ok(()));
+        assert_eq!(
+            member.admit_settlement(&operator(None), "profile-a", "session-a", 4),
+            Ok(())
+        );
         assert_eq!(Refusal::ReadOnly.reason(), "permission_denied");
     }
 
     #[test]
     fn delegated_and_produced_work_is_settled_only_by_an_operator() {
-        let peer = identity(EffectActor::Peer { actor: "tenant/agent".into() }, 2);
-        assert_eq!(peer.admit_settlement(&operator(None), "profile-a", "session-a", 2), Ok(()));
-        assert_eq!(peer.admit_settlement(&EffectActor::Member { account: "issuer/member-a".into() }, "profile-a", "session-a", 2), Err(Refusal::OtherActor));
+        let peer = identity(
+            EffectActor::Peer {
+                actor: "tenant/agent".into(),
+            },
+            2,
+        );
+        assert_eq!(
+            peer.admit_settlement(&operator(None), "profile-a", "session-a", 2),
+            Ok(())
+        );
+        assert_eq!(
+            peer.admit_settlement(
+                &EffectActor::Member {
+                    account: "issuer/member-a".into()
+                },
+                "profile-a",
+                "session-a",
+                2
+            ),
+            Err(Refusal::OtherActor)
+        );
         let scheduled = identity(EffectActor::producer("scheduled"), 5);
-        assert_eq!(scheduled.admit_settlement(&operator(None), "profile-a", "session-a", 5), Ok(()));
-        assert_eq!(scheduled.admit_settlement(&EffectActor::producer("scheduled"), "profile-a", "session-a", 5), Err(Refusal::ReadOnly));
-        let scoped = identity(EffectActor::Scoped { actor: "limited".into() }, 6);
-        assert_eq!(scoped.admit_settlement(&EffectActor::Scoped { actor: "limited".into() }, "profile-a", "session-a", 6), Ok(()));
-        assert_eq!(scoped.admit_settlement(&EffectActor::Scoped { actor: "other".into() }, "profile-a", "session-a", 6), Err(Refusal::OtherActor));
-        assert_eq!(scoped.admit_settlement(&operator(None), "profile-a", "session-a", 6), Ok(()));
-        assert_eq!(identity(operator(None), 6).admit_settlement(&EffectActor::Scoped { actor: "limited".into() }, "profile-a", "session-a", 6), Err(Refusal::OtherActor));
-        assert_eq!(Refusal::OtherActor.reason(), "approval_owned_by_another_actor");
-        assert_eq!(Refusal::OtherActor.message(), "This approval was requested by another actor");
+        assert_eq!(
+            scheduled.admit_settlement(&operator(None), "profile-a", "session-a", 5),
+            Ok(())
+        );
+        assert_eq!(
+            scheduled.admit_settlement(
+                &EffectActor::producer("scheduled"),
+                "profile-a",
+                "session-a",
+                5
+            ),
+            Err(Refusal::ReadOnly)
+        );
+        let scoped = identity(
+            EffectActor::Scoped {
+                actor: "limited".into(),
+            },
+            6,
+        );
+        assert_eq!(
+            scoped.admit_settlement(
+                &EffectActor::Scoped {
+                    actor: "limited".into()
+                },
+                "profile-a",
+                "session-a",
+                6
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            scoped.admit_settlement(
+                &EffectActor::Scoped {
+                    actor: "other".into()
+                },
+                "profile-a",
+                "session-a",
+                6
+            ),
+            Err(Refusal::OtherActor)
+        );
+        assert_eq!(
+            scoped.admit_settlement(&operator(None), "profile-a", "session-a", 6),
+            Ok(())
+        );
+        assert_eq!(
+            identity(operator(None), 6).admit_settlement(
+                &EffectActor::Scoped {
+                    actor: "limited".into()
+                },
+                "profile-a",
+                "session-a",
+                6
+            ),
+            Err(Refusal::OtherActor)
+        );
+        assert_eq!(
+            Refusal::OtherActor.reason(),
+            "approval_owned_by_another_actor"
+        );
+        assert_eq!(
+            Refusal::OtherActor.message(),
+            "This approval was requested by another actor"
+        );
     }
 
     #[test]
     fn an_identity_round_trips_through_the_admission_record() {
-        let original = identity(EffectActor::Member { account: "issuer/member-a".into() }, 9);
-        let restored: EffectIdentity = serde_json::from_value(serde_json::to_value(&original).unwrap()).unwrap();
+        let original = identity(
+            EffectActor::Member {
+                account: "issuer/member-a".into(),
+            },
+            9,
+        );
+        let restored: EffectIdentity =
+            serde_json::from_value(serde_json::to_value(&original).unwrap()).unwrap();
         assert_eq!(restored, original);
         let producer = identity(EffectActor::producer("scheduled"), 1);
-        let restored: EffectIdentity = serde_json::from_value(serde_json::to_value(&producer).unwrap()).unwrap();
-        assert_eq!(restored.actor, EffectActor::Producer { class: "scheduled".into() });
+        let restored: EffectIdentity =
+            serde_json::from_value(serde_json::to_value(&producer).unwrap()).unwrap();
+        assert_eq!(
+            restored.actor,
+            EffectActor::Producer {
+                class: "scheduled".into()
+            }
+        );
         // An older admission without an actor still loads.
         let legacy: EffectIdentity = serde_json::from_value(serde_json::json!({
             "profile":"p","session":"s","actor":{"kind":"operator"},"execution_generation":0
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(legacy.actor, EffectActor::operator(None));
         assert_eq!(legacy.workspace, None);
         assert_eq!(legacy.route_generation, None);
@@ -244,7 +418,10 @@ mod identity_tests {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SocketAuth { DirectLocalToken, Ticket }
+pub(super) enum SocketAuth {
+    DirectLocalToken,
+    Ticket,
+}
 
 #[derive(Clone)]
 pub(crate) struct Principal {
@@ -257,21 +434,52 @@ pub(crate) struct Principal {
 }
 
 impl Principal {
-    pub fn full(profile: String, actor: String) -> Self { Self { socket_auth: None, profile, actor, grant: None, peer_route: None, native_route_generation: None } }
+    pub fn full(profile: String, actor: String) -> Self {
+        Self {
+            socket_auth: None,
+            profile,
+            actor,
+            grant: None,
+            peer_route: None,
+            native_route_generation: None,
+        }
+    }
     pub fn scoped(profile: String, grant: SessionGrant) -> Self {
-        Self::scoped_at_route(profile, grant, crate::peer_routes::initial_route_generation())
+        Self::scoped_at_route(
+            profile,
+            grant,
+            crate::peer_routes::initial_route_generation(),
+        )
     }
     pub fn scoped_at_route(profile: String, grant: SessionGrant, generation: u64) -> Self {
-        Self { socket_auth: None, profile, actor: grant.actor.clone(), grant: Some(Arc::new(grant)), peer_route: None, native_route_generation: Some(generation) }
+        Self {
+            socket_auth: None,
+            profile,
+            actor: grant.actor.clone(),
+            grant: Some(Arc::new(grant)),
+            peer_route: None,
+            native_route_generation: Some(generation),
+        }
     }
     pub fn peer(profile: String, route: crate::peer_routes::PeerRouteGrant) -> Self {
         let actor = route.identity.actor.clone();
         let grant = SessionGrant {
             actor: actor.clone(),
             sessions: BTreeSet::from([route.session_id.clone()]),
-            operations: BTreeSet::from([SessionOperation::Discover, SessionOperation::Read, SessionOperation::Submit]),
+            operations: BTreeSet::from([
+                SessionOperation::Discover,
+                SessionOperation::Read,
+                SessionOperation::Submit,
+            ]),
         };
-        Self { socket_auth: None, profile, actor, grant: Some(Arc::new(grant)), peer_route: Some(Arc::new(route)), native_route_generation: None }
+        Self {
+            socket_auth: None,
+            profile,
+            actor,
+            grant: Some(Arc::new(grant)),
+            peer_route: Some(Arc::new(route)),
+            native_route_generation: None,
+        }
     }
 }
 
@@ -279,19 +487,56 @@ impl Principal {
 pub(crate) fn operation(method: &str) -> Option<SessionOperation> {
     use SessionOperation::*;
     Some(match method {
-        "rpc.discover" | "runtime.describe" | "session.list" | "session.active_list" | "subagent.roster" => Discover,
-        "session.resume" | "session.activate" | "session.close" | "session.detach" | "session.account_usage" | "session.history" | "session.info" | "session.status" | "session.export" | "session.transcript" | "session.stats" |
-        "session.events.since" | "session.events.stats" | "prompt.receipt" | "session.control.read" | "approval.pending" | "approval.received" | "rollback.session_diff" | "subagent.list" | "subagent.tail" => Read,
+        "rpc.discover"
+        | "runtime.describe"
+        | "session.list"
+        | "session.active_list"
+        | "subagent.roster" => Discover,
+        "session.resume"
+        | "session.activate"
+        | "session.close"
+        | "session.detach"
+        | "session.account_usage"
+        | "session.history"
+        | "session.info"
+        | "session.status"
+        | "session.export"
+        | "session.transcript"
+        | "session.stats"
+        | "session.events.since"
+        | "session.events.stats"
+        | "prompt.receipt"
+        | "session.control.read"
+        | "approval.pending"
+        | "approval.received"
+        | "rollback.session_diff"
+        | "subagent.list"
+        | "subagent.tail" => Read,
         "prompt.submit" => Submit,
         "prompt.background" => Submit,
         "prompt.btw" => Submit,
-        "session.interrupt" | "subagent.interrupt" | "subagent.steer" | "prompt.cancel" | "prompt.replace_queued" | "prompt.steer_queued" | "session.steer" |
-        "session.redirect" | "clarify.respond" | "session.control" | "session.cwd.set" | "approval.respond" | "prompt.resolve_unknown" |
-        "prompt.resume_parked" | "prompt.resume_queue" => Control,
+        "session.interrupt"
+        | "subagent.interrupt"
+        | "subagent.steer"
+        | "prompt.cancel"
+        | "prompt.replace_queued"
+        | "prompt.steer_queued"
+        | "session.steer"
+        | "session.redirect"
+        | "clarify.respond"
+        | "session.control"
+        | "session.cwd.set"
+        | "approval.respond"
+        | "prompt.resolve_unknown"
+        | "prompt.resume_parked"
+        | "prompt.resume_queue" => Control,
         _ => return None,
     })
 }
 
 pub(crate) fn handshake(method: &str) -> bool {
-    matches!(method, "ping" | "gateway.ping" | "gateway.capabilities" | "client.capabilities" | "client.hello")
+    matches!(
+        method,
+        "ping" | "gateway.ping" | "gateway.capabilities" | "client.capabilities" | "client.hello"
+    )
 }

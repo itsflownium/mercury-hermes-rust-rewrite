@@ -185,7 +185,9 @@ impl Store {
             );
             let parent = &authorized.parent;
             ensure!(
-                authorized.sender.is_some() || routes::destination_permission(tx, &parent.id, now(), transport_scope)?.unwrap_or(true),
+                authorized.sender.is_some()
+                    || routes::destination_permission(tx, &parent.id, now(), transport_scope)?
+                        .unwrap_or(true),
                 "The parent destination write permission expired"
             );
             for (room, required) in [

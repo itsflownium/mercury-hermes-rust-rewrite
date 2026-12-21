@@ -28,14 +28,24 @@ async fn a_create_retry_judges_an_omitted_model_by_the_committed_session_across_
         ..Default::default()
     };
     save_endpoint(dir.path(), "default-a");
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config.clone())).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config.clone()))
+        .await
+        .unwrap();
     let peer = super::peer(true);
     let create = json!({"request_id":"create-once","title":"Named fields","provider":"fixture"});
-    let session = gateway.shared.dispatch("session.create", &create, &peer).await.unwrap();
+    let session = gateway
+        .shared
+        .dispatch("session.create", &create, &peer)
+        .await
+        .unwrap();
     let sid = session["session_id"].as_str().unwrap().to_owned();
     assert_eq!(session["info"]["model"], "default-a");
     assert_eq!(
-        gateway.shared.dispatch("session.create", &create, &peer).await.unwrap()["session_id"],
+        gateway
+            .shared
+            .dispatch("session.create", &create, &peer)
+            .await
+            .unwrap()["session_id"],
         sid
     );
     // The user switches the session itself to B. That is not the creation
@@ -63,7 +73,9 @@ async fn a_create_retry_judges_an_omitted_model_by_the_committed_session_across_
 
     // The endpoint's default model moves to B; its scope (base URL, kind, key) stays the same.
     save_endpoint(dir.path(), "default-b");
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config))
+        .await
+        .unwrap();
     let peer = super::peer(true);
     let info = gateway
         .shared
@@ -72,9 +84,7 @@ async fn a_create_retry_judges_an_omitted_model_by_the_committed_session_across_
         .unwrap();
     assert_eq!(info["model"], "default-b", "the user's switch is kept");
 
-    let retry = |model: &str| {
-        json!({"request_id":"create-once","title":"Named fields","provider":"fixture","model":model})
-    };
+    let retry = |model: &str| json!({"request_id":"create-once","title":"Named fields","provider":"fixture","model":model});
     // B is a different request than the committed A...
     let refused = gateway
         .shared
@@ -86,7 +96,11 @@ async fn a_create_retry_judges_an_omitted_model_by_the_committed_session_across_
     // ...while the committed model and the unchanged omission both replay.
     for request in [retry("default-a"), create] {
         assert_eq!(
-            gateway.shared.dispatch("session.create", &request, &peer).await.unwrap()["session_id"],
+            gateway
+                .shared
+                .dispatch("session.create", &request, &peer)
+                .await
+                .unwrap()["session_id"],
             sid
         );
     }

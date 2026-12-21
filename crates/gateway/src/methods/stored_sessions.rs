@@ -3,14 +3,21 @@
 //! stored id needs no live agent); a live session, when one is open,
 //! follows the change. `move_session_to_workspace` is the internal re-home
 //! `session.branch_stored` runs for an explicit `cwd`.
-use super::{workspace_move::{session_address, workspace_target}, *};
+use super::{
+    workspace_move::{session_address, workspace_target},
+    *,
+};
 
 fn not_found(message: &str) -> RpcError {
     RpcError::new(4004, "not_found", message.to_owned())
 }
 
 /// Publish a complete export under a fresh name even when several saves use the same stamp.
-pub(super) fn publish_export(dir: &std::path::Path, stamp: &str, document: &Value) -> Result<std::path::PathBuf> {
+pub(super) fn publish_export(
+    dir: &std::path::Path,
+    stamp: &str,
+    document: &Value,
+) -> Result<std::path::PathBuf> {
     use std::io::Write as _;
 
     std::fs::create_dir_all(dir)?;
@@ -27,7 +34,9 @@ pub(super) fn publish_export(dir: &std::path::Path, stamp: &str, document: &Valu
         let path = dir.join(name);
         match staged.persist_noclobber(&path) {
             Ok(_) => return Ok(path),
-            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => staged = error.file,
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                staged = error.file
+            }
             Err(error) => return Err(error.error.into()),
         }
     }
@@ -37,7 +46,11 @@ pub(super) fn publish_export(dir: &std::path::Path, stamp: &str, document: &Valu
 impl Shared {
     /// `session.set_hidden`: set/clear `hidden` on a session and its lineage.
     /// A live runtime id resolves first, then a stored id, key, or exact title.
-    pub(super) async fn session_set_hidden(self: &Arc<Self>, params: &Value, peer: &Peer) -> RpcResult {
+    pub(super) async fn session_set_hidden(
+        self: &Arc<Self>,
+        params: &Value,
+        peer: &Peer,
+    ) -> RpcResult {
         let Some(hidden) = params.get("hidden") else {
             return Err(RpcError::invalid("hidden required"));
         };
@@ -67,15 +80,22 @@ impl Shared {
                 let library = library.clone();
                 let id = stored_for_flip.clone();
                 move || library.lineage_sessions(&id)
-            }).await?;
+            })
+            .await?;
             for session in &expected {
                 self.authorize_member_session(actor, session, &["archive_session"])?;
             }
-            blocking(move || library.set_hidden_lineage_checked(&stored_for_flip, hidden, &expected)).await?
+            blocking(move || {
+                library.set_hidden_lineage_checked(&stored_for_flip, hidden, &expected)
+            })
+            .await?
         } else {
             blocking(move || library.set_hidden_lineage(&stored_for_flip, hidden)).await?
         };
-        let summary = flipped.first().expect("the target is in its own lineage").clone();
+        let summary = flipped
+            .first()
+            .expect("the target is in its own lineage")
+            .clone();
         for flipped_summary in &flipped {
             // Refetch every live session after the flip, the target
             // included: the pre-flip Arc may have been closed and reopened
@@ -111,7 +131,11 @@ impl Shared {
     /// with omitted messages already answers this shape; the parent may be
     /// stored-only because opening it needs no live agent here. An explicit
     /// `cwd` re-homes the child after the copy.
-    pub(super) async fn session_branch_stored(self: &Arc<Self>, params: &Value, peer: &Peer) -> RpcResult {
+    pub(super) async fn session_branch_stored(
+        self: &Arc<Self>,
+        params: &Value,
+        peer: &Peer,
+    ) -> RpcResult {
         let parent = required_string(params, "parent_session_id")?.to_owned();
         let destination = if params.get("cwd").is_some_and(|cwd| !cwd.is_null()) {
             if !peer.local_native && peer.member.is_none() {
@@ -122,10 +146,15 @@ impl Shared {
                 ));
             }
             let cwd = workspace_target(params)?;
-            let project = self.authorize_workspace_destination(peer, &cwd, &["create_session", "set_session_cwd"])?;
+            let project = self.authorize_workspace_destination(
+                peer,
+                &cwd,
+                &["create_session", "set_session_cwd"],
+            )?;
             let requested = optional_string(params, "expected_project_id")?;
             if let (Some(expected), Some(allowed)) = (requested, project.as_deref())
-                && expected != allowed {
+                && expected != allowed
+            {
                 return Err(RpcError::invalid("The destination project changed"));
             }
             Some((cwd, project.or_else(|| requested.map(str::to_owned))))
@@ -145,7 +174,10 @@ impl Shared {
         if let Some((cwd, project)) = destination {
             let child = required_string(&result, "stored_session_id")?.to_owned();
             let revision = self.library.catalog_revision();
-            if let Err(error) = self.move_session_to_workspace(child.clone(), cwd, peer, project, revision).await {
+            if let Err(error) = self
+                .move_session_to_workspace(child.clone(), cwd, peer, project, revision)
+                .await
+            {
                 if created {
                     self.cleanup_failed_branch_child(&child, peer).await;
                 }
@@ -183,11 +215,17 @@ impl Shared {
             allow_unattached: false,
         };
         let archived = json!({"session_id": child, "archived": true});
-        if let Err(failure) = self.catalog_edit("catalog.session.set", &archived, &owner).await {
+        if let Err(failure) = self
+            .catalog_edit("catalog.session.set", &archived, &owner)
+            .await
+        {
             eprintln!("Branch cleanup: could not archive orphaned branch {child}: {failure:?}");
         }
         let delete = json!({"session_id": child});
-        if let Err(failure) = self.catalog_edit("catalog.session.delete", &delete, &owner).await {
+        if let Err(failure) = self
+            .catalog_edit("catalog.session.delete", &delete, &owner)
+            .await
+        {
             eprintln!("Branch cleanup: could not delete orphaned branch {child}: {failure:?}");
             let library = self.library.clone();
             let child_id = child.to_owned();
@@ -197,9 +235,10 @@ impl Shared {
             })
             .await
             {
-                eprintln!("Branch cleanup: library fallback could not delete orphaned branch {child}: {failure:?}");
+                eprintln!(
+                    "Branch cleanup: library fallback could not delete orphaned branch {child}: {failure:?}"
+                );
             }
         }
     }
-
 }

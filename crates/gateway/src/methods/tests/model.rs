@@ -32,37 +32,74 @@ async fn model_catalog_announces_real_visible_key_changes_once() {
 
     let dir = tempfile::tempdir().unwrap();
     seal_marker(dir.path());
-    let store = mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers")).unwrap();
-    store.save(Some("catalog-go"), "Catalog Go", &Config {
-        kind: mercury_engine::ProviderKind::OpenCodeGo,
-        base_url: mercury_engine::OPENCODE_GO.into(),
-        model: "kimi-k3".into(),
-        api_key: "old-go-fixture".into(),
-        ..Default::default()
-    }).unwrap();
-    store.save(Some("unlisted"), "Unlisted", &Config {
-        base_url: "https://api.example.test/v1".into(),
-        model: "fixture".into(),
-        api_key: "old-unlisted-fixture".into(),
-        ..Default::default()
-    }).unwrap();
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let store =
+        mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers")).unwrap();
+    store
+        .save(
+            Some("catalog-go"),
+            "Catalog Go",
+            &Config {
+                kind: mercury_engine::ProviderKind::OpenCodeGo,
+                base_url: mercury_engine::OPENCODE_GO.into(),
+                model: "kimi-k3".into(),
+                api_key: "old-go-fixture".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .save(
+            Some("unlisted"),
+            "Unlisted",
+            &Config {
+                base_url: "https://api.example.test/v1".into(),
+                model: "fixture".into(),
+                api_key: "old-unlisted-fixture".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     let local = peer(true);
     let mut changes = gateway.shared.catalog_changed.subscribe();
     for slug in ["current", "catalog-go", "unlisted"] {
         let visible = slug != "unlisted";
         let params = json!({"slug":slug,"api_key":"new-fixture"});
-        gateway.shared.dispatch("model.save_key", &params, &local).await.unwrap();
-        if visible { changes.try_recv().unwrap(); }
+        gateway
+            .shared
+            .dispatch("model.save_key", &params, &local)
+            .await
+            .unwrap();
+        if visible {
+            changes.try_recv().unwrap();
+        }
         assert!(matches!(changes.try_recv(), Err(TryRecvError::Empty)));
 
-        gateway.shared.dispatch("model.save_key", &params, &local).await.unwrap();
+        gateway
+            .shared
+            .dispatch("model.save_key", &params, &local)
+            .await
+            .unwrap();
         assert!(matches!(changes.try_recv(), Err(TryRecvError::Empty)));
 
-        gateway.shared.dispatch("model.disconnect", &json!({"slug":slug}), &local).await.unwrap();
-        if visible { changes.try_recv().unwrap(); }
+        gateway
+            .shared
+            .dispatch("model.disconnect", &json!({"slug":slug}), &local)
+            .await
+            .unwrap();
+        if visible {
+            changes.try_recv().unwrap();
+        }
         assert!(matches!(changes.try_recv(), Err(TryRecvError::Empty)));
-        assert!(gateway.shared.dispatch("model.disconnect", &json!({"slug":slug}), &local).await.is_err());
+        assert!(
+            gateway
+                .shared
+                .dispatch("model.disconnect", &json!({"slug":slug}), &local)
+                .await
+                .is_err()
+        );
         assert!(matches!(changes.try_recv(), Err(TryRecvError::Empty)));
     }
     gateway.shutdown().await.unwrap();
@@ -76,7 +113,9 @@ async fn model_key_mutations_refuse_a_concurrent_provider_switch() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         seal_marker(dir.path());
-        let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+        let gateway = Gateway::start(model_gateway_config(dir.path()))
+            .await
+            .unwrap();
         let shared = &gateway.shared;
         let local = peer(true);
         let change = json!({
@@ -84,9 +123,10 @@ async fn model_key_mutations_refuse_a_concurrent_provider_switch() {
             "model":"new-model",
             "api_key":"key-for-new-endpoint"
         });
-        let params = key.map_or_else(|| json!({"slug":"current"}), |key| {
-            json!({"slug":"current","api_key":key})
-        });
+        let params = key.map_or_else(
+            || json!({"slug":"current"}),
+            |key| json!({"slug":"current","api_key":key}),
+        );
         let sessions = shared.sessions.lock().await;
         let mut set = Box::pin(shared.dispatch("provider.set", &change, &local));
         assert!(futures_util::poll!(set.as_mut()).is_pending());
@@ -119,7 +159,11 @@ async fn pending_key_edit_refuses_a_change_of_authority_even_with_identical_valu
     assert!(futures_util::poll!(disconnect.as_mut()).is_pending());
     let before = lock(&shared.provider).clone();
     assert!(before.source == crate::provider::Source::Environment);
-    shared.replace_provider(before.config, before.route, crate::provider::Source::Profile);
+    shared.replace_provider(
+        before.config,
+        before.route,
+        crate::provider::Source::Profile,
+    );
     drop(sessions);
     let error = disconnect.await.unwrap_err();
     assert_eq!(error.data["reason"], "provider_changed");
@@ -131,10 +175,19 @@ async fn pending_key_edit_refuses_a_change_of_authority_even_with_identical_valu
 async fn model_rotation_keeps_a_stale_current_binding_fenced() {
     let dir = tempfile::tempdir().unwrap();
     seal_marker(dir.path());
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     let shared = &gateway.shared;
     let local = peer(true);
-    let created = shared.dispatch("session.create", &json!({"title":"Earlier provider"}), &local).await.unwrap();
+    let created = shared
+        .dispatch(
+            "session.create",
+            &json!({"title":"Earlier provider"}),
+            &local,
+        )
+        .await
+        .unwrap();
     let sid = created["session_id"].as_str().unwrap();
     let live = shared.session(sid).await.unwrap();
     let previous = crate::provider_catalog::ModelEndpoint::new(None, &shared.provider()).unwrap();
@@ -143,10 +196,24 @@ async fn model_rotation_keeps_a_stale_current_binding_fenced() {
         settings.model_endpoint = Some(previous.clone());
         settings.save(&live.dir).unwrap();
     }
-    shared.dispatch("provider.set", &json!({
-        "base_url":"https://api.example.test/v1","model":"new-model","api_key":"new-key"
-    }), &local).await.unwrap();
-    shared.dispatch("model.save_key", &json!({"slug":"current","api_key":"rotated-key"}), &local).await.unwrap();
+    shared
+        .dispatch(
+            "provider.set",
+            &json!({
+                "base_url":"https://api.example.test/v1","model":"new-model","api_key":"new-key"
+            }),
+            &local,
+        )
+        .await
+        .unwrap();
+    shared
+        .dispatch(
+            "model.save_key",
+            &json!({"slug":"current","api_key":"rotated-key"}),
+            &local,
+        )
+        .await
+        .unwrap();
 
     assert!(lock(&live.settings).model_endpoint.as_ref() == Some(&previous));
     assert!(previous.load(dir.path(), &shared.provider()).is_err());
@@ -160,24 +227,34 @@ async fn model_save_key_then_provider_get_shows_configured_without_key_material(
     let dir = tempfile::tempdir().unwrap();
     seal_marker(dir.path());
     {
-        let store =
-            mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers")).unwrap();
+        let store = mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers"))
+            .unwrap();
         let endpoint = Config {
             base_url: "https://example.test/v1".into(),
             model: "endpoint-model".into(),
             api_key: "endpoint-old-fixture".into(),
             ..Default::default()
         };
-        store.save(Some("saved-endpoint"), "Saved Endpoint", &endpoint).unwrap();
+        store
+            .save(Some("saved-endpoint"), "Saved Endpoint", &endpoint)
+            .unwrap();
     }
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     let local = peer(true);
-    let shown = gateway.shared.dispatch("provider.get", &json!({}), &local).await.unwrap();
+    let shown = gateway
+        .shared
+        .dispatch("provider.get", &json!({}), &local)
+        .await
+        .unwrap();
     assert_eq!(shown["has_key"], false);
 
     let saved = gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "current", "api_key": "saved-current-fixture"}),
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "current", "api_key": "saved-current-fixture"}),
             &local,
         )
         .await
@@ -185,28 +262,51 @@ async fn model_save_key_then_provider_get_shows_configured_without_key_material(
     assert_eq!(saved["provider"]["slug"], "current");
     assert_eq!(saved["provider"]["is_current"], true);
     assert_eq!(saved["provider"]["authenticated"], true);
-    assert!(!saved.to_string().contains("saved-current-fixture"), "save response carries key material");
+    assert!(
+        !saved.to_string().contains("saved-current-fixture"),
+        "save response carries key material"
+    );
 
-    let shown = gateway.shared.dispatch("provider.get", &json!({}), &local).await.unwrap();
+    let shown = gateway
+        .shared
+        .dispatch("provider.get", &json!({}), &local)
+        .await
+        .unwrap();
     assert_eq!(shown["has_key"], true);
-    assert!(!shown.to_string().contains("saved-current-fixture"), "provider.get carries key material");
-    assert!(saved_key(dir.path(), "active").trim() == "saved-current-fixture", "active key was not stored trimmed");
+    assert!(
+        !shown.to_string().contains("saved-current-fixture"),
+        "provider.get carries key material"
+    );
+    assert!(
+        saved_key(dir.path(), "active").trim() == "saved-current-fixture",
+        "active key was not stored trimmed"
+    );
 
     // The stock registry id for the same host resolves to the same provider.
     let rotated = gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "openai-api", "api_key": "rotated-current-fixture"}),
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "openai-api", "api_key": "rotated-current-fixture"}),
             &local,
         )
         .await
         .unwrap();
     assert_eq!(rotated["provider"]["authenticated"], true);
-    assert!(!rotated.to_string().contains("rotated-current-fixture"), "rotation response carries key material");
-    assert!(saved_key(dir.path(), "active").trim() == "rotated-current-fixture", "active key was not rotated");
+    assert!(
+        !rotated.to_string().contains("rotated-current-fixture"),
+        "rotation response carries key material"
+    );
+    assert!(
+        saved_key(dir.path(), "active").trim() == "rotated-current-fixture",
+        "active key was not rotated"
+    );
 
     let endpoint_saved = gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "saved-endpoint", "api_key": "endpoint-new-fixture"}),
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "saved-endpoint", "api_key": "endpoint-new-fixture"}),
             &local,
         )
         .await
@@ -215,8 +315,14 @@ async fn model_save_key_then_provider_get_shows_configured_without_key_material(
     assert_eq!(endpoint_saved["provider"]["name"], "Saved Endpoint");
     assert_eq!(endpoint_saved["provider"]["is_current"], false);
     assert_eq!(endpoint_saved["provider"]["authenticated"], true);
-    assert!(!endpoint_saved.to_string().contains("endpoint-new-fixture"), "endpoint response carries key material");
-    assert!(saved_key(dir.path(), "saved-endpoint").trim() == "endpoint-new-fixture", "endpoint key was not stored");
+    assert!(
+        !endpoint_saved.to_string().contains("endpoint-new-fixture"),
+        "endpoint response carries key material"
+    );
+    assert!(
+        saved_key(dir.path(), "saved-endpoint").trim() == "endpoint-new-fixture",
+        "endpoint key was not stored"
+    );
 
     // At-rest sealing is the engine store's contract (its own tests run
     // inside the app data directory and assert sealed envelopes); a
@@ -224,7 +330,10 @@ async fn model_save_key_then_provider_get_shows_configured_without_key_material(
     // owner-only files by design. What this layer must guarantee is that
     // no response above carried key material, checked per response.
     let document = fs::read_to_string(dir.path().join("providers/endpoints.json")).unwrap();
-    assert!(document.contains("saved-endpoint"), "credential file lost the endpoint row");
+    assert!(
+        document.contains("saved-endpoint"),
+        "credential file lost the endpoint row"
+    );
     gateway.shutdown().await.unwrap();
 }
 
@@ -232,11 +341,15 @@ async fn model_save_key_then_provider_get_shows_configured_without_key_material(
 async fn model_disconnect_clears_the_saved_key_and_refuses_a_second_clear() {
     let dir = tempfile::tempdir().unwrap();
     seal_marker(dir.path());
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     let local = peer(true);
     gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "current", "api_key": "disconnect-fixture"}),
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "current", "api_key": "disconnect-fixture"}),
             &local,
         )
         .await
@@ -249,10 +362,20 @@ async fn model_disconnect_clears_the_saved_key_and_refuses_a_second_clear() {
         .unwrap();
     assert_eq!(cleared["slug"], "current");
     assert_eq!(cleared["disconnected"], true);
-    assert!(!cleared.to_string().contains("disconnect-fixture"), "disconnect response carries key material");
-    let shown = gateway.shared.dispatch("provider.get", &json!({}), &local).await.unwrap();
+    assert!(
+        !cleared.to_string().contains("disconnect-fixture"),
+        "disconnect response carries key material"
+    );
+    let shown = gateway
+        .shared
+        .dispatch("provider.get", &json!({}), &local)
+        .await
+        .unwrap();
     assert_eq!(shown["has_key"], false);
-    assert!(saved_key(dir.path(), "active").trim().is_empty(), "active key survived disconnect");
+    assert!(
+        saved_key(dir.path(), "active").trim().is_empty(),
+        "active key survived disconnect"
+    );
 
     // Stock parity: disconnecting again (or an unknown slug) finds nothing
     // to clear and is refused rather than silently succeeding.
@@ -264,7 +387,11 @@ async fn model_disconnect_clears_the_saved_key_and_refuses_a_second_clear() {
     assert_eq!(again.code, 4005);
     let unknown = gateway
         .shared
-        .dispatch("model.disconnect", &json!({"slug": "no-such-provider"}), &local)
+        .dispatch(
+            "model.disconnect",
+            &json!({"slug": "no-such-provider"}),
+            &local,
+        )
         .await
         .unwrap_err();
     assert_eq!(unknown.code, 4005);
@@ -275,7 +402,9 @@ async fn model_disconnect_clears_the_saved_key_and_refuses_a_second_clear() {
 async fn model_key_verbs_refuse_malformed_params_without_echoing_supplied_values() {
     let dir = tempfile::tempdir().unwrap();
     seal_marker(dir.path());
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     let local = peer(true);
     let cases: Vec<Value> = vec![
         json!({}),
@@ -291,16 +420,34 @@ async fn model_key_verbs_refuse_malformed_params_without_echoing_supplied_values
         json!({"slug": "current", "api_key": "k".repeat(4097)}),
     ];
     for params in cases {
-        let refused = gateway.shared.dispatch("model.save_key", &params, &local).await.unwrap_err();
+        let refused = gateway
+            .shared
+            .dispatch("model.save_key", &params, &local)
+            .await
+            .unwrap_err();
         let wire = refused.value().to_string();
-        for material in ["orphan-fixture", "blank-slug-fixture", "typed-slug-fixture", "extra-param-fixture", "unknown-slug-fixture", "zz-control"] {
+        for material in [
+            "orphan-fixture",
+            "blank-slug-fixture",
+            "typed-slug-fixture",
+            "extra-param-fixture",
+            "unknown-slug-fixture",
+            "zz-control",
+        ] {
             assert!(!wire.contains(material), "refusal echoes a supplied value");
         }
-        assert!(!wire.contains(&"k".repeat(64)), "refusal echoes an oversized key");
+        assert!(
+            !wire.contains(&"k".repeat(64)),
+            "refusal echoes an oversized key"
+        );
     }
     let oversized = gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "current", "api_key": "k".repeat(4097)}), &local)
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "current", "api_key": "k".repeat(4097)}),
+            &local,
+        )
         .await
         .unwrap_err();
     assert_eq!(oversized.code, -32602);
@@ -320,7 +467,11 @@ async fn model_key_verbs_refuse_malformed_params_without_echoing_supplied_values
         .await
         .unwrap_err();
     assert_ne!(missing.code, -32601);
-    let shown = gateway.shared.dispatch("provider.get", &json!({}), &local).await.unwrap();
+    let shown = gateway
+        .shared
+        .dispatch("provider.get", &json!({}), &local)
+        .await
+        .unwrap();
     assert_eq!(shown["has_key"], false);
     gateway.shutdown().await.unwrap();
 }
@@ -329,33 +480,53 @@ async fn model_key_verbs_refuse_malformed_params_without_echoing_supplied_values
 async fn model_key_normalization_trims_like_the_engine_credential_rules() {
     let dir = tempfile::tempdir().unwrap();
     seal_marker(dir.path());
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     let local = peer(true);
     gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "current", "api_key": " \t padded-fixture \n"}),
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "current", "api_key": " \t padded-fixture \n"}),
             &local,
         )
         .await
         .unwrap();
-    assert!(saved_key(dir.path(), "active").trim() == "padded-fixture", "key was not trimmed before sealing");
+    assert!(
+        saved_key(dir.path(), "active").trim() == "padded-fixture",
+        "key was not trimmed before sealing"
+    );
     gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "current", "api_key": "two words-fixture"}),
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "current", "api_key": "two words-fixture"}),
             &local,
         )
         .await
         .unwrap();
-    assert!(saved_key(dir.path(), "active").trim() == "two words-fixture", "interior-space key changed");
+    assert!(
+        saved_key(dir.path(), "active").trim() == "two words-fixture",
+        "interior-space key changed"
+    );
     let control = gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "current", "api_key": "line\u{1}break-fixture"}),
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "current", "api_key": "line\u{1}break-fixture"}),
             &local,
         )
         .await
         .unwrap_err();
-    assert!(!control.value().to_string().contains("break-fixture"), "refusal echoes the supplied key");
-    assert!(saved_key(dir.path(), "active").trim() == "two words-fixture", "refused key replaced the stored key");
+    assert!(
+        !control.value().to_string().contains("break-fixture"),
+        "refusal echoes the supplied key"
+    );
+    assert!(
+        saved_key(dir.path(), "active").trim() == "two words-fixture",
+        "refused key replaced the stored key"
+    );
     gateway.shutdown().await.unwrap();
 }
 
@@ -367,7 +538,10 @@ async fn model_key_verbs_refuse_remote_and_member_peers() {
     };
     for method in ["model.save_key", "model.disconnect"] {
         let classified = crate::teams::actions::classify(method, &json!({})).unwrap();
-        assert_eq!(classified.target, crate::teams::actions::Target::ProviderAdministration);
+        assert_eq!(
+            classified.target,
+            crate::teams::actions::Target::ProviderAdministration
+        );
         assert!(classified.actions.is_empty());
     }
     let dir = tempfile::tempdir().unwrap();
@@ -389,13 +563,19 @@ async fn model_key_verbs_refuse_remote_and_member_peers() {
         allow_unattached: false,
     };
     for (method, params) in [
-        ("model.save_key", json!({"slug": "current", "api_key": "remote-fixture"})),
+        (
+            "model.save_key",
+            json!({"slug": "current", "api_key": "remote-fixture"}),
+        ),
         ("model.disconnect", json!({"slug": "current"})),
     ] {
         let refused = shared.dispatch(method, &params, &remote).await.unwrap_err();
         assert_eq!(refused.code, 4403);
         assert_eq!(refused.data["reason"], "permission_denied");
-        assert!(!refused.value().to_string().contains("remote-fixture"), "refusal echoes a supplied value");
+        assert!(
+            !refused.value().to_string().contains("remote-fixture"),
+            "refusal echoes a supplied value"
+        );
     }
 
     let identity = auth::mercury::VerifiedIdentity {
@@ -407,12 +587,19 @@ async fn model_key_verbs_refuse_remote_and_member_peers() {
         .teams
         .initialize(
             &identity.issuer,
-            reliquary_governance::VerifiedIdentity::from_verified_claims(&identity.issuer, "owner-fixture"),
+            reliquary_governance::VerifiedIdentity::from_verified_claims(
+                &identity.issuer,
+                "owner-fixture",
+            ),
         )
         .unwrap();
     let owner = catalog.trusted_recovery_actor().unwrap();
     let scope = teams::general_scope(catalog.profile());
-    let assignment = Assignment { member: MemberId::new(), role: RoleId::new(), scope };
+    let assignment = Assignment {
+        member: MemberId::new(),
+        role: RoleId::new(),
+        scope,
+    };
     catalog
         .apply(
             &owner,
@@ -454,14 +641,23 @@ async fn model_key_verbs_refuse_remote_and_member_peers() {
         allow_unattached: false,
     };
     for (method, params) in [
-        ("model.save_key", json!({"slug": "current", "api_key": "member-fixture"})),
+        (
+            "model.save_key",
+            json!({"slug": "current", "api_key": "member-fixture"}),
+        ),
         ("model.disconnect", json!({"slug": "current"})),
     ] {
         let refused = shared.dispatch(method, &params, &member).await.unwrap_err();
         assert_eq!(refused.code, 4403);
-        assert!(!refused.value().to_string().contains("member-fixture"), "refusal echoes a supplied value");
+        assert!(
+            !refused.value().to_string().contains("member-fixture"),
+            "refusal echoes a supplied value"
+        );
     }
-    let shown = shared.dispatch("provider.get", &json!({}), &peer(true)).await.unwrap();
+    let shown = shared
+        .dispatch("provider.get", &json!({}), &peer(true))
+        .await
+        .unwrap();
     assert_eq!(shown["has_key"], false);
     gateway.shutdown().await.unwrap();
 }
@@ -494,42 +690,69 @@ async fn model_endpoint_bound_session_adopts_rotated_and_cleared_key() {
     let dir = tempfile::tempdir().unwrap();
     seal_marker(dir.path());
     {
-        let store =
-            mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers")).unwrap();
-        store.save(Some("saved-endpoint"), "Saved Endpoint", &endpoint_config("endpoint-old-fixture")).unwrap();
+        let store = mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers"))
+            .unwrap();
+        store
+            .save(
+                Some("saved-endpoint"),
+                "Saved Endpoint",
+                &endpoint_config("endpoint-old-fixture"),
+            )
+            .unwrap();
     }
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     let local = peer(true);
     let summary = gateway.shared.library.create_session(None, None).unwrap();
     let session = gateway.shared.session(&summary.id).await.unwrap();
-    bind_endpoint(&session, "saved-endpoint", &endpoint_config("endpoint-old-fixture"));
+    bind_endpoint(
+        &session,
+        "saved-endpoint",
+        &endpoint_config("endpoint-old-fixture"),
+    );
 
     // Rotation re-mints the bound session instead of fencing it: the idle
     // session config takes the new key and its endpoint scope loads it.
     let saved = gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "saved-endpoint", "api_key": "endpoint-new-fixture"}), &local)
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "saved-endpoint", "api_key": "endpoint-new-fixture"}),
+            &local,
+        )
         .await
         .unwrap();
     assert_eq!(saved["provider"]["is_current"], false);
     assert_eq!(lock(&session.config).api_key, "endpoint-new-fixture");
     let endpoint = lock(&session.settings).model_endpoint.clone().unwrap();
-    let loaded = endpoint.load(dir.path(), &gateway.shared.provider()).unwrap();
+    let loaded = endpoint
+        .load(dir.path(), &gateway.shared.provider())
+        .unwrap();
     assert_eq!(loaded.api_key, "endpoint-new-fixture");
     // The re-minted scope is persisted, so a reopened session adopts it too.
-    let persisted = Settings::read(&session.dir).unwrap().model_endpoint.unwrap();
+    let persisted = Settings::read(&session.dir)
+        .unwrap()
+        .model_endpoint
+        .unwrap();
     assert!(persisted == endpoint);
 
     // Disconnect likewise: the session adopts the cleared credential and
     // its scope still loads (with an empty key) instead of bricking.
     gateway
         .shared
-        .dispatch("model.disconnect", &json!({"slug": "saved-endpoint"}), &local)
+        .dispatch(
+            "model.disconnect",
+            &json!({"slug": "saved-endpoint"}),
+            &local,
+        )
         .await
         .unwrap();
     assert!(lock(&session.config).api_key.is_empty());
     let endpoint = lock(&session.settings).model_endpoint.clone().unwrap();
-    let loaded = endpoint.load(dir.path(), &gateway.shared.provider()).unwrap();
+    let loaded = endpoint
+        .load(dir.path(), &gateway.shared.provider())
+        .unwrap();
     assert!(loaded.api_key.is_empty());
 
     drop(session);
@@ -541,29 +764,55 @@ async fn model_running_endpoint_session_applies_rotation_at_turn_end() {
     let dir = tempfile::tempdir().unwrap();
     seal_marker(dir.path());
     {
-        let store =
-            mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers")).unwrap();
-        store.save(Some("saved-endpoint"), "Saved Endpoint", &endpoint_config("endpoint-old-fixture")).unwrap();
+        let store = mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers"))
+            .unwrap();
+        store
+            .save(
+                Some("saved-endpoint"),
+                "Saved Endpoint",
+                &endpoint_config("endpoint-old-fixture"),
+            )
+            .unwrap();
     }
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     let local = peer(true);
     let summary = gateway.shared.library.create_session(None, None).unwrap();
     let session = gateway.shared.session(&summary.id).await.unwrap();
-    bind_endpoint(&session, "saved-endpoint", &endpoint_config("endpoint-old-fixture"));
+    bind_endpoint(
+        &session,
+        "saved-endpoint",
+        &endpoint_config("endpoint-old-fixture"),
+    );
     lock(&session.view).running = true;
 
     // Endpoint saves are not busy-gated: the rotation lands while the turn
     // runs, the running config is untouched, and the scope is re-minted.
     gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "saved-endpoint", "api_key": "endpoint-new-fixture"}), &local)
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "saved-endpoint", "api_key": "endpoint-new-fixture"}),
+            &local,
+        )
         .await
         .unwrap();
-    assert_eq!(lock(&session.config).api_key, "endpoint-old-fixture", "running turn credential changed early");
-    assert!(lock(&session.pending_rotation).is_some(), "rotation was not recorded as pending");
+    assert_eq!(
+        lock(&session.config).api_key,
+        "endpoint-old-fixture",
+        "running turn credential changed early"
+    );
+    assert!(
+        lock(&session.pending_rotation).is_some(),
+        "rotation was not recorded as pending"
+    );
     let endpoint = lock(&session.settings).model_endpoint.clone().unwrap();
     assert_eq!(
-        endpoint.load(dir.path(), &gateway.shared.provider()).unwrap().api_key,
+        endpoint
+            .load(dir.path(), &gateway.shared.provider())
+            .unwrap()
+            .api_key,
         "endpoint-new-fixture"
     );
 
@@ -585,29 +834,44 @@ async fn model_slug_exact_endpoint_id_wins_over_active_label() {
     {
         // An endpoint whose store id equals the active provider's label
         // (`openai` for the boot base URL): the exact id must win.
-        let store =
-            mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers")).unwrap();
+        let store = mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers"))
+            .unwrap();
         let exact = Config {
             base_url: "https://api.openai.com/v1".into(),
             model: "exact-model".into(),
             api_key: "exact-old-fixture".into(),
             ..Default::default()
         };
-        store.save(Some("openai"), "Exact OpenAI Endpoint", &exact).unwrap();
+        store
+            .save(Some("openai"), "Exact OpenAI Endpoint", &exact)
+            .unwrap();
     }
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     let local = peer(true);
 
     let saved = gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "openai", "api_key": "exact-new-fixture"}), &local)
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "openai", "api_key": "exact-new-fixture"}),
+            &local,
+        )
         .await
         .unwrap();
     assert_eq!(saved["provider"]["is_current"], false);
     assert_eq!(saved["provider"]["name"], "Exact OpenAI Endpoint");
     assert!(saved_key(dir.path(), "openai").trim() == "exact-new-fixture");
-    let shown = gateway.shared.dispatch("provider.get", &json!({}), &local).await.unwrap();
-    assert_eq!(shown["has_key"], false, "exact-id save touched the active provider");
+    let shown = gateway
+        .shared
+        .dispatch("provider.get", &json!({}), &local)
+        .await
+        .unwrap();
+    assert_eq!(
+        shown["has_key"], false,
+        "exact-id save touched the active provider"
+    );
 
     let cleared = gateway
         .shared
@@ -616,8 +880,15 @@ async fn model_slug_exact_endpoint_id_wins_over_active_label() {
         .unwrap();
     assert_eq!(cleared["disconnected"], true);
     assert!(saved_key(dir.path(), "openai").trim().is_empty());
-    let shown = gateway.shared.dispatch("provider.get", &json!({}), &local).await.unwrap();
-    assert_eq!(shown["has_key"], false, "exact-id disconnect touched the active provider");
+    let shown = gateway
+        .shared
+        .dispatch("provider.get", &json!({}), &local)
+        .await
+        .unwrap();
+    assert_eq!(
+        shown["has_key"], false,
+        "exact-id disconnect touched the active provider"
+    );
     gateway.shutdown().await.unwrap();
 }
 
@@ -628,9 +899,12 @@ async fn model_label_alias_ambiguous_refused_and_sole_match_resolves() {
     {
         // Two saved endpoints carrying the `openai` label, neither with the
         // label alias as its id: the coarse alias is ambiguous.
-        let store =
-            mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers")).unwrap();
-        for (id, path) in [("ep-one", "https://api.openai.com/v1"), ("ep-two", "https://api.openai.com/other/v1")] {
+        let store = mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers"))
+            .unwrap();
+        for (id, path) in [
+            ("ep-one", "https://api.openai.com/v1"),
+            ("ep-two", "https://api.openai.com/other/v1"),
+        ] {
             let config = Config {
                 base_url: path.into(),
                 model: "label-model".into(),
@@ -640,11 +914,17 @@ async fn model_label_alias_ambiguous_refused_and_sole_match_resolves() {
             store.save(Some(id), "Label Endpoint", &config).unwrap();
         }
     }
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     let local = peer(true);
     let refused = gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "openai-api", "api_key": "ambiguous-fixture"}), &local)
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "openai-api", "api_key": "ambiguous-fixture"}),
+            &local,
+        )
         .await
         .unwrap_err();
     assert_eq!(refused.code, 4002);
@@ -658,7 +938,11 @@ async fn model_label_alias_ambiguous_refused_and_sole_match_resolves() {
     // Exact ids still work after the ambiguous refusals.
     gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "ep-one", "api_key": "ep-one-new-fixture"}), &local)
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "ep-one", "api_key": "ep-one-new-fixture"}),
+            &local,
+        )
         .await
         .unwrap();
     assert!(saved_key(dir.path(), "ep-one").trim() == "ep-one-new-fixture");
@@ -668,25 +952,40 @@ async fn model_label_alias_ambiguous_refused_and_sole_match_resolves() {
     let dir = tempfile::tempdir().unwrap();
     seal_marker(dir.path());
     {
-        let store =
-            mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers")).unwrap();
+        let store = mercury_engine::credentials::EndpointStore::open(&dir.path().join("providers"))
+            .unwrap();
         let anthropic = Config {
             base_url: "https://api.anthropic.com/v1".into(),
             model: "anthropic-model".into(),
             api_key: "anthropic-old-fixture".into(),
             ..Default::default()
         };
-        store.save(Some("ep-label"), "Anthropic Endpoint", &anthropic).unwrap();
+        store
+            .save(Some("ep-label"), "Anthropic Endpoint", &anthropic)
+            .unwrap();
     }
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "anthropic", "api_key": "anthropic-new-fixture"}), &local)
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "anthropic", "api_key": "anthropic-new-fixture"}),
+            &local,
+        )
         .await
         .unwrap();
     assert!(saved_key(dir.path(), "ep-label").trim() == "anthropic-new-fixture");
-    let shown = gateway.shared.dispatch("provider.get", &json!({}), &local).await.unwrap();
-    assert_eq!(shown["has_key"], false, "sole-label save touched the active provider");
+    let shown = gateway
+        .shared
+        .dispatch("provider.get", &json!({}), &local)
+        .await
+        .unwrap();
+    assert_eq!(
+        shown["has_key"], false,
+        "sole-label save touched the active provider"
+    );
     gateway.shutdown().await.unwrap();
 }
 
@@ -702,9 +1001,15 @@ async fn model_env_disconnect_stays_disconnected_across_reload() {
         api_key: "env-fixture-key".into(),
         ..Default::default()
     };
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), boot.clone())).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), boot.clone()))
+        .await
+        .unwrap();
     let local = peer(true);
-    let shown = gateway.shared.dispatch("provider.get", &json!({}), &local).await.unwrap();
+    let shown = gateway
+        .shared
+        .dispatch("provider.get", &json!({}), &local)
+        .await
+        .unwrap();
     assert_eq!(shown["source"], "environment");
     gateway
         .shared
@@ -716,14 +1021,24 @@ async fn model_env_disconnect_stays_disconnected_across_reload() {
 
     // The boot-load helper on the same profile stays disconnected even
     // though the boot configuration again carries the environment key ...
-    let (config, _route, source) = crate::provider::boot_provider(dir.path(), boot.clone()).unwrap();
-    assert!(config.api_key.is_empty(), "environment key resurrected at boot");
+    let (config, _route, source) =
+        crate::provider::boot_provider(dir.path(), boot.clone()).unwrap();
+    assert!(
+        config.api_key.is_empty(),
+        "environment key resurrected at boot"
+    );
     assert!(matches!(source, crate::provider::Source::Profile));
 
     // ... and so does a full gateway restart in local mode.
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), boot)).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), boot))
+        .await
+        .unwrap();
     assert!(gateway.shared.provider().api_key.is_empty());
-    let shown = gateway.shared.dispatch("provider.get", &json!({}), &local).await.unwrap();
+    let shown = gateway
+        .shared
+        .dispatch("provider.get", &json!({}), &local)
+        .await
+        .unwrap();
     assert_eq!(shown["has_key"], false);
     assert_eq!(shown["source"], "profile");
     gateway.shutdown().await.unwrap();
@@ -734,19 +1049,31 @@ async fn model_save_key_in_local_mode_persists_across_reload() {
     let dir = tempfile::tempdir().unwrap();
     seal_marker(dir.path());
     let boot = model_gateway_config(dir.path()).provider;
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), boot.clone())).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), boot.clone()))
+        .await
+        .unwrap();
     let local = peer(true);
-    let shown = gateway.shared.dispatch("provider.get", &json!({}), &local).await.unwrap();
+    let shown = gateway
+        .shared
+        .dispatch("provider.get", &json!({}), &local)
+        .await
+        .unwrap();
     assert_eq!(shown["has_key"], false);
     gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "current", "api_key": "local-mode-fixture"}), &local)
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "current", "api_key": "local-mode-fixture"}),
+            &local,
+        )
         .await
         .unwrap();
     gateway.shutdown().await.unwrap();
 
     // Local mode (allow_remote=false) boots from the saved record too.
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), boot)).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), boot))
+        .await
+        .unwrap();
     assert_eq!(gateway.shared.provider().api_key, "local-mode-fixture");
     gateway.shutdown().await.unwrap();
 }
@@ -765,7 +1092,10 @@ fn model_storage_field_names_both_policies() {
         super::super::model::storage_field(mercury_engine::secret::StoragePolicy::OwnerOnlyFiles {
             reason: "outside the app data folder"
         }),
-        ("owner_only".to_owned(), Some("outside the app data folder".to_owned()))
+        (
+            "owner_only".to_owned(),
+            Some("outside the app data folder".to_owned())
+        )
     );
 }
 
@@ -773,7 +1103,9 @@ fn model_storage_field_names_both_policies() {
 async fn model_store_failures_forward_no_engine_error_text() {
     let dir = tempfile::tempdir().unwrap();
     seal_marker(dir.path());
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     // Corrupt the credential file so every store read fails with engine
     // error text (which names the file); neither verb may forward it.
     fs::write(
@@ -782,10 +1114,17 @@ async fn model_store_failures_forward_no_engine_error_text() {
     )
     .unwrap();
     for (method, params) in [
-        ("model.save_key", json!({"slug": "current", "api_key": "generic-failure-fixture"})),
+        (
+            "model.save_key",
+            json!({"slug": "current", "api_key": "generic-failure-fixture"}),
+        ),
         ("model.disconnect", json!({"slug": "current"})),
     ] {
-        let refused = gateway.shared.dispatch(method, &params, &peer(true)).await.unwrap_err();
+        let refused = gateway
+            .shared
+            .dispatch(method, &params, &peer(true))
+            .await
+            .unwrap_err();
         assert_eq!(refused.code, -32602);
         assert_eq!(refused.message, "Provider credentials could not be saved");
         let wire = refused.value().to_string();
@@ -801,14 +1140,24 @@ async fn model_save_key_reports_storage_policy() {
     // A temp profile outside the app data folder is owner-only in this
     // build, and the save response must say so (with the reason).
     let dir = tempfile::tempdir().unwrap();
-    let gateway = Gateway::start(model_gateway_config(dir.path())).await.unwrap();
+    let gateway = Gateway::start(model_gateway_config(dir.path()))
+        .await
+        .unwrap();
     let saved = gateway
         .shared
-        .dispatch("model.save_key", &json!({"slug": "current", "api_key": "storage-policy-fixture"}), &peer(true))
+        .dispatch(
+            "model.save_key",
+            &json!({"slug": "current", "api_key": "storage-policy-fixture"}),
+            &peer(true),
+        )
         .await
         .unwrap();
     assert_eq!(saved["storage"], "owner_only");
-    assert!(saved["storage_reason"].as_str().is_some_and(|reason| !reason.is_empty()));
+    assert!(
+        saved["storage_reason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty())
+    );
     assert!(!saved.to_string().contains("storage-policy-fixture"));
     gateway.shutdown().await.unwrap();
 }

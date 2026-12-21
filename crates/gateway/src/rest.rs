@@ -20,22 +20,33 @@ pub(super) async fn profiles(access: Access, State(shared): State<Arc<Shared>>) 
     };
     // Counted as the profile list counts it: installed skills that are not turned off.
     let skill_count = mercury_engine::skill_catalog::status(shared.library.root())
-        .map_or(0, |skills| skills.installed.difference(&skills.disabled).count());
+        .map_or(0, |skills| {
+            skills.installed.difference(&skills.disabled).count()
+        });
     let provider = shared.provider();
     // A profile installed from a distribution names it; a damaged manifest is not a reason to fail
     // the listing, so it reads as a profile built by hand.
     let (distribution_name, distribution_version, distribution_source) =
         match mercury_library::distribution::Manifest::read(shared.library.root()) {
-            Ok(Some(manifest)) => (json!(manifest.name), json!(manifest.version), json!(manifest.source)),
+            Ok(Some(manifest)) => (
+                json!(manifest.name),
+                json!(manifest.version),
+                json!(manifest.source),
+            ),
             _ => (Value::Null, Value::Null, Value::Null),
         };
-    protected_read(&shared, access.member(), revision, json!({"profiles":[{
-        "name":shared.profile_name,"path":shared.library.root(),"is_default":shared.profile_name=="default",
-        "model":provider.model,"provider":provider_label(&provider),
-        "has_env":!provider.api_key.is_empty(),"skill_count":skill_count,"gateway_running":true,
-        "description":"","description_auto":false,"display_name":"","bot_title":"","ui_meta":{},
-        "distribution_name":distribution_name,"distribution_version":distribution_version,"distribution_source":distribution_source,"has_alias":false
-    }]}))
+    protected_read(
+        &shared,
+        access.member(),
+        revision,
+        json!({"profiles":[{
+            "name":shared.profile_name,"path":shared.library.root(),"is_default":shared.profile_name=="default",
+            "model":provider.model,"provider":provider_label(&provider),
+            "has_env":!provider.api_key.is_empty(),"skill_count":skill_count,"gateway_running":true,
+            "description":"","description_auto":false,"display_name":"","bot_title":"","ui_meta":{},
+            "distribution_name":distribution_name,"distribution_version":distribution_version,"distribution_source":distribution_source,"has_alias":false
+        }]}),
+    )
 }
 
 pub(super) async fn active(access: Access, State(shared): State<Arc<Shared>>) -> Response {
@@ -43,33 +54,62 @@ pub(super) async fn active(access: Access, State(shared): State<Arc<Shared>>) ->
         Ok(revision) => revision,
         Err(response) => return response,
     };
-    protected_read(&shared, access.member(), revision, json!({"active":shared.profile_name,"current":shared.profile_name}))
+    protected_read(
+        &shared,
+        access.member(),
+        revision,
+        json!({"active":shared.profile_name,"current":shared.profile_name}),
+    )
 }
 
 fn refusal() -> Response {
-    error(StatusCode::FORBIDDEN, "This account cannot access that operation")
+    error(
+        StatusCode::FORBIDDEN,
+        "This account cannot access that operation",
+    )
 }
 
 use crate::teams::general_scope;
 use reliquary_governance::PolicyRevision;
 
 fn profile_admission(shared: &Shared, access: &Access) -> Result<Option<PolicyRevision>, Response> {
-    access.member().map(|actor| shared.member_scope_access(
-        &actor, general_scope(actor.profile()), &["view_profile"],
-    ).map_err(|_| refusal())).transpose()
+    access
+        .member()
+        .map(|actor| {
+            shared
+                .member_scope_access(&actor, general_scope(actor.profile()), &["view_profile"])
+                .map_err(|_| refusal())
+        })
+        .transpose()
 }
 
 fn member_revision(shared: &Shared, access: &Access) -> Result<Option<PolicyRevision>, Response> {
-    access.member().map(|actor| shared.auth.teams.current(&actor).map_err(|_| refusal())).transpose()
+    access
+        .member()
+        .map(|actor| shared.auth.teams.current(&actor).map_err(|_| refusal()))
+        .transpose()
 }
 
 fn protected_read(
-    shared: &Shared, actor: Option<teams::PolicyActor>, revision: Option<PolicyRevision>, value: Value,
+    shared: &Shared,
+    actor: Option<teams::PolicyActor>,
+    revision: Option<PolicyRevision>,
+    value: Value,
 ) -> Response {
-    let Some(actor) = actor else { return protected(value) };
-    shared.auth.teams.publish(&actor, &[], |current| {
-        if Some(current) == revision { protected(value) } else { refusal() }
-    }).unwrap_or_else(|_| refusal())
+    let Some(actor) = actor else {
+        return protected(value);
+    };
+    shared
+        .auth
+        .teams
+        .publish(&actor, &[], |current| {
+            if Some(current) == revision {
+                protected(value)
+            } else {
+                refusal()
+            }
+        })
+        .unwrap_or_else(|_| refusal())
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -131,7 +171,11 @@ async fn with_candidates(
     member: Option<teams::PolicyActor>,
     render: impl FnOnce(&Shared, Vec<Candidate>) -> Value + Send + 'static,
 ) -> Result<Value> {
-    let live: HashMap<_, _> = shared.sessions.lock().await.iter()
+    let live: HashMap<_, _> = shared
+        .sessions
+        .lock()
+        .await
+        .iter()
         .map(|(id, session)| (id.clone(), Arc::downgrade(session)))
         .collect();
     let shared = Arc::clone(shared);
@@ -139,7 +183,8 @@ async fn with_candidates(
     tokio::task::spawn_blocking(move || {
         let candidates = candidates(&shared, &query, archive, recent, live, member)?;
         Ok(render(&shared, candidates))
-    }).await?
+    })
+    .await?
 }
 
 fn candidates(
@@ -213,12 +258,21 @@ fn candidates(
         let enough = match (min_messages, &session) {
             (0, _) => true,
             (_, Some(session)) => message_count(&lock(&session.view).history) >= min_messages,
-            (1, None) => mercury_engine::conversation_turns(&summary.directory).is_ok_and(|turns| turns > 0),
-            (_, None) => read_history(&summary.directory).is_ok_and(|history| message_count(&history) >= min_messages),
+            (1, None) => {
+                mercury_engine::conversation_turns(&summary.directory).is_ok_and(|turns| turns > 0)
+            }
+            (_, None) => read_history(&summary.directory)
+                .is_ok_and(|history| message_count(&history) >= min_messages),
         };
         if enough {
             drop(session);
-            rows.push(Candidate { summary, settings, source, cwd, live });
+            rows.push(Candidate {
+                summary,
+                settings,
+                source,
+                cwd,
+                live,
+            });
         }
     }
     Ok(rows)
@@ -227,17 +281,29 @@ fn candidates(
 /// The listing row for one candidate. A chat whose transcript cannot be read is listed as
 /// unavailable: left out, it would make a page shorter than its total says and hide the chats after it.
 fn row(shared: &Shared, candidate: &Candidate) -> Value {
-    let Candidate { summary, settings, source, cwd, live } = candidate;
-    let (history, running, unavailable, authority) = match live.as_ref().and_then(std::sync::Weak::upgrade) {
-        Some(session) => {
-            let view = lock(&session.view);
-            (view.history.clone(), view.running, false, Some(view.authority.clone()))
-        }
-        None => match read_record(&summary.directory) {
-            Ok(record) => (record.history, false, false, record.authority),
-            Err(_) => (History::default(), false, true, None),
-        },
-    };
+    let Candidate {
+        summary,
+        settings,
+        source,
+        cwd,
+        live,
+    } = candidate;
+    let (history, running, unavailable, authority) =
+        match live.as_ref().and_then(std::sync::Weak::upgrade) {
+            Some(session) => {
+                let view = lock(&session.view);
+                (
+                    view.history.clone(),
+                    view.running,
+                    false,
+                    Some(view.authority.clone()),
+                )
+            }
+            None => match read_record(&summary.directory) {
+                Ok(record) => (record.history, false, false, record.authority),
+                Err(_) => (History::default(), false, true, None),
+            },
+        };
     let preview = history.turns.first().map(|t| shorten(&t.prompt, 160));
     let last_reply = visible_last_reply(&history, authority.as_ref());
     let tool_call_count = history
@@ -270,13 +336,35 @@ fn row(shared: &Shared, candidate: &Candidate) -> Value {
     });
     // The Mobile decoder distinguishes absent keys from JSON null.
     for key in [
-        "chat_id", "chat_type", "compression_failure_cooldown_until",
-        "compression_failure_error", "compression_recovery_deadline", "display_name",
-        "end_reason", "expiry_finalized", "git_branch", "git_metadata_generation", "git_repo_root",
-        "handoff_error", "handoff_platform", "handoff_state", "last_activity_at",
-        "last_activity_description", "last_activity_provenance", "last_read_at", "model_config",
-        "origin_json", "reasoning_tokens", "session_key", "system_prompt", "system_prompt_hash",
-        "thread_id", "title_source", "tool_names", "transport_profile", "user_id",
+        "chat_id",
+        "chat_type",
+        "compression_failure_cooldown_until",
+        "compression_failure_error",
+        "compression_recovery_deadline",
+        "display_name",
+        "end_reason",
+        "expiry_finalized",
+        "git_branch",
+        "git_metadata_generation",
+        "git_repo_root",
+        "handoff_error",
+        "handoff_platform",
+        "handoff_state",
+        "last_activity_at",
+        "last_activity_description",
+        "last_activity_provenance",
+        "last_read_at",
+        "model_config",
+        "origin_json",
+        "reasoning_tokens",
+        "session_key",
+        "system_prompt",
+        "system_prompt_hash",
+        "thread_id",
+        "title_source",
+        "tool_names",
+        "transport_profile",
+        "user_id",
     ] {
         row[key] = Value::Null;
     }
@@ -284,7 +372,9 @@ fn row(shared: &Shared, candidate: &Candidate) -> Value {
 }
 
 fn rows<'a>(shared: &Shared, page: impl IntoIterator<Item = &'a Candidate>) -> Vec<Value> {
-    page.into_iter().map(|candidate| row(shared, candidate)).collect()
+    page.into_iter()
+        .map(|candidate| row(shared, candidate))
+        .collect()
 }
 
 async fn list(shared: Arc<Shared>, query: ListQuery, aggregated: bool, access: Access) -> Response {
@@ -333,19 +423,40 @@ async fn list(shared: Arc<Shared>, query: ListQuery, aggregated: bool, access: A
                 );
             }
         };
-    let listed = with_candidates(&shared, &query, archive, recent, member, move |shared, candidates| {
-        let all: Vec<_> = candidates.iter().collect();
-        json!({"total":all.len(),"sessions":rows(shared, pinned_page(&all, offset, limit))})
-    }).await;
+    let listed = with_candidates(
+        &shared,
+        &query,
+        archive,
+        recent,
+        member,
+        move |shared, candidates| {
+            let all: Vec<_> = candidates.iter().collect();
+            json!({"total":all.len(),"sessions":rows(shared, pinned_page(&all, offset, limit))})
+        },
+    )
+    .await;
     let Ok(listed) = listed else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "Session store unavailable");
     };
     let total = listed["total"].clone();
     let mut page = listed["sessions"].as_array().cloned().unwrap_or_default();
     if archive == ArchiveFilter::Archived {
-        let pins = with_candidates(&shared, &query, ArchiveFilter::Active, recent, member, |shared, candidates| {
-            json!(rows(shared, candidates.iter().filter(|candidate| candidate.summary.pinned)))
-        }).await;
+        let pins = with_candidates(
+            &shared,
+            &query,
+            ArchiveFilter::Active,
+            recent,
+            member,
+            |shared, candidates| {
+                json!(rows(
+                    shared,
+                    candidates
+                        .iter()
+                        .filter(|candidate| candidate.summary.pinned)
+                ))
+            },
+        )
+        .await;
         let Ok(pins) = pins else {
             return error(StatusCode::SERVICE_UNAVAILABLE, "Session store unavailable");
         };
@@ -417,8 +528,12 @@ pub(super) async fn sidebar(
         min_messages: Some(1),
         ..Default::default()
     };
-    let recents_excluded: Vec<String> = csv(query.recents_exclude.as_deref()).map(str::to_owned).collect();
-    let messaging_excluded: Vec<String> = csv(query.messaging_exclude.as_deref()).map(str::to_owned).collect();
+    let recents_excluded: Vec<String> = csv(query.recents_exclude.as_deref())
+        .map(str::to_owned)
+        .collect();
+    let messaging_excluded: Vec<String> = csv(query.messaging_exclude.as_deref())
+        .map(str::to_owned)
+        .collect();
     let recents_limit = query.recents_limit.unwrap_or(20).clamp(1, 500) as usize;
     let cron_limit = query.cron_limit.unwrap_or(50).clamp(1, 500) as usize;
     let messaging_limit = query.messaging_limit.unwrap_or(100).clamp(1, 500) as usize;
@@ -480,7 +595,10 @@ pub(super) struct HistoryQuery {
 pub(super) async fn history(
     access: Access,
     State(shared): State<Arc<Shared>>,
-    RoutePath(HistoryPath { session_id: requested, message_id }): RoutePath<HistoryPath>,
+    RoutePath(HistoryPath {
+        session_id: requested,
+        message_id,
+    }): RoutePath<HistoryPath>,
     Query(query): Query<HistoryQuery>,
 ) -> Response {
     if !profile_matches(&shared, query.profile.as_deref(), false) {
@@ -517,9 +635,10 @@ pub(super) async fn history(
         }) else {
             return error(StatusCode::SERVICE_UNAVAILABLE, "Session store unavailable");
         };
-        let mut matches = rows
-            .into_iter()
-            .filter(|row| row.id.starts_with(&requested) && member.is_none_or(|actor| shared.member_views_session(&actor, row)));
+        let mut matches = rows.into_iter().filter(|row| {
+            row.id.starts_with(&requested)
+                && member.is_none_or(|actor| shared.member_views_session(&actor, row))
+        });
         match (matches.next(), matches.next()) {
             (Some(row), None) => row,
             _ => return error(StatusCode::NOT_FOUND, "Session not found"),
@@ -530,7 +649,9 @@ pub(super) async fn history(
             Ok(revision) => Some(revision),
             Err(_) => return error(StatusCode::NOT_FOUND, "Session not found"),
         }
-    } else { None };
+    } else {
+        None
+    };
     let id = summary.id;
     let limit = query.limit.unwrap_or(500).min(500);
     let offset = query.offset.unwrap_or(0);
@@ -538,7 +659,9 @@ pub(super) async fn history(
         profile: &transcript_page::profile_key(&shared.library),
         session: &id,
         // Reads without a view flag have always included compacted rows.
-        view: transcript_page::View::from_include_compacted(query.include_compacted.unwrap_or(true)),
+        view: transcript_page::View::from_include_compacted(
+            query.include_compacted.unwrap_or(true),
+        ),
     };
     let project = |mut message: Value| {
         message["id"] = message["row_id"].clone();
@@ -548,11 +671,31 @@ pub(super) async fn history(
         // Stock clients require this nullable key. Mercury keeps replay-only
         // context private and has no separate display-safe API sidecar.
         message["api_content"] = Value::Null;
-        for key in ["codex_message_items", "codex_reasoning_items", "reasoning", "reasoning_content",
-            "reasoning_details", "tool_call_id", "tool_calls", "tool_name", "token_count", "finish_reason",
-            "platform_message_id", "display_kind", "display_metadata", "display_identity", "effect_disposition",
-            "absorbed_message_uids", "tool_call_uids", "tool_call_uid"] {
-            message.as_object_mut().expect("transcript row").entry(key).or_insert(Value::Null);
+        for key in [
+            "codex_message_items",
+            "codex_reasoning_items",
+            "reasoning",
+            "reasoning_content",
+            "reasoning_details",
+            "tool_call_id",
+            "tool_calls",
+            "tool_name",
+            "token_count",
+            "finish_reason",
+            "platform_message_id",
+            "display_kind",
+            "display_metadata",
+            "display_identity",
+            "effect_disposition",
+            "absorbed_message_uids",
+            "tool_call_uids",
+            "tool_call_uid",
+        ] {
+            message
+                .as_object_mut()
+                .expect("transcript row")
+                .entry(key)
+                .or_insert(Value::Null);
         }
         message["observed"] = json!(0);
         if message.get("timestamp").is_none() {
@@ -578,17 +721,25 @@ pub(super) async fn history(
                 "session_id":id, "profile":shared.profile_name, "message":project(row)
             }));
         }
-        let (transcript_page::Window { start, end, has_more, next_cursor }, mut messages) =
-            match transcript_page::read(history, authority, scope, request) {
-                Ok(page) => page,
-                Err(detail) => return Err(error(StatusCode::BAD_REQUEST, detail)),
-            };
+        let (
+            transcript_page::Window {
+                start,
+                end,
+                has_more,
+                next_cursor,
+            },
+            mut messages,
+        ) = match transcript_page::read(history, authority, scope, request) {
+            Ok(page) => page,
+            Err(detail) => return Err(error(StatusCode::BAD_REQUEST, detail)),
+        };
         if let Some(limit) = query.tool_preview_chars {
             let first = transcript_page::hidden(history, scope.view) + start;
             tool_preview::bound_page(history, first, &mut messages, limit);
         }
         let page: Vec<_> = messages.into_iter().map(project).collect();
-        Ok(json!({"session_id":id,"profile":shared.profile_name,"messages":page,
+        Ok(
+            json!({"session_id":id,"profile":shared.profile_name,"messages":page,
             "pagination":{"limit":limit,"offset":offset,"order":order,"returned":end-start,
                 "has_more":has_more,"next_cursor":next_cursor}}),
         )
@@ -598,7 +749,10 @@ pub(super) async fn history(
         let view = lock(&session.view);
         render(&view.history, Some(&view.authority))
     } else {
-        let record = shared.library.session_dir(&id).and_then(|directory| read_record(&directory));
+        let record = shared
+            .library
+            .session_dir(&id)
+            .and_then(|directory| read_record(&directory));
         let Ok(record) = record else {
             return error(StatusCode::SERVICE_UNAVAILABLE, "Session store unavailable");
         };
@@ -618,67 +772,146 @@ mod listing_tests {
     async fn profile_counts_compacted_turns_and_unavailable_rows_remain_visible() {
         let root = tempfile::tempdir().unwrap();
         let library = Library::open(root.path()).unwrap();
-        let good = library.create_session(None,Some("Earlier healthy chat")).unwrap();
+        let good = library
+            .create_session(None, Some("Earlier healthy chat"))
+            .unwrap();
         let history = json!({"version":1,"turns":[turn("first"),turn("second")],"summary":{"through":1,"text":"first turn"}});
-        mercury_engine::restore_conversation(&good.directory,history).unwrap();
-        let later = library.create_session(None,Some("Latest chat")).unwrap();
-        mercury_engine::restore_conversation(&later.directory,json!({"version":1,"turns":[turn("latest")]})).unwrap();
-        library.set_session_flags(&later.id,None,Some(true)).unwrap();
-        let config = || GatewayConfig::new(root.path(), Config { base_url:"http://127.0.0.1:1/v1".into(), model:"test".into(),api_key:String::new(), ..Default::default() });
+        mercury_engine::restore_conversation(&good.directory, history).unwrap();
+        let later = library.create_session(None, Some("Latest chat")).unwrap();
+        mercury_engine::restore_conversation(
+            &later.directory,
+            json!({"version":1,"turns":[turn("latest")]}),
+        )
+        .unwrap();
+        library
+            .set_session_flags(&later.id, None, Some(true))
+            .unwrap();
+        let config = || {
+            GatewayConfig::new(
+                root.path(),
+                Config {
+                    base_url: "http://127.0.0.1:1/v1".into(),
+                    model: "test".into(),
+                    api_key: String::new(),
+                    ..Default::default()
+                },
+            )
+        };
         let gateway = Gateway::start(config()).await.unwrap();
-        let get = async |path: &str| reqwest::Client::new().get(format!("{}{path}", gateway.http_url()))
-            .bearer_auth(gateway.token()).send().await.unwrap().json::<Value>().await.unwrap();
+        let get = async |path: &str| {
+            reqwest::Client::new()
+                .get(format!("{}{path}", gateway.http_url()))
+                .bearer_auth(gateway.token())
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        };
         let profile = get("/api/profiles").await;
-        assert_eq!(profile["profiles"][0]["distribution_name"], Value::Null, "a profile built by hand names no distribution");
+        assert_eq!(
+            profile["profiles"][0]["distribution_name"],
+            Value::Null,
+            "a profile built by hand names no distribution"
+        );
         assert!(library.profiles().unwrap()[0].skill_count > 0);
-        assert_eq!(profile["profiles"][0]["skill_count"],library.profiles().unwrap()[0].skill_count);
-        let rows = get(&format!("/api/sessions/{}/messages",good.id)).await;
-        assert_eq!(rows["messages"].as_array().unwrap().len(),4);
+        assert_eq!(
+            profile["profiles"][0]["skill_count"],
+            library.profiles().unwrap()[0].skill_count
+        );
+        let rows = get(&format!("/api/sessions/{}/messages", good.id)).await;
+        assert_eq!(rows["messages"].as_array().unwrap().len(), 4);
         for row in rows["messages"].as_array().unwrap() {
-            for key in ["codex_message_items", "codex_reasoning_items", "reasoning_content", "tool_calls"] {
+            for key in [
+                "codex_message_items",
+                "codex_reasoning_items",
+                "reasoning_content",
+                "tool_calls",
+            ] {
                 assert_eq!(row.get(key), Some(&Value::Null), "{key}");
             }
             assert_eq!(row.get("api_content"), Some(&Value::Null));
         }
-        let single = get(&format!("/api/sessions/{}/messages/1",good.id)).await;
-        assert_eq!(single["message"].get("codex_message_items"), Some(&Value::Null));
+        let single = get(&format!("/api/sessions/{}/messages/1", good.id)).await;
+        assert_eq!(
+            single["message"].get("codex_message_items"),
+            Some(&Value::Null)
+        );
         assert_eq!(single["message"].get("api_content"), Some(&Value::Null));
-        assert_eq!(rows["messages"].as_array().unwrap().iter().filter(|row|row["compacted"]==1).count(),2);
-        let active = format!("/api/sessions/{}/messages?limit=1&order=latest&include_compacted=false", good.id);
+        assert_eq!(
+            rows["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["compacted"] == 1)
+                .count(),
+            2
+        );
+        let active = format!(
+            "/api/sessions/{}/messages?limit=1&order=latest&include_compacted=false",
+            good.id
+        );
         let newest = get(&active).await;
         let cursor = newest["pagination"]["next_cursor"].as_str().unwrap();
         let earlier = get(&format!("{active}&before_cursor={cursor}")).await;
         assert_eq!(earlier["messages"][0]["row_id"], 3);
         assert_eq!(earlier["pagination"]["has_more"], false);
-        assert_eq!(get(&format!("{active}&offset=2")).await["messages"], json!([]));
-        let db=mercury_engine::db::open(root.path()).unwrap();
-        let key = format!("sessions/{}",later.id);
-        assert_eq!(db.execute("UPDATE conversations SET summary='{' WHERE id=?1",[key]).unwrap(),1);
+        assert_eq!(
+            get(&format!("{active}&offset=2")).await["messages"],
+            json!([])
+        );
+        let db = mercury_engine::db::open(root.path()).unwrap();
+        let key = format!("sessions/{}", later.id);
+        assert_eq!(
+            db.execute("UPDATE conversations SET summary='{' WHERE id=?1", [key])
+                .unwrap(),
+            1
+        );
         drop(db);
         let page = get("/api/sessions?limit=1").await;
         for key in [
-            "actual_cost_usd", "estimated_cost_usd", "billing_provider", "billing_base_url",
-            "billing_mode", "cost_status", "cost_source", "pricing_version",
+            "actual_cost_usd",
+            "estimated_cost_usd",
+            "billing_provider",
+            "billing_base_url",
+            "billing_mode",
+            "cost_status",
+            "cost_source",
+            "pricing_version",
         ] {
             assert_eq!(page["sessions"][0].get(key), Some(&Value::Null));
         }
-        assert_eq!(page["total"],2);
-        assert_eq!(page["sessions"][0]["id"],later.id);
-        assert_eq!(page["sessions"][0]["unavailable"],true);
+        assert_eq!(page["total"], 2);
+        assert_eq!(page["sessions"][0]["id"], later.id);
+        assert_eq!(page["sessions"][0]["unavailable"], true);
         assert_eq!(page["sessions"][0]["api_call_count"], 0);
         let sample = json!({"at_ms":1,"turn":0,"model":"fixture","route":"fixture",
             "input":5,"output":3,"cache_read":0,"cache_write":0});
-        std::fs::write(good.directory.join("usage.jsonl"), format!("{sample}\n{sample}\n")).unwrap();
+        std::fs::write(
+            good.directory.join("usage.jsonl"),
+            format!("{sample}\n{sample}\n"),
+        )
+        .unwrap();
         let older = get("/api/sessions?limit=1&offset=1").await;
         let session = &older["sessions"][0];
         assert_eq!(session["id"], good.id);
         assert_eq!(session["api_call_count"], 2);
         assert_eq!(session["input_tokens"], 10);
         let sidebar = get("/api/profiles/sessions/sidebar").await;
-        let home_row = sidebar["recents"]["sessions"].as_array().unwrap().iter()
-            .find(|row| row["id"] == good.id).unwrap();
+        let home_row = sidebar["recents"]["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == good.id)
+            .unwrap();
         assert_eq!(home_row["api_call_count"], 2);
-        for key in ["billing_base_url", "chat_id", "system_prompt", "reasoning_tokens"] {
+        for key in [
+            "billing_base_url",
+            "chat_id",
+            "system_prompt",
+            "reasoning_tokens",
+        ] {
             assert_eq!(home_row.get(key), Some(&Value::Null));
         }
         assert_eq!(home_row["hidden"], 0);
@@ -687,9 +920,17 @@ mod listing_tests {
     }
 
     fn turn(prompt: &str) -> mercury_engine::Turn {
-        mercury_engine::Turn { message_times: vec![],
-            prompt: prompt.into(), context: String::new(), attachments: vec![], model: "fixture".into(),
-            entries: vec![Entry::Assistant { continuation: None, text: format!("re: {prompt}"), calls: vec![] }],
+        mercury_engine::Turn {
+            message_times: vec![],
+            prompt: prompt.into(),
+            context: String::new(),
+            attachments: vec![],
+            model: "fixture".into(),
+            entries: vec![Entry::Assistant {
+                continuation: None,
+                text: format!("re: {prompt}"),
+                calls: vec![],
+            }],
             status: mercury_engine::Status::Complete,
         }
     }
@@ -714,25 +955,60 @@ mod listing_tests {
             source.execute("INSERT INTO messages(id,session_id,role,content,timestamp,display_identity) VALUES (?1,'original',?2,?3,?4,CAST(?3 AS BLOB))",
                 rusqlite::params![id, role, content, timestamp]).unwrap();
         }
-        let calls = json!([{"id":"call","type":"function","function":{"name":"clock","arguments":"{}"}}]).to_string();
-        source.execute("UPDATE messages SET tool_calls=?1 WHERE id=2", [calls]).unwrap();
-        source.execute("UPDATE messages SET tool_call_id='call' WHERE id=3", []).unwrap();
+        let calls =
+            json!([{"id":"call","type":"function","function":{"name":"clock","arguments":"{}"}}])
+                .to_string();
+        source
+            .execute("UPDATE messages SET tool_calls=?1 WHERE id=2", [calls])
+            .unwrap();
+        source
+            .execute("UPDATE messages SET tool_call_id='call' WHERE id=3", [])
+            .unwrap();
         let hidden = serde_json::to_string(&json!({"model_only":true})).unwrap();
-        source.execute("UPDATE messages SET display_metadata=?1 WHERE id=5", [serde_json::to_string(&hidden).unwrap()]).unwrap();
+        source
+            .execute(
+                "UPDATE messages SET display_metadata=?1 WHERE id=5",
+                [serde_json::to_string(&hidden).unwrap()],
+            )
+            .unwrap();
         drop(source);
         let library = Library::open(root.path().join("native")).unwrap();
-        let imported = library.import_upstream(&mercury_library::UpstreamHistory::open(&source_path).unwrap(), "original", None).unwrap();
+        let imported = library
+            .import_upstream(
+                &mercury_library::UpstreamHistory::open(&source_path).unwrap(),
+                "original",
+                None,
+            )
+            .unwrap();
         assert_eq!(imported.imported_messages, 8);
         let fallback = epoch_time(&imported.session.created_at);
-        let gateway = Gateway::start(GatewayConfig::new(library.root(), Config {
-            base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new(),
-            ..Default::default()
-        })).await.unwrap();
-        for (filter, count) in [("source=hermes", 1), ("sources=cli,hermes", 1), ("exclude_sources=hermes", 0)] {
+        let gateway = Gateway::start(GatewayConfig::new(
+            library.root(),
+            Config {
+                base_url: "http://127.0.0.1:1/v1".into(),
+                model: "fixture".into(),
+                api_key: String::new(),
+                ..Default::default()
+            },
+        ))
+        .await
+        .unwrap();
+        for (filter, count) in [
+            ("source=hermes", 1),
+            ("sources=cli,hermes", 1),
+            ("exclude_sources=hermes", 0),
+        ] {
             let page = reqwest::Client::new()
                 .get(format!("{}/api/sessions?{filter}", gateway.http_url()))
-                .bearer_auth(gateway.token()).send().await.unwrap().error_for_status().unwrap()
-                .json::<Value>().await.unwrap();
+                .bearer_auth(gateway.token())
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap();
             assert_eq!(page["total"], count, "{filter}");
             if count == 1 {
                 assert_eq!(page["sessions"][0]["id"], imported.session.id);
@@ -740,20 +1016,51 @@ mod listing_tests {
             }
         }
         let response = reqwest::Client::new()
-            .get(format!("{}/api/sessions/{}/messages", gateway.http_url(), imported.session.id))
-            .bearer_auth(gateway.token()).send().await.unwrap();
+            .get(format!(
+                "{}/api/sessions/{}/messages",
+                gateway.http_url(),
+                imported.session.id
+            ))
+            .bearer_auth(gateway.token())
+            .send()
+            .await
+            .unwrap();
         assert!(response.status().is_success());
         let rows = response.json::<Value>().await.unwrap();
         let messages = rows["messages"].as_array().unwrap();
-        let times: Vec<_> = messages.iter().map(|row| row["timestamp"].as_f64().unwrap()).collect();
-        assert_eq!(times, [
-            1_600_000_000.25, 1_600_000_001.5, 1_600_000_002.75, 1_600_000_003.0,
-            1_700_000_000.125, 1_700_000_001.875, fallback, fallback,
-        ]);
-        assert_eq!(messages.iter().map(|row| row["content"].as_str().unwrap()).collect::<Vec<_>>(), [
-            "Original question", "Checking", "Recorded result", "Original answer",
-            "Next question", "Next answer", "Unknown date", "Unknown reply",
-        ]);
+        let times: Vec<_> = messages
+            .iter()
+            .map(|row| row["timestamp"].as_f64().unwrap())
+            .collect();
+        assert_eq!(
+            times,
+            [
+                1_600_000_000.25,
+                1_600_000_001.5,
+                1_600_000_002.75,
+                1_600_000_003.0,
+                1_700_000_000.125,
+                1_700_000_001.875,
+                fallback,
+                fallback,
+            ]
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .map(|row| row["content"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            [
+                "Original question",
+                "Checking",
+                "Recorded result",
+                "Original answer",
+                "Next question",
+                "Next answer",
+                "Unknown date",
+                "Unknown reply",
+            ]
+        );
         gateway.shutdown().await.unwrap();
     }
 
@@ -771,14 +1078,47 @@ mod listing_tests {
         let mut broken = serde_json::to_value(History::default()).unwrap();
         broken["authority"] = json!({"version":1,"generation":0,"receipts":"unreadable"});
         mercury_engine::restore_conversation(&damaged.directory, broken).unwrap();
-        let gateway = Gateway::start(GatewayConfig::new(dir.path(), mercury_engine::Config {
-            base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new(),
-            ..Default::default()
-        })).await.unwrap();
-        let url = format!("{}/api/sessions/{}/messages", gateway.http_url(), restored.id);
-        let rows = reqwest::Client::new().get(url).bearer_auth(gateway.token()).send().await.unwrap().json::<Value>().await.unwrap();
-        let times: Vec<_> = rows["messages"].as_array().unwrap().iter().map(|row| row["timestamp"].as_f64().unwrap()).collect();
-        assert_eq!(times, [1_600_000_000.0, 1_600_000_000.0, 1_700_000_000.0, 1_700_000_000.0], "{rows}");
+        let gateway = Gateway::start(GatewayConfig::new(
+            dir.path(),
+            mercury_engine::Config {
+                base_url: "http://127.0.0.1:1/v1".into(),
+                model: "fixture".into(),
+                api_key: String::new(),
+                ..Default::default()
+            },
+        ))
+        .await
+        .unwrap();
+        let url = format!(
+            "{}/api/sessions/{}/messages",
+            gateway.http_url(),
+            restored.id
+        );
+        let rows = reqwest::Client::new()
+            .get(url)
+            .bearer_auth(gateway.token())
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let times: Vec<_> = rows["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["timestamp"].as_f64().unwrap())
+            .collect();
+        assert_eq!(
+            times,
+            [
+                1_600_000_000.0,
+                1_600_000_000.0,
+                1_700_000_000.0,
+                1_700_000_000.0
+            ],
+            "{rows}"
+        );
         gateway.shutdown().await.unwrap();
     }
 
@@ -901,32 +1241,73 @@ mod listing_tests {
         let library = Library::open(dir.path()).unwrap();
         let store = |directory: &Path, turns: usize, prefix: &str| {
             let mut history = History::default();
-            history.turns.extend((0..turns).map(|n| turn(&format!("{prefix} {n}"))));
-            mercury_engine::restore_conversation(directory, serde_json::to_value(&history).unwrap()).unwrap();
+            history
+                .turns
+                .extend((0..turns).map(|n| turn(&format!("{prefix} {n}"))));
+            mercury_engine::restore_conversation(
+                directory,
+                serde_json::to_value(&history).unwrap(),
+            )
+            .unwrap();
         };
         let chat = library.create_session(None, Some("Long")).unwrap();
         store(&chat.directory, 4, "prompt");
         let other = library.create_session(None, Some("Other")).unwrap();
         store(&other.directory, 4, "prompt");
-        let gateway = Gateway::start(GatewayConfig::new(dir.path(), Config {
-            base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new(),
-            ..Default::default()
-        })).await.unwrap();
+        let gateway = Gateway::start(GatewayConfig::new(
+            dir.path(),
+            Config {
+                base_url: "http://127.0.0.1:1/v1".into(),
+                model: "fixture".into(),
+                api_key: String::new(),
+                ..Default::default()
+            },
+        ))
+        .await
+        .unwrap();
         let read = async |session: &str, query: &str| {
-            let url = format!("{}/api/sessions/{session}/messages?limit=3&order=latest&include_compacted=true{query}", gateway.http_url());
-            let response = reqwest::Client::new().get(url).bearer_auth(gateway.token()).send().await.unwrap();
+            let url = format!(
+                "{}/api/sessions/{session}/messages?limit=3&order=latest&include_compacted=true{query}",
+                gateway.http_url()
+            );
+            let response = reqwest::Client::new()
+                .get(url)
+                .bearer_auth(gateway.token())
+                .send()
+                .await
+                .unwrap();
             (response.status(), response.json::<Value>().await.unwrap())
         };
-        let texts = |page: &Value| page["messages"].as_array().unwrap().iter()
-            .map(|row| row["content"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let texts = |page: &Value| {
+            page["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["content"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
         let (_, newest) = read(&chat.id, "").await;
-        assert_eq!(texts(&newest), ["re: prompt 2", "prompt 3", "re: prompt 3"], "{newest}");
+        assert_eq!(
+            texts(&newest),
+            ["re: prompt 2", "prompt 3", "re: prompt 3"],
+            "{newest}"
+        );
         assert_eq!(newest["pagination"]["has_more"], true);
-        let cursor = newest["pagination"]["next_cursor"].as_str().unwrap().to_owned();
+        let cursor = newest["pagination"]["next_cursor"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         store(&chat.directory, 5, "prompt");
         let (_, middle) = read(&chat.id, &format!("&before_cursor={cursor}")).await;
-        assert_eq!(texts(&middle), ["prompt 1", "re: prompt 1", "prompt 2"], "{middle}");
-        let cursor = middle["pagination"]["next_cursor"].as_str().unwrap().to_owned();
+        assert_eq!(
+            texts(&middle),
+            ["prompt 1", "re: prompt 1", "prompt 2"],
+            "{middle}"
+        );
+        let cursor = middle["pagination"]["next_cursor"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let (_, oldest) = read(&chat.id, &format!("&before_cursor={cursor}")).await;
         assert_eq!(texts(&oldest), ["prompt 0", "re: prompt 0"]);
         assert_eq!(oldest["pagination"]["has_more"], false);
@@ -935,9 +1316,17 @@ mod listing_tests {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
         store(&chat.directory, 5, "replacement");
         let (status, _) = read(&chat.id, &format!("&before_cursor={cursor}")).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "same positions can hold rewritten turns");
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "same positions can hold rewritten turns"
+        );
         let (status, _) = read(&chat.id, "&offset=3").await;
-        assert_eq!(status, StatusCode::OK, "offset paging still works for clients without cursors");
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "offset paging still works for clients without cursors"
+        );
         gateway.shutdown().await.unwrap();
     }
 
@@ -949,37 +1338,88 @@ mod listing_tests {
         let result = json!({"output":"x".repeat(6000), "exit_code":7, "status":"exited", "stderr":"final error"}).to_string();
         let mut run = turn("draw");
         run.entries = vec![
-            Entry::Tool { id: "run".into(), name: "terminal".into(), approved: true, result: result.clone(), content: None },
-            Entry::Tool { id: "draw".into(), name: "sample__draw".into(), approved: true, result: "y".repeat(6000), content: None },
-            Entry::Assistant { continuation: None, text: "MEDIA:/tmp/chart.png".into(), calls: vec![] },
+            Entry::Tool {
+                id: "run".into(),
+                name: "terminal".into(),
+                approved: true,
+                result: result.clone(),
+                content: None,
+            },
+            Entry::Tool {
+                id: "draw".into(),
+                name: "sample__draw".into(),
+                approved: true,
+                result: "y".repeat(6000),
+                content: None,
+            },
+            Entry::Assistant {
+                continuation: None,
+                text: "MEDIA:/tmp/chart.png".into(),
+                calls: vec![],
+            },
         ];
         mercury_engine::restore_conversation(&chat.directory, json!({
             "version":1, "turns":[turn("earlier"), run], "summary":{"through":1, "text":"earlier"}
         })).unwrap();
-        let gateway = Gateway::start(GatewayConfig::new(dir.path(), Config {
-            base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new(),
-            ..Default::default()
-        })).await.unwrap();
+        let gateway = Gateway::start(GatewayConfig::new(
+            dir.path(),
+            Config {
+                base_url: "http://127.0.0.1:1/v1".into(),
+                model: "fixture".into(),
+                api_key: String::new(),
+                ..Default::default()
+            },
+        ))
+        .await
+        .unwrap();
         let url = format!("{}/api/sessions/{}/messages", gateway.http_url(), chat.id);
         let client = reqwest::Client::new();
-        let get = async |suffix: &str| client.get(format!("{url}{suffix}"))
-            .bearer_auth(gateway.token()).send().await.unwrap();
-        let page = async |query: &str| get(&format!("?order=latest&tool_preview_chars=2048&{query}")).await
-            .error_for_status().unwrap().json::<Value>().await.unwrap();
+        let get = async |suffix: &str| {
+            client
+                .get(format!("{url}{suffix}"))
+                .bearer_auth(gateway.token())
+                .send()
+                .await
+                .unwrap()
+        };
+        let page = async |query: &str| {
+            get(&format!("?order=latest&tool_preview_chars=2048&{query}"))
+                .await
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        };
         let window = page("limit=120&include_compacted=true").await;
         let terminal = &window["messages"][3];
         assert_eq!(terminal["content_truncated"], true);
         let shown: Value = serde_json::from_str(terminal["content"].as_str().unwrap()).unwrap();
-        assert_eq!(shown, json!({"output":"x".repeat(2048), "exit_code":7, "status":"exited", "stderr":"final error"}));
+        assert_eq!(
+            shown,
+            json!({"output":"x".repeat(2048), "exit_code":7, "status":"exited", "stderr":"final error"})
+        );
         let id = terminal["row_id"].as_u64().unwrap();
-        let expanded = get(&format!("/{id}?profile=current")).await.error_for_status().unwrap().json::<Value>().await.unwrap();
+        let expanded = get(&format!("/{id}?profile=current"))
+            .await
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
         let original = get("?limit=10").await.json::<Value>().await.unwrap();
         assert_eq!(expanded["message"], original["messages"][3]);
         assert_eq!(expanded["message"]["content"], result);
         assert_eq!(expanded["message"]["text"], result);
         assert_eq!(expanded["session_id"], chat.id);
-        assert_eq!(get(&format!("/{id}?profile=other")).await.status(), StatusCode::FORBIDDEN);
-        assert_eq!(get("/1?include_compacted=false").await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            get(&format!("/{id}?profile=other")).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            get("/1?include_compacted=false").await.status(),
+            StatusCode::NOT_FOUND
+        );
         assert_eq!(get("/9999").await.status(), StatusCode::NOT_FOUND);
         assert_eq!(get("/0").await.status(), StatusCode::NOT_FOUND);
 
@@ -993,7 +1433,10 @@ mod listing_tests {
         let active = page("limit=2&offset=1&include_compacted=false").await;
         assert_eq!(&active["messages"][0], terminal);
         let cursor = active["pagination"]["next_cursor"].as_str().unwrap();
-        let oldest = page(&format!("limit=2&include_compacted=false&before_cursor={cursor}")).await;
+        let oldest = page(&format!(
+            "limit=2&include_compacted=false&before_cursor={cursor}"
+        ))
+        .await;
         assert_eq!(oldest["messages"][0]["content"], "draw");
         gateway.shutdown().await.unwrap();
     }
@@ -1002,35 +1445,82 @@ mod listing_tests {
     async fn stock_clients_bound_tool_output_and_keep_the_cursor_and_offset_paths() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path()).unwrap();
-        let chat = library.create_session(None, Some("Long tool output")).unwrap();
+        let chat = library
+            .create_session(None, Some("Long tool output"))
+            .unwrap();
         // A tool log the shipped client asks to see 2048 characters of, twice over.
         let log = "é".repeat(3_000);
         let mut history = History::default();
         history.turns.push(mercury_engine::Turn {
-            message_times: vec![], prompt: "run it".into(), context: String::new(), attachments: vec![],
-            model: "fixture".into(), status: mercury_engine::Status::Complete,
+            message_times: vec![],
+            prompt: "run it".into(),
+            context: String::new(),
+            attachments: vec![],
+            model: "fixture".into(),
+            status: mercury_engine::Status::Complete,
             entries: vec![
-                Entry::Tool { id: "call-terminal".into(), name: "terminal".into(), approved: true, result: log.clone(), content: None },
-                Entry::Tool { id: "call-write".into(), name: "write_file".into(), approved: true, result: log.clone(), content: None },
+                Entry::Tool {
+                    id: "call-terminal".into(),
+                    name: "terminal".into(),
+                    approved: true,
+                    result: log.clone(),
+                    content: None,
+                },
+                Entry::Tool {
+                    id: "call-write".into(),
+                    name: "write_file".into(),
+                    approved: true,
+                    result: log.clone(),
+                    content: None,
+                },
             ],
         });
-        history.turns.extend((0..3).map(|n| turn(&format!("later {n}"))));
-        mercury_engine::restore_conversation(&chat.directory, serde_json::to_value(&history).unwrap()).unwrap();
-        let gateway = Gateway::start(GatewayConfig::new(dir.path(), Config {
-            base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new(),
-            ..Default::default()
-        })).await.unwrap();
+        history
+            .turns
+            .extend((0..3).map(|n| turn(&format!("later {n}"))));
+        mercury_engine::restore_conversation(
+            &chat.directory,
+            serde_json::to_value(&history).unwrap(),
+        )
+        .unwrap();
+        let gateway = Gateway::start(GatewayConfig::new(
+            dir.path(),
+            Config {
+                base_url: "http://127.0.0.1:1/v1".into(),
+                model: "fixture".into(),
+                api_key: String::new(),
+                ..Default::default()
+            },
+        ))
+        .await
+        .unwrap();
         let read = async |query: &str| {
-            let url = format!("{}/api/sessions/{}/messages?{query}", gateway.http_url(), chat.id);
-            let response = reqwest::Client::new().get(url).bearer_auth(gateway.token()).send().await.unwrap();
+            let url = format!(
+                "{}/api/sessions/{}/messages?{query}",
+                gateway.http_url(),
+                chat.id
+            );
+            let response = reqwest::Client::new()
+                .get(url)
+                .bearer_auth(gateway.token())
+                .send()
+                .await
+                .unwrap();
             (response.status(), response.json::<Value>().await.unwrap())
         };
         // The client's own read: newest page first, then the cursor it was handed.
-        let mut page = read("limit=2&order=latest&include_compacted=true&tool_preview_chars=2048").await.1;
+        let mut page = read("limit=2&order=latest&include_compacted=true&tool_preview_chars=2048")
+            .await
+            .1;
         let mut rows = Vec::new();
         loop {
             rows.extend(page["messages"].as_array().unwrap().iter().cloned());
-            let Some(cursor) = page["pagination"]["next_cursor"].as_str().map(str::to_owned) else { break };
+            let Some(cursor) = page["pagination"]["next_cursor"]
+                .as_str()
+                .map(str::to_owned)
+            else {
+                break;
+            };
             let (status, earlier) = read(&format!("limit=2&order=latest&include_compacted=true&tool_preview_chars=2048&before_cursor={cursor}")).await;
             assert_eq!(status, StatusCode::OK, "{earlier}");
             page = earlier;
@@ -1038,8 +1528,17 @@ mod listing_tests {
         let mut ids: Vec<_> = rows.iter().map(|row| row["id"].as_u64().unwrap()).collect();
         let read_count = ids.len();
         ids.sort_unstable();
-        assert_eq!(ids, (1..=9).collect::<Vec<_>>(), "every row once, none repeated: {read_count}");
-        let find = |name: &str| rows.iter().find(|row| row["tool_name"] == name).cloned().unwrap();
+        assert_eq!(
+            ids,
+            (1..=9).collect::<Vec<_>>(),
+            "every row once, none repeated: {read_count}"
+        );
+        let find = |name: &str| {
+            rows.iter()
+                .find(|row| row["tool_name"] == name)
+                .cloned()
+                .unwrap()
+        };
         let terminal = find("terminal");
         assert_eq!(terminal["content_truncated"], true, "{terminal}");
         assert_eq!(terminal["content"].as_str().unwrap().chars().count(), 2048);
@@ -1047,10 +1546,16 @@ mod listing_tests {
         assert_eq!(terminal["content_chars"], 3_000);
         assert_eq!(terminal["content_bytes"], 6_000);
         let card = find("write_file");
-        assert_eq!(card["content"].as_str().unwrap().chars().count(), 3_000, "a structured card stays whole: {card}");
+        assert_eq!(
+            card["content"].as_str().unwrap().chars().count(),
+            3_000,
+            "a structured card stays whole: {card}"
+        );
         assert!(card.get("content_truncated").is_none(), "{card}");
         // A client that ignores the cursor pages by offset against the same rows.
-        let (status, offset_page) = read("limit=2&order=latest&offset=6&include_compacted=true&tool_preview_chars=2048").await;
+        let (status, offset_page) =
+            read("limit=2&order=latest&offset=6&include_compacted=true&tool_preview_chars=2048")
+                .await;
         assert_eq!(status, StatusCode::OK, "{offset_page}");
         assert_eq!(offset_page["messages"], json!([terminal, card]));
         assert_eq!(offset_page["pagination"]["offset"], 6);
@@ -1058,10 +1563,21 @@ mod listing_tests {
         assert_eq!(offset_page["pagination"]["has_more"], true);
         // Without the parameter, and for a client that predates it, the rows arrive whole.
         let whole = read("limit=9&order=oldest&include_compacted=true").await.1;
-        let whole_terminal = whole["messages"].as_array().unwrap().iter()
-            .find(|row| row["tool_name"] == "terminal").cloned().unwrap();
-        assert_eq!(whole_terminal["content"].as_str().unwrap().chars().count(), 3_000);
-        assert!(whole_terminal.get("content_truncated").is_none(), "{whole_terminal}");
+        let whole_terminal = whole["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["tool_name"] == "terminal")
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            whole_terminal["content"].as_str().unwrap().chars().count(),
+            3_000
+        );
+        assert!(
+            whole_terminal.get("content_truncated").is_none(),
+            "{whole_terminal}"
+        );
         let (status, refused) = read("tool_preview_chars=0").await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
         gateway.shutdown().await.unwrap();
@@ -1075,33 +1591,68 @@ mod listing_tests {
         for (title, turns) in [("one", 1), ("empty", 0), ("two", 2), ("three", 1)] {
             let chat = library.create_session(None, Some(title)).unwrap();
             let mut history = History::default();
-            history.turns.extend((0..turns).map(|n| turn(&format!("{title} {n}"))));
-            mercury_engine::restore_conversation(&chat.directory, serde_json::to_value(&history).unwrap()).unwrap();
+            history
+                .turns
+                .extend((0..turns).map(|n| turn(&format!("{title} {n}"))));
+            mercury_engine::restore_conversation(
+                &chat.directory,
+                serde_json::to_value(&history).unwrap(),
+            )
+            .unwrap();
             ids.push(chat.id);
         }
-        let gateway = Gateway::start(GatewayConfig::new(dir.path(), mercury_engine::Config {
-            kind: Default::default(),
-            commandcode_env_zdr: None,
-            cliproxyapi: None,
-            base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new(),
-        })).await.unwrap();
+        let gateway = Gateway::start(GatewayConfig::new(
+            dir.path(),
+            mercury_engine::Config {
+                kind: Default::default(),
+                commandcode_env_zdr: None,
+                cliproxyapi: None,
+                base_url: "http://127.0.0.1:1/v1".into(),
+                model: "fixture".into(),
+                api_key: String::new(),
+            },
+        ))
+        .await
+        .unwrap();
         let get = |path: &str| {
             let url = format!("{}{path}", gateway.http_url());
             let token = gateway.token().to_owned();
-            async move { reqwest::Client::new().get(url).bearer_auth(token).send().await.unwrap().json::<Value>().await.unwrap() }
+            async move {
+                reqwest::Client::new()
+                    .get(url)
+                    .bearer_auth(token)
+                    .send()
+                    .await
+                    .unwrap()
+                    .json::<Value>()
+                    .await
+                    .unwrap()
+            }
         };
         let page = get("/api/sessions?min_messages=1&limit=2").await;
         assert_eq!(page["total"], 3, "the empty chat is left out: {page}");
-        let listed: Vec<_> = page["sessions"].as_array().unwrap().iter().map(|row| row["title"].as_str().unwrap().to_owned()).collect();
+        let listed: Vec<_> = page["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["title"].as_str().unwrap().to_owned())
+            .collect();
         assert_eq!(listed, ["three", "two"], "{page}");
         assert_eq!(page["sessions"][1]["message_count"], 4);
         assert_eq!(page["sessions"][1]["preview"], "two 0");
         assert_eq!(get("/api/sessions?limit=100").await["total"], 4);
         assert_eq!(get("/api/sessions?min_messages=3").await["total"], 1);
         let sidebar = get("/api/profiles/sessions/sidebar?recents_limit=1").await;
-        assert_eq!(sidebar["recents"]["sessions"].as_array().unwrap().len(), 1, "{sidebar}");
+        assert_eq!(
+            sidebar["recents"]["sessions"].as_array().unwrap().len(),
+            1,
+            "{sidebar}"
+        );
         assert_eq!(sidebar["messaging"]["total"], 3, "{sidebar}");
-        assert_eq!(sidebar["recents"]["sessions"][0], sidebar["messaging"]["sessions"][0]);
+        assert_eq!(
+            sidebar["recents"]["sessions"][0],
+            sidebar["messaging"]["sessions"][0]
+        );
         gateway.shutdown().await.unwrap();
     }
 }
@@ -1254,15 +1805,20 @@ pub(super) mod mobile {
     mod tests {
         use super::*;
 
-
         #[tokio::test]
         async fn a_profile_installed_from_a_distribution_reports_it() {
             let registry = tempfile::tempdir().unwrap();
             let source = tempfile::tempdir().unwrap();
-            std::fs::write(source.path().join("distribution.yaml"), "name: research\nversion: 1.0.0\n").unwrap();
+            std::fs::write(
+                source.path().join("distribution.yaml"),
+                "name: research\nversion: 1.0.0\n",
+            )
+            .unwrap();
             std::fs::write(source.path().join("SOUL.md"), "Research.\n").unwrap();
             let library = mercury_library::Library::open(registry.path()).unwrap();
-            library.install_distribution(&source.path().to_string_lossy(), Some("desk")).unwrap();
+            library
+                .install_distribution(&source.path().to_string_lossy(), Some("desk"))
+                .unwrap();
             let installed = library.distribution("desk").unwrap().unwrap();
             let gateway = Gateway::start(GatewayConfig::new(
                 registry.path().join("profiles").join("desk"),
@@ -1286,8 +1842,14 @@ pub(super) mod mobile {
                 .unwrap();
             assert_eq!(profile["profiles"][0]["name"], json!("desk"));
             assert_eq!(profile["profiles"][0]["distribution_name"], json!("desk"));
-            assert_eq!(profile["profiles"][0]["distribution_version"], json!("1.0.0"));
-            assert_eq!(profile["profiles"][0]["distribution_source"], json!(installed.source));
+            assert_eq!(
+                profile["profiles"][0]["distribution_version"],
+                json!("1.0.0")
+            );
+            assert_eq!(
+                profile["profiles"][0]["distribution_source"],
+                json!(installed.source)
+            );
         }
 
         #[tokio::test]
@@ -1340,7 +1902,12 @@ pub(super) mod mobile {
                 assert!(rows.is_array(), "{path}");
                 if path == "skills" {
                     assert!(rows[0]["enabled"].is_boolean());
-                    assert!(rows.as_array().unwrap().iter().all(|row| row["provenance"].is_string()));
+                    assert!(
+                        rows.as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|row| row["provenance"].is_string())
+                    );
                     assert_eq!(rows[0]["usage"], 0);
                 }
                 if path == "providers" {

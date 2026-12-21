@@ -34,9 +34,13 @@ fn btw_snapshot(history: &mercury_engine::History) -> String {
         }
     };
     // The summary is pinned: oldest turns drop before it ever does.
-    let summary_line = history.active_summary().map(|summary| format!("SUMMARY: {}", clip(&summary.text)));
+    let summary_line = history
+        .active_summary()
+        .map(|summary| format!("SUMMARY: {}", clip(&summary.text)));
     let budget = BUDGET.saturating_sub(summary_line.as_ref().map_or(0, |line| line.len() + 1));
-    let through = history.active_summary().map_or(0, |summary| summary.through);
+    let through = history
+        .active_summary()
+        .map_or(0, |summary| summary.through);
     let mut lines: Vec<String> = Vec::new();
     for turn in &history.turns[through..] {
         lines.push(format!("USER: {}", clip(&turn.prompt)));
@@ -45,7 +49,8 @@ fn btw_snapshot(history: &mercury_engine::History) -> String {
                 Entry::User { text } => lines.push(format!("USER: {}", clip(text))),
                 Entry::Assistant { text, calls, .. } => {
                     if !calls.is_empty() {
-                        let names: Vec<&str> = calls.iter().map(|call| call.name.as_str()).collect();
+                        let names: Vec<&str> =
+                            calls.iter().map(|call| call.name.as_str()).collect();
                         lines.push(format!("ASSISTANT [called tools: {}]", names.join(", ")));
                     }
                     if !text.trim().is_empty() {
@@ -106,7 +111,11 @@ async fn btw_answer(
     );
     let _foreground = shared.skill_foreground();
     let call = mercury_engine::oneshot_with_options(
-        config, BTW_INSTRUCTIONS, &input, options, Some(BTW_MAX_RESPONSE),
+        config,
+        BTW_INSTRUCTIONS,
+        &input,
+        options,
+        Some(BTW_MAX_RESPONSE),
     );
     match tokio::time::timeout(std::time::Duration::from_secs(180), call).await {
         Ok(Ok(text)) => text,
@@ -133,10 +142,20 @@ impl Shared {
     /// as the stock empty-question check does.
     pub(super) async fn prompt_btw(self: &Arc<Self>, params: &Value, peer: &Peer) -> RpcResult {
         if !peer.canonical {
-            return Err(RpcError::unsupported("Side questions require the native gateway protocol"));
+            return Err(RpcError::unsupported(
+                "Side questions require the native gateway protocol",
+            ));
         }
-        if peer.grant().is_some_and(|grant| !grant.operations.contains(&crate::permissions::SessionOperation::Read)) {
-            return Err(RpcError::new(4403, "permission_denied", "Side questions require permission to read this session"));
+        if peer.grant().is_some_and(|grant| {
+            !grant
+                .operations
+                .contains(&crate::permissions::SessionOperation::Read)
+        }) {
+            return Err(RpcError::new(
+                4403,
+                "permission_denied",
+                "Side questions require permission to read this session",
+            ));
         }
         let session = self.attached(params, peer).await?;
         let raw = match optional_string(params, "text")? {
@@ -153,11 +172,18 @@ impl Shared {
             let view = lock(&session.view);
             peer.check_native_route(&view)?;
             if view.authority.route.peer.is_some() {
-                return Err(RpcError::new(4001, "stale_route", "Side questions require the native route"));
+                return Err(RpcError::new(
+                    4001,
+                    "stale_route",
+                    "Side questions require the native route",
+                ));
             }
-            self.member_session_publication(actor, &summary, &["view_session", "use_session"], || {
-                Ok(btw_snapshot(&view.history))
-            })?
+            self.member_session_publication(
+                actor,
+                &summary,
+                &["view_session", "use_session"],
+                || Ok(btw_snapshot(&view.history)),
+            )?
         };
         let (config, mut options) = {
             let settings = lock(&session.settings);
@@ -176,14 +202,22 @@ impl Shared {
             let text = btw_answer(shared.clone(), config, options, &transcript, &raw).await;
             let summary = lock(&side_session.summary);
             let mut view = lock(&side_session.view);
-            let _ = shared.member_session_publication(actor, &summary, &["view_session", "use_session"], || {
-                shared.emit_scoped_locked(
-                    &side_session, &summary.id, &mut view, "btw.complete",
-                    json!({"task_id": event_task_id, "question": raw, "text": text}),
-                    EventScope::Session,
-                );
-                Ok(())
-            });
+            let _ = shared.member_session_publication(
+                actor,
+                &summary,
+                &["view_session", "use_session"],
+                || {
+                    shared.emit_scoped_locked(
+                        &side_session,
+                        &summary.id,
+                        &mut view,
+                        "btw.complete",
+                        json!({"task_id": event_task_id, "question": raw, "text": text}),
+                        EventScope::Session,
+                    );
+                    Ok(())
+                },
+            );
         });
         Ok(json!({"task_id": task_id}))
     }

@@ -63,7 +63,11 @@ pub(super) fn start(shared: &Arc<Shared>, root: &Path) {
 /// XDG directories, so neither launch gets to choose its own election folder.
 #[cfg(target_os = "linux")]
 fn lease_dir() -> Option<PathBuf> {
-    use std::{ffi::{CStr, OsStr}, os::unix::ffi::OsStrExt, ptr};
+    use std::{
+        ffi::{CStr, OsStr},
+        os::unix::ffi::OsStrExt,
+        ptr,
+    };
 
     // SAFETY: reading the process identity takes no arguments.
     let uid = unsafe { libc::geteuid() };
@@ -74,17 +78,27 @@ fn lease_dir() -> Option<PathBuf> {
         let mut result = ptr::null_mut();
         // SAFETY: the output record, result slot and buffer are valid for the call.
         let code = unsafe {
-            libc::getpwuid_r(uid, &mut record, buffer.as_mut_ptr().cast(), buffer.len(), &mut result)
+            libc::getpwuid_r(
+                uid,
+                &mut record,
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+                &mut result,
+            )
         };
         if code == libc::ERANGE && buffer.len() < 1024 * 1024 {
             buffer.resize(buffer.len() * 2, 0);
             continue;
         }
-        if code != 0 || !ptr::eq(result, &record) { return None; }
+        if code != 0 || !ptr::eq(result, &record) {
+            return None;
+        }
         let offset = record.pw_dir.addr().checked_sub(buffer.as_ptr().addr())?;
         let home = CStr::from_bytes_until_nul(buffer.get(offset..)?).ok()?;
         let home = Path::new(OsStr::from_bytes(home.to_bytes()));
-        return home.is_absolute().then(|| home.join(".local/share/hermesrustdesktop/status-report-leases"));
+        return home
+            .is_absolute()
+            .then(|| home.join(".local/share/hermesrustdesktop/status-report-leases"));
     }
 }
 

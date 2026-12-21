@@ -2,8 +2,8 @@ use super::{RecipientOutcome, types::*};
 
 #[path = "store_effects.rs"]
 mod effect_store;
-pub(super) use effect_store::{OutboundPolicy, eligible_consent, protection_matches};
 use anyhow::{Result, ensure};
+pub(super) use effect_store::{OutboundPolicy, eligible_consent, protection_matches};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{path::Path, sync::Mutex};
@@ -58,7 +58,10 @@ CREATE TABLE IF NOT EXISTS messaging_cooldowns (
 );
 ";
 
-pub(super) struct Store(pub(super) Mutex<Connection>, pub(super) super::media::ProfileAudio);
+pub(super) struct Store(
+    pub(super) Mutex<Connection>,
+    pub(super) super::media::ProfileAudio,
+);
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct Route {
@@ -175,10 +178,7 @@ pub fn key(kind: &str, parts: &impl Serialize) -> Result<String> {
     Ok(id)
 }
 
-pub fn decode<T: DeserializeOwned>(
-    row: &rusqlite::Row<'_>,
-    index: usize,
-) -> rusqlite::Result<T> {
+pub fn decode<T: DeserializeOwned>(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<T> {
     let bytes = row.get_ref(index)?.as_str()?;
     serde_json::from_str(bytes).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
@@ -236,7 +236,10 @@ impl Store {
         connection.execute_batch(super::transport::SCHEMA)?;
         connection.execute_batch(super::wake::TABLES)?;
         connection.execute("DELETE FROM messaging_enrollment", [])?;
-        Ok(Self(Mutex::new(connection), super::media::ProfileAudio::new(root, service)))
+        Ok(Self(
+            Mutex::new(connection),
+            super::media::ProfileAudio::new(root, service),
+        ))
     }
 
     pub fn write<T>(&self, change: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
@@ -457,10 +460,17 @@ impl Store {
         let progress = key("progress", &reply)?;
         self.write(|tx| {
             set_input(tx, route, event, "done", Some("no_final_reply"))?;
-            tx.execute("UPDATE messaging_deliveries SET stage='discarded',reason='progress_ended'
-                WHERE id=?1 AND route=?2 AND stage='pending'", params![progress, route.id])?;
-            if tx.execute("UPDATE messaging_parts SET stage='discarded',reason='progress_ended'
-                WHERE delivery=?1 AND stage='pending'", [&progress])? > 0 {
+            tx.execute(
+                "UPDATE messaging_deliveries SET stage='discarded',reason='progress_ended'
+                WHERE id=?1 AND route=?2 AND stage='pending'",
+                params![progress, route.id],
+            )?;
+            if tx.execute(
+                "UPDATE messaging_parts SET stage='discarded',reason='progress_ended'
+                WHERE delivery=?1 AND stage='pending'",
+                [&progress],
+            )? > 0
+            {
                 finish_delivery(tx, &progress)?;
             }
             effect_store::retire_ended_progress(tx, &route.connection, &progress, 0)
@@ -553,7 +563,11 @@ impl Store {
                 body: DeliveryBody::Reply(Message::text(text)),
             };
             enqueue(tx, &route, None, &intent)?;
-            Ok(if route.blocked { RouteNotificationState::Held } else { RouteNotificationState::Queued })
+            Ok(if route.blocked {
+                RouteNotificationState::Held
+            } else {
+                RouteNotificationState::Queued
+            })
         })
     }
 
@@ -653,10 +667,13 @@ impl Store {
         prompt_cleanup: bool,
     ) -> Result<()> {
         self.write(|tx| {
-            ensure!(tx.execute(
-                "UPDATE messaging_actions SET resolved = ?2 WHERE id = ?1 AND resolved IS NULL",
-                params![action.id, serde_json::to_string(response)?],
-            )? == 1, "Messaging prompt was already decided");
+            ensure!(
+                tx.execute(
+                    "UPDATE messaging_actions SET resolved = ?2 WHERE id = ?1 AND resolved IS NULL",
+                    params![action.id, serde_json::to_string(response)?],
+                )? == 1,
+                "Messaging prompt was already decided"
+            );
             if prompt_cleanup {
                 effect_store::retire_decided_prompt(tx, &route.connection, &action.id)?;
             }
@@ -664,7 +681,10 @@ impl Store {
             // specific input without assuming the engine accepted its reply.
             set_input(tx, route, event, "pending", Some("approval_claimed"))?;
             // Refuse a decision that expired while waiting for the database.
-            ensure!(action.expires > chrono::Utc::now().timestamp_millis(), "Messaging prompt expired");
+            ensure!(
+                action.expires > chrono::Utc::now().timestamp_millis(),
+                "Messaging prompt expired"
+            );
             Ok(())
         })
     }
@@ -676,23 +696,37 @@ impl Store {
         attempt: &SendAttempt,
     ) -> Result<Option<PendingDelivery>> {
         self.read(|db| {
-            Ok(db.query_row(
-                "SELECT d.intent,d.route,d.sender FROM messaging_deliveries d
+            Ok(db
+                .query_row(
+                    "SELECT d.intent,d.route,d.sender FROM messaging_deliveries d
                  JOIN messaging_parts p ON p.delivery=d.id
                  WHERE d.connection=?1 AND d.id=?2 AND d.stage='planned' AND p.ordinal=?3
                    AND p.attempt=?4 AND p.generation=?5 AND p.stage='sending'",
-                params![connection, attempt.delivery_id, attempt.part, attempt.attempt, generation],
-                |row| Ok(PendingDelivery {
-                    intent: decode(row, 0)?,
-                    route: row.get(1)?,
-                    sender: optional_decode(row, 2)?,
-                    planned: true,
-                }),
-            ).optional()?)
+                    params![
+                        connection,
+                        attempt.delivery_id,
+                        attempt.part,
+                        attempt.attempt,
+                        generation
+                    ],
+                    |row| {
+                        Ok(PendingDelivery {
+                            intent: decode(row, 0)?,
+                            route: row.get(1)?,
+                            sender: optional_decode(row, 2)?,
+                            planned: true,
+                        })
+                    },
+                )
+                .optional()?)
         })
     }
 
-    pub(super) fn ready_deliveries(&self, connection: &str, now: i64) -> Result<Vec<PendingDelivery>> {
+    pub(super) fn ready_deliveries(
+        &self,
+        connection: &str,
+        now: i64,
+    ) -> Result<Vec<PendingDelivery>> {
         let db = crate::lock(&self.0);
         db.execute(
             "UPDATE messaging_deliveries SET stage='discarded',reason='fetch_expired'
@@ -755,7 +789,16 @@ impl Store {
         policy: &OutboundPolicy,
         recover_uncertain: bool,
     ) -> Result<Option<SendAttempt>> {
-        self.write(|tx| effect_store::claim(tx,connection,generation,pending,policy,recover_uncertain))
+        self.write(|tx| {
+            effect_store::claim(
+                tx,
+                connection,
+                generation,
+                pending,
+                policy,
+                recover_uncertain,
+            )
+        })
     }
 
     pub(super) fn recheck(
@@ -766,7 +809,7 @@ impl Store {
         send: &SendAttempt,
         policy: &OutboundPolicy,
     ) -> Result<bool> {
-        self.write(|tx| effect_store::recheck(tx,connection,generation,pending,send,policy))
+        self.write(|tx| effect_store::recheck(tx, connection, generation, pending, send, policy))
     }
 
     pub fn release(&self, connection: &str, generation: &str, attempt: &SendAttempt) -> Result<()> {
@@ -801,10 +844,17 @@ impl Store {
         prompt_cleanup: bool,
     ) -> Result<bool> {
         self.write(|tx| {
-            effect_store::record(tx, connection, generation, id, attempt, result, prompt_cleanup)
+            effect_store::record(
+                tx,
+                connection,
+                generation,
+                id,
+                attempt,
+                result,
+                prompt_cleanup,
+            )
         })
     }
-
 
     pub fn reconcile(
         &self,
@@ -926,8 +976,8 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for status in &mut items {
             if let Some(part) = status.part {
-                status.provider_status = effect_store::provider_status(&db,&status.id,part)?;
-                status.recipients = effect_store::status_outcomes(&db,&status.id,part)?;
+                status.provider_status = effect_store::provider_status(&db, &status.id, part)?;
+                status.recipients = effect_store::status_outcomes(&db, &status.id, part)?;
             }
         }
         Ok(items)
@@ -949,7 +999,8 @@ impl Store {
             .query_map([], |row| {
                 let id: String = row.get(0)?;
                 Ok(InputStatus {
-                    provenance: super::observations::is_observation(&id).then_some("connection_observation"),
+                    provenance: super::observations::is_observation(&id)
+                        .then_some("connection_observation"),
                     id,
                     connection: row.get(1)?,
                     route: row.get(2)?,
@@ -1017,11 +1068,7 @@ pub(super) fn read_checkpoint(
     .optional()
 }
 
-pub fn check_advance(
-    db: &Connection,
-    connection: &str,
-    advance: Option<&Advance>,
-) -> Result<bool> {
+pub fn check_advance(db: &Connection, connection: &str, advance: Option<&Advance>) -> Result<bool> {
     Ok(match advance {
         Some(a) => read_checkpoint(db, connection, &a.stream)? == a.previous,
         None => true,
@@ -1033,7 +1080,9 @@ pub fn write_advance(
     connection: &str,
     advance: Option<&Advance>,
 ) -> Result<Option<String>> {
-    let Some(a) = advance else { return Ok(None); };
+    let Some(a) = advance else {
+        return Ok(None);
+    };
     db.execute(
         "INSERT INTO messaging_checkpoints (connection,stream,value) VALUES (?1,?2,?3)
          ON CONFLICT(connection,stream) DO UPDATE SET value = excluded.value",
@@ -1047,17 +1096,33 @@ pub fn intake_receipt(
     connection: &str,
     event: &str,
 ) -> Result<Option<IntakeReceipt>> {
-    Ok(db.query_row(
-        "SELECT route,disposition FROM messaging_ingress WHERE connection = ?1 AND event = ?2",
-        params![connection,event],
-        |row| Ok(IntakeReceipt { id: event.to_owned(), route: row.get(0)?,
-            disposition: decode(row, 1)?, repeated: false }),
-    ).optional()?)
+    Ok(db
+        .query_row(
+            "SELECT route,disposition FROM messaging_ingress WHERE connection = ?1 AND event = ?2",
+            params![connection, event],
+            |row| {
+                Ok(IntakeReceipt {
+                    id: event.to_owned(),
+                    route: row.get(0)?,
+                    disposition: decode(row, 1)?,
+                    repeated: false,
+                })
+            },
+        )
+        .optional()?)
 }
 
 pub(super) fn fingerprint(event: &InboundEvent) -> Result<String> {
     // Roles and mention evidence can change across a redelivery.
-    key("event", &(&event.room, &event.sender.id, &event.reply_anchor, &event.body))
+    key(
+        "event",
+        &(
+            &event.room,
+            &event.sender.id,
+            &event.reply_anchor,
+            &event.body,
+        ),
+    )
 }
 
 pub(super) fn append(
@@ -1067,7 +1132,11 @@ pub(super) fn append(
     candidate: Candidate,
     preparing: bool,
 ) -> Result<IntakeReceipt> {
-    let Candidate { mut event, decision, protection } = candidate;
+    let Candidate {
+        mut event,
+        decision,
+        protection,
+    } = candidate;
     if let Some(id) = super::input_aliases::event_target(tx, connection, &event.id)? {
         event.id = id;
     }
@@ -1082,27 +1151,49 @@ pub(super) fn append(
     };
     // A muted chat drops a person's ordinary message at arrival; commands still pierce it.
     let decision = match decision {
-        Ok(route) if matches!(event.body, InboundBody::Message(_))
-            && super::mutes::muted(tx, connection, &route.room, super::runtime::now())? => Err(Disposition::Muted),
+        Ok(route)
+            if matches!(event.body, InboundBody::Message(_))
+                && super::mutes::muted(tx, connection, &route.room, super::runtime::now())? =>
+        {
+            Err(Disposition::Muted)
+        }
         decision => decision,
     };
     let (route, disposition, input, stage) = match decision {
         Ok(route) => {
             if let Some(class) = &protection {
-                super::protection::pin_input(tx, connection, &event.id, &event.room, &event.sender.id, class)?;
+                super::protection::pin_input(
+                    tx,
+                    connection,
+                    &event.id,
+                    &event.room,
+                    &event.sender.id,
+                    class,
+                )?;
             }
             tx.execute(
                 "INSERT OR IGNORE INTO messaging_routes (id,connection,room) VALUES (?1,?2,?3)",
                 params![route.id, connection, serde_json::to_string(&route.room)?],
             )?;
-            if matches!(event.body, InboundBody::Command(super::Command::Background { .. })) {
+            if matches!(
+                event.body,
+                InboundBody::Command(super::Command::Background { .. })
+            ) {
                 super::commands::record_invocation(
-                    tx, &route, &event.id, &event.sender.id, super::InvocationOutcome::BackgroundQueued,
+                    tx,
+                    &route,
+                    &event.id,
+                    &event.sender.id,
+                    super::InvocationOutcome::BackgroundQueued,
                 )?;
             }
             (
                 Some(route.id),
-                if preparing { Disposition::Deferred } else { Disposition::Accepted },
+                if preparing {
+                    Disposition::Deferred
+                } else {
+                    Disposition::Accepted
+                },
                 Some(serde_json::to_string(&event)?),
                 if preparing { "preparing" } else { "pending" },
             )
@@ -1124,7 +1215,10 @@ pub(super) fn append(
 }
 
 pub fn ingress_replay(
-    tx: &Connection, connection: &str, event: &str, identity: &str,
+    tx: &Connection,
+    connection: &str,
+    event: &str,
+    identity: &str,
 ) -> Result<Option<IntakeReceipt>> {
     let existing = tx.query_row(
         "SELECT fingerprint,route,disposition FROM messaging_ingress WHERE connection = ?1 AND event = ?2",
@@ -1160,7 +1254,9 @@ pub(super) fn attachment_decision(
     event: &InboundEvent,
     decision: Result<Route, Disposition>,
 ) -> Result<Result<Route, Disposition>> {
-    let Ok(route) = decision else { return Ok(decision) };
+    let Ok(route) = decision else {
+        return Ok(decision);
+    };
     if let InboundBody::Message(message) = &event.body
         && !message.attachments.is_empty()
     {
@@ -1202,15 +1298,31 @@ pub fn install_plan(
         return Ok(true);
     }
     for (index, part) in parts.iter().enumerate() {
-        let stage = if part.effect.attachment_fallback_for.is_some() { "standby" } else { "pending" };
-        tx.execute("INSERT INTO messaging_parts (delivery,ordinal,body,stage) VALUES (?1,?2,?3,?4)",
-            params![id, i64::try_from(index)?, serde_json::to_string(part)?, stage])?;
+        let stage = if part.effect.attachment_fallback_for.is_some() {
+            "standby"
+        } else {
+            "pending"
+        };
+        tx.execute(
+            "INSERT INTO messaging_parts (delivery,ordinal,body,stage) VALUES (?1,?2,?3,?4)",
+            params![
+                id,
+                i64::try_from(index)?,
+                serde_json::to_string(part)?,
+                stage
+            ],
+        )?;
         effect_store::register_operation(tx, connection, id, u32::try_from(index)?, part)?;
     }
     Ok(true)
 }
 
-pub(super) fn enqueue_reply(tx: &rusqlite::Transaction<'_>, route: &Route, event: &InboundEvent, intent: &DeliveryIntent) -> Result<()> {
+pub(super) fn enqueue_reply(
+    tx: &rusqlite::Transaction<'_>,
+    route: &Route,
+    event: &InboundEvent,
+    intent: &DeliveryIntent,
+) -> Result<()> {
     enqueue(tx, route, Some(&event.sender), intent)?;
     effect_store::source(tx, intent, &event.id)?;
     super::profile::link_resource_delivery(tx, &route.connection, &event.id, &intent.id)
@@ -1289,11 +1401,26 @@ mod closed_prompt_tests {
                 ).unwrap();
             }
         }
-        store.close_actions("session", &["request-1".to_owned()]).unwrap();
-        let decided = |id: &str| crate::lock(&store.0)
-            .query_row("SELECT resolved IS NOT NULL FROM messaging_actions WHERE id = ?1", [id], |row| row.get::<_, bool>(0)).unwrap();
-        assert!(decided("action-1"), "a click on the expired prompt is refused as already decided");
-        assert!(!decided("action-2"), "another request's prompt still answers");
+        store
+            .close_actions("session", &["request-1".to_owned()])
+            .unwrap();
+        let decided = |id: &str| {
+            crate::lock(&store.0)
+                .query_row(
+                    "SELECT resolved IS NOT NULL FROM messaging_actions WHERE id = ?1",
+                    [id],
+                    |row| row.get::<_, bool>(0),
+                )
+                .unwrap()
+        };
+        assert!(
+            decided("action-1"),
+            "a click on the expired prompt is refused as already decided"
+        );
+        assert!(
+            !decided("action-2"),
+            "another request's prompt still answers"
+        );
     }
 }
 
@@ -1302,16 +1429,28 @@ mod route_notification_tests {
     use super::*;
 
     fn route(store: &Store, blocked: bool) -> Route {
-        let route = Route::new("connection", Room {
-            kind: RoomKind::Direct, chat: "scheduled-output".into(), thread: None,
-        }, None).unwrap();
-        store.write(|tx| {
-            super::super::routes::insert_route(tx, &route)?;
-            if blocked {
-                tx.execute("UPDATE messaging_routes SET blocked=1 WHERE id=?1", [&route.id])?;
-            }
-            Ok(())
-        }).unwrap();
+        let route = Route::new(
+            "connection",
+            Room {
+                kind: RoomKind::Direct,
+                chat: "scheduled-output".into(),
+                thread: None,
+            },
+            None,
+        )
+        .unwrap();
+        store
+            .write(|tx| {
+                super::super::routes::insert_route(tx, &route)?;
+                if blocked {
+                    tx.execute(
+                        "UPDATE messaging_routes SET blocked=1 WHERE id=?1",
+                        [&route.id],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
         route
     }
 
@@ -1320,11 +1459,16 @@ mod route_notification_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         assert_eq!(
-            store.enqueue_route_notification("missing", "notification-run", "output".into()).unwrap(),
+            store
+                .enqueue_route_notification("missing", "notification-run", "output".into())
+                .unwrap(),
             RouteNotificationState::Missing,
         );
         let deliveries: i64 = crate::lock(&store.0)
-            .query_row("SELECT COUNT(*) FROM messaging_deliveries", [], |row| row.get(0)).unwrap();
+            .query_row("SELECT COUNT(*) FROM messaging_deliveries", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
         assert_eq!(deliveries, 0);
     }
 
@@ -1334,25 +1478,40 @@ mod route_notification_tests {
         let store = Store::open(dir.path()).unwrap();
         let route = route(&store, true);
         assert_eq!(
-            store.enqueue_route_notification(&route.id, "notification-run", "original output".into()).unwrap(),
+            store
+                .enqueue_route_notification(&route.id, "notification-run", "original output".into())
+                .unwrap(),
             RouteNotificationState::Held,
         );
         assert_eq!(
-            store.enqueue_route_notification(&route.id, "notification-run", "bounded output".into()).unwrap(),
+            store
+                .enqueue_route_notification(&route.id, "notification-run", "bounded output".into())
+                .unwrap(),
             RouteNotificationState::Held,
         );
-        crate::lock(&store.0).execute(
-            "UPDATE messaging_deliveries SET stage='sent' WHERE id='notification-run'", [],
-        ).unwrap();
+        crate::lock(&store.0)
+            .execute(
+                "UPDATE messaging_deliveries SET stage='sent' WHERE id='notification-run'",
+                [],
+            )
+            .unwrap();
         assert_eq!(
-            store.enqueue_route_notification(&route.id, "notification-run", "bounded output".into()).unwrap(),
+            store
+                .enqueue_route_notification(&route.id, "notification-run", "bounded output".into())
+                .unwrap(),
             RouteNotificationState::Queued,
         );
-        let intent: DeliveryIntent = crate::lock(&store.0).query_row(
-            "SELECT intent FROM messaging_deliveries WHERE id='notification-run'", [],
-            |row| decode(row, 0),
-        ).unwrap();
-        assert_eq!(intent.body, DeliveryBody::Reply(Message::text("original output")));
+        let intent: DeliveryIntent = crate::lock(&store.0)
+            .query_row(
+                "SELECT intent FROM messaging_deliveries WHERE id='notification-run'",
+                [],
+                |row| decode(row, 0),
+            )
+            .unwrap();
+        assert_eq!(
+            intent.body,
+            DeliveryBody::Reply(Message::text("original output"))
+        );
     }
 
     #[test]
@@ -1360,11 +1519,30 @@ mod route_notification_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let first = route(&store, false);
-        let second = Route::new("connection", Room {
-            kind: RoomKind::Direct, chat: "other-scheduled-output".into(), thread: None,
-        }, None).unwrap();
-        store.write(|tx| super::super::routes::insert_route(tx, &second)).unwrap();
-        store.enqueue_route_notification(&first.id, "notification-run", "original output".into()).unwrap();
-        assert!(store.enqueue_route_notification(&second.id, "notification-run", "redirected output".into()).is_err());
+        let second = Route::new(
+            "connection",
+            Room {
+                kind: RoomKind::Direct,
+                chat: "other-scheduled-output".into(),
+                thread: None,
+            },
+            None,
+        )
+        .unwrap();
+        store
+            .write(|tx| super::super::routes::insert_route(tx, &second))
+            .unwrap();
+        store
+            .enqueue_route_notification(&first.id, "notification-run", "original output".into())
+            .unwrap();
+        assert!(
+            store
+                .enqueue_route_notification(
+                    &second.id,
+                    "notification-run",
+                    "redirected output".into()
+                )
+                .is_err()
+        );
     }
 }

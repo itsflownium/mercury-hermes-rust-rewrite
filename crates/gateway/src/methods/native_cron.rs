@@ -1,6 +1,5 @@
 use super::*;
 
-
 impl Shared {
     /// Upstream `cron.submit` admits one firing of a named job under a caller-chosen
     /// `request_id` (idempotent per identity, like `cron.trigger`). Without a
@@ -8,16 +7,21 @@ impl Shared {
     /// `cron.manage` create and returned in its row shape.
     pub(super) async fn native_cron_submit(self: &Arc<Self>, params: &Value) -> RpcResult {
         if let Some(request_id) = optional_string(params, "request_id")? {
-            let job_id = optional_string(params, "job_id")?.filter(|value| !value.is_empty())
-                .ok_or_else(|| RpcError::invalid("job_id is required"))?.to_owned();
+            let job_id = optional_string(params, "job_id")?
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| RpcError::invalid("job_id is required"))?
+                .to_owned();
             // The store caps trigger identities at 200 bytes; refuse here
             // as invalid_params instead of passing the caller's identity
             // through to fail as an internal error.
             if request_id.is_empty() || request_id.len() > 200 {
-                return Err(RpcError::invalid("request_id must be between 1 and 200 bytes"));
+                return Err(RpcError::invalid(
+                    "request_id must be between 1 and 200 bytes",
+                ));
             }
             if let Some(extra) = params.get("extra_prompt")
-                && !extra.is_null() && extra.as_str().is_none()
+                && !extra.is_null()
+                && extra.as_str().is_none()
             {
                 return Err(RpcError::invalid("extra_prompt must be a string"));
             }
@@ -26,41 +30,82 @@ impl Shared {
             let claim = {
                 let _admissions = lock(&self.admissions);
                 self.require_admission()?;
-                self.scheduler.claim_gateway_now_with_extra(&job_id, &request_id, chrono::Utc::now(), extra_prompt.as_deref()).map_err(cron_rpc_error)?
+                self.scheduler
+                    .claim_gateway_now_with_extra(
+                        &job_id,
+                        &request_id,
+                        chrono::Utc::now(),
+                        extra_prompt.as_deref(),
+                    )
+                    .map_err(cron_rpc_error)?
             };
             self.scheduler_notify.notify_one();
             let run = tokio::time::timeout(Duration::from_secs(10), async {
                 loop {
-                    let run = self.scheduler.runs(&job_id)?.into_iter()
-                        .find(|run| run.id == claim.run.id).context("Run no longer exists")?;
+                    let run = self
+                        .scheduler
+                        .runs(&job_id)?
+                        .into_iter()
+                        .find(|run| run.id == claim.run.id)
+                        .context("Run no longer exists")?;
                     if run.gateway_session.is_some() || !run.status.live() {
                         return Ok::<_, anyhow::Error>(run);
                     }
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
-            }).await.map_err(|_| RpcError::internal("Scheduler has not bound this run yet; retry with the same request_id"))?
-                .map_err(cron_rpc_error)?;
-            return Ok(json!({"session_id":run.gateway_session,"admission_id":run.id,"run_id":run.id,
-                "job_id":job_id,"request_id":request_id,"status":cron_run_status(&run),"job":cron_job_row(&claim.job)}));
+            })
+            .await
+            .map_err(|_| {
+                RpcError::internal(
+                    "Scheduler has not bound this run yet; retry with the same request_id",
+                )
+            })?
+            .map_err(cron_rpc_error)?;
+            return Ok(
+                json!({"session_id":run.gateway_session,"admission_id":run.id,"run_id":run.id,
+                "job_id":job_id,"request_id":request_id,"status":cron_run_status(&run),"job":cron_job_row(&claim.job)}),
+            );
         }
-        if params.get("prompt").is_none() && params.get("schedule").is_none() && params.get("name").is_none() {
-            return Err(RpcError::invalid("job_id and request_id are required to admit a firing, or prompt/schedule to create a job"));
-        }
-        let deliver = optional_string(params, "deliver")?.unwrap_or("local").to_owned();
-        if let Some(route) = deliver.strip_prefix("channel:")
-            && !self.messaging.authorized_route(route).map_err(RpcError::internal)?
+        if params.get("prompt").is_none()
+            && params.get("schedule").is_none()
+            && params.get("name").is_none()
         {
-            return Err(RpcError::invalid("Choose a route on this profile's messaging gateway"));
+            return Err(RpcError::invalid(
+                "job_id and request_id are required to admit a firing, or prompt/schedule to create a job",
+            ));
+        }
+        let deliver = optional_string(params, "deliver")?
+            .unwrap_or("local")
+            .to_owned();
+        if let Some(route) = deliver.strip_prefix("channel:")
+            && !self
+                .messaging
+                .authorized_route(route)
+                .map_err(RpcError::internal)?
+        {
+            return Err(RpcError::invalid(
+                "Choose a route on this profile's messaging gateway",
+            ));
         }
         let repeat = match &params["repeat"] {
             Value::Null => None,
-            value => Some(value.as_u64().and_then(|n| u32::try_from(n).ok())
-                .ok_or_else(|| RpcError::invalid("repeat must be a whole number of runs up to 4294967295"))?),
+            value => Some(
+                value
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| {
+                        RpcError::invalid("repeat must be a whole number of runs up to 4294967295")
+                    })?,
+            ),
         };
         let grace_minutes = match &params["grace_minutes"] {
             Value::Null => None,
-            value => Some(value.as_u64().and_then(|n| u32::try_from(n).ok())
-                .ok_or_else(|| RpcError::invalid("grace_minutes must be a whole number"))?),
+            value => Some(
+                value
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| RpcError::invalid("grace_minutes must be a whole number"))?,
+            ),
         };
         let flag = |name: &str| -> std::result::Result<Option<bool>, RpcError> {
             match &params[name] {
@@ -71,10 +116,18 @@ impl Shared {
         };
         let draft = cron::Draft {
             deliver,
-            name: optional_string(params, "name")?.unwrap_or_default().to_owned(),
-            prompt: optional_string(params, "prompt")?.unwrap_or_default().to_owned(),
-            schedule: optional_string(params, "schedule")?.unwrap_or("0 9 * * *").to_owned(),
-            timezone: optional_string(params, "timezone")?.unwrap_or("UTC").to_owned(),
+            name: optional_string(params, "name")?
+                .unwrap_or_default()
+                .to_owned(),
+            prompt: optional_string(params, "prompt")?
+                .unwrap_or_default()
+                .to_owned(),
+            schedule: optional_string(params, "schedule")?
+                .unwrap_or("0 9 * * *")
+                .to_owned(),
+            timezone: optional_string(params, "timezone")?
+                .unwrap_or("UTC")
+                .to_owned(),
             workdir: optional_string(params, "workdir")?.map(PathBuf::from),
             model: optional_string(params, "model")?.map(str::to_owned),
             provider: optional_string(params, "provider")?.map(str::to_owned),
@@ -82,9 +135,13 @@ impl Shared {
             grace_minutes,
             catch_up: flag("catch_up")?,
             paused: flag("paused")?.unwrap_or(false),
-            script: optional_string(params, "script")?.unwrap_or_default().to_owned(),
+            script: optional_string(params, "script")?
+                .unwrap_or_default()
+                .to_owned(),
             no_agent: flag("no_agent")?.unwrap_or(false),
-            monitor: optional_string(params, "monitor")?.unwrap_or_default().to_owned(),
+            monitor: optional_string(params, "monitor")?
+                .unwrap_or_default()
+                .to_owned(),
             required_skills: Vec::new(),
         };
         let draft_id = optional_string(params, "draft_id")?.map(str::to_owned);
@@ -96,11 +153,17 @@ impl Shared {
     /// Create a job from a draft. `draft_id` names one paused draft: a repeat of the save answers
     /// with the job the first attempt created, a changed, resumed or deleted one is a conflict, and
     /// a key more than a day old with no job is expired.
-    async fn create_cron_job(&self, draft: cron::Draft, draft_id: Option<String>) -> std::result::Result<cron::Job, RpcError> {
+    async fn create_cron_job(
+        &self,
+        draft: cron::Draft,
+        draft_id: Option<String>,
+    ) -> std::result::Result<cron::Job, RpcError> {
         if let Some(key) = &draft_id
             && !(cron::is_draft_key(key) && draft.paused)
         {
-            return Err(RpcError::invalid("draft_id must be a lowercase UUIDv7 sent with paused: true"));
+            return Err(RpcError::invalid(
+                "draft_id must be a lowercase UUIDv7 sent with paused: true",
+            ));
         }
         let store = self.scheduler.clone();
         tokio::task::spawn_blocking(move || match draft_id {
@@ -126,34 +189,58 @@ impl Shared {
         let admission_id = optional_string(params, "admission_id")?;
         let session_id = optional_string(params, "session_id")?;
         if admission_id.is_some() || session_id.is_some() {
-            let admission_id = admission_id.ok_or_else(|| RpcError::invalid("admission_id is required"))?.to_owned();
-            let session_id = session_id.ok_or_else(|| RpcError::invalid("session_id is required"))?.to_owned();
+            let admission_id = admission_id
+                .ok_or_else(|| RpcError::invalid("admission_id is required"))?
+                .to_owned();
+            let session_id = session_id
+                .ok_or_else(|| RpcError::invalid("session_id is required"))?
+                .to_owned();
             let store = self.scheduler.clone();
             let found = tokio::task::spawn_blocking(move || cron_admission(&store, &admission_id))
-                .await.map_err(|_| RpcError::internal("Cron status failed"))?.map_err(cron_rpc_error)?;
+                .await
+                .map_err(|_| RpcError::internal("Cron status failed"))?
+                .map_err(cron_rpc_error)?;
             let Some((run, job)) = found else {
-                return Err(RpcError::new(4403, "permission_denied", "Permission denied"));
+                return Err(RpcError::new(
+                    4403,
+                    "permission_denied",
+                    "Permission denied",
+                ));
             };
             if run.gateway_session.as_deref() != Some(session_id.as_str()) {
-                return Err(RpcError::new(4403, "permission_denied", "Permission denied"));
+                return Err(RpcError::new(
+                    4403,
+                    "permission_denied",
+                    "Permission denied",
+                ));
             }
             return Ok(cron_status_shape(&run, job.as_ref()));
         }
         let wanted = optional_string(params, "job_id")?
-            .ok_or_else(|| RpcError::invalid("job_id, or session_id and admission_id, are required"))?.to_owned();
+            .ok_or_else(|| {
+                RpcError::invalid("job_id, or session_id and admission_id, are required")
+            })?
+            .to_owned();
         let run_id = optional_string(params, "run_id")?.map(str::to_owned);
         let store = self.scheduler.clone();
-        let found = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<(cron::Job, Vec<cron::Run>)>> {
-            match cron_find_job(&store, &wanted) {
-                Ok(job) => {
-                    let mut runs = store.runs(&job.id)?;
-                    if let Some(id) = run_id { runs.retain(|run| run.id == id); }
-                    Ok(Some((job, runs)))
+        let found = tokio::task::spawn_blocking(
+            move || -> anyhow::Result<Option<(cron::Job, Vec<cron::Run>)>> {
+                match cron_find_job(&store, &wanted) {
+                    Ok(job) => {
+                        let mut runs = store.runs(&job.id)?;
+                        if let Some(id) = run_id {
+                            runs.retain(|run| run.id == id);
+                        }
+                        Ok(Some((job, runs)))
+                    }
+                    Err(error) if error.to_string().starts_with("No such job") => Ok(None),
+                    Err(error) => Err(error),
                 }
-                Err(error) if error.to_string().starts_with("No such job") => Ok(None),
-                Err(error) => Err(error),
-            }
-        }).await.map_err(|_| RpcError::internal("Cron status failed"))?.map_err(cron_rpc_error)?;
+            },
+        )
+        .await
+        .map_err(|_| RpcError::internal("Cron status failed"))?
+        .map_err(cron_rpc_error)?;
         let Some((job, runs)) = found else {
             return Err(RpcError::new(4004, "not_found", "Scheduled job not found"));
         };
@@ -176,16 +263,28 @@ impl Shared {
         let admission_id = optional_string(params, "admission_id")?;
         let session_id = optional_string(params, "session_id")?;
         if session_id.is_some() {
-            let admission_id = admission_id.ok_or_else(|| RpcError::invalid("admission_id is required"))?.to_owned();
+            let admission_id = admission_id
+                .ok_or_else(|| RpcError::invalid("admission_id is required"))?
+                .to_owned();
             let session_id = session_id.unwrap().to_owned();
             let store = self.scheduler.clone();
             let found = tokio::task::spawn_blocking(move || cron_admission(&store, &admission_id))
-                .await.map_err(|_| RpcError::internal("Cron cancel failed"))?.map_err(cron_rpc_error)?;
+                .await
+                .map_err(|_| RpcError::internal("Cron cancel failed"))?
+                .map_err(cron_rpc_error)?;
             let Some((run, _)) = found else {
-                return Err(RpcError::new(4403, "permission_denied", "Permission denied"));
+                return Err(RpcError::new(
+                    4403,
+                    "permission_denied",
+                    "Permission denied",
+                ));
             };
             if run.gateway_session.as_deref() != Some(session_id.as_str()) {
-                return Err(RpcError::new(4403, "permission_denied", "Permission denied"));
+                return Err(RpcError::new(
+                    4403,
+                    "permission_denied",
+                    "Permission denied",
+                ));
             }
             let store = self.scheduler.clone();
             let run_id = run.id.clone();
@@ -196,13 +295,18 @@ impl Shared {
         if let Some(run_id) = optional_string(params, "run_id")?.or(admission_id) {
             let run_id = run_id.to_owned();
             let store = self.scheduler.clone();
-            let updated = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<cron::Run>> {
-                let Some(run) = store.all_runs()?.into_iter().find(|run| run.id == run_id) else {
-                    return Ok(None);
-                };
-                store.cancel(&run.id)?;
-                Ok(store.all_runs()?.into_iter().find(|run| run.id == run_id))
-            }).await.map_err(|_| RpcError::internal("Cron cancel failed"))?.map_err(cron_rpc_error)?;
+            let updated =
+                tokio::task::spawn_blocking(move || -> anyhow::Result<Option<cron::Run>> {
+                    let Some(run) = store.all_runs()?.into_iter().find(|run| run.id == run_id)
+                    else {
+                        return Ok(None);
+                    };
+                    store.cancel(&run.id)?;
+                    Ok(store.all_runs()?.into_iter().find(|run| run.id == run_id))
+                })
+                .await
+                .map_err(|_| RpcError::internal("Cron cancel failed"))?
+                .map_err(cron_rpc_error)?;
             let Some(run) = updated else {
                 return Err(RpcError::new(4004, "not_found", "Run not found"));
             };
@@ -211,22 +315,34 @@ impl Shared {
                 "status":cron_admission_status(&run.status),"run_status":cron_run_status(&run)}));
         }
         let wanted = optional_string(params, "job_id")?
-            .ok_or_else(|| RpcError::invalid("job_id, run_id, or session_id and admission_id, are required"))?.to_owned();
+            .ok_or_else(|| {
+                RpcError::invalid("job_id, run_id, or session_id and admission_id, are required")
+            })?
+            .to_owned();
         let store = self.scheduler.clone();
-        let cancelled = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<(String, Vec<String>)>> {
-            match cron_find_job(&store, &wanted) {
-                Ok(job) => {
-                    let live: Vec<String> = store.runs(&job.id)?.into_iter()
-                        .filter(|run| run.status.live()).map(|run| run.id).collect();
-                    for run_id in &live {
-                        store.cancel(run_id)?;
+        let cancelled = tokio::task::spawn_blocking(
+            move || -> anyhow::Result<Option<(String, Vec<String>)>> {
+                match cron_find_job(&store, &wanted) {
+                    Ok(job) => {
+                        let live: Vec<String> = store
+                            .runs(&job.id)?
+                            .into_iter()
+                            .filter(|run| run.status.live())
+                            .map(|run| run.id)
+                            .collect();
+                        for run_id in &live {
+                            store.cancel(run_id)?;
+                        }
+                        Ok(Some((job.id, live)))
                     }
-                    Ok(Some((job.id, live)))
+                    Err(error) if error.to_string().starts_with("No such job") => Ok(None),
+                    Err(error) => Err(error),
                 }
-                Err(error) if error.to_string().starts_with("No such job") => Ok(None),
-                Err(error) => Err(error),
-            }
-        }).await.map_err(|_| RpcError::internal("Cron cancel failed"))?.map_err(cron_rpc_error)?;
+            },
+        )
+        .await
+        .map_err(|_| RpcError::internal("Cron cancel failed"))?
+        .map_err(cron_rpc_error)?;
         let Some((job_id, run_ids)) = cancelled else {
             return Err(RpcError::new(4004, "not_found", "Scheduled job not found"));
         };
@@ -240,40 +356,62 @@ impl Shared {
     /// missing or deleted, skipping uncertain admissions exactly like the scheduler.
     pub(super) async fn native_cron_recover(self: &Arc<Self>, params: &Value) -> RpcResult {
         if params.get("job_id").is_some_and(|value| !value.is_null())
-            || params.get("request_id").is_some_and(|value| !value.is_null())
+            || params
+                .get("request_id")
+                .is_some_and(|value| !value.is_null())
         {
-            let job_id = optional_string(params, "job_id")?.filter(|value| !value.is_empty())
-                .ok_or_else(|| RpcError::invalid("job_id is required"))?.to_owned();
-            let request_id = optional_string(params, "request_id")?.filter(|value| !value.is_empty())
-                .ok_or_else(|| RpcError::invalid("request_id is required"))?.to_owned();
+            let job_id = optional_string(params, "job_id")?
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| RpcError::invalid("job_id is required"))?
+                .to_owned();
+            let request_id = optional_string(params, "request_id")?
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| RpcError::invalid("request_id is required"))?
+                .to_owned();
             if let Some(extra) = params.get("extra_prompt")
-                && !extra.is_null() && extra.as_str().is_none()
+                && !extra.is_null()
+                && extra.as_str().is_none()
             {
                 return Err(RpcError::invalid("extra_prompt must be a string"));
             }
             let store = self.scheduler.clone();
             let (job_id_for_find, request_for_find) = (job_id.clone(), request_id.clone());
-            let found = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<(cron::Run, Option<cron::Job>)>> {
-                let Some(run) = store.all_runs()?.into_iter()
-                    .find(|run| run.job_id == job_id_for_find && run.gateway_request_id.as_deref() == Some(request_for_find.as_str()))
-                else {
-                    return Ok(None);
-                };
-                let job = match run.gateway_job.as_ref().map(|job| (**job).clone()) {
-                    Some(job) => Some(job),
-                    None => store.jobs()?.into_iter().find(|job| job.id == run.job_id),
-                };
-                Ok(Some((run, job)))
-            }).await.map_err(|_| RpcError::internal("Cron recover failed"))?.map_err(cron_rpc_error)?;
+            let found = tokio::task::spawn_blocking(
+                move || -> anyhow::Result<Option<(cron::Run, Option<cron::Job>)>> {
+                    let Some(run) = store.all_runs()?.into_iter().find(|run| {
+                        run.job_id == job_id_for_find
+                            && run.gateway_request_id.as_deref() == Some(request_for_find.as_str())
+                    }) else {
+                        return Ok(None);
+                    };
+                    let job = match run.gateway_job.as_ref().map(|job| (**job).clone()) {
+                        Some(job) => Some(job),
+                        None => store.jobs()?.into_iter().find(|job| job.id == run.job_id),
+                    };
+                    Ok(Some((run, job)))
+                },
+            )
+            .await
+            .map_err(|_| RpcError::internal("Cron recover failed"))?
+            .map_err(cron_rpc_error)?;
             let Some((run, job)) = found else {
                 return Ok(json!({"status":"missing","result":null}));
             };
             // Upstream recover refuses a firing re-presented with a
             // different extra_prompt than the one admitted.
-            let admitted_extra = run.gateway_extra_prompt.as_deref().filter(|extra| !extra.trim().is_empty());
-            let presented_extra = params["extra_prompt"].as_str().filter(|extra| !extra.trim().is_empty());
+            let admitted_extra = run
+                .gateway_extra_prompt
+                .as_deref()
+                .filter(|extra| !extra.trim().is_empty());
+            let presented_extra = params["extra_prompt"]
+                .as_str()
+                .filter(|extra| !extra.trim().is_empty());
             if admitted_extra != presented_extra {
-                return Err(RpcError::new(4001, "admission_conflict", "extra_prompt differs from the admitted firing"));
+                return Err(RpcError::new(
+                    4001,
+                    "admission_conflict",
+                    "extra_prompt differs from the admitted firing",
+                ));
             }
             self.scheduler_notify.notify_one();
             return Ok(cron_status_shape(&run, job.as_ref()));
@@ -282,16 +420,20 @@ impl Shared {
         let store = self.scheduler.clone();
         let recovery = blocking(move || scheduler::recover_stuck_runs(&shared, &store)).await?;
         self.scheduler_notify.notify_one();
-        Ok(json!({"status":"ok","scanned":recovery.scanned,"recovered":recovery.settled.len(),
+        Ok(
+            json!({"status":"ok","scanned":recovery.scanned,"recovered":recovery.settled.len(),
             "skipped_uncertain":recovery.skipped_uncertain.len(),
             "skipped_active":recovery.skipped_active.len(),
             "settled_run_ids":recovery.settled,"skipped_run_ids":recovery.skipped_uncertain,
-            "skipped_active_run_ids":recovery.skipped_active}))
+            "skipped_active_run_ids":recovery.skipped_active}),
+        )
     }
 
     pub(super) async fn manage_cron(self: &Arc<Self>, params: &Value) -> RpcResult {
         let store = self.scheduler.clone();
-        let action = optional_string(params, "action")?.unwrap_or("list").to_owned();
+        let action = optional_string(params, "action")?
+            .unwrap_or("list")
+            .to_owned();
         if matches!(action.as_str(), "arm" | "fire") {
             return self.external_routine(params, action == "arm").await;
         }
@@ -299,9 +441,14 @@ impl Shared {
         let disabled = params["include_disabled"].as_bool().unwrap_or(true);
         let deliver = optional_string(params, "deliver")?.unwrap_or("local");
         if let Some(route) = deliver.strip_prefix("channel:")
-            && !self.messaging.authorized_route(route).map_err(RpcError::internal)?
+            && !self
+                .messaging
+                .authorized_route(route)
+                .map_err(RpcError::internal)?
         {
-            return Err(RpcError::invalid("Choose a route on this profile's messaging gateway"));
+            return Err(RpcError::invalid(
+                "Choose a route on this profile's messaging gateway",
+            ));
         }
         if action == "activate_import" {
             return self.activate_import(params, deliver).await;
@@ -309,14 +456,24 @@ impl Shared {
         // A limit that was given but cannot be one is refused, never read as "no limit".
         let repeat = match &params["repeat"] {
             Value::Null => None,
-            value => Some(value.as_u64().and_then(|n| u32::try_from(n).ok())
-                .ok_or_else(|| RpcError::invalid("repeat must be a whole number of runs up to 4294967295"))?),
+            value => Some(
+                value
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| {
+                        RpcError::invalid("repeat must be a whole number of runs up to 4294967295")
+                    })?,
+            ),
         };
         let mut draft = cron::Draft {
             deliver: deliver.to_owned(),
             name: name.clone().unwrap_or_default(),
-            prompt: optional_string(params, "prompt")?.unwrap_or_default().into(),
-            schedule: optional_string(params, "schedule")?.unwrap_or("0 9 * * *").into(),
+            prompt: optional_string(params, "prompt")?
+                .unwrap_or_default()
+                .into(),
+            schedule: optional_string(params, "schedule")?
+                .unwrap_or("0 9 * * *")
+                .into(),
             repeat,
             ..Default::default()
         };
@@ -367,13 +524,20 @@ impl Shared {
             Value::Null => cron::INBOX_LIST_LIMIT,
             value => match value.as_u64() {
                 Some(n) if (1..=cron::INBOX_LIST_MAX as u64).contains(&n) => n as usize,
-                _ => return Err(RpcError::invalid(format!("limit must be an integer 1..{}", cron::INBOX_LIST_MAX))),
+                _ => {
+                    return Err(RpcError::invalid(format!(
+                        "limit must be an integer 1..{}",
+                        cron::INBOX_LIST_MAX
+                    )));
+                }
             },
         };
         let offset = match &params["offset"] {
             Value::Null => 0,
             value => match value.as_u64() {
-                Some(n) => usize::try_from(n).map_err(|_| RpcError::invalid("offset is out of range"))?,
+                Some(n) => {
+                    usize::try_from(n).map_err(|_| RpcError::invalid("offset is out of range"))?
+                }
                 None => return Err(RpcError::invalid("offset must be a non-negative integer")),
             },
         };
@@ -387,7 +551,8 @@ impl Shared {
                 "offset": page.offset,
                 "next_offset": page.next_offset,
             }))
-        }).await
+        })
+        .await
     }
 
     pub(super) async fn inbox_read(self: &Arc<Self>, params: &Value) -> RpcResult {
@@ -406,7 +571,11 @@ impl Shared {
         let store = self.scheduler.clone();
         let updated = blocking(move || store.set_inbox_read(&id, read, chrono::Utc::now())).await?;
         let Some(item) = updated else {
-            return Err(RpcError::new(4404, "not_found", "Inbox item not found in this profile"));
+            return Err(RpcError::new(
+                4404,
+                "not_found",
+                "Inbox item not found in this profile",
+            ));
         };
         Ok(json!({
             "id": item.id,

@@ -20,7 +20,13 @@ fn text(prompt: &Prompt) -> &str {
 }
 
 fn allows(prompt: &Prompt) -> (bool, bool, bool) {
-    let Prompt::Approval { allow_session, allow_persistent, deny_only, .. } = prompt else {
+    let Prompt::Approval {
+        allow_session,
+        allow_persistent,
+        deny_only,
+        ..
+    } = prompt
+    else {
         panic!("not an approval")
     };
     (*allow_session, *allow_persistent, *deny_only)
@@ -37,7 +43,10 @@ fn a_fence_outlasts_every_backtick_run() {
 
 #[test]
 fn escaped_units_count_html_entities() {
-    let escaped = PromptText { escaped: true, ..PLAIN };
+    let escaped = PromptText {
+        escaped: true,
+        ..PLAIN
+    };
     assert_eq!(units("a&<>é😀", PLAIN), 7);
     assert_eq!(units("&", escaped), 5);
     assert_eq!(units("<", escaped), 4);
@@ -51,7 +60,17 @@ fn a_prefix_keeps_whole_characters_within_its_room() {
     assert_eq!(prefix("abc", 2, PLAIN), "ab");
     assert_eq!(prefix("a😀b", 2, PLAIN), "a");
     assert_eq!(prefix("a😀b", 3, PLAIN), "a😀");
-    assert_eq!(prefix("a&b", 5, PromptText { escaped: true, ..PLAIN }), "a");
+    assert_eq!(
+        prefix(
+            "a&b",
+            5,
+            PromptText {
+                escaped: true,
+                ..PLAIN
+            }
+        ),
+        "a"
+    );
 }
 
 #[test]
@@ -77,7 +96,10 @@ fn one_unit_over_sends_the_command_first_and_points_to_it() {
     assert_eq!(units(card, PLAIN), room);
     assert_eq!(allows(&prompt), (true, false, false));
     let shortened = shortened.unwrap();
-    assert_eq!(shortened.command.as_deref(), Some(format!("```\n{command}\n```").as_str()));
+    assert_eq!(
+        shortened.command.as_deref(),
+        Some(format!("```\n{command}\n```").as_str())
+    );
     assert!(shortened.deny_only.ends_with(
         "...\n```\n\nPreview shortened (300 characters) and the full command could not be shown here, \
          so only Deny is offered. Review it in the CLI or Desktop app."
@@ -89,10 +111,16 @@ fn one_unit_over_sends_the_command_first_and_points_to_it() {
 fn escaping_decides_whether_a_command_fits() {
     let command = "a && b";
     let fenced = format!("```\n{command}\n```");
-    let escaped = PromptText { limit: units(&fenced, PLAIN), escaped: true };
+    let escaped = PromptText {
+        limit: units(&fenced, PLAIN),
+        escaped: true,
+    };
     assert_eq!(card(command, false, false, limit(escaped.limit)).1, None);
     assert!(card(command, false, false, escaped).1.is_some());
-    let exact = PromptText { limit: units(&fenced, escaped), ..escaped };
+    let exact = PromptText {
+        limit: units(&fenced, escaped),
+        ..escaped
+    };
     assert_eq!(card(command, false, false, exact).1, None);
 }
 
@@ -152,9 +180,14 @@ fn database() -> Connection {
 
 fn guard(db: &Connection, action: &str, command: Option<(&str, &str)>) {
     if let Some((id, stage)) = command {
-        db.execute("INSERT INTO messaging_deliveries VALUES (?1,?2)", params![id, stage]).unwrap();
+        db.execute(
+            "INSERT INTO messaging_deliveries VALUES (?1,?2)",
+            params![id, stage],
+        )
+        .unwrap();
     }
-    db.execute("INSERT INTO messaging_actions VALUES (?1)", [action]).unwrap();
+    db.execute("INSERT INTO messaging_actions VALUES (?1)", [action])
+        .unwrap();
     db.execute(
         "INSERT INTO messaging_approval_cards VALUES (?1,?2,'deny-only card')",
         params![action, command.map(|(id, _)| id)],
@@ -162,22 +195,39 @@ fn guard(db: &Connection, action: &str, command: Option<(&str, &str)>) {
     .unwrap();
 }
 
-const APPROVALS: [Response; 3] =
-    [Response::Approve, Response::ApproveForSession, Response::ApprovePersistently];
+const APPROVALS: [Response; 3] = [
+    Response::Approve,
+    Response::ApproveForSession,
+    Response::ApprovePersistently,
+];
 
 #[test]
 fn approvals_need_the_whole_command_shown() {
     let db = database();
     guard(&db, "denied", None);
     guard(&db, "sent", Some(("command-sent", "sent")));
-    for stage in ["pending", "planned", "partial", "rejected", "discarded", "submitted"] {
+    for stage in [
+        "pending",
+        "planned",
+        "partial",
+        "rejected",
+        "discarded",
+        "submitted",
+    ] {
         guard(&db, stage, Some((&format!("command-{stage}"), stage)));
     }
     for response in &APPROVALS {
         assert!(permits(&db, "whole-card", response).unwrap());
         assert!(permits(&db, "sent", response).unwrap());
         assert!(!permits(&db, "denied", response).unwrap());
-        for stage in ["pending", "planned", "partial", "rejected", "discarded", "submitted"] {
+        for stage in [
+            "pending",
+            "planned",
+            "partial",
+            "rejected",
+            "discarded",
+            "submitted",
+        ] {
             assert!(!permits(&db, stage, response).unwrap(), "{stage}");
         }
     }
@@ -219,7 +269,9 @@ fn a_card_whose_command_was_not_delivered_offers_deny_alone() {
     }
     let mut intent = approval("rejected", false);
     settle(&db, &mut intent).unwrap();
-    let DeliveryBody::Prompt { prompt, .. } = &intent.body else { panic!("not a prompt") };
+    let DeliveryBody::Prompt { prompt, .. } = &intent.body else {
+        panic!("not a prompt")
+    };
     assert_eq!(prompt, &denied("deny-only card".into()));
 
     let mut published = approval("rejected", true);

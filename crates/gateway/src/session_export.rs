@@ -27,7 +27,11 @@ pub(super) fn format(params: &Value) -> Result<ExportFormat, String> {
                 .as_str()
                 .ok_or_else(|| "format must be a string".to_owned())?;
             match raw.trim().to_ascii_lowercase().as_str() {
-                "" | "jsonl" => Ok(if raw.trim().is_empty() { ExportFormat::Json } else { ExportFormat::Jsonl }),
+                "" | "jsonl" => Ok(if raw.trim().is_empty() {
+                    ExportFormat::Json
+                } else {
+                    ExportFormat::Jsonl
+                }),
                 "json" | "snapshot" => Ok(ExportFormat::Json),
                 "md" | "markdown" => Ok(ExportFormat::Markdown),
                 token => Err(format!(
@@ -43,7 +47,11 @@ fn export_filename(session_id: &str, format: ExportFormat) -> String {
         .chars()
         .filter(|ch| ch.is_alphanumeric() || *ch == '-' || *ch == '_')
         .collect();
-    let safe = if safe.is_empty() { "session".to_owned() } else { safe };
+    let safe = if safe.is_empty() {
+        "session".to_owned()
+    } else {
+        safe
+    };
     format!("hermes_session_{safe}.{}", format.normalized())
 }
 
@@ -72,9 +80,23 @@ pub(super) fn render(sid: &str, format: ExportFormat, redact: bool, mut document
 /// is scrubbed wholesale in a redacted export.
 fn secret_named_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    ["password", "passwd", "passphrase", "secret", "token", "api_key", "apikey", "api-key",
-        "access_key", "private_key", "authorization", "credential", "cookie"]
-        .iter().any(|word| key.contains(word))
+    [
+        "password",
+        "passwd",
+        "passphrase",
+        "secret",
+        "token",
+        "api_key",
+        "apikey",
+        "api-key",
+        "access_key",
+        "private_key",
+        "authorization",
+        "credential",
+        "cookie",
+    ]
+    .iter()
+    .any(|word| key.contains(word))
 }
 
 fn is_export_token_char(byte: u8) -> bool {
@@ -106,7 +128,8 @@ fn value_quote(bytes: &[u8], at: usize) -> Option<(u8, bool)> {
 /// Skip the rest of a compound key token (`password` in `password_hash`).
 fn skip_key_tail(bytes: &[u8], mut probe: usize) -> usize {
     while probe < bytes.len()
-        && (bytes[probe].is_ascii_alphanumeric() || matches!(bytes[probe], b'_' | b'-' | b'.')) {
+        && (bytes[probe].is_ascii_alphanumeric() || matches!(bytes[probe], b'_' | b'-' | b'.'))
+    {
         probe += 1;
     }
     probe
@@ -119,7 +142,12 @@ fn skip_key_tail(bytes: &[u8], mut probe: usize) -> usize {
 /// or end), so an interior `\"bravo` stays content without eating the text
 /// after the real closer; absent such a closer, the first escaped quote is
 /// the fallback so following text still survives.
-fn scan_quoted_value(bytes: &[u8], mut value: usize, quote: u8, escaped_opener: bool) -> (usize, Option<usize>) {
+fn scan_quoted_value(
+    bytes: &[u8],
+    mut value: usize,
+    quote: u8,
+    escaped_opener: bool,
+) -> (usize, Option<usize>) {
     let mut fallback: Option<usize> = None;
     while value < bytes.len() {
         if bytes[value] == b'\\' {
@@ -128,7 +156,9 @@ fn scan_quoted_value(bytes: &[u8], mut value: usize, quote: u8, escaped_opener: 
                 if after.is_none_or(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_') {
                     return (value, Some(value + 1));
                 }
-                if fallback.is_none() { fallback = Some(value); }
+                if fallback.is_none() {
+                    fallback = Some(value);
+                }
             }
             value += 2;
         } else if bytes[value] == quote {
@@ -150,9 +180,14 @@ fn scrub_secret_assignments(text: &str) -> String {
     while let Some(eq_rel) = text[cursor..].find('=') {
         let eq = cursor + eq_rel;
         let mut key_end = eq;
-        while key_end > cursor && bytes[key_end - 1].is_ascii_whitespace() { key_end -= 1; }
+        while key_end > cursor && bytes[key_end - 1].is_ascii_whitespace() {
+            key_end -= 1;
+        }
         let mut key_start = key_end;
-        while key_start > cursor && (bytes[key_start - 1].is_ascii_alphanumeric() || matches!(bytes[key_start - 1], b'_' | b'-' | b'.')) {
+        while key_start > cursor
+            && (bytes[key_start - 1].is_ascii_alphanumeric()
+                || matches!(bytes[key_start - 1], b'_' | b'-' | b'.'))
+        {
             key_start -= 1;
         }
         if !secret_named_key(&text[key_start..key_end]) {
@@ -162,12 +197,16 @@ fn scrub_secret_assignments(text: &str) -> String {
         }
         out.push_str(&text[cursor..=eq]);
         let mut value = eq + 1;
-        while value < bytes.len() && bytes[value].is_ascii_whitespace() { value += 1; }
+        while value < bytes.len() && bytes[value].is_ascii_whitespace() {
+            value += 1;
+        }
         let (quote, escaped) = match value_quote(bytes, value) {
             Some((quote, escaped)) => (Some(quote), escaped),
             None => (None, false),
         };
-        if quote.is_some() { value += if escaped { 2 } else { 1 }; }
+        if quote.is_some() {
+            value += if escaped { 2 } else { 1 };
+        }
         let start = value;
         if let Some(quote) = quote {
             // Quoted values may contain spaces: scan to the matching closer
@@ -176,19 +215,26 @@ fn scrub_secret_assignments(text: &str) -> String {
             let (content_end, closer) = scan_quoted_value(bytes, value, quote, escaped);
             value = content_end;
             if closer.is_some() || value > start {
-                if escaped { out.push('\\'); }
+                if escaped {
+                    out.push('\\');
+                }
                 out.push(quote as char);
             }
             if value > start {
                 out.push_str("***");
             }
             if let Some(quote_at) = closer {
-                if escaped { out.push('\\'); }
+                if escaped {
+                    out.push('\\');
+                }
                 out.push(quote as char);
                 value = quote_at + 1;
             }
         } else {
-            while value < bytes.len() && !bytes[value].is_ascii_whitespace() && !matches!(bytes[value], b'"' | b'\'' | b',' | b'}' | b']') {
+            while value < bytes.len()
+                && !bytes[value].is_ascii_whitespace()
+                && !matches!(bytes[value], b'"' | b'\'' | b',' | b'}' | b']')
+            {
                 value += 1;
             }
             if value > start {
@@ -205,7 +251,9 @@ fn scrub_secret_assignments(text: &str) -> String {
 /// a secret keyword and its separator.
 fn skip_spaces_and_key_quotes(bytes: &[u8], mut probe: usize) -> usize {
     loop {
-        while probe < bytes.len() && bytes[probe].is_ascii_whitespace() { probe += 1; }
+        while probe < bytes.len() && bytes[probe].is_ascii_whitespace() {
+            probe += 1;
+        }
         match bytes.get(probe) {
             Some(b'"' | b'\'') => probe += 1,
             Some(b'\\') if matches!(bytes.get(probe + 1), Some(b'"' | b'\'')) => probe += 2,
@@ -216,9 +264,23 @@ fn skip_spaces_and_key_quotes(bytes: &[u8], mut probe: usize) -> usize {
 }
 
 fn scrub_secret_keyword_values(text: &str) -> String {
-    const KEYWORDS: [&str; 15] = ["password", "passwd", "passphrase", "token", "secret",
-        "authorization", "credential", "cookie", "api_key", "api-key", "apikey",
-        "access_token", "auth_token", "access_key", "private_key"];
+    const KEYWORDS: [&str; 15] = [
+        "password",
+        "passwd",
+        "passphrase",
+        "token",
+        "secret",
+        "authorization",
+        "credential",
+        "cookie",
+        "api_key",
+        "api-key",
+        "apikey",
+        "access_token",
+        "auth_token",
+        "access_key",
+        "private_key",
+    ];
     let lower = text.to_ascii_lowercase();
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -232,19 +294,26 @@ fn scrub_secret_keyword_values(text: &str) -> String {
                 // Segment boundaries count: `_`, camelCase humps, and
                 // non-alphanumerics all separate a credential keyword from
                 // surrounding compound key text (`refresh_token`, `accessToken`).
-                let before_ok = start == 0 || bytes[start - 1] == b'_'
+                let before_ok = start == 0
+                    || bytes[start - 1] == b'_'
                     || (!bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'_')
                     || (bytes[start - 1].is_ascii_lowercase() && bytes[start].is_ascii_uppercase());
                 let after = start + keyword.len();
-                let after_ok = bytes.get(after).is_none_or(|byte| *byte == b'_'
-                    || (!byte.is_ascii_alphanumeric() && *byte != b'_')
-                    || (byte.is_ascii_uppercase() && bytes[after - 1].is_ascii_lowercase()));
+                let after_ok = bytes.get(after).is_none_or(|byte| {
+                    *byte == b'_'
+                        || (!byte.is_ascii_alphanumeric() && *byte != b'_')
+                        || (byte.is_ascii_uppercase() && bytes[after - 1].is_ascii_lowercase())
+                });
                 // A bare keyword (no value separator) is prose, not a credential.
                 // A JSON key adds its closing quote before the colon.
                 let probe = skip_spaces_and_key_quotes(bytes, skip_key_tail(bytes, after));
-                let has_separator = bytes.get(probe).is_some_and(|byte| matches!(byte, b':' | b'='))
+                let has_separator = bytes
+                    .get(probe)
+                    .is_some_and(|byte| matches!(byte, b':' | b'='))
                     || lower[probe..].starts_with("is")
-                        && bytes.get(probe + 2).is_none_or(|byte| !byte.is_ascii_alphanumeric());
+                        && bytes
+                            .get(probe + 2)
+                            .is_none_or(|byte| !byte.is_ascii_alphanumeric());
                 if before_ok && after_ok && has_separator {
                     if matched.is_none_or(|(best, _)| start < best) {
                         matched = Some((start, after));
@@ -254,21 +323,29 @@ fn scrub_secret_keyword_values(text: &str) -> String {
                 search = start + keyword.len();
             }
         }
-        let Some((_start, after)) = matched else { break };
+        let Some((_start, after)) = matched else {
+            break;
+        };
         let mut probe = skip_spaces_and_key_quotes(bytes, skip_key_tail(bytes, after));
         if lower[probe..].starts_with("is") {
             probe += 2;
-            while probe < bytes.len() && bytes[probe].is_ascii_whitespace() { probe += 1; }
+            while probe < bytes.len() && bytes[probe].is_ascii_whitespace() {
+                probe += 1;
+            }
         }
         if matches!(bytes.get(probe), Some(b':' | b'=')) {
             probe += 1;
-            while probe < bytes.len() && bytes[probe].is_ascii_whitespace() { probe += 1; }
+            while probe < bytes.len() && bytes[probe].is_ascii_whitespace() {
+                probe += 1;
+            }
         }
         let (quote, escaped) = match value_quote(bytes, probe) {
             Some((quote, escaped)) => (Some(quote), escaped),
             None => (None, false),
         };
-        if quote.is_some() { probe += if escaped { 2 } else { 1 }; }
+        if quote.is_some() {
+            probe += if escaped { 2 } else { 1 };
+        }
         let value_start = probe;
         let mut closer: Option<usize> = None;
         if let Some(quote) = quote {
@@ -279,7 +356,10 @@ fn scrub_secret_keyword_values(text: &str) -> String {
             probe = content_end;
             closer = found;
         } else {
-            while probe < bytes.len() && !bytes[probe].is_ascii_whitespace() && !matches!(bytes[probe], b'"' | b'\'' | b',' | b'}' | b']') {
+            while probe < bytes.len()
+                && !bytes[probe].is_ascii_whitespace()
+                && !matches!(bytes[probe], b'"' | b'\'' | b',' | b'}' | b']')
+            {
                 probe += 1;
             }
         }
@@ -293,7 +373,9 @@ fn scrub_secret_keyword_values(text: &str) -> String {
         if let Some(quote) = quote
             && let Some(quote_at) = closer
         {
-            if escaped { out.push('\\'); }
+            if escaped {
+                out.push('\\');
+            }
             out.push(quote as char);
             probe = quote_at + 1;
         }
@@ -312,18 +394,27 @@ fn scrub_bearer_and_known_tokens(text: &str) -> String {
         // Bearer tokens first: keep the scheme word, replace the credential.
         // Any whitespace run (or a colon) may separate scheme and token.
         if lower[cursor..].starts_with("bearer")
-            && (cursor == 0 || !(bytes[cursor - 1].is_ascii_alphanumeric() || bytes[cursor - 1] == b'_'))
+            && (cursor == 0
+                || !(bytes[cursor - 1].is_ascii_alphanumeric() || bytes[cursor - 1] == b'_'))
         {
             let mut value = cursor + "bearer".len();
             let mut separated = false;
-            while value < bytes.len() && bytes[value].is_ascii_whitespace() { value += 1; separated = true; }
+            while value < bytes.len() && bytes[value].is_ascii_whitespace() {
+                value += 1;
+                separated = true;
+            }
             if bytes.get(value) == Some(&b':') {
                 value += 1;
-                while value < bytes.len() && bytes[value].is_ascii_whitespace() { value += 1; }
+                while value < bytes.len() && bytes[value].is_ascii_whitespace() {
+                    value += 1;
+                }
                 separated = true;
             }
             let start = value;
-            while value < bytes.len() && (bytes[value].is_ascii_alphanumeric() || matches!(bytes[value], b'_' | b'-' | b'.' | b'~' | b'+' | b'/' | b'=')) {
+            while value < bytes.len()
+                && (bytes[value].is_ascii_alphanumeric()
+                    || matches!(bytes[value], b'_' | b'-' | b'.' | b'~' | b'+' | b'/' | b'='))
+            {
                 value += 1;
             }
             if separated && value >= start + 8 {
@@ -335,13 +426,30 @@ fn scrub_bearer_and_known_tokens(text: &str) -> String {
         }
         if is_export_token_char(bytes[cursor]) {
             let mut end = cursor;
-            while end < bytes.len() && (is_export_token_char(bytes[end]) || matches!(bytes[end], b'.' | b'+' | b'/' | b'=')) { end += 1; }
+            while end < bytes.len()
+                && (is_export_token_char(bytes[end])
+                    || matches!(bytes[end], b'.' | b'+' | b'/' | b'='))
+            {
+                end += 1;
+            }
             let run = &text[cursor..end];
-            let known = run.len() >= 16 && (run.starts_with("sk-") || run.starts_with("sk-proj-") || run.starts_with("sk_live_") || run.starts_with("SK-")
-                || run.starts_with("ghp_") || run.starts_with("gho_") || run.starts_with("ghs_") || run.starts_with("github_pat_")
-                || run.starts_with("xoxb-") || run.starts_with("xoxp-") || run.starts_with("xoxa-")
-                || run.starts_with("xoxr-") || run.starts_with("AKIA") || run.starts_with("ASIA") || run.starts_with("AIza")
-                || (run.starts_with("eyJ") && run.contains('.')));
+            let known = run.len() >= 16
+                && (run.starts_with("sk-")
+                    || run.starts_with("sk-proj-")
+                    || run.starts_with("sk_live_")
+                    || run.starts_with("SK-")
+                    || run.starts_with("ghp_")
+                    || run.starts_with("gho_")
+                    || run.starts_with("ghs_")
+                    || run.starts_with("github_pat_")
+                    || run.starts_with("xoxb-")
+                    || run.starts_with("xoxp-")
+                    || run.starts_with("xoxa-")
+                    || run.starts_with("xoxr-")
+                    || run.starts_with("AKIA")
+                    || run.starts_with("ASIA")
+                    || run.starts_with("AIza")
+                    || (run.starts_with("eyJ") && run.contains('.')));
             if known {
                 out.push_str("***");
             } else {
@@ -405,7 +513,8 @@ mod tests {
             assert_eq!(result, format!("{fence}text\n{body}\n{fence}"));
             for quote in ["\"", "'"] {
                 let secret = format!("private{count}value");
-                let redacted = redact_export_text(&format!("界 password={quote}{secret}{quote} end"));
+                let redacted =
+                    redact_export_text(&format!("界 password={quote}{secret}{quote} end"));
                 assert!(!redacted.contains(&secret));
             }
         }
@@ -414,48 +523,101 @@ mod tests {
     #[test]
     fn redact_export_text_covers_compound_quoted_and_whitespace_forms() {
         let cases = [
-            ("{\"refresh_token\":\"refreshsecretvalue\"}", "refreshsecretvalue"),
+            (
+                "{\"refresh_token\":\"refreshsecretvalue\"}",
+                "refreshsecretvalue",
+            ),
             ("{\"accessToken\":\"tokvalue123456\"}", "tokvalue123456"),
             ("{\"password_hash\":\"hashvalue123456\"}", "hashvalue123456"),
             ("password:\nnewlinevalsecret", "newlinevalsecret"),
             ("password\t=\ttabeqsecret", "tabeqsecret"),
             ("password\tis\ttabsecretvalue", "tabsecretvalue"),
             ("{'password':'sqkeydqval'}", "sqkeydqval"),
-            ("{\\\"password\\\":\\\"deepsecretvalue\\\"}", "deepsecretvalue"),
-            ("Authorization: opaqueheadervalue123", "opaqueheadervalue123"),
+            (
+                "{\\\"password\\\":\\\"deepsecretvalue\\\"}",
+                "deepsecretvalue",
+            ),
+            (
+                "Authorization: opaqueheadervalue123",
+                "opaqueheadervalue123",
+            ),
             ("custom credential: credvalue123456", "credvalue123456"),
             ("Bearer  abcdefgh12345678", "abcdefgh12345678"),
             ("Bearer\tabcdefgh12345678", "abcdefgh12345678"),
             ("Bearer: abcdefgh12345678", "abcdefgh12345678"),
-            ("{\"password\":\"alpha\\\"bravotail secret\"}", "bravotail secret"),
+            (
+                "{\"password\":\"alpha\\\"bravotail secret\"}",
+                "bravotail secret",
+            ),
             ("password=\"alpha\\\"bravotail secret\"", "bravotail secret"),
-            ("{\\\"password\\\":\\\"alpha\\\"bravotail secret\\\"}", "bravotail secret"),
+            (
+                "{\\\"password\\\":\\\"alpha\\\"bravotail secret\\\"}",
+                "bravotail secret",
+            ),
         ];
         for (index, (input, secret)) in cases.iter().enumerate() {
             let out = redact_export_text(input);
-            assert!(!out.contains(secret), "redaction must hide the secret (case {index})");
-            assert!(out.contains("***"), "redaction must mark the scrub (case {index})");
+            assert!(
+                !out.contains(secret),
+                "redaction must hide the secret (case {index})"
+            );
+            assert!(
+                out.contains("***"),
+                "redaction must mark the scrub (case {index})"
+            );
         }
         // Text after an escaped-JSON password must survive the scrub.
-        let preserved = redact_export_text("{\\\"password\\\":\\\"hunter2secret\\\"} keep this tail text");
-        assert!(!preserved.contains("hunter2secret"), "escaped-JSON password must be scrubbed");
-        assert!(preserved.contains("keep this tail text"), "following text must survive the scrub");
-        let preserved = redact_export_text("{\"password\":\"alpha\\\"bravotail secret\"} and schema note");
-        assert!(!preserved.contains("bravotail"), "escaped-quote tail must be scrubbed");
-        assert!(preserved.contains("and schema note"), "following text must survive the scrub");
+        let preserved =
+            redact_export_text("{\\\"password\\\":\\\"hunter2secret\\\"} keep this tail text");
+        assert!(
+            !preserved.contains("hunter2secret"),
+            "escaped-JSON password must be scrubbed"
+        );
+        assert!(
+            preserved.contains("keep this tail text"),
+            "following text must survive the scrub"
+        );
+        let preserved =
+            redact_export_text("{\"password\":\"alpha\\\"bravotail secret\"} and schema note");
+        assert!(
+            !preserved.contains("bravotail"),
+            "escaped-quote tail must be scrubbed"
+        );
+        assert!(
+            preserved.contains("and schema note"),
+            "following text must survive the scrub"
+        );
         let mut document = json!({"token": 123456789012u64, "cookie": "session=cookvalue123",
             "nested": {"password_hash": "$2b$10$abcdefvalue"}});
         redact_export_document(&mut document);
         let rendered = document.to_string();
-        assert!(!rendered.contains("123456789012"), "numeric secret field must be scrubbed");
-        assert!(!rendered.contains("cookvalue123"), "cookie secret must be scrubbed");
-        assert!(!rendered.contains("abcdefvalue"), "nested password hash must be scrubbed");
+        assert!(
+            !rendered.contains("123456789012"),
+            "numeric secret field must be scrubbed"
+        );
+        assert!(
+            !rendered.contains("cookvalue123"),
+            "cookie secret must be scrubbed"
+        );
+        assert!(
+            !rendered.contains("abcdefvalue"),
+            "nested password hash must be scrubbed"
+        );
     }
 }
 
 fn export_heading_text(value: &str) -> String {
-    let text = value.lines().collect::<Vec<_>>().join(" ").trim().to_owned();
-    if text.is_empty() { "unknown".to_owned() } else { text }
+    let text = value
+        .lines()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_owned();
+    if text.is_empty() {
+        "unknown".to_owned()
+    } else {
+        text
+    }
 }
 
 fn export_html_escape(value: &str) -> String {
@@ -469,7 +631,12 @@ fn export_html_escape(value: &str) -> String {
 
 fn export_fenced_text(text: &str) -> String {
     // A single pass keeps long backtick runs linear in the input size.
-    let longest = text.as_bytes().split(|byte| *byte != b'`').map(<[u8]>::len).max().unwrap_or(0);
+    let longest = text
+        .as_bytes()
+        .split(|byte| *byte != b'`')
+        .map(<[u8]>::len)
+        .max()
+        .unwrap_or(0);
     let fence = "`".repeat((longest + 1).max(3));
     format!("{fence}text\n{text}\n{fence}")
 }
@@ -483,7 +650,10 @@ fn export_value_timestamp(value: &Value) -> Option<String> {
     if let Some(seconds) = value.as_f64() {
         export_epoch_text(seconds)
     } else {
-        value.as_str().filter(|text| !text.is_empty()).map(str::to_owned)
+        value
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
     }
 }
 
@@ -501,7 +671,10 @@ fn export_message_text(message: &Value) -> String {
             .collect::<Vec<_>>()
             .join("\n");
     }
-    if let Some(text) = message["content"].as_str().or_else(|| message["text"].as_str()) {
+    if let Some(text) = message["content"]
+        .as_str()
+        .or_else(|| message["text"].as_str())
+    {
         return text.to_owned();
     }
     match message.get("content") {
@@ -527,7 +700,10 @@ fn export_role_label(role: &str) -> String {
 }
 
 fn render_session_export_markdown(session: &Value) -> String {
-    let session_id = session["id"].as_str().filter(|id| !id.is_empty()).unwrap_or("unknown");
+    let session_id = session["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .unwrap_or("unknown");
     let title = session["title"]
         .as_str()
         .map(str::trim)
@@ -542,7 +718,14 @@ fn render_session_export_markdown(session: &Value) -> String {
     }
     if let Some(title) = session["title"]
         .as_str()
-        .map(|title| title.lines().collect::<Vec<_>>().join(" ").trim().to_owned())
+        .map(|title| {
+            title
+                .lines()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .trim()
+                .to_owned()
+        })
         .filter(|title| !title.is_empty())
     {
         lines.push(format!("- Title: {title}"));
@@ -583,9 +766,15 @@ fn render_session_export_markdown(session: &Value) -> String {
                 .or_else(|| message["name"].as_str())
                 .filter(|name| !name.is_empty())
                 .unwrap_or("tool");
-            lines.push(format!("## Tool: {}{suffix}", export_heading_text(tool_name)));
+            lines.push(format!(
+                "## Tool: {}{suffix}",
+                export_heading_text(tool_name)
+            ));
             lines.push(String::new());
-            lines.push(format!("<details><summary>{}</summary>", export_html_escape(tool_name)));
+            lines.push(format!(
+                "<details><summary>{}</summary>",
+                export_html_escape(tool_name)
+            ));
             lines.push(String::new());
             lines.push(export_fenced_text(&text));
             lines.push(String::new());

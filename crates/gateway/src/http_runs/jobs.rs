@@ -33,7 +33,10 @@ async fn create_inbox_routine(
 ) -> Result<Response, Response> {
     check_profile(&shared, query(profile)?.profile.as_deref())?;
     let draft = body(input)?;
-    if !shared.auth.permits_inbox_creation(&access, &headers, &shared.profile_id, &draft.scope) {
+    if !shared
+        .auth
+        .permits_inbox_creation(&access, &headers, &shared.profile_id, &draft.scope)
+    {
         return Err(failure(
             StatusCode::FORBIDDEN,
             4403,

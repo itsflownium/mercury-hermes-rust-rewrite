@@ -144,17 +144,29 @@ impl Ingress {
                 let mut protection = Vec::with_capacity(page.items.len());
                 for item in &page.items {
                     let event = &item.event;
-                    let identity = scope.authorized_identity(&state.policy, &event.room, &event.sender)?;
-                    let actor = identity.as_ref().map_or(event.sender.id.as_str(), |(sender, _)| sender.id.as_str());
-                    let class = scope.check_source_protection(&state.policy, &event.room, actor, &event.id)?;
+                    let identity =
+                        scope.authorized_identity(&state.policy, &event.room, &event.sender)?;
+                    let actor = identity
+                        .as_ref()
+                        .map_or(event.sender.id.as_str(), |(sender, _)| sender.id.as_str());
+                    let class = scope.check_source_protection(
+                        &state.policy,
+                        &event.room,
+                        actor,
+                        &event.id,
+                    )?;
                     if class.is_some() && identity.is_none() {
                         return Err(GatewayError::Forbidden);
                     }
                     protection.push(class.map(|class| (actor.to_owned(), class)));
                 }
-                db(scope
-                    .store
-                    .stage_repair_page(&scope.connection, &id, progress, page, protection))?
+                db(scope.store.stage_repair_page(
+                    &scope.connection,
+                    &id,
+                    progress,
+                    page,
+                    protection,
+                ))?
             })
         })
         .await
@@ -200,7 +212,12 @@ impl Ingress {
                     if decision.as_ref().err() == Some(&Disposition::ProtectionUnavailable) {
                         return Err(GatewayError::ProtectionUnavailable);
                     }
-                    candidates.push(scope.intake_candidate(&state.policy, event, decision, None)?);
+                    candidates.push(scope.intake_candidate(
+                        &state.policy,
+                        event,
+                        decision,
+                        None,
+                    )?);
                 }
                 let advance = scope.scoped_advance(advance)?;
                 db(scope.store.finish_repair(

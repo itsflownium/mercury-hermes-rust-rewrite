@@ -69,14 +69,19 @@ enum RewindTarget<'a> {
 impl<'a> RewindTarget<'a> {
     fn read(params: &'a Value) -> Result<Self, RpcError> {
         match (params.get("keep_turns"), params.get("through_turn_id")) {
-            (Some(count), None) => count.as_u64()
+            (Some(count), None) => count
+                .as_u64()
                 .and_then(|count| usize::try_from(count).ok())
                 .map(Self::Keep)
                 .ok_or_else(|| RpcError::invalid("keep_turns must be a non-negative integer")),
-            (None, Some(id)) => id.as_str().filter(|id| !id.is_empty() && id.len() <= 256)
+            (None, Some(id)) => id
+                .as_str()
+                .filter(|id| !id.is_empty() && id.len() <= 256)
                 .map(Self::Through)
                 .ok_or_else(|| RpcError::invalid("through_turn_id must contain 1-256 bytes")),
-            _ => Err(RpcError::invalid("Specify exactly one of keep_turns or through_turn_id")),
+            _ => Err(RpcError::invalid(
+                "Specify exactly one of keep_turns or through_turn_id",
+            )),
         }
     }
 
@@ -92,19 +97,30 @@ impl<'a> RewindTarget<'a> {
         let kept = match self {
             Self::Keep(count) => *count,
             Self::Through(id) => {
-                let receipts: HashMap<_, _> = view.authority.receipts.iter()
+                let receipts: HashMap<_, _> = view
+                    .authority
+                    .receipts
+                    .iter()
                     .filter_map(|receipt| receipt.turn_index.map(|index| (index, receipt)))
                     .collect();
                 (0..total)
-                    .find(|index| transcript_turn_id(session_id, *index, receipts.get(index).copied()) == *id)
+                    .find(|index| {
+                        transcript_turn_id(session_id, *index, receipts.get(index).copied()) == *id
+                    })
                     .map(|index| index + 1)
-                    .ok_or_else(|| RpcError::fenced(
-                        "turn_not_found", "Turn is unavailable; resume before rewinding", view,
-                    ))?
+                    .ok_or_else(|| {
+                        RpcError::fenced(
+                            "turn_not_found",
+                            "Turn is unavailable; resume before rewinding",
+                            view,
+                        )
+                    })?
             }
         };
         if kept >= total {
-            return Err(RpcError::invalid("Rewind must remove at least one committed turn"));
+            return Err(RpcError::invalid(
+                "Rewind must remove at least one committed turn",
+            ));
         }
         Ok(kept)
     }
@@ -141,20 +157,34 @@ pub(super) fn retention_handler(
     Arc::new(move || {
         let session = session.upgrade().context("Memory source is unavailable")?;
         let summary = lock(&session.summary);
-        ensure!(!summary.archived && !source_ended(&session.dir), "Memory source is unavailable");
+        ensure!(
+            !summary.archived && !source_ended(&session.dir),
+            "Memory source is unavailable"
+        );
         drop(summary);
-        ensure!(lock(&session.settings).memory_binding.as_ref() == Some(&binding),
-            "Memory source binding changed");
+        ensure!(
+            lock(&session.settings).memory_binding.as_ref() == Some(&binding),
+            "Memory source binding changed"
+        );
         let mut view = lock(&session.view);
-        ensure!(view.running && view.current_admission.as_deref() == Some(id.as_str())
-                && view.generation == generation, "Memory turn is unavailable");
+        ensure!(
+            view.running
+                && view.current_admission.as_deref() == Some(id.as_str())
+                && view.generation == generation,
+            "Memory turn is unavailable"
+        );
         let mut authority = view.authority.clone();
-        let receipt = authority.receipts.iter_mut().find(|row| row.id == id && row.generation == generation)
-            .filter(|row| row.ordinary_chat).context("Memory turn was not admitted")?;
+        let receipt = authority
+            .receipts
+            .iter_mut()
+            .find(|row| row.id == id && row.generation == generation)
+            .filter(|row| row.ordinary_chat)
+            .context("Memory turn was not admitted")?;
         let retention = match receipt.memory_retention {
             Some(retention) => retention,
             None => {
-                let retention = memory.prepare_memory_retention(&binding, key)?
+                let retention = memory
+                    .prepare_memory_retention(&binding, key)?
                     .context("Memory creation is unavailable")?;
                 receipt.memory_retention = Some(retention);
                 authority.persist(&session.writer, None)?;
@@ -162,7 +192,11 @@ pub(super) fn retention_handler(
                 retention
             }
         };
-        Ok(retention.request_id.iter().map(|byte| format!("{byte:02x}")).collect())
+        Ok(retention
+            .request_id
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect())
     })
 }
 
@@ -193,28 +227,46 @@ impl Shared {
         let summary = lock(&session.summary);
         let settings = lock(&session.settings);
         if !operator_conversation(&summary, &settings) {
-            return Err(RpcError::unsupported("Rewind requires an unarchived native conversation owned by this profile"));
+            return Err(RpcError::unsupported(
+                "Rewind requires an unarchived native conversation owned by this profile",
+            ));
         }
         Ok(summary.id.clone())
     }
 
     fn check_rewind_idle(&self, session: &LiveSession, view: &View) -> Result<(), RpcError> {
         if self.shutdown.is_cancelled() {
-            return Err(RpcError::fenced("shutdown", "Gateway is shutting down", view));
+            return Err(RpcError::fenced(
+                "shutdown",
+                "Gateway is shutting down",
+                view,
+            ));
         }
         if view.running
-            || view.authority.receipts.iter().any(|row| row.status != "terminal")
-            || view.history.turns.iter().any(|turn| turn.status == Status::Running)
+            || view
+                .authority
+                .receipts
+                .iter()
+                .any(|row| row.status != "terminal")
+            || view
+                .history
+                .turns
+                .iter()
+                .any(|turn| turn.status == Status::Running)
             || !view.approvals.is_empty()
             || !view.clarifications.is_empty()
             || session.processes.has_running_jobs()
         {
             return Err(RpcError::fenced(
-                "session_busy", "Finish or cancel outstanding work before rewinding", view,
+                "session_busy",
+                "Finish or cancel outstanding work before rewinding",
+                view,
             ));
         }
         if view.authority.receipts.iter().any(|row| {
-            row.capture.as_ref().is_some_and(|marker| marker.staging && marker.receipt.is_none())
+            row.capture
+                .as_ref()
+                .is_some_and(|marker| marker.staging && marker.receipt.is_none())
         }) {
             self.memory.wake.notify_one();
             return Err(RpcError::fenced(
@@ -232,9 +284,15 @@ impl Shared {
         params: &Value,
         peer: &Peer,
     ) -> RpcResult {
-        let locality = peer.local_native || peer.member.is_some() || peer.verified_identity.as_ref()
-            .is_some_and(|login| self.auth.is_oauth_owner(login.identity()));
-        if !locality { return Err(teams::denied()); }
+        let locality = peer.local_native
+            || peer.member.is_some()
+            || peer
+                .verified_identity
+                .as_ref()
+                .is_some_and(|login| self.auth.is_oauth_owner(login.identity()));
+        if !locality {
+            return Err(teams::denied());
+        }
         let request = required_string(params, "request_id")?;
         if request.is_empty() || request.len() > 256 {
             return Err(RpcError::invalid("request_id must contain 1-256 bytes"));
@@ -247,18 +305,24 @@ impl Shared {
         let _order = self.catalog_edits.lock().await;
         let summary = lock(&session.summary).clone();
         if !matches!(summary.source, SessionSource::Native) {
-            return Err(RpcError::unsupported("Rewind requires a native conversation"));
+            return Err(RpcError::unsupported(
+                "Rewind requires a native conversation",
+            ));
         }
         let id = summary.id.clone();
         let mut settings = lock(&session.settings);
         if from_preview && !operator_conversation(&summary, &settings) {
-            return Err(RpcError::unsupported("Rewind requires an unarchived native conversation owned by this profile"));
+            return Err(RpcError::unsupported(
+                "Rewind requires an unarchived native conversation owned by this profile",
+            ));
         }
         let protected = self.protected_source_actor(&summary, &settings, peer, false)?;
         if !peer.local_native && peer.member.is_none() && protected.is_none() {
             return Err(teams::denied());
         }
-        if let Some(actor) = &protected && settings.governed_memory.as_ref() != Some(&actor.route) {
+        if let Some(actor) = &protected
+            && settings.governed_memory.as_ref() != Some(&actor.route)
+        {
             let mut planned = settings.clone();
             planned.governed_memory = Some(actor.route.clone());
             planned.save(&session.dir).map_err(RpcError::internal)?;
@@ -289,7 +353,11 @@ impl Shared {
                     RpcError::invalid("expected_authority_epoch must be a non-negative integer")
                 })?;
                 if epoch != self.authority_epoch {
-                    let mut error = RpcError::fenced("owner_changed", "The gateway restarted; preview before rewinding", &view);
+                    let mut error = RpcError::fenced(
+                        "owner_changed",
+                        "The gateway restarted; preview before rewinding",
+                        &view,
+                    );
                     error.data["authority_epoch"] = json!(self.authority_epoch);
                     return Err(error);
                 }
@@ -321,13 +389,19 @@ impl Shared {
                 .checked_add(1)
                 .ok_or_else(|| RpcError::internal("revision overflow"))?;
             let mut authority = view.authority.clone();
-            let previous_generation = authority.source_rewinds.last().map_or(0, |row| row.generation)
+            let previous_generation = authority
+                .source_rewinds
+                .last()
+                .map_or(0, |row| row.generation)
                 .max(authority.move_generation());
             let mut change = CommittedRewind {
                 request_id: request.to_owned(),
                 event_id: format!("rewind-{}", new_id()),
                 kept_turns: kept,
-                removed_rows: view.history.turns[kept..].iter().map(|turn| 1 + turn.entries.len()).sum(),
+                removed_rows: view.history.turns[kept..]
+                    .iter()
+                    .map(|turn| 1 + turn.entries.len())
+                    .sum(),
                 through_turn_id: match target {
                     RewindTarget::Keep(_) => None,
                     RewindTarget::Through(id) => Some(id.to_owned()),
@@ -376,7 +450,9 @@ impl Shared {
                     if admission.python_delivery == Some(python_memory::PythonDelivery::Pending) {
                         admission.python_delivery = Some(python_memory::PythonDelivery::Ineligible);
                     }
-                    admission.redact_rewound_payload().map_err(RpcError::internal)?;
+                    admission
+                        .redact_rewound_payload()
+                        .map_err(RpcError::internal)?;
                     admission.outcome = Some("rewound".into());
                     admission.result = Some(json!({"status":"rewound"}));
                 }
@@ -388,9 +464,17 @@ impl Shared {
             authority.source_rewinds.push(change);
             let mut history = view.history.clone();
             history.rewind(kept);
-            self.source_publication(peer.member, &summary, "rewind_session", protected.as_ref(), || {
-                authority.persist(&session.writer, Some(&history)).map_err(RpcError::internal)
-            })?;
+            self.source_publication(
+                peer.member,
+                &summary,
+                "rewind_session",
+                protected.as_ref(),
+                || {
+                    authority
+                        .persist(&session.writer, Some(&history))
+                        .map_err(RpcError::internal)
+                },
+            )?;
             engine.accept_committed_history(history.clone());
             engine.set_process_rewind_epoch(generation);
             view.history = history;
@@ -409,13 +493,24 @@ impl Shared {
     }
 
     fn protected_source_actor(
-        &self, summary: &SessionSummary, settings: &Settings, peer: &Peer, delete: bool,
+        &self,
+        summary: &SessionSummary,
+        settings: &Settings,
+        peer: &Peer,
+        delete: bool,
     ) -> Result<Option<ProtectedSourceActor>, RpcError> {
         let route = if let Some(saved) = &settings.governed_memory {
             Some(saved.clone())
-        } else if self.requires_governed_memory().map_err(RpcError::internal)? && settings.memory_binding.is_some() {
-            Some(self.protected_route(summary, settings.memory_binding.as_ref()).map_err(|_| teams::denied())?
-                .ok_or_else(teams::denied)?)
+        } else if self
+            .requires_governed_memory()
+            .map_err(RpcError::internal)?
+            && settings.memory_binding.is_some()
+        {
+            Some(
+                self.protected_route(summary, settings.memory_binding.as_ref())
+                    .map_err(|_| teams::denied())?
+                    .ok_or_else(teams::denied)?,
+            )
         } else {
             None
         };
@@ -429,12 +524,20 @@ impl Shared {
         #[cfg(feature = "reliquary")]
         {
             use reliquary_governance::Permission;
-            let permission = if delete { Permission::WithdrawSource } else { Permission::RewindSource };
-            self.check_protected(&route, &login, permission).map_err(|_| teams::denied())?;
+            let permission = if delete {
+                Permission::WithdrawSource
+            } else {
+                Permission::RewindSource
+            };
+            self.check_protected(&route, &login, permission)
+                .map_err(|_| teams::denied())?;
             Ok(Some(ProtectedSourceActor { route, login }))
         }
         #[cfg(not(feature = "reliquary"))]
-        { let _ = (route, login, delete); Err(teams::denied()) }
+        {
+            let _ = (route, login, delete);
+            Err(teams::denied())
+        }
     }
 
     fn source_publication<T>(
@@ -452,7 +555,8 @@ impl Shared {
         {
             use reliquary_governance::{AccessRequest, Permission};
             let route = &protected.route;
-            let (catalog, actor) = self.governed_actor(route, &protected.login)
+            let (catalog, actor) = self
+                .governed_actor(route, &protected.login)
                 .map_err(|_| teams::denied())?;
             let scope = route.scope;
             if member.is_some() && self.member_session_scope(actor.profile(), summary)? != scope {
@@ -464,14 +568,25 @@ impl Shared {
                 Permission::RewindSource
             };
             let requests = [
-                AccessRequest::Scope { scope, permission: teams::permission(action)? },
-                AccessRequest::Rel { scope, owner: route.owner, permission: change },
+                AccessRequest::Scope {
+                    scope,
+                    permission: teams::permission(action)?,
+                },
+                AccessRequest::Rel {
+                    scope,
+                    owner: route.owner,
+                    permission: change,
+                },
             ];
-            catalog.with_authorized_publication(&actor, &requests, |_| commit())
+            catalog
+                .with_authorized_publication(&actor, &requests, |_| commit())
                 .map_err(|_| teams::denied())?
         }
         #[cfg(not(feature = "reliquary"))]
-        { let _ = protected; Err(teams::denied()) }
+        {
+            let _ = protected;
+            Err(teams::denied())
+        }
     }
 
     pub(super) fn publish_deletion<T>(
@@ -481,26 +596,53 @@ impl Shared {
         protected: Option<&ProtectedDeletion>,
         commit: impl FnOnce() -> Result<T, RpcError>,
     ) -> Result<T, RpcError> {
-        self.source_publication(member, summary, "delete_session", protected.map(|source| &source.actor), commit)
+        self.source_publication(
+            member,
+            summary,
+            "delete_session",
+            protected.map(|source| &source.actor),
+            commit,
+        )
     }
 
     pub(super) fn plan_protected_deletion(
-        &self, summary: &SessionSummary, peer: &Peer,
+        &self,
+        summary: &SessionSummary,
+        peer: &Peer,
     ) -> Result<Option<ProtectedDeletion>, RpcError> {
         let settings = Settings::read(&summary.directory).map_err(RpcError::internal)?;
         let Some(actor) = self.protected_source_actor(summary, &settings, peer, true)? else {
             return Ok(None);
         };
-        let authority = read_record(&summary.directory).map_err(RpcError::internal)?.authority;
+        let authority = read_record(&summary.directory)
+            .map_err(RpcError::internal)?
+            .authority;
         let preceding_head = if let Some(authority) = authority {
-            if authority.source_rewinds.iter().any(|change| !change.acknowledged)
-                || authority.receipts.iter().any(|receipt| receipt.capture.as_ref().is_some_and(|mark| mark.staging && mark.receipt.is_none()))
+            if authority
+                .source_rewinds
+                .iter()
+                .any(|change| !change.acknowledged)
+                || authority.receipts.iter().any(|receipt| {
+                    receipt
+                        .capture
+                        .as_ref()
+                        .is_some_and(|mark| mark.staging && mark.receipt.is_none())
+                })
             {
-                return Err(RpcError::new(4001, "memory_capture_pending", "Wait for the committed memory source update before deletion"));
+                return Err(RpcError::new(
+                    4001,
+                    "memory_capture_pending",
+                    "Wait for the committed memory source update before deletion",
+                ));
             }
             authority.current_source_head()
-        } else { None };
-        Ok(Some(ProtectedDeletion { actor, preceding_head }))
+        } else {
+            None
+        };
+        Ok(Some(ProtectedDeletion {
+            actor,
+            preceding_head,
+        }))
     }
 
     pub(super) fn pending_memory_capture(
@@ -531,15 +673,31 @@ impl Shared {
                 #[cfg(feature = "reliquary")]
                 {
                     let login = admission.verified_login.as_ref()?;
-                    self.check_protected(route, login, reliquary_governance::Permission::CaptureTurn).ok()?;
-                    if settings.governed_memory.as_ref() != Some(route) { return None; }
-                    settings.memory_binding.clone().unwrap_or_else(|| CaptureBinding {
-                        profile_id: route.profile.to_string(), principal_id:"governed".into(),
-                        rel_id:route.owner.to_string(), phy_id:"governed".into(), project_id:summary.project_id.clone(),
-                    })
+                    self.check_protected(
+                        route,
+                        login,
+                        reliquary_governance::Permission::CaptureTurn,
+                    )
+                    .ok()?;
+                    if settings.governed_memory.as_ref() != Some(route) {
+                        return None;
+                    }
+                    settings
+                        .memory_binding
+                        .clone()
+                        .unwrap_or_else(|| CaptureBinding {
+                            profile_id: route.profile.to_string(),
+                            principal_id: "governed".into(),
+                            rel_id: route.owner.to_string(),
+                            phy_id: "governed".into(),
+                            project_id: summary.project_id.clone(),
+                        })
                 }
                 #[cfg(not(feature = "reliquary"))]
-                { let _ = route; return None; }
+                {
+                    let _ = route;
+                    return None;
+                }
             }
             None => settings.memory_binding.clone()?,
         };
@@ -560,7 +718,10 @@ impl Shared {
         .ok()?
         .with_reasoning_summaries(turn, reasoning_summaries)
         .ok()?;
-        capture.memory_retention = lock(&session.view).authority.receipts.iter()
+        capture.memory_retention = lock(&session.view)
+            .authority
+            .receipts
+            .iter()
             .find(|row| row.id == admission.id && row.generation == admission.generation)
             .and_then(|row| row.memory_retention);
         let config = lock(&session.config);
@@ -599,7 +760,9 @@ impl Shared {
             let owner = self.clone();
             let summaries = match tokio::task::spawn_blocking(move || -> Result<_> {
                 if owner.requires_governed_memory()? {
-                    if owner.memory.any_active() { owner.memory.shutdown(); }
+                    if owner.memory.any_active() {
+                        owner.memory.shutdown();
+                    }
                     let pending = owner.library.pending_memory_deletions()?;
                     for id in &pending {
                         if owner.terminal_memory_source(id).unwrap_or(false) {
@@ -617,7 +780,9 @@ impl Shared {
                 }
                 let summaries = owner.library.authority_sessions()?;
                 // Chats deleted before deletions were journaled have only their fence.
-                let unfinished = owner.memory.with_selected(|memory| memory.unfinished_removals());
+                let unfinished = owner
+                    .memory
+                    .with_selected(|memory| memory.unfinished_removals());
                 for id in unfinished.transpose()?.unwrap_or_default() {
                     if !pending.contains(&id)
                         && !summaries.iter().any(|summary| summary.id == id)
@@ -661,8 +826,11 @@ impl Shared {
                     if owner.governed_memory_selected()? {
                         return owner.stage_protected_next(&summary, &record.history, authority);
                     }
-                    let Some(slot) = owner.native_slot_for(&summary)? else { return Ok(None) };
-                    Ok(slot.with_selected(|memory| {
+                    let Some(slot) = owner.native_slot_for(&summary)? else {
+                        return Ok(None);
+                    };
+                    Ok(slot
+                        .with_selected(|memory| {
                             stage_next(
                                 memory.as_ref(),
                                 &summary,
@@ -712,7 +880,9 @@ impl Shared {
                     };
                     drop(sessions);
                     tokio::task::spawn_blocking(move || -> Result<()> {
-                        let value = writer.authority().context("Committed memory authority was removed")?;
+                        let value = writer
+                            .authority()
+                            .context("Committed memory authority was removed")?;
                         let mut authority: Authority = serde_json::from_value(value)?;
                         install_source_update(&mut authority, outcome)?;
                         authority.persist(&writer, None)
@@ -741,16 +911,23 @@ pub(super) fn read_committed(summary: &SessionSummary) -> Result<Option<Committe
 
 impl CommittedRecord {
     pub(super) fn read(directory: &Path) -> Result<Option<Self>> {
-        mercury_engine::saved_conversation(directory)?.map(|(history, authority)| {
-            Ok(Self { history, authority: authority.map(serde_json::from_value).transpose()? })
-        }).transpose()
+        mercury_engine::saved_conversation(directory)?
+            .map(|(history, authority)| {
+                Ok(Self {
+                    history,
+                    authority: authority.map(serde_json::from_value).transpose()?,
+                })
+            })
+            .transpose()
     }
 }
 
 #[cfg(feature = "reliquary")]
 impl Shared {
     pub(super) async fn read_protected_source(
-        self: &Arc<Self>, params: &Value, peer: &Peer,
+        self: &Arc<Self>,
+        params: &Value,
+        peer: &Peer,
     ) -> RpcResult {
         use mercury_reliquary_plugin::GovernedRelOperation;
         use reliquary_governance::{AccessRequest, Permission};
@@ -766,16 +943,34 @@ impl Shared {
                 owner.authorize_member_session(&actor, &summary, &["view_session"])?;
             }
             let settings = Settings::read(&summary.directory).map_err(RpcError::internal)?;
-            let current = owner.protected_route(&summary, settings.memory_binding.as_ref())
-                .map_err(|_| teams::denied())?.ok_or_else(teams::denied)?;
+            let current = owner
+                .protected_route(&summary, settings.memory_binding.as_ref())
+                .map_err(|_| teams::denied())?
+                .ok_or_else(teams::denied)?;
             let record = read_record(&summary.directory).map_err(RpcError::internal)?;
             let authority = record.authority.ok_or_else(teams::denied)?;
-            if authority.source_rewinds.iter().any(|change| !change.acknowledged) {
-                return Err(RpcError::new(4001, "memory_capture_pending", "The source change is awaiting protected publication"));
+            if authority
+                .source_rewinds
+                .iter()
+                .any(|change| !change.acknowledged)
+            {
+                return Err(RpcError::new(
+                    4001,
+                    "memory_capture_pending",
+                    "The source change is awaiting protected publication",
+                ));
             }
-            let receipt = authority.receipts.iter().find(|receipt| receipt.id == admission && receipt.status == "terminal")
+            let receipt = authority
+                .receipts
+                .iter()
+                .find(|receipt| receipt.id == admission && receipt.status == "terminal")
                 .ok_or_else(teams::denied)?;
-            let marker = receipt.capture.as_ref().filter(|mark| mark.receipt.is_some() && Some(mark.turn_index) == receipt.turn_index)
+            let marker = receipt
+                .capture
+                .as_ref()
+                .filter(|mark| {
+                    mark.receipt.is_some() && Some(mark.turn_index) == receipt.turn_index
+                })
                 .ok_or_else(teams::denied)?;
             if !authority.moved_capture(receipt.generation) {
                 let relay = marker
@@ -795,31 +990,64 @@ impl Shared {
                 return Err(teams::denied());
             }
             let head = authority.current_source_head().ok_or_else(teams::denied)?;
-            let turn = record.history.turns.get(marker.turn_index).ok_or_else(teams::denied)?;
+            let turn = record
+                .history
+                .turns
+                .get(marker.turn_index)
+                .ok_or_else(teams::denied)?;
             let rows = marker.verified_rows(turn).map_err(RpcError::internal)?;
             let start = rows.first().ok_or_else(teams::denied)?.message_uid.clone();
             let end = rows.last().ok_or_else(teams::denied)?.message_uid.clone();
-            let (catalog, actor) = owner.governed_actor(&current, &login).map_err(|_| teams::denied())?;
-            let mut requests = vec![current.request(Permission::ReadArchive), current.request(Permission::ReadEcho)];
+            let (catalog, actor) = owner
+                .governed_actor(&current, &login)
+                .map_err(|_| teams::denied())?;
+            let mut requests = vec![
+                current.request(Permission::ReadArchive),
+                current.request(Permission::ReadEcho),
+            ];
             if member.is_some() {
-                requests.push(AccessRequest::Scope { scope: current.scope, permission: Permission::ViewSession });
+                requests.push(AccessRequest::Scope {
+                    scope: current.scope,
+                    permission: Permission::ViewSession,
+                });
             }
-            let revision = catalog.authorize(&actor, &requests).map_err(|_| teams::denied())?;
-            let result = owner.operate_protected(&current, &login, GovernedRelOperation::ReadCopiedSource {
-                conversation:id, source_identity:current.source_identity(), source_head:head,
-                start_message:start, end_message:end,
-            }).map_err(|_| teams::denied())?;
+            let revision = catalog
+                .authorize(&actor, &requests)
+                .map_err(|_| teams::denied())?;
+            let result = owner
+                .operate_protected(
+                    &current,
+                    &login,
+                    GovernedRelOperation::ReadCopiedSource {
+                        conversation: id,
+                        source_identity: current.source_identity(),
+                        source_head: head,
+                        start_message: start,
+                        end_message: end,
+                    },
+                )
+                .map_err(|_| teams::denied())?;
             let sources = CaptureSources(owner.library.clone());
-            if sources.copied_source_change_pending(&summary.id).map_err(|_| teams::denied())?
+            if sources
+                .copied_source_change_pending(&summary.id)
+                .map_err(|_| teams::denied())?
                 || owner.library.session(&summary.id).is_err()
                 || !owner.auth.verified_login_is_live(&login)
             {
                 return Err(teams::denied());
             }
-            catalog.with_authorized_publication(&actor, &requests, |current| {
-                if current == revision { Ok(result) } else { Err(teams::denied()) }
-            }).map_err(|_| teams::denied())?
-        }).await.map_err(RpcError::internal)?
+            catalog
+                .with_authorized_publication(&actor, &requests, |current| {
+                    if current == revision {
+                        Ok(result)
+                    } else {
+                        Err(teams::denied())
+                    }
+                })
+                .map_err(|_| teams::denied())?
+        })
+        .await
+        .map_err(RpcError::internal)?
     }
 
     fn stage_protected_next(
@@ -830,20 +1058,48 @@ impl Shared {
     ) -> Result<Option<SourceUpdate>> {
         use mercury_reliquary_plugin::{ProductError, ProductErrorKind};
         let settings = Settings::read(&summary.directory)?;
-        let Some(route) = settings.governed_memory.as_ref() else { return Ok(None) };
-        ensure!(self.protected_route(summary, settings.memory_binding.as_ref())?.as_ref() == Some(route),
-            "Committed source owner is unavailable");
-        let latest_rewind = authority.source_rewinds.iter().rev().find(|row| row.acknowledged);
-        if let Some(rewind) = authority.source_rewinds.iter().find(|row| !row.acknowledged) {
-            let protected = rewind.protected.as_ref().filter(|source| &source.route == route)
+        let Some(route) = settings.governed_memory.as_ref() else {
+            return Ok(None);
+        };
+        ensure!(
+            self.protected_route(summary, settings.memory_binding.as_ref())?
+                .as_ref()
+                == Some(route),
+            "Committed source owner is unavailable"
+        );
+        let latest_rewind = authority
+            .source_rewinds
+            .iter()
+            .rev()
+            .find(|row| row.acknowledged);
+        if let Some(rewind) = authority
+            .source_rewinds
+            .iter()
+            .find(|row| !row.acknowledged)
+        {
+            let protected = rewind
+                .protected
+                .as_ref()
+                .filter(|source| &source.route == route)
                 .context("Protected source rewind is waiting for a verified actor")?;
-            let head = rewind.preceding_head.or(latest_rewind.and_then(|row| row.resulting_head));
+            let head = rewind
+                .preceding_head
+                .or(latest_rewind.and_then(|row| row.resulting_head));
             let resulting_head = match (head, rewind.removed_message_uids.is_empty()) {
-                (Some(head), false) => self.change_protected_source(protected, &summary.id, head,
-                    &rewind.event_id, rewind.last_surviving_message_uid.as_deref(), false)?,
+                (Some(head), false) => self.change_protected_source(
+                    protected,
+                    &summary.id,
+                    head,
+                    &rewind.event_id,
+                    rewind.last_surviving_message_uid.as_deref(),
+                    false,
+                )?,
                 _ => head,
             };
-            return Ok(Some(SourceUpdate::Rewind { event_id:rewind.event_id.clone(), resulting_head }));
+            return Ok(Some(SourceUpdate::Rewind {
+                event_id: rewind.event_id.clone(),
+                resulting_head,
+            }));
         }
         if let Some(m) = authority
             .source_moves
@@ -949,16 +1205,22 @@ impl Shared {
             // saved predecessor if the service refuses to extend that head.
             if marker.receipt.is_none()
                 && let Err(error) = &result
-                && error.downcast_ref::<ProductError>().is_some_and(|e| e.kind() == ProductErrorKind::Conflict)
+                && error
+                    .downcast_ref::<ProductError>()
+                    .is_some_and(|e| e.kind() == ProductErrorKind::Conflict)
                 && let Some(head) = previous
                 && let Some((prior, saved)) = authority.receipts.iter().rev().find_map(|prior| {
                     let saved = prior.capture.as_ref()?;
                     (prior.governed_memory.as_ref() == Some(route)
-                        && saved.receipt.as_ref()?.source_sha256 == head).then_some((prior, saved))
+                        && saved.receipt.as_ref()?.source_sha256 == head)
+                        .then_some((prior, saved))
                 })
             {
                 let anchor = protected_capture_predecessor(authority, prior.generation);
-                if self.advance_protected_capture(summary, route, history, prior, saved, anchor)?.is_none() {
+                if self
+                    .advance_protected_capture(summary, route, history, prior, saved, anchor)?
+                    .is_none()
+                {
                     return Ok(None);
                 }
             }
@@ -1079,18 +1341,37 @@ impl Shared {
     }
 
     fn change_protected_source(
-        &self, actor: &ProtectedSourceActor, session: &str, head: [u8; 32],
-        event: &str, surviving: Option<&str>, delete: bool,
+        &self,
+        actor: &ProtectedSourceActor,
+        session: &str,
+        head: [u8; 32],
+        event: &str,
+        surviving: Option<&str>,
+        delete: bool,
     ) -> Result<Option<[u8; 32]>> {
         use mercury_reliquary_plugin::GovernedRelOperation;
-        let login = self.auth.current_verified_login(&actor.login).context("Protected source is waiting for its verified account")?;
-        let result = self.operate_protected(&actor.route, &login, GovernedRelOperation::ChangeSource {
-            conversation:session.to_owned(), source_identity:actor.route.source_identity(),
-            preceding_head:head, event_id:event.to_owned(),
-            last_surviving_message:surviving.map(str::to_owned), delete,
-        })?;
-        ensure!(result["event_id"] == event, "Invalid protected source change receipt");
-        serde_json::from_value(result["resulting_head_sha256"].clone()).context("Invalid protected source head")
+        let login = self
+            .auth
+            .current_verified_login(&actor.login)
+            .context("Protected source is waiting for its verified account")?;
+        let result = self.operate_protected(
+            &actor.route,
+            &login,
+            GovernedRelOperation::ChangeSource {
+                conversation: session.to_owned(),
+                source_identity: actor.route.source_identity(),
+                preceding_head: head,
+                event_id: event.to_owned(),
+                last_surviving_message: surviving.map(str::to_owned),
+                delete,
+            },
+        )?;
+        ensure!(
+            result["event_id"] == event,
+            "Invalid protected source change receipt"
+        );
+        serde_json::from_value(result["resulting_head_sha256"].clone())
+            .context("Invalid protected source head")
     }
 }
 
@@ -1098,14 +1379,23 @@ impl Shared {
 /// later rewind now identifies the import itself as the surviving head.
 #[cfg(feature = "reliquary")]
 fn protected_capture_predecessor(authority: &Authority, generation: u64) -> Option<[u8; 32]> {
-    let rewind = authority.source_rewinds.iter().rev()
-        .find(|cut| cut.acknowledged && cut.generation < generation && cut.generation > authority.move_generation());
-    authority.receipts.iter().rev()
-        .filter(|row| row.generation < generation && row.generation > authority.move_generation()
-            && rewind.is_none_or(|cut| row.generation > cut.surviving_capture_generation))
+    let rewind = authority.source_rewinds.iter().rev().find(|cut| {
+        cut.acknowledged
+            && cut.generation < generation
+            && cut.generation > authority.move_generation()
+    });
+    authority
+        .receipts
+        .iter()
+        .rev()
+        .filter(|row| {
+            row.generation < generation
+                && row.generation > authority.move_generation()
+                && rewind.is_none_or(|cut| row.generation > cut.surviving_capture_generation)
+        })
         .find_map(|row| Some(row.capture.as_ref()?.receipt.as_ref()?.source_sha256))
         .or_else(|| rewind.and_then(|cut| cut.resulting_head))
-        .or_else(|| authority.source_moves.last().map(|m|m.head))
+        .or_else(|| authority.source_moves.last().map(|m| m.head))
 }
 
 impl Shared {
@@ -1486,18 +1776,32 @@ impl Shared {
         let deletion = self.library.memory_deletion_source(id)?;
         #[cfg(feature = "reliquary")]
         if let Some(protected) = deletion.protected {
-            if !self.governed_memory_selected()? { return Ok(false); }
+            if !self.governed_memory_selected()? {
+                return Ok(false);
+            }
             let deletion: ProtectedDeletion = serde_json::from_value(protected)?;
             if let Some(head) = deletion.preceding_head {
-                self.change_protected_source(&deletion.actor, id, head, &format!("delete-{id}"), None, true)?;
+                self.change_protected_source(
+                    &deletion.actor,
+                    id,
+                    head,
+                    &format!("delete-{id}"),
+                    None,
+                    true,
+                )?;
             }
             return Ok(true);
         }
         if self.requires_governed_memory()? {
             return Ok(false);
         }
-        let Some(slot) = self.memory.slot_for_audience(deletion.roster.as_ref())? else { return Ok(false) };
-        Ok(slot.with_selected(|memory| memory.terminal_source(id, &self.provider())).transpose()?.unwrap_or(false))
+        let Some(slot) = self.memory.slot_for_audience(deletion.roster.as_ref())? else {
+            return Ok(false);
+        };
+        Ok(slot
+            .with_selected(|memory| memory.terminal_source(id, &self.provider()))
+            .transpose()?
+            .unwrap_or(false))
     }
 
     pub(super) async fn deliver_memory_deletion(
@@ -1538,8 +1842,12 @@ impl MemorySources for CaptureSources {
         use mercury_engine::settings::{MemoryProvider, ProfileSettings};
         let summary = self.0.session(session_id)?;
         let profile = match self.0.active_roster_audience(&summary)? {
-            Some(mercury_library::RosterAudience::Bot { profile_name, .. }) => self.0.bot_profile(&profile_name)?,
-            Some(mercury_library::RosterAudience::Group { .. }) => anyhow::bail!("Group memory uses its registered protected owner"),
+            Some(mercury_library::RosterAudience::Bot { profile_name, .. }) => {
+                self.0.bot_profile(&profile_name)?
+            }
+            Some(mercury_library::RosterAudience::Group { .. }) => {
+                anyhow::bail!("Group memory uses its registered protected owner")
+            }
             None => self.0.root().to_owned(),
         };
         let settings = ProfileSettings::load(&profile)?;
@@ -1559,7 +1867,8 @@ impl MemorySources for CaptureSources {
     fn check_ego_session(&self, session_id: &str, binding: Option<&CaptureBinding>) -> Result<()> {
         let summary = self.0.session(session_id)?;
         ensure!(
-            summary.bot.is_none() && eligible_source(&summary, binding)
+            summary.bot.is_none()
+                && eligible_source(&summary, binding)
                 && Settings::read(&summary.directory)?.memory_binding.as_ref() == binding,
             "Native Ego session binding is unavailable"
         );
@@ -1610,30 +1919,67 @@ mod tests {
             }))).await.unwrap();
         });
         let directory = tempfile::tempdir().unwrap();
-        let gateway = Gateway::start(GatewayConfig::new(directory.path(), Config {
-            kind: Default::default(),
-            commandcode_env_zdr: None,
-            cliproxyapi: None,
-            base_url: format!("http://{address}/v1"), model: "fixture".into(), api_key: String::new(),
-        })).await.unwrap();
+        let gateway = Gateway::start(GatewayConfig::new(
+            directory.path(),
+            Config {
+                kind: Default::default(),
+                commandcode_env_zdr: None,
+                cliproxyapi: None,
+                base_url: format!("http://{address}/v1"),
+                model: "fixture".into(),
+                api_key: String::new(),
+            },
+        ))
+        .await
+        .unwrap();
         let shared = &gateway.shared;
-        let peer = Peer { id: "rewinder".into(), events: Arc::default(), stop: CancellationToken::new(), canonical: true, local_native: true, provider_admin: true, verified_identity: None, member: None, principal: None, allow_unattached: false };
-        let created = shared.create(&json!({"source":"gui"}), &peer).await.unwrap_or_else(|e| panic!("{}", e.message));
+        let peer = Peer {
+            id: "rewinder".into(),
+            events: Arc::default(),
+            stop: CancellationToken::new(),
+            canonical: true,
+            local_native: true,
+            provider_admin: true,
+            verified_identity: None,
+            member: None,
+            principal: None,
+            allow_unattached: false,
+        };
+        let created = shared
+            .create(&json!({"source":"gui"}), &peer)
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.message));
         let sid = created["session_id"].as_str().unwrap().to_owned();
-        let session = shared.session(&sid).await.unwrap_or_else(|e| panic!("{}", e.message));
+        let session = shared
+            .session(&sid)
+            .await
+            .unwrap_or_else(|e| panic!("{}", e.message));
         peer.subscribe(&session, &sid);
         let say = async |text: &str| {
-            shared.submit(&json!({"session_id":sid,"text":text,"submission_id":text}), &peer).await.unwrap_or_else(|e| panic!("{}", e.message));
+            shared
+                .submit(
+                    &json!({"session_id":sid,"text":text,"submission_id":text}),
+                    &peer,
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{}", e.message));
             tokio::time::timeout(Duration::from_secs(10), async {
-                while lock(&session.view).running { tokio::time::sleep(Duration::from_millis(10)).await; }
-            }).await.unwrap();
+                while lock(&session.view).running {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
         };
-        for text in ["kept-turn", "removed-turn-one", "removed-turn-two"] { say(text).await; }
+        for text in ["kept-turn", "removed-turn-one", "removed-turn-two"] {
+            say(text).await;
+        }
         // A Python memory provider had not received the last turn yet.
         {
             let mut view = lock(&session.view);
             let mut next = view.authority.clone();
-            next.receipts.back_mut().unwrap().python_delivery = Some(python_memory::PythonDelivery::Pending);
+            next.receipts.back_mut().unwrap().python_delivery =
+                Some(python_memory::PythonDelivery::Pending);
             next.persist(&session.writer, None).unwrap();
             view.authority = next;
         }
@@ -1641,29 +1987,71 @@ mod tests {
         shared.mutate(&json!({"session_id":sid,"operation":"rewind","request_id":"once","payload":{"keep_turns":1},
             "expected_revision":before["revision"],"expected_generation":before["execution_generation"]}), &peer, true)
             .await.unwrap_or_else(|e| panic!("{}", e.message));
-        assert_eq!(lock(&session.view).authority.receipts.back().unwrap().python_delivery, Some(python_memory::PythonDelivery::Ineligible));
+        assert_eq!(
+            lock(&session.view)
+                .authority
+                .receipts
+                .back()
+                .unwrap()
+                .python_delivery,
+            Some(python_memory::PythonDelivery::Ineligible)
+        );
         lock(&requests).clear();
         say("after-rewind").await;
-        assert!(!lock(&requests).iter().any(|body| body.contains("removed-turn")), "{requests:?}");
-        let saved = mercury_engine::conversation_json(&session.dir).unwrap().unwrap();
-        let prompts: Vec<_> = saved["turns"].as_array().unwrap().iter().map(|turn| turn["prompt"].as_str().unwrap()).collect();
+        assert!(
+            !lock(&requests)
+                .iter()
+                .any(|body| body.contains("removed-turn")),
+            "{requests:?}"
+        );
+        let saved = mercury_engine::conversation_json(&session.dir)
+            .unwrap()
+            .unwrap();
+        let prompts: Vec<_> = saved["turns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|turn| turn["prompt"].as_str().unwrap())
+            .collect();
         assert_eq!(prompts, ["kept-turn", "after-rewind"]);
         // Each turn has a prompt and an answer. Rows 3 through 6 belonged to removed turns.
         let url = format!("{}/api/sessions/{sid}/messages", gateway.http_url());
         let client = reqwest::Client::new();
-        let read = async |suffix: &str| client.get(format!("{url}{suffix}"))
-            .bearer_auth(gateway.token()).send().await.unwrap();
+        let read = async |suffix: &str| {
+            client
+                .get(format!("{url}{suffix}"))
+                .bearer_auth(gateway.token())
+                .send()
+                .await
+                .unwrap()
+        };
         assert_eq!(read("/3").await.status(), StatusCode::NOT_FOUND);
         let current = read("").await.json::<Value>().await.unwrap();
-        let ids = |rows: &[Value]| rows.iter().map(|row| row["row_id"].as_u64().unwrap()).collect::<Vec<_>>();
+        let ids = |rows: &[Value]| {
+            rows.iter()
+                .map(|row| row["row_id"].as_u64().unwrap())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(ids(current["messages"].as_array().unwrap()), [1, 2, 7, 8]);
-        assert_eq!(read("/7").await.json::<Value>().await.unwrap()["message"]["content"], "after-rewind");
+        assert_eq!(
+            read("/7").await.json::<Value>().await.unwrap()["message"]["content"],
+            "after-rewind"
+        );
         assert_eq!(read("/6").await.status(), StatusCode::NOT_FOUND);
-        let newest = read("?order=latest&limit=2").await.json::<Value>().await.unwrap();
+        let newest = read("?order=latest&limit=2")
+            .await
+            .json::<Value>()
+            .await
+            .unwrap();
         assert_eq!(ids(newest["messages"].as_array().unwrap()), [7, 8]);
         let cursor = newest["pagination"]["next_cursor"].as_str().unwrap();
         let older = read(&format!("?order=latest&limit=2&before_cursor={cursor}"))
-            .await.error_for_status().unwrap().json::<Value>().await.unwrap();
+            .await
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
         assert_eq!(ids(older["messages"].as_array().unwrap()), [1, 2]);
         assert_eq!(older["pagination"]["has_more"], false);
 
@@ -1675,7 +2063,10 @@ mod tests {
             view.current_admission = Some(id.clone());
             id
         };
-        let replay = shared.http_run_snapshot(&sid, &admission, 0, Some("stale")).await.unwrap();
+        let replay = shared
+            .http_run_snapshot(&sid, &admission, 0, Some("stale"))
+            .await
+            .unwrap();
         assert_eq!(ids(replay["messages"].as_array().unwrap()), [7, 8]);
         {
             let mut view = lock(&session.view);
@@ -1690,10 +2081,21 @@ mod tests {
             .await.unwrap_or_else(|e| panic!("{}", e.message));
         say("replacement").await;
         let saved = read_record(&session.dir).unwrap();
-        assert_eq!(ids(&transcript(&sid, &saved.history, saved.authority.as_ref())), [9, 10]);
+        assert_eq!(
+            ids(&transcript(&sid, &saved.history, saved.authority.as_ref())),
+            [9, 10]
+        );
         assert_eq!(read("/7").await.status(), StatusCode::NOT_FOUND);
-        assert_eq!(read("/9").await.json::<Value>().await.unwrap()["message"]["content"], "replacement");
-        assert_eq!(read(&format!("?order=latest&limit=2&before_cursor={cursor}")).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            read("/9").await.json::<Value>().await.unwrap()["message"]["content"],
+            "replacement"
+        );
+        assert_eq!(
+            read(&format!("?order=latest&limit=2&before_cursor={cursor}"))
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
         gateway.shutdown().await.unwrap();
         server.abort();
     }
@@ -1723,20 +2125,40 @@ impl Authority {
     }
 
     fn move_head_after_rewinds(&self) -> Option<[u8; 32]> {
-        self.source_moves.last().filter(|m| self.source_rewinds.last().is_none_or(|r|r.generation <= m.generation)).map(|m|m.head)
+        self.source_moves
+            .last()
+            .filter(|m| {
+                self.source_rewinds
+                    .last()
+                    .is_none_or(|r| r.generation <= m.generation)
+            })
+            .map(|m| m.head)
     }
 
     pub(super) fn current_source_head(&self) -> Option<[u8; 32]> {
-        let rewind=self.source_rewinds.iter().rev().find(|r| r.acknowledged && r.generation>self.move_generation());
-        let after=self.move_generation().max(rewind.map_or(0, |r|r.generation));
-        self.receipts.iter().rev().filter(|r|r.generation>after)
-            .find_map(|r|Some(r.capture.as_ref()?.receipt.as_ref()?.source_sha256))
-            .or_else(||rewind.and_then(|r|r.resulting_head))
-            .or_else(||self.source_moves.last().map(|m|m.head))
+        let rewind = self
+            .source_rewinds
+            .iter()
+            .rev()
+            .find(|r| r.acknowledged && r.generation > self.move_generation());
+        let after = self
+            .move_generation()
+            .max(rewind.map_or(0, |r| r.generation));
+        self.receipts
+            .iter()
+            .rev()
+            .filter(|r| r.generation > after)
+            .find_map(|r| Some(r.capture.as_ref()?.receipt.as_ref()?.source_sha256))
+            .or_else(|| rewind.and_then(|r| r.resulting_head))
+            .or_else(|| self.source_moves.last().map(|m| m.head))
     }
 
     pub(super) fn unsettled_source(&self) -> bool {
-        self.source_rewinds.iter().any(|r|!r.acknowledged) ||
-            self.receipts.iter().any(|r|r.capture.as_ref().is_some_and(|c| !c.settled || c.receipt.is_none()))
+        self.source_rewinds.iter().any(|r| !r.acknowledged)
+            || self.receipts.iter().any(|r| {
+                r.capture
+                    .as_ref()
+                    .is_some_and(|c| !c.settled || c.receipt.is_none())
+            })
     }
 }

@@ -26,7 +26,10 @@ pub(super) struct ReplyHold {
 
 impl ReplyHold {
     pub(super) fn for_turn(eligible: bool) -> Self {
-        Self { eligible, ..Self::default() }
+        Self {
+            eligible,
+            ..Self::default()
+        }
     }
 
     /// Whether reply text is currently withheld from viewers.
@@ -148,7 +151,10 @@ mod tests {
     fn a_steer_publishes_a_held_answer_once_and_releases_the_rest() {
         let mut hold = held(&["A streamed ", "reply."]);
         assert_eq!(hold.boundary().as_deref(), Some("A streamed reply."));
-        assert_eq!(hold.chunk("Next human reply.").as_deref(), Some("Next human reply."));
+        assert_eq!(
+            hold.chunk("Next human reply.").as_deref(),
+            Some("Next human reply.")
+        );
         assert_eq!(hold.finish(), None, "the released text is not sent twice");
     }
 
@@ -181,7 +187,10 @@ mod tests {
     fn a_snapshot_reconciles_text_the_stream_missed() {
         let mut hold = held(&["First fragment."]);
         hold.reconcile("First fragment. Second fragment.");
-        assert_eq!(hold.finish().as_deref(), Some("First fragment. Second fragment."));
+        assert_eq!(
+            hold.finish().as_deref(),
+            Some("First fragment. Second fragment.")
+        );
     }
 
     #[test]
@@ -193,6 +202,10 @@ mod tests {
         assert_eq!(hold.finish(), None);
 
         let mut marker = held(&["[SILENT]"]);
-        assert_eq!(marker.before_tool(), None, "a marker before a tool call is not narration");
+        assert_eq!(
+            marker.before_tool(),
+            None,
+            "a marker before a tool call is not narration"
+        );
     }
 }

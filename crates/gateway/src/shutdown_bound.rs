@@ -255,7 +255,11 @@ mod tests {
         shutdown.await.unwrap().unwrap();
         assert!(capture.is_finished());
         assert!(python.is_finished());
-        assert!(crate::owner::try_profile_lock(profile.path()).unwrap().is_some());
+        assert!(
+            crate::owner::try_profile_lock(profile.path())
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -267,16 +271,19 @@ mod tests {
         let capture = install_stalled_worker(&gateway, &gateway.shared.memory_task).await;
         let python = install_stalled_worker(&gateway, &gateway.shared.python_memory.task).await;
         let sessions = gateway.shared.sessions.lock().await;
-        assert!(tokio::time::timeout(
-            Duration::from_millis(50),
-            gateway.shared.stop_turns(),
-        ).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), gateway.shared.stop_turns(),)
+                .await
+                .is_err()
+        );
         drop(sessions);
         tokio::time::timeout(Duration::from_secs(1), async {
             while !capture.is_finished() || !python.is_finished() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
-        }).await.expect("memory workers outlived the cancelled shutdown phase");
+        })
+        .await
+        .expect("memory workers outlived the cancelled shutdown phase");
         gateway.shutdown().await.unwrap();
     }
 
@@ -400,8 +407,7 @@ mod tests {
     async fn profile_released_wait_is_bounded_when_clones_remain() {
         let token = CancellationToken::new();
         let started = Instant::now();
-        let released =
-            await_profile_released_within(&token, || 2, Duration::from_millis(50)).await;
+        let released = await_profile_released_within(&token, || 2, Duration::from_millis(50)).await;
         assert!(!released);
         assert!(started.elapsed() < Duration::from_secs(2));
         // The bounded wait must not fabricate a release that never came.
@@ -412,8 +418,7 @@ mod tests {
     async fn profile_released_wait_reports_a_release() {
         let token = CancellationToken::new();
         token.cancel();
-        let released =
-            await_profile_released_within(&token, || 0, Duration::from_millis(50)).await;
+        let released = await_profile_released_within(&token, || 0, Duration::from_millis(50)).await;
         assert!(released);
     }
 
@@ -428,8 +433,7 @@ mod tests {
                 )
             })
             .collect();
-        let unfinished =
-            await_shutdown_group("test-group", Duration::from_millis(50), items).await;
+        let unfinished = await_shutdown_group("test-group", Duration::from_millis(50), items).await;
         assert_eq!(unfinished, ["item0", "item1", "item2"]);
         // One collective bound, not one bound per item.
         assert!(started.elapsed() < Duration::from_millis(500));
@@ -448,8 +452,7 @@ mod tests {
                 }) as ShutdownFuture,
             ),
         ];
-        let unfinished =
-            await_shutdown_group("test-group", Duration::from_secs(5), items).await;
+        let unfinished = await_shutdown_group("test-group", Duration::from_secs(5), items).await;
         assert!(unfinished.is_empty());
     }
 

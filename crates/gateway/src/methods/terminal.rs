@@ -50,12 +50,12 @@ impl Shared {
         let object = params
             .as_object()
             .ok_or_else(|| RpcError::invalid("params must be an object"))?;
-        if object.keys().any(|key| !matches!(key.as_str(), "session_id" | "profile" | "cols"))
+        if object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "session_id" | "profile" | "cols"))
             || !object.contains_key("session_id")
         {
-            return Err(RpcError::invalid(
-                "params carry missing or unexpected keys",
-            ));
+            return Err(RpcError::invalid("params carry missing or unexpected keys"));
         }
         optional_string(params, "profile")?;
         let session_id = required_string(params, "session_id")?.trim();
@@ -82,7 +82,10 @@ impl Shared {
                 RpcError::new(4004, "not_found", format!("Cannot open session: {error:#}"))
             })?;
             let dir = self.library.session_dir(session_id).map_err(|error| {
-                if error.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                {
                     RpcError::new(4004, "not_found", "The conversation directory is missing")
                 } else {
                     RpcError::internal(error)

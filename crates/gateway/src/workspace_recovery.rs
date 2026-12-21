@@ -127,7 +127,9 @@ fn read_or_apply(root: &Path, session: &LiveSession, request: Request, private: 
     let configured = ProfileSettings::load(root).map_err(RpcError::internal)?;
     if !configured.checkpoints_enabled {
         if matches!(request, Request::SessionDiff) {
-            return Ok(json!({"enabled":false,"success":false,"stat":"","diff":"","diff_lines":0,"empty":false,"error":null}));
+            return Ok(
+                json!({"enabled":false,"success":false,"stat":"","diff":"","diff_lines":0,"empty":false,"error":null}),
+            );
         }
         return Ok(
             json!({"enabled":false,"checkpoints":[],"success":false,"reason":"Checkpoints are off for this profile"}),
@@ -259,8 +261,10 @@ fn session_diff(store: &Store, workspace: &Path) -> RpcResult {
     let Some((path, before, current)) = store.earliest(workspace).map_err(refused)? else {
         return Ok(empty);
     };
-    let (changes, insertions, deletions) =
-        line_diff(before.as_deref().unwrap_or_default(), current.as_deref().unwrap_or_default());
+    let (changes, insertions, deletions) = line_diff(
+        before.as_deref().unwrap_or_default(),
+        current.as_deref().unwrap_or_default(),
+    );
     if insertions + deletions == 0 {
         return Ok(empty);
     }
@@ -284,7 +288,9 @@ fn session_diff(store: &Store, workspace: &Path) -> RpcResult {
         insertions,
         deletions
     );
-    Ok(json!({"enabled":true,"success":true,"stat":stat,"diff":body.trim_end_matches('\n'),"diff_lines":diff_lines,"empty":false,"error":null}))
+    Ok(
+        json!({"enabled":true,"success":true,"stat":stat,"diff":body.trim_end_matches('\n'),"diff_lines":diff_lines,"empty":false,"error":null}),
+    )
 }
 
 /// Changed lines only: `-` lines from `before`, `+` lines from

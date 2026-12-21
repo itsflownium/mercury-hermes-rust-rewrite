@@ -21,7 +21,10 @@ impl Peer {
     pub(crate) fn advertises(&self, method: &str) -> bool {
         match method {
             "provider.set" | "model.save_key" | "model.disconnect" => self.provider_admin,
-            "cron.chat" | "cron.trigger" | "prompt.resume_queue" | "prompt.resume_parked"
+            "cron.chat"
+            | "cron.trigger"
+            | "prompt.resume_queue"
+            | "prompt.resume_parked"
             | "prompt.resolve_unknown" => self.canonical,
             "shell.exec" | "memory.providers" | "memory.provider.set" | "plugins.memory.sync" => {
                 self.local_native
@@ -61,13 +64,18 @@ impl PruneMode {
     /// listing and again inside the catalog writes of each deletion.
     fn selects(self, summary: &mercury_library::SessionSummary) -> bool {
         let before = |stamp: &str, cutoff| {
-            chrono::DateTime::parse_from_rfc3339(stamp).is_ok_and(|time| time.with_timezone(&chrono::Utc) < cutoff)
+            chrono::DateTime::parse_from_rfc3339(stamp)
+                .is_ok_and(|time| time.with_timezone(&chrono::Utc) < cutoff)
         };
         match self {
             Self::Named => true,
-            Self::OlderThan(cutoff) => summary.archived && !summary.pinned && before(summary.recency(), cutoff),
+            Self::OlderThan(cutoff) => {
+                summary.archived && !summary.pinned && before(summary.recency(), cutoff)
+            }
             Self::NeverActive(cutoff) => {
-                summary.last_active.is_none() && !summary.pinned && before(&summary.created_at, cutoff)
+                summary.last_active.is_none()
+                    && !summary.pinned
+                    && before(&summary.created_at, cutoff)
             }
             Self::Empty => summary.is_empty_draft() && !summary.pinned,
         }
@@ -89,24 +97,37 @@ impl Shared {
         let refresh = params["refresh"].as_bool().unwrap_or(false);
         let current = self.profile_model();
         let default_model = current.config.model.clone();
-        let current = provider_catalog::Entry { id: "current".into(), name: String::new(), config: current.config };
+        let current = provider_catalog::Entry {
+            id: "current".into(),
+            name: String::new(),
+            config: current.config,
+        };
         let root = self.library.root().to_owned();
         let mut entries = vec![current];
         if peer.local_native && !member {
             entries.extend(blocking(move || provider_catalog::entries(&root)).await?);
         }
         let mut selected_group = None;
-        let endpoint_ids: std::collections::HashSet<_> = entries.iter().map(|entry| entry.id.clone()).collect();
+        let endpoint_ids: std::collections::HashSet<_> =
+            entries.iter().map(|entry| entry.id.clone()).collect();
         if let Some(selected) = optional_string(params, "provider")? {
             if member && !matches!(selected, "" | "current") {
-                return Err(RpcError::unsupported("Only the current provider is available"));
+                return Err(RpcError::unsupported(
+                    "Only the current provider is available",
+                ));
             }
             let route = self.select_model_provider(selected, peer.local_native && !member)?;
             selected_group = route.group;
-            let is_current = selected.is_empty() || matches!(selected, "current" | "cpa-current")
-                || selected.starts_with("cpa-current-") || selected == provider_label(&entries[0].config);
-            let id = route.endpoint.as_ref().filter(|_| !is_current)
-                .and_then(|endpoint| endpoint.id.as_deref()).unwrap_or("current");
+            let is_current = selected.is_empty()
+                || matches!(selected, "current" | "cpa-current")
+                || selected.starts_with("cpa-current-")
+                || selected == provider_label(&entries[0].config);
+            let id = route
+                .endpoint
+                .as_ref()
+                .filter(|_| !is_current)
+                .and_then(|endpoint| endpoint.id.as_deref())
+                .unwrap_or("current");
             entries.retain(|entry| entry.id == id);
         }
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(32);
@@ -201,15 +222,19 @@ impl Shared {
                 continue;
             }
             for group in provider["groups"].as_array_mut().into_iter().flatten() {
-                if group["provider"].as_str().is_some_and(|alias| aliases.get(alias).copied().unwrap_or_default() > 1)
+                if group["provider"]
+                    .as_str()
+                    .is_some_and(|alias| aliases.get(alias).copied().unwrap_or_default() > 1)
                     && let Some(group_id) = group["slug"].as_str()
                 {
                     group["provider"] = json!(format!("endpoint:{id}:{group_id}"));
                 }
             }
         }
-        Ok(json!({"providers":providers.into_iter().map(|(_, provider)| provider).collect::<Vec<_>>(),
-            "model":default_model,"provider":"current"}))
+        Ok(
+            json!({"providers":providers.into_iter().map(|(_, provider)| provider).collect::<Vec<_>>(),
+            "model":default_model,"provider":"current"}),
+        )
     }
 
     /// Best known verification evidence for a cwd/session (contract
@@ -254,11 +279,17 @@ impl Shared {
             None => {
                 let library = self.library.clone();
                 let history_sid = sid.clone();
-                match blocking(move || -> anyhow::Result<Option<Vec<mercury_engine::Turn>>> {
-                    let Some(sid) = &history_sid else { return Ok(None) };
-                    let Ok(dir) = library.session_dir(sid) else { return Ok(None) };
-                    Ok(Some(read_history(&dir)?.turns))
-                })
+                match blocking(
+                    move || -> anyhow::Result<Option<Vec<mercury_engine::Turn>>> {
+                        let Some(sid) = &history_sid else {
+                            return Ok(None);
+                        };
+                        let Ok(dir) = library.session_dir(sid) else {
+                            return Ok(None);
+                        };
+                        Ok(Some(read_history(&dir)?.turns))
+                    },
+                )
                 .await
                 {
                     Ok(turns) => Ok(turns),
@@ -270,10 +301,12 @@ impl Shared {
             Some(sid) => self.library.workspace_for_session(sid).ok().flatten(),
             None => None,
         };
-        let candidate = cwd
-            .or(live_cwd)
-            .or(workspace)
-            .or(self.library.selected_project().ok().flatten().map(|project| project.path));
+        let candidate = cwd.or(live_cwd).or(workspace).or(self
+            .library
+            .selected_project()
+            .ok()
+            .flatten()
+            .map(|project| project.path));
         let root = candidate.map(|path| path.canonicalize().unwrap_or(path));
         let profile_root = self.library.root().to_path_buf();
         blocking(move || Ok(verification_document(root, sid, turns, profile_root))).await
@@ -281,13 +314,25 @@ impl Shared {
 
     /// Delete the candidates in order and stop at the first failure. Earlier
     /// deletions are permanent, so the error carries exactly what committed.
-    pub(super) async fn prune_each(self: &Arc<Self>, candidates: &[String], mode: PruneMode, peer: &Peer) -> std::result::Result<Pruned, RpcError> {
-        let eligible: Arc<mercury_library::DeletionGuard> = Arc::new(move |summary| mode.selects(summary));
+    pub(super) async fn prune_each(
+        self: &Arc<Self>,
+        candidates: &[String],
+        mode: PruneMode,
+        peer: &Peer,
+    ) -> std::result::Result<Pruned, RpcError> {
+        let eligible: Arc<mercury_library::DeletionGuard> =
+            Arc::new(move |summary| mode.selects(summary));
         let mut pruned = Pruned::default();
         for (index, id) in candidates.iter().enumerate() {
             let failure = match self.delete_if(id, eligible.clone(), peer).await {
-                Ok(true) => { pruned.deleted.push(id.clone()); continue }
-                Ok(false) => { pruned.spared.push(id.clone()); continue }
+                Ok(true) => {
+                    pruned.deleted.push(id.clone());
+                    continue;
+                }
+                Ok(false) => {
+                    pruned.spared.push(id.clone());
+                    continue;
+                }
                 Err(failure) => failure,
             };
             if failure.committed {
@@ -315,28 +360,52 @@ impl Shared {
     /// does not carry: it reports the counts without deleting.
     pub(crate) async fn prune_sessions(self: &Arc<Self>, params: &Value, peer: &Peer) -> RpcResult {
         fn days(value: Option<&Value>, field: &str) -> std::result::Result<f64, RpcError> {
-            value.and_then(Value::as_f64).filter(|days| days.is_finite() && *days >= 0.0 && *days <= 365_000.0)
-                .ok_or_else(|| RpcError::invalid(format!("{field} must be a nonnegative number of days")))
+            value
+                .and_then(Value::as_f64)
+                .filter(|days| days.is_finite() && *days >= 0.0 && *days <= 365_000.0)
+                .ok_or_else(|| {
+                    RpcError::invalid(format!("{field} must be a nonnegative number of days"))
+                })
         }
         fn cutoff(days: f64) -> chrono::DateTime<chrono::Utc> {
             chrono::Utc::now() - chrono::Duration::seconds((days * 86_400.0) as i64)
         }
-        if params.as_object().is_none_or(|object| object.keys().any(|key| !matches!(key.as_str(), "filters" | "never_active_days" | "ids" | "empty" | "dry_run"))) {
-            return Err(RpcError::invalid("session.prune accepts only filters, never_active_days, ids, empty, or dry_run"));
+        if params.as_object().is_none_or(|object| {
+            object.keys().any(|key| {
+                !matches!(
+                    key.as_str(),
+                    "filters" | "never_active_days" | "ids" | "empty" | "dry_run"
+                )
+            })
+        }) {
+            return Err(RpcError::invalid(
+                "session.prune accepts only filters, never_active_days, ids, empty, or dry_run",
+            ));
         }
         let dry_run = match params.get("dry_run").filter(|value| !value.is_null()) {
             None => false,
-            Some(value) => value.as_bool().ok_or_else(|| RpcError::invalid("dry_run must be a boolean"))?,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| RpcError::invalid("dry_run must be a boolean"))?,
         };
         let present = |key: &str| params.get(key).filter(|value| !value.is_null());
-        let (filters, never_active, ids, empty) = (present("filters"), present("never_active_days"), present("ids"), present("empty"));
+        let (filters, never_active, ids, empty) = (
+            present("filters"),
+            present("never_active_days"),
+            present("ids"),
+            present("empty"),
+        );
         if empty.is_some_and(|value| value.as_bool().is_none()) {
             return Err(RpcError::invalid("empty must be a boolean"));
         }
-        let modes = filters.is_some() as u32 + never_active.is_some() as u32 + ids.is_some() as u32
+        let modes = filters.is_some() as u32
+            + never_active.is_some() as u32
+            + ids.is_some() as u32
             + empty.is_some_and(|value| value.as_bool() == Some(true)) as u32;
         if modes != 1 {
-            return Err(RpcError::invalid("session.prune requires exactly one of filters, never_active_days, ids, or empty"));
+            return Err(RpcError::invalid(
+                "session.prune requires exactly one of filters, never_active_days, ids, or empty",
+            ));
         }
         // Snapshot routes without touching unrelated sessions. Catalog deletion
         // rechecks the selected writer and evicts it only if still detached and idle.
@@ -357,12 +426,21 @@ impl Shared {
             })?;
             let active = library.active_session()?.map(|summary| summary.id);
             Ok((summaries, active))
-        }).await?;
+        })
+        .await?;
         let mut requested: Vec<&str> = Vec::new();
         let mode = if let Some(ids) = ids {
-            let named = ids.as_array().ok_or_else(|| RpcError::invalid("ids must be an array"))?;
-            if named.len() > 500 || named.iter().any(|id| !id.as_str().is_some_and(|id| !id.is_empty())) {
-                return Err(RpcError::invalid("ids must hold at most 500 nonempty session ids"));
+            let named = ids
+                .as_array()
+                .ok_or_else(|| RpcError::invalid("ids must be an array"))?;
+            if named.len() > 500
+                || named
+                    .iter()
+                    .any(|id| !id.as_str().is_some_and(|id| !id.is_empty()))
+            {
+                return Err(RpcError::invalid(
+                    "ids must hold at most 500 nonempty session ids",
+                ));
             }
             for id in named.iter().filter_map(Value::as_str) {
                 if !requested.contains(&id) {
@@ -375,24 +453,37 @@ impl Shared {
             summaries.sort_by_key(|summary| place(&summary.id));
             PruneMode::Named
         } else if let Some(filters) = filters {
-            let filters = filters.as_object().ok_or_else(|| RpcError::invalid("filters must be an object"))?;
+            let filters = filters
+                .as_object()
+                .ok_or_else(|| RpcError::invalid("filters must be an object"))?;
             if filters.keys().any(|key| key != "older_than_days") {
-                return Err(RpcError::invalid("session.prune filters accepts only older_than_days in the Rust gateway"));
+                return Err(RpcError::invalid(
+                    "session.prune filters accepts only older_than_days in the Rust gateway",
+                ));
             }
-            PruneMode::OlderThan(cutoff(days(filters.get("older_than_days"), "filters.older_than_days")?))
+            PruneMode::OlderThan(cutoff(days(
+                filters.get("older_than_days"),
+                "filters.older_than_days",
+            )?))
         } else if let Some(never_active) = never_active {
             PruneMode::NeverActive(cutoff(days(Some(never_active), "never_active_days")?))
         } else {
             PruneMode::Empty
         };
         // The active chat is nobody's candidate. A running or attached match is skipped.
-        let (waiting, candidates): (Vec<String>, Vec<String>) = summaries.iter()
-            .filter(|summary| active_id.as_deref() != Some(summary.id.as_str()) && mode.selects(summary))
+        let (waiting, candidates): (Vec<String>, Vec<String>) = summaries
+            .iter()
+            .filter(|summary| {
+                active_id.as_deref() != Some(summary.id.as_str()) && mode.selects(summary)
+            })
             .map(|summary| summary.id.clone())
             .partition(|id| busy.contains(id));
         let named = matches!(mode, PruneMode::Named);
         let pruned = if dry_run {
-            Pruned { deleted: candidates, spared: Vec::new() }
+            Pruned {
+                deleted: candidates,
+                spared: Vec::new(),
+            }
         } else {
             self.prune_each(&candidates, mode, peer).await?
         };
@@ -405,7 +496,11 @@ impl Shared {
             let skipped = waiting.len() + pruned.spared.len();
             match mode {
                 PruneMode::NeverActive(_) => {
-                    let evicted = pruned.deleted.iter().filter(|id| idle.contains(*id)).count();
+                    let evicted = pruned
+                        .deleted
+                        .iter()
+                        .filter(|id| idle.contains(*id))
+                        .count();
                     json!({"deleted":deleted,"routing_deleted":evicted,"skipped":skipped})
                 }
                 _ => json!({"deleted":deleted,"skipped":skipped}),
@@ -419,8 +514,10 @@ impl Shared {
 
     fn legacy_profile_read(method: &str, params: &Value, peer: &Peer) -> bool {
         if crate::slash_commands::legacy_chat_commands(peer)
-            && (matches!(method, "complete.slash" | "command.complete" | "command.resolve" | "command.dispatch")
-                || (method == "session.compress" && params["action"].is_null()))
+            && (matches!(
+                method,
+                "complete.slash" | "command.complete" | "command.resolve" | "command.dispatch"
+            ) || (method == "session.compress" && params["action"].is_null()))
         {
             return true;
         }
@@ -432,7 +529,8 @@ impl Shared {
             && (access(method) == Some(Access::StockRead)
                 || (matches!(method, "plugins.manage" | "cron.manage")
                     && (params["action"].is_null() || params["action"] == "list")));
-        let discovery = method == "profiles.list" && peer.legacy_owner(crate::permissions::SocketAuth::DirectLocalToken);
+        let discovery = method == "profiles.list"
+            && peer.legacy_owner(crate::permissions::SocketAuth::DirectLocalToken);
         startup_read || stock_read || discovery
     }
 
@@ -443,12 +541,21 @@ impl Shared {
         // Writes need the private local client, like `cron.manage` changes. Upstream
         // `cron.status` and the observatory form of `cron.recover` only read admitted
         // work, so they stay open to any canonical peer; the boot scan settles runs.
-        let changes = (method == "cron.manage" && params["action"].as_str().is_some_and(|action| action != "list"))
+        let changes = (method == "cron.manage"
+            && params["action"]
+                .as_str()
+                .is_some_and(|action| action != "list"))
             || mutates_plugins(method, params)
             || (method == "pdf.attach" && profile_registry::host_pdf_path(params))
             || (method == "cron.recover" && !profile_registry::observes_recovery(params));
-        if (changes || access(method).is_some_and(Access::restricted)) && !peer.profile_write_allowed(method) {
-            return Err(RpcError::new(4403, "permission_denied", "This needs the private profile client"));
+        if (changes || access(method).is_some_and(Access::restricted))
+            && !peer.profile_write_allowed(method)
+        {
+            return Err(RpcError::new(
+                4403,
+                "permission_denied",
+                "This needs the private profile client",
+            ));
         }
         Ok(())
     }
@@ -463,12 +570,12 @@ impl Shared {
         let (operation, _) = profile_registry::resolve(method)
             .filter(|(method, _)| *method != Method::PdfAttach || self.document_plugin.is_some())
             .ok_or_else(|| {
-            RpcError::new(
-                -32601,
-                "method_not_found",
-                format!("Method not implemented by the Rust gateway: {method}"),
-            )
-        })?;
+                RpcError::new(
+                    -32601,
+                    "method_not_found",
+                    format!("Method not implemented by the Rust gateway: {method}"),
+                )
+            })?;
         Self::check_profile_control(method, params, peer)?;
         match operation {
             Method::PdfAttach => self.native_pdf_attach(params, peer).await,
@@ -955,18 +1062,32 @@ impl Shared {
         }
     }
 
-    pub(super) async fn refresh_session_context(self: &Arc<Self>, params: &Value, peer: &Peer) -> RpcResult {
+    pub(super) async fn refresh_session_context(
+        self: &Arc<Self>,
+        params: &Value,
+        peer: &Peer,
+    ) -> RpcResult {
         let session = self.attached(params, peer).await?;
-        let mut engine = session.engine.try_lock().map_err(|_| RpcError::new(4001, "session_busy", "Wait for the current response"))?;
+        let mut engine = session
+            .engine
+            .try_lock()
+            .map_err(|_| RpcError::new(4001, "session_busy", "Wait for the current response"))?;
         let _catalog_order = self.catalog_edits.lock().await;
         let _admissions = lock(&self.admissions);
         let summary = lock(&session.summary);
         if summary.archived {
-            return Err(RpcError::new(4001, "session_archived", "Restore the conversation before refreshing its context"));
+            return Err(RpcError::new(
+                4001,
+                "session_archived",
+                "Restore the conversation before refreshing its context",
+            ));
         }
         let view = lock(&session.view);
         require_idle_context(&view)?;
-        let cleared = session.writer.clear_prompt_snapshots().map_err(RpcError::internal)?;
+        let cleared = session
+            .writer
+            .clear_prompt_snapshots()
+            .map_err(RpcError::internal)?;
         engine.clear_prompt_cache();
         Ok(json!({"status":"refresh_pending","session_id":summary.id,"cleared":cleared}))
     }
@@ -978,7 +1099,10 @@ impl Shared {
             self.command_chat(params, peer).await?
         };
         let _foreground = self.skill_foreground();
-        let mut engine = session.engine.try_lock().map_err(|_| RpcError::new(4001, "session_busy", "Wait for the current response"))?;
+        let mut engine = session
+            .engine
+            .try_lock()
+            .map_err(|_| RpcError::new(4001, "session_busy", "Wait for the current response"))?;
         let (revision, generation, route) = {
             let view = lock(&session.view);
             view.authority.route.require_unhosted_maintenance()?;
@@ -1003,10 +1127,21 @@ impl Shared {
         options.session_id = engine.opencode_session_id();
         // An opted-in subscription seals the conversation itself. Every other route, and any
         // sealing failure, keeps the local summary.
-        let sealed = engine.seal_history(&mut history, config.clone(), options.clone()).await.unwrap_or(false);
-        let changed = sealed || mercury_engine::compress_history_with_plugin(
-            &mut history, config.clone(), self.library.root(), &session.dir, options, self.optimization_plugin,
-        ).await.map_err(RpcError::internal)?;
+        let sealed = engine
+            .seal_history(&mut history, config.clone(), options.clone())
+            .await
+            .unwrap_or(false);
+        let changed = sealed
+            || mercury_engine::compress_history_with_plugin(
+                &mut history,
+                config.clone(),
+                self.library.root(),
+                &session.dir,
+                options,
+                self.optimization_plugin,
+            )
+            .await
+            .map_err(RpcError::internal)?;
         if changed {
             let _catalog_order = self.catalog_edits.lock().await;
             let _admissions = lock(&self.admissions);
@@ -1017,28 +1152,44 @@ impl Shared {
             // The engine lock prevents an admitted worker from writing a new turn.
             // Preserve the latest receipts when the only new work is waiting on us.
             let waiting = archived_tools::waiting_for_engine(&view, generation, before);
-            if !same_config || view.authority.route != route || &view.history != engine.history()
+            if !same_config
+                || view.authority.route != route
+                || &view.history != engine.history()
                 || ((view.revision != revision || view.generation != generation) && !waiting)
             {
-                return Err(RpcError::fenced("session_busy", "The conversation changed while it was being summarized", &view));
+                return Err(RpcError::fenced(
+                    "session_busy",
+                    "The conversation changed while it was being summarized",
+                    &view,
+                ));
             }
             if refresh_prompt {
-                let authority = serde_json::to_value(&view.authority).map_err(RpcError::internal)?;
-                session.writer.commit_refreshing_prompt(Some(&history), &authority).map_err(RpcError::internal)?;
+                let authority =
+                    serde_json::to_value(&view.authority).map_err(RpcError::internal)?;
+                session
+                    .writer
+                    .commit_refreshing_prompt(Some(&history), &authority)
+                    .map_err(RpcError::internal)?;
             } else {
-                view.authority.persist(&session.writer, Some(&history)).map_err(RpcError::internal)?;
+                view.authority
+                    .persist(&session.writer, Some(&history))
+                    .map_err(RpcError::internal)?;
             }
             engine.accept_committed_history(history.clone());
             view.history = history.clone();
             view.revision += 1;
         }
-        let through = history.active_summary().map_or(0, |summary| summary.through);
+        let through = history
+            .active_summary()
+            .map_or(0, |summary| summary.through);
         let headline = match (sealed, changed) {
             (true, _) => "Saved a subscription checkpoint".into(),
             (false, true) => format!("Summarized {through} earlier messages"),
             (false, false) => "Nothing to summarize".into(),
         };
-        Ok(json!({"status":if changed {"compressed"} else {"noop"},"compressed":changed,"checkpoint":sealed,"removed":0,"before_messages":before,"after_messages":before - through,
-            "summary":{"noop":!changed,"headline":headline}}))
+        Ok(
+            json!({"status":if changed {"compressed"} else {"noop"},"compressed":changed,"checkpoint":sealed,"removed":0,"before_messages":before,"after_messages":before - through,
+            "summary":{"noop":!changed,"headline":headline}}),
+        )
     }
 }

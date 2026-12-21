@@ -115,7 +115,8 @@ pub fn delete_profile(library: &Library, name: &str) -> Result<()> {
             // again only finishes the recorded deletion, clearing its record under the registry lock.
             // A missing profile with no unfinished deletion keeps the refusal it had.
             if library.profile_delete_incomplete(name) {
-                return library.delete_profile_with_cleanup(name, |home| purge_profile_data(home, name));
+                return library
+                    .delete_profile_with_cleanup(name, |home| purge_profile_data(home, name));
             }
             return Err(error);
         }
@@ -193,13 +194,23 @@ mod delete_finish_tests {
         let library = Library::open(temp.path()).unwrap();
         let profile = library.create_profile("work").unwrap();
         // A refused deletion leaves the profile recorded incomplete...
-        assert!(library.delete_profile_with_cleanup("work", |_home| anyhow::bail!("refused")).is_err());
+        assert!(
+            library
+                .delete_profile_with_cleanup("work", |_home| anyhow::bail!("refused"))
+                .is_err()
+        );
         assert!(library.profile_delete_incomplete("work"));
         // ...and the removal then lands without the record being finished (a stop in between).
         std::fs::remove_dir_all(&profile.path).unwrap();
         // Deleting again through the gateway entry point finishes it instead of refusing "no such profile".
         delete_profile(&library, "work").unwrap();
-        assert!(!library.profile_delete_incomplete("work"), "the finish clears the record");
-        assert!(delete_profile(&library, "ghost").is_err(), "a missing profile with no unfinished deletion still refuses");
+        assert!(
+            !library.profile_delete_incomplete("work"),
+            "the finish clears the record"
+        );
+        assert!(
+            delete_profile(&library, "ghost").is_err(),
+            "a missing profile with no unfinished deletion still refuses"
+        );
     }
 }

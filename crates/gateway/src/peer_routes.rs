@@ -501,9 +501,12 @@ impl Shared {
                 "Settle existing work before transferring the session",
             ));
         }
-        if view.authority.session_loop.as_ref().is_some_and(|state| {
-            state.next_due_ms.is_some() || state.active.is_some()
-        }) {
+        if view
+            .authority
+            .session_loop
+            .as_ref()
+            .is_some_and(|state| state.next_due_ms.is_some() || state.active.is_some())
+        {
             return Err(RpcError::new(
                 4001,
                 "session_busy",
@@ -602,7 +605,9 @@ impl Shared {
         let session = self.session(&grant.session_id).await?;
         let mut view = lock(&session.view);
         let receipt = self.checked_peer_receipt(&view, grant, request_id)?;
-        let value = |row: &Receipt| row.peer_value(&self.profile_id, &grant.session_id, self.authority_epoch);
+        let value = |row: &Receipt| {
+            row.peer_value(&self.profile_id, &grant.session_id, self.authority_epoch)
+        };
         match receipt.status.as_str() {
             "terminal" => return Ok(value(receipt)),
             "unknown" => {
@@ -613,7 +618,10 @@ impl Shared {
                 ));
             }
             "queued" | "parked" => {}
-            "started" if active_claim(&view, receipt).is_some() && view.generation == receipt.generation => {
+            "started"
+                if active_claim(&view, receipt).is_some()
+                    && view.generation == receipt.generation =>
+            {
                 // The worker alone can publish the terminal disposition. Do not park other tasks.
                 let result = value(receipt);
                 Self::stop_active_turn(&session, &mut view, false)?;
@@ -629,7 +637,10 @@ impl Shared {
         }
 
         let mut next = view.authority.clone();
-        let pending = next.receipts.iter_mut().find(|row| row.id == receipt.id)
+        let pending = next
+            .receipts
+            .iter_mut()
+            .find(|row| row.id == receipt.id)
             .expect("cloned authority retains the peer admission");
         pending.status = "terminal".into();
         pending.outcome = Some("cancelled".into());
@@ -637,18 +648,25 @@ impl Shared {
         // A hosted lease can expire while the writer waits for the database transaction.
         if grant.hosted_room {
             let authority = serde_json::to_value(&next).map_err(RpcError::internal)?;
-            session.writer.commit_checked(None, &authority, || {
-                ensure!(next.route.check_hosted_execution(self.hosted_rooms).is_ok(), HostedCommitExpired);
-                Ok(())
-            }).map_err(|error| {
-                if error.is::<HostedCommitExpired>() {
-                    room_lease_expired()
-                } else {
-                    RpcError::internal(error)
-                }
-            })?;
+            session
+                .writer
+                .commit_checked(None, &authority, || {
+                    ensure!(
+                        next.route.check_hosted_execution(self.hosted_rooms).is_ok(),
+                        HostedCommitExpired
+                    );
+                    Ok(())
+                })
+                .map_err(|error| {
+                    if error.is::<HostedCommitExpired>() {
+                        room_lease_expired()
+                    } else {
+                        RpcError::internal(error)
+                    }
+                })?;
         } else {
-            next.persist(&session.writer, None).map_err(RpcError::internal)?;
+            next.persist(&session.writer, None)
+                .map_err(RpcError::internal)?;
         }
         view.authority = next;
         view.revision += 1;

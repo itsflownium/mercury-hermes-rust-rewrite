@@ -7,7 +7,9 @@ async fn start_gateway(dir: &tempfile::TempDir) -> RunningGateway {
         api_key: String::new(),
         ..Default::default()
     };
-    Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap()
+    Gateway::start(GatewayConfig::new(dir.path(), config))
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -42,10 +44,11 @@ async fn resume_queue_releases_the_parked_fifo() {
     // A fresh socket after the restart: the first boot's peer carries a
     // live lane from the stopped gateway that would skip subscribing.
     let local = peer(true);
-    let call = async |method: &str, params: Value| {
-        gateway.shared.dispatch(method, &params, &local).await
-    };
-    call("session.resume", json!({"session_id":sid})).await.unwrap();
+    let call =
+        async |method: &str, params: Value| gateway.shared.dispatch(method, &params, &local).await;
+    call("session.resume", json!({"session_id":sid}))
+        .await
+        .unwrap();
     {
         let session = gateway.shared.session(&sid).await.unwrap();
         let view = lock(&session.view);
@@ -64,11 +67,18 @@ async fn resume_queue_releases_the_parked_fifo() {
         let mut view = lock(&live.view);
         view.authority.receipts[1].route_generation += 1;
     }
-    let stale = call("prompt.resume_queue", json!({"session_id":sid})).await.unwrap_err();
+    let stale = call("prompt.resume_queue", json!({"session_id":sid}))
+        .await
+        .unwrap_err();
     assert_eq!(stale.data["reason"], "stale_route");
     {
         let mut view = lock(&live.view);
-        assert!(view.authority.receipts.iter().all(|receipt| receipt.status == "parked"));
+        assert!(
+            view.authority
+                .receipts
+                .iter()
+                .all(|receipt| receipt.status == "parked")
+        );
         view.authority.receipts[1].route_generation -= 1;
     }
     drop(live);
@@ -80,37 +90,75 @@ async fn resume_queue_releases_the_parked_fifo() {
          WHEN json_extract(OLD.body, '$.status') = 'queued'
            AND json_extract(NEW.body, '$.status') = 'started'
          BEGIN SELECT RAISE(ABORT, 'fixture rejected resumed claim'); END;",
-    ).unwrap();
-    assert!(call("prompt.resume_queue", json!({"session_id":sid})).await.is_err());
+    )
+    .unwrap();
+    assert!(
+        call("prompt.resume_queue", json!({"session_id":sid}))
+            .await
+            .is_err()
+    );
     let (failed_generation, failure) = {
         let session = gateway.shared.session(&sid).await.unwrap();
         let view = lock(&session.view);
-        assert!(view.authority.receipts.iter().all(|receipt| receipt.status == "queued"));
-        (view.generation, view.queued_claim_failure().unwrap().clone())
+        assert!(
+            view.authority
+                .receipts
+                .iter()
+                .all(|receipt| receipt.status == "queued")
+        );
+        (
+            view.generation,
+            view.queued_claim_failure().unwrap().clone(),
+        )
     };
-    db.execute_batch("DROP TRIGGER reject_resumed_claim;").unwrap();
+    db.execute_batch("DROP TRIGGER reject_resumed_claim;")
+        .unwrap();
 
     let mut other = peer(false);
-    other.principal = Some(Principal::scoped(gateway.shared.profile_id.clone(), SessionGrant {
-        actor: "other".into(), sessions: [sid.clone()].into(), operations: [SessionOperation::Submit, SessionOperation::Control].into(),
-    }));
+    other.principal = Some(Principal::scoped(
+        gateway.shared.profile_id.clone(),
+        SessionGrant {
+            actor: "other".into(),
+            sessions: [sid.clone()].into(),
+            operations: [SessionOperation::Submit, SessionOperation::Control].into(),
+        },
+    ));
     let live = gateway.shared.session(&sid).await.unwrap();
     other.subscribe(&live, &sid);
-    let error = gateway.shared.resume_queue(&json!({"session_id":sid}), &other).await.unwrap_err();
+    let error = gateway
+        .shared
+        .resume_queue(&json!({"session_id":sid}), &other)
+        .await
+        .unwrap_err();
     assert_eq!(error.data["reason"], "permission_denied");
     // A replacement naming an ended turn must not move ahead of the failed head
     // and hide the controller's retry. Ordinary submissions can still wait behind it.
     let replacement = json!({
         "session_id":sid,"text":"replacement","interrupt_admission_id":"finished"
     });
-    let busy = gateway.shared.dispatch("prompt.submit", &replacement, &other).await.unwrap_err();
+    let busy = gateway
+        .shared
+        .dispatch("prompt.submit", &replacement, &other)
+        .await
+        .unwrap_err();
     assert_eq!(busy.data["reason"], "session_busy");
-    let follower = gateway.shared.dispatch("prompt.submit", &json!({
-        "session_id":sid,"text":"another actor","queued":true,"submission_id":"follower"
-    }), &other).await.unwrap();
+    let follower = gateway
+        .shared
+        .dispatch(
+            "prompt.submit",
+            &json!({
+                "session_id":sid,"text":"another actor","queued":true,"submission_id":"follower"
+            }),
+            &other,
+        )
+        .await
+        .unwrap();
     assert_eq!(follower["status"], "queued");
     gateway.shared.start_next(live.clone()).unwrap();
-    gateway.shared.start_next_for(live.clone(), Some(&other)).unwrap();
+    gateway
+        .shared
+        .start_next_for(live.clone(), Some(&other))
+        .unwrap();
     {
         let view = lock(&live.view);
         assert_eq!(view.generation, failed_generation);
@@ -120,9 +168,14 @@ async fn resume_queue_releases_the_parked_fifo() {
     }
     drop(live);
 
-    let handle = call("prompt.resume_queue", json!({"session_id":sid})).await.unwrap();
+    let handle = call("prompt.resume_queue", json!({"session_id":sid}))
+        .await
+        .unwrap();
     assert_eq!(handle["ref"]["session_id"], sid.as_str());
-    assert_eq!(handle["ref"]["profile_id"], gateway.shared.profile_id.as_str());
+    assert_eq!(
+        handle["ref"]["profile_id"],
+        gateway.shared.profile_id.as_str()
+    );
     assert_eq!(handle["instance_id"], gateway.shared.instance_id.as_str());
     assert_eq!(handle["authority_epoch"], gateway.shared.authority_epoch);
     assert!(handle["execution_generation"].as_u64().unwrap() > failed_generation);
@@ -137,19 +190,32 @@ async fn resume_queue_releases_the_parked_fifo() {
         assert!(view.queued_claim_failure().is_none());
         assert_eq!(view.authority.receipts[0].generation, failed_generation + 1);
         assert!(
-            view.authority.receipts.iter().all(|receipt| receipt.status != "parked"),
+            view.authority
+                .receipts
+                .iter()
+                .all(|receipt| receipt.status != "parked"),
             "no receipt stays parked after the queue resumes"
         );
     }
 
     // A second release has nothing held: same handle shape, no error.
-    let again = call("prompt.resume_queue", json!({"session_id":sid})).await.unwrap();
+    let again = call("prompt.resume_queue", json!({"session_id":sid}))
+        .await
+        .unwrap();
     assert_eq!(again["ref"]["session_id"], sid.as_str());
     assert!(again["execution_state"].is_string());
 
-    assert!(call("prompt.resume_queue", json!({})).await.is_err(), "session_id is required");
     assert!(
-        call("prompt.resume_queue", json!({"session_id":"no-such-session"})).await.is_err(),
+        call("prompt.resume_queue", json!({})).await.is_err(),
+        "session_id is required"
+    );
+    assert!(
+        call(
+            "prompt.resume_queue",
+            json!({"session_id":"no-such-session"})
+        )
+        .await
+        .is_err(),
         "unknown sessions refuse"
     );
     let mut legacy = peer(true);
@@ -170,19 +236,29 @@ async fn resume_queue_noops_when_nothing_is_held() {
     let dir = tempfile::tempdir().unwrap();
     let gateway = start_gateway(&dir).await;
     let local = peer(true);
-    let call = async |method: &str, params: Value| {
-        gateway.shared.dispatch(method, &params, &local).await
-    };
-    let sid = call("session.create", json!({"title":"Clear"})).await.unwrap()["session_id"]
+    let call =
+        async |method: &str, params: Value| gateway.shared.dispatch(method, &params, &local).await;
+    let sid = call("session.create", json!({"title":"Clear"}))
+        .await
+        .unwrap()["session_id"]
         .as_str()
         .unwrap()
         .to_owned();
-    call("session.resume", json!({"session_id":sid})).await.unwrap();
-    let before = call("session.info", json!({"session_id":sid})).await.unwrap();
-    let handle = call("prompt.resume_queue", json!({"session_id":sid})).await.unwrap();
+    call("session.resume", json!({"session_id":sid}))
+        .await
+        .unwrap();
+    let before = call("session.info", json!({"session_id":sid}))
+        .await
+        .unwrap();
+    let handle = call("prompt.resume_queue", json!({"session_id":sid}))
+        .await
+        .unwrap();
     assert_eq!(handle["execution_state"], "idle");
     assert_eq!(handle["revision"], before["revision"]);
-    assert_eq!(handle["execution_generation"], before["execution_generation"]);
+    assert_eq!(
+        handle["execution_generation"],
+        before["execution_generation"]
+    );
     gateway.shutdown().await.unwrap();
 }
 
@@ -192,7 +268,9 @@ async fn resume_queue_expands_legacy_group_rounds_in_order() {
     let library = Library::open(dir.path()).unwrap();
     let first = library.create_bot("Ada", "", "", "").unwrap();
     let second = library.create_bot("Bo", "", "", "").unwrap();
-    let group = library.create_group("Team", &[first.name.clone(), second.name.clone()]).unwrap();
+    let group = library
+        .create_group("Team", &[first.name.clone(), second.name.clone()])
+        .unwrap();
     let chat = library.group_chat(&group.id).unwrap();
     std::fs::write(
         chat.directory.join("queued-prompts.json"),
@@ -201,17 +279,38 @@ async fn resume_queue_expands_legacy_group_rounds_in_order() {
     let gateway = start_gateway(&dir).await;
     let local = peer(true);
     let params = json!({"session_id":chat.id});
-    gateway.shared.dispatch("session.resume", &params, &local).await.unwrap();
-    gateway.shared.dispatch("prompt.resume_queue", &params, &local).await.unwrap();
+    gateway
+        .shared
+        .dispatch("session.resume", &params, &local)
+        .await
+        .unwrap();
+    gateway
+        .shared
+        .dispatch("prompt.resume_queue", &params, &local)
+        .await
+        .unwrap();
     {
         let session = gateway.shared.session(&chat.id).await.unwrap();
         let view = lock(&session.view);
-        let members: Vec<_> = view.authority.receipts.iter()
+        let members: Vec<_> = view
+            .authority
+            .receipts
+            .iter()
             .map(|receipt| receipt.group.as_ref().expect("group member"))
             .collect();
         assert_eq!(members.len(), 4);
-        assert_eq!(members.iter().map(|member| member.name.as_str()).collect::<Vec<_>>(),
-            vec![first.name.as_str(), second.name.as_str(), first.name.as_str(), second.name.as_str()]);
+        assert_eq!(
+            members
+                .iter()
+                .map(|member| member.name.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                first.name.as_str(),
+                second.name.as_str(),
+                first.name.as_str(),
+                second.name.as_str()
+            ]
+        );
         let first_id = library.bot_registration(&first.name).unwrap();
         let second_id = library.bot_registration(&second.name).unwrap();
         assert_eq!(members[0].registration_id.as_ref(), Some(&first_id));

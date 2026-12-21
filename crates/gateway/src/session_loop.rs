@@ -14,7 +14,11 @@ use std::{sync::Arc, time::Duration};
 mod blocker;
 
 pub(super) fn eligible(summary: &crate::SessionSummary) -> bool {
-    !summary.archived && !summary.bot.as_deref().is_some_and(|bot| bot.starts_with("group:"))
+    !summary.archived
+        && !summary
+            .bot
+            .as_deref()
+            .is_some_and(|bot| bot.starts_with("group:"))
 }
 
 const MAX_CONTROL_RECEIPTS: usize = 64;
@@ -312,7 +316,10 @@ impl LoopState {
             }),
             // The start command needs the boolean. The flattened state
             // already has a "goal" object and must not encode the key twice.
-            spec: LoopSpec { goal: false, ..spec },
+            spec: LoopSpec {
+                goal: false,
+                ..spec
+            },
         }
     }
 
@@ -323,7 +330,8 @@ impl LoopState {
     }
 
     pub(super) fn due_for(&self, session: &LiveSession, now_ms: i64) -> Option<LoopOccurrence> {
-        self.due(now_ms).filter(|_| !self.waiting_for_child(session))
+        self.due(now_ms)
+            .filter(|_| !self.waiting_for_child(session))
     }
 
     pub(super) fn due(&self, now_ms: i64) -> Option<LoopOccurrence> {
@@ -421,7 +429,12 @@ impl LoopState {
             return;
         }
         if self.goal.is_some() {
-            if self.settle_goal(occurrence, judgment, (outcome == "complete").then_some(text), now_ms) {
+            if self.settle_goal(
+                occurrence,
+                judgment,
+                (outcome == "complete").then_some(text),
+                now_ms,
+            ) {
                 return;
             }
         } else if self.settle_until(outcome, text, judgment) {
@@ -454,7 +467,11 @@ impl LoopState {
     /// fields. Creation/fire/update timestamps are tracked; the tick
     /// backstop has no local equivalent and stays at the upstream unset 0.
     pub(super) fn control_updated_at(&self) -> f64 {
-        let ms = if self.updated_ms > 0 { self.updated_ms } else { self.created_ms };
+        let ms = if self.updated_ms > 0 {
+            self.updated_ms
+        } else {
+            self.created_ms
+        };
         ms as f64 / 1000.0
     }
 
@@ -545,7 +562,8 @@ impl LoopState {
         if let Some(blocker) = &goal.blocker {
             snapshot["blocker"] = json!(blocker.name);
             snapshot["blocker_checks"] = json!(blocker.checks);
-            snapshot["next_blocker_check_at"] = json!(self.next_due_ms.map(|ms| ms as f64 / 1000.0));
+            snapshot["next_blocker_check_at"] =
+                json!(self.next_due_ms.map(|ms| ms as f64 / 1000.0));
             snapshot["resume_command"] = json!("/goal resume");
         }
         if self.created_ms > 0 {
@@ -631,8 +649,18 @@ impl LoopState {
             // The criteria or the round changed while the judge read the reply.
             return false;
         }
-        if let UntilVerdict::NeedsUser { reason, missing_attachment } = judgment.verdict {
-            self.wait_for_user(reason, missing_attachment, completed_text, judgment.admission_floor, now_ms);
+        if let UntilVerdict::NeedsUser {
+            reason,
+            missing_attachment,
+        } = judgment.verdict
+        {
+            self.wait_for_user(
+                reason,
+                missing_attachment,
+                completed_text,
+                judgment.admission_floor,
+                now_ms,
+            );
             return true;
         }
         for met in judgment.met {
@@ -936,7 +964,10 @@ fn goal_reply(s: &LoopState, goal: &Goal) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let checks = goal.blocker.as_ref().map_or_else(String::new, |blocker| blocker.progress(s.next_due_ms));
+    let checks = goal
+        .blocker
+        .as_ref()
+        .map_or_else(String::new, |blocker| blocker.progress(s.next_due_ms));
     format!(
         "Goal {status} · {}/{} criteria met · {used}/{budget} turns{reason}{checks}{resume}\n{criteria}",
         goal.met(),
@@ -1372,7 +1403,12 @@ mod tests {
         judged_in(0, verdict, revision, met)
     }
 
-    fn judged_in(round: u64, verdict: &str, revision: u64, met: &[(usize, &str)]) -> Option<Judgment> {
+    fn judged_in(
+        round: u64,
+        verdict: &str,
+        revision: u64,
+        met: &[(usize, &str)],
+    ) -> Option<Judgment> {
         let met: Vec<_> = met
             .iter()
             .map(|(criterion, evidence)| json!({"criterion": criterion, "evidence": evidence}))
@@ -1662,19 +1698,38 @@ mod tests {
         state.continue_goal(Some(50), 0).unwrap();
         // 0 used + 50 = limit 50
         assert_eq!(state.spec.run_limit, Some(50));
-        assert_eq!(state.goal.as_ref().unwrap().round, round, "round still unchanged");
+        assert_eq!(
+            state.goal.as_ref().unwrap().round,
+            round,
+            "round still unchanged"
+        );
         // After using 6 turns, continue 5 adds 5 to the 6 used: limit 11.
         state.runs = 6;
         state.window_start = 0;
         state.continue_goal(Some(5), 1_000).unwrap();
-        assert_eq!(state.spec.run_limit, Some(11), "5 more turns from 6 used -> 11 limit");
-        assert!(!state.budget_spent(), "11 limit with 6 runs -> 5 left, not spent");
-        assert_eq!(state.goal.as_ref().unwrap().round, round, "round still unchanged");
+        assert_eq!(
+            state.spec.run_limit,
+            Some(11),
+            "5 more turns from 6 used -> 11 limit"
+        );
+        assert!(
+            !state.budget_spent(),
+            "11 limit with 6 runs -> 5 left, not spent"
+        );
+        assert_eq!(
+            state.goal.as_ref().unwrap().round,
+            round,
+            "round still unchanged"
+        );
         // Exhaust the budget, then continue advances the round.
         state.runs = 11;
         assert!(state.budget_spent());
         state.continue_goal(Some(5), 2_000).unwrap();
-        assert_eq!(state.goal.as_ref().unwrap().round, round + 1, "round advanced after exhaustion");
+        assert_eq!(
+            state.goal.as_ref().unwrap().round,
+            round + 1,
+            "round advanced after exhaustion"
+        );
         assert_eq!(state.window_start, state.runs, "window_start reset");
     }
 
@@ -1690,19 +1745,32 @@ mod tests {
             judged("wait", revision, &[]),
             1_000,
         );
-        assert!(state.goal.as_ref().unwrap().parked.is_some(), "the goal is parked");
+        assert!(
+            state.goal.as_ref().unwrap().parked.is_some(),
+            "the goal is parked"
+        );
         assert_eq!(state.status, LoopStatus::Running, "parked is still Running");
         assert_eq!(state.next_due_ms, Some(121_000));
         // Bare /goal continue on a parked goal should resume (clear wait).
         state.continue_goal(None, 2_000).unwrap();
-        assert!(state.goal.as_ref().unwrap().parked.is_none(), "wait cleared");
-        assert_eq!(state.next_due_ms, Some(2_000), "due immediately after resume");
+        assert!(
+            state.goal.as_ref().unwrap().parked.is_none(),
+            "wait cleared"
+        );
+        assert_eq!(
+            state.next_due_ms,
+            Some(2_000),
+            "due immediately after resume"
+        );
     }
 
     #[test]
     fn a_continue_needs_a_goal_that_can_run_again() {
         let mut plain = LoopState::new(spec(Some(1_000), None, false), 0);
-        assert!(plain.continue_goal(Some(3), 0).is_err(), "a plain loop has no goal");
+        assert!(
+            plain.continue_goal(Some(3), 0).is_err(),
+            "a plain loop has no goal"
+        );
         let mut done = LoopState::new(LoopSpec::goal("Ship".into()), 0);
         done.close(LoopStatus::Completed, "achieved");
         assert!(

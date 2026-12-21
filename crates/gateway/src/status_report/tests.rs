@@ -144,19 +144,36 @@ fn a_login_and_a_service_launch_share_one_lease_folder() {
     let runtime = tempfile::tempdir().unwrap();
     let launch = |with_runtime: bool| {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-        child.args(["--exact", "status_report::tests::print_lease_dir", "--ignored", "--nocapture", "--test-threads=1"]);
+        child.args([
+            "--exact",
+            "status_report::tests::print_lease_dir",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ]);
         if with_runtime {
             child.env("XDG_RUNTIME_DIR", runtime.path());
             #[cfg(target_os = "linux")]
-            child.env("XDG_DATA_HOME", runtime.path()).env("HOME", runtime.path());
+            child
+                .env("XDG_DATA_HOME", runtime.path())
+                .env("HOME", runtime.path());
         } else {
-            child.env_remove("XDG_RUNTIME_DIR").env_remove("XDG_DATA_HOME");
+            child
+                .env_remove("XDG_RUNTIME_DIR")
+                .env_remove("XDG_DATA_HOME");
         }
         let output = child.output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         {
             let stdout = String::from_utf8(output.stdout).unwrap();
-            stdout.lines().find_map(|line| line.split_once("lease-dir=").map(|(_, dir)| dir.to_owned())).unwrap_or_else(|| panic!("{stdout}"))
+            stdout
+                .lines()
+                .find_map(|line| line.split_once("lease-dir=").map(|(_, dir)| dir.to_owned()))
+                .unwrap_or_else(|| panic!("{stdout}"))
         }
     };
     let (login, service) = (launch(true), launch(false));

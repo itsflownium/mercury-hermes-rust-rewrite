@@ -17,7 +17,9 @@ pub(super) async fn advance(
     cpa_checks: &mut tokio::task::JoinSet<Result<(), GatewayError>>,
     model_checks: &mut tokio::task::JoinSet<Result<(), GatewayError>>,
 ) -> Result<(), GatewayError> {
-    db(scope.store.expire_preparations(&scope.connection, chrono::Utc::now().timestamp_millis()))?;
+    db(scope
+        .store
+        .expire_preparations(&scope.connection, chrono::Utc::now().timestamp_millis()))?;
     for input in db(scope.store.inputs(&scope.connection))? {
         if stop.is_cancelled() {
             return Ok(());
@@ -29,10 +31,14 @@ pub(super) async fn advance(
                 apply_control(owner, scope, &input, control).await
             }
             InboundBody::Command(Command::UseSkill { .. } | Command::Background { .. })
-            | InboundBody::Message(_) | InboundBody::Wake => advance_message(owner, scope, adapter, input).await,
+            | InboundBody::Message(_)
+            | InboundBody::Wake => advance_message(owner, scope, adapter, input).await,
             InboundBody::Command(Command::Cpa { args, private }) => {
-                if cpa_checks.is_empty() && let Ok(admitted) = owner.admit_operation() {
-                    let (owner, scope, args, private) = (owner.clone(), scope.clone(), args.clone(), *private);
+                if cpa_checks.is_empty()
+                    && let Ok(admitted) = owner.admit_operation()
+                {
+                    let (owner, scope, args, private) =
+                        (owner.clone(), scope.clone(), args.clone(), *private);
                     cpa_checks.spawn(async move {
                         let _admitted = admitted;
                         apply_cpa(&owner, &scope, &input, &args, private).await
@@ -41,7 +47,9 @@ pub(super) async fn advance(
                 Ok(())
             }
             InboundBody::Command(Command::ChannelModel { args }) => {
-                if model_checks.is_empty() && let Ok(admitted) = owner.admit_operation() {
+                if model_checks.is_empty()
+                    && let Ok(admitted) = owner.admit_operation()
+                {
                     let (owner, scope, args) = (owner.clone(), scope.clone(), args.clone());
                     model_checks.spawn(async move {
                         let _admitted = admitted;
@@ -88,41 +96,43 @@ async fn session_for(
             } else {
                 format!("{} conversation", scope.platform())
             };
-            let created = tokio::task::spawn_blocking(move || scope.checked_admission(|_| {
-                let mut collision = false;
-                let result = owner
-                    .library
-                    .create_background_session(&title, &key, |summary| {
-                        let settings = Settings::read(&summary.directory)?;
-                        if settings.channel_route.as_ref() == Some(&route_id)
-                            && settings.creation_key.as_ref() == Some(&key)
-                        {
-                            return Ok(());
-                        }
-                        if !settings.source.is_empty()
-                            || settings.creation_key.is_some()
-                            || mercury_engine::has_conversation(&summary.directory)?
-                        {
-                            collision = true;
-                            anyhow::bail!("Channel route collides with an existing session");
-                        }
-                        Settings {
-                            source: "channel".into(),
-                            channel_route: Some(route_id),
-                            creation_key: Some(key.clone()),
-                            ..Settings::default()
-                        }
-                        .save(&summary.directory)
-                    });
-                if collision {
-                    db(scope.store.block_route(&route.id))?;
-                    Ok(None)
-                } else {
-                    let summary = db(result)?;
-                    db(scope.store.bind(&route, &summary.id))?;
-                    Ok(Some(summary.id))
-                }
-            }))
+            let created = tokio::task::spawn_blocking(move || {
+                scope.checked_admission(|_| {
+                    let mut collision = false;
+                    let result = owner
+                        .library
+                        .create_background_session(&title, &key, |summary| {
+                            let settings = Settings::read(&summary.directory)?;
+                            if settings.channel_route.as_ref() == Some(&route_id)
+                                && settings.creation_key.as_ref() == Some(&key)
+                            {
+                                return Ok(());
+                            }
+                            if !settings.source.is_empty()
+                                || settings.creation_key.is_some()
+                                || mercury_engine::has_conversation(&summary.directory)?
+                            {
+                                collision = true;
+                                anyhow::bail!("Channel route collides with an existing session");
+                            }
+                            Settings {
+                                source: "channel".into(),
+                                channel_route: Some(route_id),
+                                creation_key: Some(key.clone()),
+                                ..Settings::default()
+                            }
+                            .save(&summary.directory)
+                        });
+                    if collision {
+                        db(scope.store.block_route(&route.id))?;
+                        Ok(None)
+                    } else {
+                        let summary = db(result)?;
+                        db(scope.store.bind(&route, &summary.id))?;
+                        Ok(Some(summary.id))
+                    }
+                })
+            })
             .await
             .map_err(|_| GatewayError::TemporarilyUnavailable)?;
             let Some(id) = created? else {
@@ -169,13 +179,22 @@ fn authorized(
     work: &PendingInput,
 ) -> Result<bool, GatewayError> {
     if matches!(work.event.body, InboundBody::Wake) {
-        let Some(target) = db(scope.store.wake_target(&scope.connection))? else { return Ok(false) };
-        return Ok(scope.capabilities().wake && db(target.route(&scope.connection))?.id == work.route.id);
+        let Some(target) = db(scope.store.wake_target(&scope.connection))? else {
+            return Ok(false);
+        };
+        return Ok(
+            scope.capabilities().wake && db(target.route(&scope.connection))?.id == work.route.id
+        );
     }
     Ok(scope
         .route_event(&state.policy, &work.event)?
         .is_ok_and(|route| route.id == work.route.id)
-        && scope.thread_source_allowed(state, &work.event.room, &work.event.sender, &work.event.id)?
+        && scope.thread_source_allowed(
+            state,
+            &work.event.room,
+            &work.event.sender,
+            &work.event.id,
+        )?
         && scope.recheck_quote(state, &work.event, &work.route)?)
 }
 
@@ -189,35 +208,63 @@ async fn advance_message(
     let background = work.route.is_background();
     let unadmitted = matches!(work.stage.as_str(), "pending" | "admitting");
     let allowed = scope.checked(true, |state| authorized(scope, state, &work))?;
-    let session = session_for(owner, scope, &work.route, allowed && unadmitted && owner.is_accepting_work()).await?;
+    let session = session_for(
+        owner,
+        scope,
+        &work.route,
+        allowed && unadmitted && owner.is_accepting_work(),
+    )
+    .await?;
     let native_id = submission(&work.route, &work.event.id)?;
     if !allowed {
         let withdrawn = scope.checked(true, |state| {
-            if authorized(scope, state, &work)? { return Ok(false); }
+            if authorized(scope, state, &work)? {
+                return Ok(false);
+            }
             let quote_revoked = !scope.recheck_quote(state, &work.event, &work.route)?;
             // A shared conversation can release another participant's place only after a
             // policy refusal. Missing or expired transport evidence can be refreshed.
             let room = &work.event.room;
-            let participant_removed = !background && !wake && room.kind == super::RoomKind::Group
-                && state.policy.room_policy(room).is_some_and(|policy| !policy.per_participant)
-                && scope.effective_sender(&state.policy, room, &work.event.sender)?.is_some()
+            let participant_removed = !background
+                && !wake
+                && room.kind == super::RoomKind::Group
+                && state
+                    .policy
+                    .room_policy(room)
+                    .is_some_and(|policy| !policy.per_participant)
+                && scope
+                    .effective_sender(&state.policy, room, &work.event.sender)?
+                    .is_some()
                 && !scope.authorize_sender(&state.policy, room, &work.event.sender)?;
-            if !quote_revoked && !participant_removed { return Ok(false); }
-            let reason = if quote_revoked { "quote_authorization_changed" } else { "source_authorization_changed" };
+            if !quote_revoked && !participant_removed {
+                return Ok(false);
+            }
+            let reason = if quote_revoked {
+                "quote_authorization_changed"
+            } else {
+                "source_authorization_changed"
+            };
             let settled = match &session {
                 Some(session) => {
                     let receipt = owner.submission_receipt(session, &native_id);
-                    let unstarted = receipt.as_ref().map_or(unadmitted, |r| r["status"] == "queued");
-                    (quote_revoked || unstarted) && db(owner.retire_channel_submission(session, &native_id, reason))?
+                    let unstarted = receipt
+                        .as_ref()
+                        .map_or(unadmitted, |r| r["status"] == "queued");
+                    (quote_revoked || unstarted)
+                        && db(owner.retire_channel_submission(session, &native_id, reason))?
                 }
                 None => work.route.session.is_none() && unadmitted,
             };
             if settled {
-                db(scope.store.refuse_withdrawn_input(&work.route, &work.event.id, reason))?;
+                db(scope
+                    .store
+                    .refuse_withdrawn_input(&work.route, &work.event.id, reason))?;
             }
             Ok(settled || quote_revoked)
         })?;
-        if withdrawn { return Ok(()); }
+        if withdrawn {
+            return Ok(());
+        }
     }
     let Some(session) = session else {
         return Ok(());
@@ -250,7 +297,9 @@ async fn advance_message(
                     })?;
                     &synthetic_message
                 }
-                InboundBody::Command(Command::UseSkill { input, .. } | Command::Background { text: input }) => {
+                InboundBody::Command(
+                    Command::UseSkill { input, .. } | Command::Background { text: input },
+                ) => {
                     synthetic_message = Message::text(input);
                     &synthetic_message
                 }
@@ -282,7 +331,9 @@ async fn advance_message(
             } else {
                 message.text.clone()
             };
-            let result = owner.submit_channel(session, text, attachments, native_id).await;
+            let result = owner
+                .submit_channel(session, text, attachments, native_id)
+                .await;
             if let Err(error) = result {
                 return match error.data["reason"].as_str() {
                     Some("owner_draining") => Ok(()),
@@ -343,26 +394,44 @@ async fn advance_message(
                 }
                 let context = scope.prepared_context_source(state, &work.event, &work.route)?;
                 let attachments = attachment_context(scope, &work)?;
-                let individual = wake || scope.authorized_identity(&state.policy, &work.event.room, &work.event.sender)?
-                    .is_some_and(|(_, kind)| kind == super::ActorKind::Person);
+                let individual = wake
+                    || scope
+                        .authorized_identity(&state.policy, &work.event.room, &work.event.sender)?
+                        .is_some_and(|(_, kind)| kind == super::ActorKind::Person);
                 let resource = super::profile::resource_event_id(&work.event.id);
-                let tools = individual && !resource && state.policy.room_policy(&work.event.room).is_some_and(|room| room.tools);
+                let tools = individual
+                    && !resource
+                    && state
+                        .policy
+                        .room_policy(&work.event.room)
+                        .is_some_and(|room| room.tools);
                 let mut policy = state.policy.turn_policy(&work.event.room);
                 if !individual || resource {
                     policy.prompt = None;
                     policy.skills = None;
                 }
                 let model_route = if background {
-                    let participant = state.policy.room_policy(&work.event.room)
+                    let participant = state
+                        .policy
+                        .room_policy(&work.event.room)
                         .filter(|room| room.per_participant)
                         .map(|_| work.event.sender.id.as_str());
-                    db(Route::new(&scope.connection, work.event.room.clone(), participant))?.id
+                    db(Route::new(
+                        &scope.connection,
+                        work.event.room.clone(),
+                        participant,
+                    ))?
+                    .id
                 } else {
                     work.route.id.clone()
                 };
                 let model_route_pinned = policy.model.is_some();
-                let selection = if model_route_pinned { None } else {
-                    db(scope.store.route_model(&model_route, &scope.model_provider_scope()?))?
+                let selection = if model_route_pinned {
+                    None
+                } else {
+                    db(scope
+                        .store
+                        .route_model(&model_route, &scope.model_provider_scope()?))?
                 };
                 let (model, provider, provider_group) = if let Some(selection) = selection {
                     let Some(provider) = selection.provider(owner) else {
@@ -371,7 +440,10 @@ async fn advance_message(
                             if wake {
                                 let session_id = lock(&session.summary).id.clone();
                                 db(scope.store.wake_activity(
-                                    &scope.connection, &work.event.id, &session_id, super::WakeStatus::Error,
+                                    &scope.connection,
+                                    &work.event.id,
+                                    &session_id,
+                                    super::WakeStatus::Error,
                                 ))?;
                                 db(scope.store.mark(&work.route, &work.event.id, "done", None))?;
                             } else {
@@ -395,29 +467,36 @@ async fn advance_message(
                     InboundBody::Command(Command::UseSkill { skill, .. }) => Some(skill.clone()),
                     _ => None,
                 };
-                let approval_mode = policy.approval.map(|mode| match mode {
-                    super::ApprovalPolicy::Manual => "manual",
-                    super::ApprovalPolicy::Smart => "smart",
-                    super::ApprovalPolicy::Off => "off",
-                }.to_owned());
+                let approval_mode = policy.approval.map(|mode| {
+                    match mode {
+                        super::ApprovalPolicy::Manual => "manual",
+                        super::ApprovalPolicy::Smart => "smart",
+                        super::ApprovalPolicy::Off => "off",
+                    }
+                    .to_owned()
+                });
                 db(owner.start_channel_turn(
                     session.clone(),
                     &native_id,
                     ChannelExecution {
                         tools,
-                        interactive: individual && !background && scope.capabilities().interactive_prompts,
+                        interactive: individual
+                            && !background
+                            && scope.capabilities().interactive_prompts,
                         model,
                         provider,
                         provider_group,
                         model_route_pinned,
                         first_tool_feedback: if tools { feedback } else { None },
-                        approval_context: (individual && !background && !wake && tools).then(|| super::ToolApprovalContext {
-                            ingress: scope.clone(),
-                            route: work.route.id.clone(),
-                            room: work.event.room.clone(),
-                            actor: work.event.sender.clone(),
-                            session: lock(&session.summary).id.clone(),
-                        }),
+                        approval_context: (individual && !background && !wake && tools).then(
+                            || super::ToolApprovalContext {
+                                ingress: scope.clone(),
+                                route: work.route.id.clone(),
+                                room: work.event.room.clone(),
+                                actor: work.event.sender.clone(),
+                                session: lock(&session.summary).id.clone(),
+                            },
+                        ),
                         policy: mercury_engine::ChannelTurnPolicy {
                             prompt: policy.prompt,
                             approval_mode,
@@ -439,7 +518,10 @@ async fn advance_message(
                 if wake {
                     let session_id = lock(&session.summary).id.clone();
                     let _ = scope.store.wake_activity(
-                        &scope.connection, &work.event.id, &session_id, super::WakeStatus::Thinking,
+                        &scope.connection,
+                        &work.event.id,
+                        &session_id,
+                        super::WakeStatus::Thinking,
                     );
                     return Ok(());
                 }
@@ -449,11 +531,18 @@ async fn advance_message(
                         .store
                         .publish_progress(&work.route, &work.event, reply))?;
                 }
-                if caps.interactive_prompts && scope.authorized_identity(&state.policy, &work.event.room, &work.event.sender)?
-                    .is_some_and(|(_, kind)| kind == super::ActorKind::Person)
+                if caps.interactive_prompts
+                    && scope
+                        .authorized_identity(&state.policy, &work.event.room, &work.event.sender)?
+                        .is_some_and(|(_, kind)| kind == super::ActorKind::Person)
                 {
-                    publish_prompts(scope, &session, &work, &receipt,
-                        state.policy.turn_policy(&work.event.room).approval_reuse)?;
+                    publish_prompts(
+                        scope,
+                        &session,
+                        &work,
+                        &receipt,
+                        state.policy.turn_policy(&work.event.room).approval_reuse,
+                    )?;
                 }
                 Ok(())
             })?;
@@ -474,15 +563,24 @@ async fn advance_message(
                 } else {
                     super::WakeStatus::Error
                 };
-                let _ = scope.store.wake_activity(&scope.connection, &work.event.id, &session_id, status);
+                let _ = scope.store.wake_activity(
+                    &scope.connection,
+                    &work.event.id,
+                    &session_id,
+                    status,
+                );
                 return db(scope.store.mark(&work.route, &work.event.id, "done", None));
             }
             if receipt["outcome"] == "complete" {
                 let text = receipt["result"]["text"].as_str().unwrap_or_default();
                 let tools = scope.checked(true, |state| {
-                    Ok(scope.authorized_identity(&state.policy, &work.event.room, &work.event.sender)?
+                    Ok(scope
+                        .authorized_identity(&state.policy, &work.event.room, &work.event.sender)?
                         .is_some_and(|(_, kind)| kind == super::ActorKind::Person)
-                        && state.policy.room_policy(&work.event.room).is_some_and(|policy| policy.tools))
+                        && state
+                            .policy
+                            .room_policy(&work.event.room)
+                            .is_some_and(|policy| policy.tools))
                 })?;
                 let message = outbound_message(scope, &session.dir, text, tools);
                 if !message.text.trim().is_empty() || !message.attachments.is_empty() {
@@ -502,7 +600,9 @@ async fn advance_message(
                 }
             }
             let reply = db(store::key("reply", &native_id))?;
-            db(scope.store.finish_without_reply(&work.route, &work.event.id, &reply))?;
+            db(scope
+                .store
+                .finish_without_reply(&work.route, &work.event.id, &reply))?;
         }
         _ => {}
     }
@@ -533,10 +633,19 @@ fn publish_prompts(
                     .as_str()
                     .unwrap_or("Approve this tool call?");
                 let (prompt, shortened) = super::approval_card::card(
-                    command, reuse.is_some(), reuse == Some(super::ApprovalReuse::Persistent),
+                    command,
+                    reuse.is_some(),
+                    reuse == Some(super::ApprovalReuse::Persistent),
                     scope.capabilities().prompt_text,
                 );
-                (id.clone(), "approval", pending.deadline.expires_ms, pending.tool.clone(), prompt, shortened)
+                (
+                    id.clone(),
+                    "approval",
+                    pending.deadline.expires_ms,
+                    pending.tool.clone(),
+                    prompt,
+                    shortened,
+                )
             });
         let clarifications = view
             .clarifications
@@ -577,15 +686,23 @@ fn publish_prompts(
             tool,
             resolved: None,
         };
-        db(scope
-            .store
-            .prompt(&work.route, &work.event, &action, prompt, shortened.as_ref()))?;
+        db(scope.store.prompt(
+            &work.route,
+            &work.event,
+            &action,
+            prompt,
+            shortened.as_ref(),
+        ))?;
     }
     Ok(())
 }
 
 async fn apply_cpa(
-    owner: &Shared, scope: &Ingress, work: &PendingInput, args: &str, private: bool,
+    owner: &Shared,
+    scope: &Ingress,
+    work: &PendingInput,
+    args: &str,
+    private: bool,
 ) -> Result<(), GatewayError> {
     let permitted = |state: &super::runtime::State| {
         Ok(authorized(scope, state, work)?
@@ -605,7 +722,10 @@ async fn apply_cpa(
     if !admitted {
         return Ok(());
     }
-    let output = owner.cpa_report(args).await.unwrap_or_else(|error| error.to_string());
+    let output = owner
+        .cpa_report(args)
+        .await
+        .unwrap_or_else(|error| error.to_string());
     scope.checked(true, |state| {
         commands::complete_cpa(scope, work, private, permitted(state)?.then_some(output))
     })
@@ -622,17 +742,28 @@ async fn apply_command(
     }
     let session = if matches!(command, Command::Queue) {
         session_for(owner, scope, &work.route, false).await?
-    } else { None };
-    scope.checked_admission(|state| commands::execute(
-        scope, work, command, session.as_deref(),
-        authorized(scope, state, work)? && match command {
-            Command::SelectModel { model } => state.policy.turn_policy(&work.event.room).model
-                .is_none_or(|owner_model| owner_model == *model),
-            _ => true,
-        },
-        scope.authorize_operator(&state.policy, &work.event.room, &work.event.sender)?,
-        state.policy.spoken_reply_default(&work.event.room),
-    ))
+    } else {
+        None
+    };
+    scope.checked_admission(|state| {
+        commands::execute(
+            scope,
+            work,
+            command,
+            session.as_deref(),
+            authorized(scope, state, work)?
+                && match command {
+                    Command::SelectModel { model } => state
+                        .policy
+                        .turn_policy(&work.event.room)
+                        .model
+                        .is_none_or(|owner_model| owner_model == *model),
+                    _ => true,
+                },
+            scope.authorize_operator(&state.policy, &work.event.room, &work.event.sender)?,
+            state.policy.spoken_reply_default(&work.event.room),
+        )
+    })
 }
 
 async fn apply_control(
@@ -646,7 +777,8 @@ async fn apply_control(
         if !authorized(scope, state, work)? {
             return finish_control(scope, work, "forbidden");
         }
-        let operator = scope.authorize_operator(&state.policy, &work.event.room, &work.event.sender)?;
+        let operator =
+            scope.authorize_operator(&state.policy, &work.event.room, &work.event.sender)?;
         if let Control::ReplaceQueued { event_id, text } = control {
             let Some((stage, target)) = db(scope.store.input(&work.route, event_id))? else {
                 return finish_control(scope, work, "stale");
@@ -680,7 +812,9 @@ async fn apply_control(
             response,
         } = control
         {
-            return apply_response(owner, session, scope, state, work, operator, action_id, response);
+            return apply_response(
+                owner, session, scope, state, work, operator, action_id, response,
+            );
         }
         if !operator {
             return finish_control(scope, work, "forbidden");
@@ -750,7 +884,10 @@ fn apply_response(
     if !response_permitted(scope, state, work, &action.id, response)? {
         return finish_control(scope, work, "forbidden");
     }
-    let reusable = matches!(response, Response::ApproveForSession | Response::ApprovePersistently);
+    let reusable = matches!(
+        response,
+        Response::ApproveForSession | Response::ApprovePersistently
+    );
     if reusable && action.tool.is_none() {
         return finish_control(scope, work, "forbidden");
     }
@@ -763,13 +900,16 @@ fn apply_response(
         // The adapter already proved this response belongs to the operator.
         &crate::permissions::EffectActor::operator(None),
         || {
-            scope.store.claim_action(
-                &work.route,
-                &work.event.id,
-                &action,
-                response,
-                scope.capabilities().effects.durable_presentation,
-            ).map_err(crate::RpcError::internal)
+            scope
+                .store
+                .claim_action(
+                    &work.route,
+                    &work.event.id,
+                    &action,
+                    response,
+                    scope.capabilities().effects.durable_presentation,
+                )
+                .map_err(crate::RpcError::internal)
         },
     ))?;
     if result != "applied" {
@@ -780,19 +920,27 @@ fn apply_response(
     // success and reusable authority together, only after native delivery.
     db(scope.store.write(|tx| {
         if reusable {
-            let policy = store::key("approval-policy", &(&state.policy, state.revision, scope.installation()))?;
+            let policy = store::key(
+                "approval-policy",
+                &(&state.policy, state.revision, scope.installation()),
+            )?;
             super::approvals::record(tx, &work.route, &action, response, &policy)?;
         }
         record_control(tx, work, "applied")
     }))
 }
 
-fn finish_closed_response(scope: &Ingress, work: &PendingInput, action: &Action) -> Result<(), GatewayError> {
+fn finish_closed_response(
+    scope: &Ingress,
+    work: &PendingInput,
+    action: &Action,
+) -> Result<(), GatewayError> {
     db(scope.store.write(|tx| {
         let claimed: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM messaging_ingress
              WHERE route=?1 AND event=?2 AND reason='approval_claimed')",
-            [&work.route.id, &work.event.id], |row| row.get(0),
+            [&work.route.id, &work.event.id],
+            |row| row.get(0),
         )?;
         let result = if claimed {
             "already_claimed"
@@ -807,10 +955,18 @@ fn finish_closed_response(scope: &Ingress, work: &PendingInput, action: &Action)
 
 /// Room policy allows the answer's reach, and an approval needs its whole command shown.
 fn response_permitted(
-    scope: &Ingress, state: &super::runtime::State, work: &PendingInput, action: &str, response: &Response,
+    scope: &Ingress,
+    state: &super::runtime::State,
+    work: &PendingInput,
+    action: &str,
+    response: &Response,
 ) -> Result<bool, GatewayError> {
-    Ok(super::approvals::permits(response, state.policy.turn_policy(&work.event.room).approval_reuse)
-        && db(scope.store.read(|db| super::approval_card::permits(db, action, response)))?)
+    Ok(super::approvals::permits(
+        response,
+        state.policy.turn_policy(&work.event.room).approval_reuse,
+    ) && db(scope
+        .store
+        .read(|db| super::approval_card::permits(db, action, response)))?)
 }
 
 fn outcome(result: crate::RpcResult) -> Result<&'static str, GatewayError> {
@@ -825,7 +981,11 @@ fn finish_control(scope: &Ingress, work: &PendingInput, result: &str) -> Result<
     db(scope.store.write(|tx| record_control(tx, work, result)))
 }
 
-fn record_control(tx: &rusqlite::Transaction<'_>, work: &PendingInput, result: &str) -> anyhow::Result<()> {
+fn record_control(
+    tx: &rusqlite::Transaction<'_>,
+    work: &PendingInput,
+    result: &str,
+) -> anyhow::Result<()> {
     let outcome = match result {
         "applied" => super::InvocationOutcome::Applied,
         "already_claimed" => super::InvocationOutcome::AlreadyClaimed,
@@ -833,7 +993,13 @@ fn record_control(tx: &rusqlite::Transaction<'_>, work: &PendingInput, result: &
         "forbidden" => super::InvocationOutcome::Forbidden,
         _ => super::InvocationOutcome::Stale,
     };
-    super::commands::record_invocation(tx, &work.route, &work.event.id, &work.event.sender.id, outcome)?;
+    super::commands::record_invocation(
+        tx,
+        &work.route,
+        &work.event.id,
+        &work.event.sender.id,
+        outcome,
+    )?;
     store::set_input(tx, &work.route, &work.event.id, "done", Some(result))
 }
 
@@ -843,7 +1009,9 @@ fn capture(
     event: &InboundEvent,
     refs: &[AttachmentRef],
 ) -> anyhow::Result<(Vec<Attachment>, bool)> {
-    let media = scope.store.read(|db| super::media::input_media(db, &scope.connection, event, refs))?
+    let media = scope
+        .store
+        .read(|db| super::media::input_media(db, &scope.connection, event, refs))?
         .ok_or_else(|| anyhow::anyhow!("Attachment source is not available"))?;
     let mut files = Vec::new();
     let mut opaque = false;
@@ -862,18 +1030,24 @@ fn attachment_context(
     scope: &Ingress,
     work: &PendingInput,
 ) -> Result<Option<mercury_engine::ChannelAttachments>, GatewayError> {
-    let InboundBody::Message(message) = &work.event.body else { return Ok(None) };
+    let InboundBody::Message(message) = &work.event.body else {
+        return Ok(None);
+    };
     if message.attachments.is_empty() {
         return Ok(None);
     }
     let media = db(scope.store.read(|tx| {
         super::media::input_media(tx, &scope.connection, &work.event, &message.attachments)
-    }))?.ok_or(GatewayError::Forbidden)?;
+    }))?
+    .ok_or(GatewayError::Forbidden)?;
     let mut files = Vec::new();
     let mut refs = std::collections::BTreeMap::new();
     for (index, entry) in media.into_iter().enumerate() {
         if !entry.preview {
-            let id = db(store::key("input-attachment", &(&scope.connection, &work.event.id, index)))?;
+            let id = db(store::key(
+                "input-attachment",
+                &(&scope.connection, &work.event.id, index),
+            ))?;
             files.push(mercury_engine::ChannelAttachment {
                 id: id.clone(),
                 filename: entry.file.name.clone(),
@@ -888,31 +1062,53 @@ fn attachment_context(
 
     let work = Arc::new(work.clone());
     let (check_scope, check_work) = (scope.clone(), work.clone());
-    let recheck = Arc::new(move || check_scope.checked(true, |state| {
-        if !authorized(&check_scope, state, &check_work)? {
-            return Err(GatewayError::Forbidden);
-        }
-        Ok(())
-    }).map_err(Into::into));
+    let recheck = Arc::new(move || {
+        check_scope
+            .checked(true, |state| {
+                if !authorized(&check_scope, state, &check_work)? {
+                    return Err(GatewayError::Forbidden);
+                }
+                Ok(())
+            })
+            .map_err(Into::into)
+    });
     let reader = scope.clone();
     let read = Arc::new(move |id: &str, offset, limit| -> anyhow::Result<Vec<u8>> {
         let reference = refs.get(id).ok_or(GatewayError::Forbidden)?;
-        anyhow::ensure!(limit > 0 && limit <= mercury_engine::MAX_CHANNEL_ATTACHMENT_READ,
-            "Invalid attachment range");
+        anyhow::ensure!(
+            limit > 0 && limit <= mercury_engine::MAX_CHANNEL_ATTACHMENT_READ,
+            "Invalid attachment range"
+        );
         Ok(reader.checked(true, |state| {
             if !authorized(&reader, state, &work)?
-                || !state.policy.room_policy(&work.event.room).is_some_and(|room| room.tools)
-                || !reader.authorized_identity(&state.policy, &work.event.room, &work.event.sender)?
+                || !state
+                    .policy
+                    .room_policy(&work.event.room)
+                    .is_some_and(|room| room.tools)
+                || !reader
+                    .authorized_identity(&state.policy, &work.event.room, &work.event.sender)?
                     .is_some_and(|(_, kind)| kind == super::ActorKind::Person)
             {
                 return Err(GatewayError::Forbidden);
             }
             db(reader.store.read(|tx| {
-                super::media::read_input_artifact(tx, &reader.connection, &work.event, reference, offset, limit)
-            }))?.ok_or(GatewayError::Forbidden)
+                super::media::read_input_artifact(
+                    tx,
+                    &reader.connection,
+                    &work.event,
+                    reference,
+                    offset,
+                    limit,
+                )
+            }))?
+            .ok_or(GatewayError::Forbidden)
         })?)
     });
-    Ok(Some(mercury_engine::ChannelAttachments { files, recheck, read }))
+    Ok(Some(mercury_engine::ChannelAttachments {
+        files,
+        recheck,
+        read,
+    }))
 }
 
 fn outbound_message(scope: &Ingress, session: &Path, text: &str, tools: bool) -> Message {
@@ -942,7 +1138,9 @@ fn outbound_message(scope: &Ingress, session: &Path, text: &str, tools: bool) ->
         if !message.text.is_empty() {
             message.text.push('\n');
         }
-        message.text.push_str("One or more reply files could not be sent.");
+        message
+            .text
+            .push_str("One or more reply files could not be sent.");
     }
     message
 }

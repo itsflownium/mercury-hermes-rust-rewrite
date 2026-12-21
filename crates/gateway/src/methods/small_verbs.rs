@@ -9,8 +9,14 @@ impl Shared {
     }
 
     pub(super) async fn rpc_project_facts(&self, params: &Value) -> RpcResult {
-        if params.as_object().is_none_or(|object| object.keys().any(|key| !matches!(key.as_str(), "profile" | "cwd"))) {
-            return Err(RpcError::invalid("project.facts accepts only profile and cwd"));
+        if params.as_object().is_none_or(|object| {
+            object
+                .keys()
+                .any(|key| !matches!(key.as_str(), "profile" | "cwd"))
+        }) {
+            return Err(RpcError::invalid(
+                "project.facts accepts only profile and cwd",
+            ));
         }
         let _profile = optional_string(params, "profile")?;
         let named = optional_string(params, "cwd")?
@@ -19,13 +25,18 @@ impl Shared {
             .map(PathBuf::from);
         let candidate = match named {
             Some(path) => path,
-            None => self.library.selected_project().map_err(RpcError::internal)?.map(|project| project.path)
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| self.library.root().to_path_buf())),
+            None => self
+                .library
+                .selected_project()
+                .map_err(RpcError::internal)?
+                .map(|project| project.path)
+                .unwrap_or_else(|| {
+                    std::env::current_dir().unwrap_or_else(|_| self.library.root().to_path_buf())
+                }),
         };
         let facts = blocking(move || Ok(project_facts_for(&candidate))).await?;
         Ok(json!({"facts": facts}))
     }
-
 }
 
 // Called from the blocking host-facts task. The deadline includes collecting
@@ -33,13 +44,17 @@ impl Shared {
 #[cfg(target_os = "macos")]
 fn probe_output(program: &str, args: &[&str]) -> Option<String> {
     tokio::runtime::Handle::current().block_on(run_probe_with_timeout(
-        program, args, std::time::Duration::from_secs(2),
+        program,
+        args,
+        std::time::Duration::from_secs(2),
     ))
 }
 
 #[cfg(any(target_os = "macos", test))]
 pub(super) async fn run_probe_with_timeout(
-    program: &str, args: &[&str], timeout: std::time::Duration,
+    program: &str,
+    args: &[&str],
+    timeout: std::time::Duration,
 ) -> Option<String> {
     use std::process::Stdio;
     use tokio::io::AsyncReadExt;
@@ -50,15 +65,24 @@ pub(super) async fn run_probe_with_timeout(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        .spawn().ok()?;
+        .spawn()
+        .ok()?;
     tokio::time::timeout(timeout, async {
         let mut out = Vec::new();
-        child.stdout.take()?.take(LIMIT + 1).read_to_end(&mut out).await.ok()?;
+        child
+            .stdout
+            .take()?
+            .take(LIMIT + 1)
+            .read_to_end(&mut out)
+            .await
+            .ok()?;
         if out.len() as u64 > LIMIT || !child.wait().await.ok()?.success() {
             return None;
         }
         Some(String::from_utf8_lossy(&out).trim().to_owned())
-    }).await.ok()?
+    })
+    .await
+    .ok()?
 }
 
 /// How long one measured `machine.facts` answer is reused. Host facts
@@ -75,7 +99,10 @@ pub(super) fn machine_facts_cached(
     compute: impl FnOnce() -> Value,
 ) -> Value {
     if let Some((at, value)) = cache.as_ref() {
-        if now.checked_duration_since(*at).is_some_and(|age| age < MACHINE_FACTS_TTL) {
+        if now
+            .checked_duration_since(*at)
+            .is_some_and(|age| age < MACHINE_FACTS_TTL)
+        {
             return value.clone();
         }
     }
@@ -87,16 +114,22 @@ pub(super) fn machine_facts_cached(
 /// First `key: value` (or `key<TAB>value`) field of `/proc/cpuinfo`-shaped text.
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn proc_field(text: &str, key: &str) -> Option<String> {
-    text.lines().find_map(|line| {
-        let (name, value) = line.split_once(':')?;
-        (name.trim() == key).then(|| value.trim().to_owned())
-    }).filter(|value| !value.is_empty())
+    text.lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            (name.trim() == key).then(|| value.trim().to_owned())
+        })
+        .filter(|value| !value.is_empty())
 }
 
 /// `MemTotal` from `/proc/meminfo` text, in GiB rounded like upstream.
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn meminfo_ram_gb(text: &str) -> Option<u64> {
-    let kib = proc_field(text, "MemTotal")?.split_whitespace().next()?.parse::<f64>().ok()?;
+    let kib = proc_field(text, "MemTotal")?
+        .split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()?;
     Some((kib * 1024.0 / 1_073_741_824.0).round() as u64)
 }
 
@@ -107,7 +140,11 @@ pub(super) fn locale_conf_value(text: &str) -> Option<String> {
         let (key, value) = line.split_once('=')?;
         (key.trim() == "LANG").then(|| value.trim())
     })?;
-    let value = value.trim_matches(|c| c == '"' || c == '\'').split('.').next().unwrap_or(value);
+    let value = value
+        .trim_matches(|c| c == '"' || c == '\'')
+        .split('.')
+        .next()
+        .unwrap_or(value);
     (!value.is_empty()).then(|| value.replace('_', "-"))
 }
 
@@ -140,13 +177,19 @@ pub(super) fn nvidia_gpu() -> bool {
     }
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(super) fn nvidia_gpu() -> bool { false }
+pub(super) fn nvidia_gpu() -> bool {
+    false
+}
 
 /// `machine.facts` answer, cached in-process for `MACHINE_FACTS_TTL` so
 /// repeated calls reuse one measurement instead of re-running probes.
 pub(super) fn machine_facts() -> Value {
     let mut cache = lock(&MACHINE_FACTS_CACHE);
-    machine_facts_cached(&mut cache, std::time::Instant::now(), machine_facts_measured)
+    machine_facts_cached(
+        &mut cache,
+        std::time::Instant::now(),
+        machine_facts_measured,
+    )
 }
 
 /// Facts about the host running this gateway for `machine.facts` (contract
@@ -167,13 +210,19 @@ pub(super) fn machine_facts_measured() -> Value {
     let mut machine = json!({"os_family": os_family, "native_arch": std::env::consts::ARCH});
     #[cfg(target_os = "macos")]
     {
-        if let Some(release) = probe_output("/usr/bin/sw_vers", &["-productVersion"]).filter(|v| !v.is_empty()) {
+        if let Some(release) =
+            probe_output("/usr/bin/sw_vers", &["-productVersion"]).filter(|v| !v.is_empty())
+        {
             machine["os_release"] = json!(release);
         }
-        if let Some(cpu) = probe_output("/usr/sbin/sysctl", &["-n", "machdep.cpu.brand_string"]).filter(|v| !v.is_empty()) {
+        if let Some(cpu) = probe_output("/usr/sbin/sysctl", &["-n", "machdep.cpu.brand_string"])
+            .filter(|v| !v.is_empty())
+        {
             machine["cpu_model"] = json!(cpu);
         }
-        if let Some(vendor) = probe_output("/usr/sbin/sysctl", &["-n", "machdep.cpu.vendor"]).filter(|v| !v.is_empty()) {
+        if let Some(vendor) = probe_output("/usr/sbin/sysctl", &["-n", "machdep.cpu.vendor"])
+            .filter(|v| !v.is_empty())
+        {
             machine["vendor"] = json!(vendor);
         }
         if let Some(bytes) = probe_output("/usr/sbin/sysctl", &["-n", "hw.memsize"])
@@ -192,7 +241,8 @@ pub(super) fn machine_facts_measured() -> Value {
             let lowered = release.to_lowercase();
             machine["wsl"] = json!(lowered.contains("microsoft") || lowered.contains("wsl"));
         }
-        machine["container"] = json!(Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists());
+        machine["container"] =
+            json!(Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists());
         if let Ok(cpuinfo) = fs::read_to_string("/proc/cpuinfo") {
             if let Some(cpu) = proc_field(&cpuinfo, "model name") {
                 machine["cpu_model"] = json!(cpu);
@@ -201,7 +251,10 @@ pub(super) fn machine_facts_measured() -> Value {
                 machine["vendor"] = json!(vendor);
             }
         }
-        if let Some(ram) = fs::read_to_string("/proc/meminfo").ok().and_then(|text| meminfo_ram_gb(&text)) {
+        if let Some(ram) = fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|text| meminfo_ram_gb(&text))
+        {
             machine["ram_gb"] = json!(ram);
         }
     }
@@ -217,7 +270,8 @@ pub(super) fn machine_facts_measured() -> Value {
         }
         #[cfg(target_os = "linux")]
         {
-            ["/etc/locale.conf", "/etc/default/locale"].iter()
+            ["/etc/locale.conf", "/etc/default/locale"]
+                .iter()
                 .find_map(|path| fs::read_to_string(path).ok())
                 .and_then(|text| locale_conf_value(&text))
         }
@@ -238,16 +292,51 @@ pub(super) fn machine_facts_measured() -> Value {
 /// Project-root markers and context files for `project.facts`, mirroring
 /// the coding-context detection the contract's `ProjectFacts` describes.
 const PROJECT_MARKERS: &[&str] = &[
-    "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "package.json", "tsconfig.json", "deno.json",
-    "Cargo.toml", "go.mod", "pom.xml", "build.gradle", "build.gradle.kts", "Gemfile", "composer.json", "mix.exs",
-    "pubspec.yaml", "CMakeLists.txt", "Makefile", "Dockerfile", "AGENTS.md", "CLAUDE.md", ".cursorrules",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "requirements.txt",
+    "package.json",
+    "tsconfig.json",
+    "deno.json",
+    "Cargo.toml",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "Gemfile",
+    "composer.json",
+    "mix.exs",
+    "pubspec.yaml",
+    "CMakeLists.txt",
+    "Makefile",
+    "Dockerfile",
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".cursorrules",
 ];
 const PROJECT_CONTEXT_FILES: &[&str] = &["AGENTS.md", "CLAUDE.md", ".cursorrules"];
-const PROJECT_PY_LOCKFILES: &[(&str, &str)] = &[("uv.lock", "uv"), ("poetry.lock", "poetry"), ("Pipfile.lock", "pipenv")];
-const PROJECT_JS_LOCKFILES: &[(&str, &str)] = &[
-    ("pnpm-lock.yaml", "pnpm"), ("bun.lockb", "bun"), ("yarn.lock", "yarn"), ("package-lock.json", "npm"),
+const PROJECT_PY_LOCKFILES: &[(&str, &str)] = &[
+    ("uv.lock", "uv"),
+    ("poetry.lock", "poetry"),
+    ("Pipfile.lock", "pipenv"),
 ];
-const PROJECT_VERIFY_TARGETS: &[&str] = &["test", "tests", "lint", "typecheck", "check", "build", "fmt", "format"];
+const PROJECT_JS_LOCKFILES: &[(&str, &str)] = &[
+    ("pnpm-lock.yaml", "pnpm"),
+    ("bun.lockb", "bun"),
+    ("yarn.lock", "yarn"),
+    ("package-lock.json", "npm"),
+];
+const PROJECT_VERIFY_TARGETS: &[&str] = &[
+    "test",
+    "tests",
+    "lint",
+    "typecheck",
+    "check",
+    "build",
+    "fmt",
+    "format",
+];
 const MAX_FACT_FILE_BYTES: u64 = 256 * 1024;
 
 pub(super) fn read_small(path: &Path) -> String {
@@ -256,7 +345,8 @@ pub(super) fn read_small(path: &Path) -> String {
         return String::new();
     }
     let mut bytes = Vec::new();
-    match fs::File::open(path).and_then(|f| f.take(MAX_FACT_FILE_BYTES + 1).read_to_end(&mut bytes)) {
+    match fs::File::open(path).and_then(|f| f.take(MAX_FACT_FILE_BYTES + 1).read_to_end(&mut bytes))
+    {
         Ok(n) if n as u64 <= MAX_FACT_FILE_BYTES => String::from_utf8_lossy(&bytes).into_owned(),
         _ => String::new(),
     }
@@ -286,12 +376,23 @@ pub(super) fn project_root_for(cwd: &Path) -> Option<PathBuf> {
         let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         Some(&dir) == home.as_ref() || Some(&dir) == temp.as_ref()
     };
-    if let Some(git) = current.ancestors().take(7).find(|dir| !excluded(dir) && dir.join(".git").exists()) {
+    if let Some(git) = current
+        .ancestors()
+        .take(7)
+        .find(|dir| !excluded(dir) && dir.join(".git").exists())
+    {
         return Some(git.to_path_buf());
     }
-    current.ancestors().take(7).find(|dir| {
-        !excluded(dir) && PROJECT_MARKERS.iter().any(|marker| dir.join(marker).exists())
-    }).map(|dir| resolve_dir(dir))
+    current
+        .ancestors()
+        .take(7)
+        .find(|dir| {
+            !excluded(dir)
+                && PROJECT_MARKERS
+                    .iter()
+                    .any(|marker| dir.join(marker).exists())
+        })
+        .map(|dir| resolve_dir(dir))
 }
 
 /// Structured facts for one root: manifests, package managers, verify
@@ -313,7 +414,8 @@ pub(super) fn project_facts_document(root: &Path) -> Value {
             .ok()
             .and_then(|value| value["scripts"].as_object().cloned())
             .unwrap_or_default();
-        let manager = PROJECT_JS_LOCKFILES.iter()
+        let manager = PROJECT_JS_LOCKFILES
+            .iter()
             .find(|(lock, _)| root.join(lock).is_file())
             .map_or("npm", |(_, manager)| manager);
         for target in PROJECT_VERIFY_TARGETS {
@@ -322,13 +424,16 @@ pub(super) fn project_facts_document(root: &Path) -> Value {
             }
         }
     }
-    if root.join("pytest.ini").is_file() || read_small(&root.join("pyproject.toml")).contains("[tool.pytest") {
+    if root.join("pytest.ini").is_file()
+        || read_small(&root.join("pyproject.toml")).contains("[tool.pytest")
+    {
         push("pytest".to_owned());
     }
     let makefile = read_small(&root.join("Makefile"));
     for target in PROJECT_VERIFY_TARGETS {
         let matched = makefile.lines().any(|line| {
-            line.strip_prefix(target).is_some_and(|rest| rest.trim_start().starts_with(':'))
+            line.strip_prefix(target)
+                .is_some_and(|rest| rest.trim_start().starts_with(':'))
         });
         if matched {
             push(format!("make {target}"));

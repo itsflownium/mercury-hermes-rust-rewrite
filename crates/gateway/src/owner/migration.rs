@@ -44,7 +44,11 @@ pub async fn default_dir() -> Result<PathBuf> {
 async fn finish_upgrade(new: PathBuf, old: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(old) = old {
         migrate(&old, &new).await.with_context(|| {
-            format!("Could not migrate {} to {}. Close earlier app instances and retry", old.display(), new.display())
+            format!(
+                "Could not migrate {} to {}. Close earlier app instances and retry",
+                old.display(),
+                new.display()
+            )
         })?;
     }
     Ok(new)
@@ -61,8 +65,14 @@ fn check_regular(path: &Path) -> Result<()> {
 
 fn lock(path: &Path) -> Result<File> {
     check_regular(path)?;
-    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
-    file.try_lock().with_context(|| format!("{} is in use", path.display()))?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    file.try_lock()
+        .with_context(|| format!("{} is in use", path.display()))?;
     Ok(file)
 }
 
@@ -70,11 +80,17 @@ fn profiles(root: &Path) -> Result<Vec<PathBuf>> {
     let mut homes = vec![PathBuf::new()];
     let registry = root.join("profiles");
     if registry.try_exists()? {
-        ensure!(registry.symlink_metadata()?.is_dir(), "Invalid profile registry");
+        ensure!(
+            registry.symlink_metadata()?.is_dir(),
+            "Invalid profile registry"
+        );
         for entry in fs::read_dir(registry)? {
             let entry = entry?;
             if entry.file_type()?.is_dir() {
-                let name = entry.file_name().into_string().map_err(|_| anyhow::anyhow!("Invalid profile name"))?;
+                let name = entry
+                    .file_name()
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("Invalid profile name"))?;
                 ensure!(
                     mercury_library::profiles::valid_name(&name),
                     "Unfinished profile operation in profiles/{name}"
@@ -94,7 +110,10 @@ fn receipt(home: &Path, old: &Path, new: &Path) -> Result<uuid::Uuid> {
     let path = home.join(RECEIPT);
     check_regular(&path)?;
     let (from, to, id): (PathBuf, PathBuf, String) = serde_json::from_reader(File::open(path)?)?;
-    ensure!(from == old && to == new, "Unexpected native migration paths");
+    ensure!(
+        from == old && to == new,
+        "Unexpected native migration paths"
+    );
     Ok(uuid::Uuid::parse_str(&id)?)
 }
 
@@ -104,7 +123,10 @@ fn mark_source(old: &Path, new: &Path) -> Result<()> {
         receipt(old, old, new)?;
     } else {
         let file = tempfile::NamedTempFile::new_in(old)?;
-        serde_json::to_writer(file.as_file(), &(old, new, uuid::Uuid::new_v4().to_string()))?;
+        serde_json::to_writer(
+            file.as_file(),
+            &(old, new, uuid::Uuid::new_v4().to_string()),
+        )?;
         file.as_file().sync_all()?;
         file.persist_noclobber(path)?;
     }
@@ -114,15 +136,25 @@ fn mark_source(old: &Path, new: &Path) -> Result<()> {
 // Joining an empty component adds a trailing separator, changing the Windows
 // verbatim path hashed by the control pipe.
 fn home_at(root: &Path, relative: &Path) -> PathBuf {
-    if relative.as_os_str().is_empty() { root.to_owned() } else { root.join(relative) }
+    if relative.as_os_str().is_empty() {
+        root.to_owned()
+    } else {
+        root.join(relative)
+    }
 }
 
 fn validate_copy(source: &Path, home: &Path) -> Result<()> {
-    for name in [mercury_engine::profile_home::IDENTITY_FILE, db::FILE, "library.json", "library.lock"] {
+    for name in [
+        mercury_engine::profile_home::IDENTITY_FILE,
+        db::FILE,
+        "library.json",
+        "library.lock",
+    ] {
         check_regular(&home.join(name))?;
     }
     ensure!(
-        mercury_engine::profile_home::identity(home)? == mercury_engine::profile_home::identity(source)?,
+        mercury_engine::profile_home::identity(home)?
+            == mercury_engine::profile_home::identity(source)?,
         "Profile identity changed during migration"
     );
     // Opening a catalog can create an empty database. Check for missing inputs first.
@@ -132,7 +164,11 @@ fn validate_copy(source: &Path, home: &Path) -> Result<()> {
         let mut file = File::open(&database)?;
         let mut header = [0; 100];
         std::io::Read::read_exact(&mut file, &mut header).context("Truncated chat database")?;
-        ensure!(header.starts_with(b"SQLite format 3\0"), "Invalid chat database at {}", home.display());
+        ensure!(
+            header.starts_with(b"SQLite format 3\0"),
+            "Invalid chat database at {}",
+            home.display()
+        );
     }
     ensure!(
         !source.join("library.json").try_exists()? || home.join("library.json").try_exists()?,
@@ -142,24 +178,37 @@ fn validate_copy(source: &Path, home: &Path) -> Result<()> {
     mercury_library::Library::validate_staged_catalog(home)?;
     if let Some(db) = db::open_existing(home)? {
         let status: String = db.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-        ensure!(status == "ok", "Invalid chat database at {}", source.display());
+        ensure!(
+            status == "ok",
+            "Invalid chat database at {}",
+            source.display()
+        );
     }
     Ok(())
 }
 
 fn verify_publish(pending: &Path, old: &Path, new: &Path) -> Result<()> {
-    ensure!(receipt(pending, old, new)? == receipt(new, old, new)?, "Conflicting upgrade receipts");
+    ensure!(
+        receipt(pending, old, new)? == receipt(new, old, new)?,
+        "Conflicting upgrade receipts"
+    );
     let target = new
         .parent()
         .context("Missing data directory parent")?
         .canonicalize()?
         .join(new.file_name().context("Missing data directory")?);
     let homes = profiles(pending)?;
-    ensure!(homes == profiles(new)?, "Published profiles differ from the source");
+    ensure!(
+        homes == profiles(new)?,
+        "Published profiles differ from the source"
+    );
     for relative in homes {
         let home = home_at(new, &relative);
         let expected = home_at(&target, &relative);
-        ensure!(profile_id(&home)? == canonical_profile_id(&expected)?, "Unexpected published profile identity");
+        ensure!(
+            profile_id(&home)? == canonical_profile_id(&expected)?,
+            "Unexpected published profile identity"
+        );
         check_regular(&home.join("gateway-owner.lock"))?;
         let _owner = try_local_owner_lock(&home)?.context("Published profile in use")?;
         validate_copy(&home_at(pending, &relative), &home)?;
@@ -197,13 +246,25 @@ async fn migrate(old: &Path, new: &Path) -> Result<()> {
         }
         old.canonicalize()?
     };
-    ensure!(!populated(new)?, "Both native data directories contain data. Select one with MERCURY_DATA_DIR");
-    ensure!(!backup.try_exists()?, "Previous upgrade backup exists at {}", backup.display());
+    ensure!(
+        !populated(new)?,
+        "Both native data directories contain data. Select one with MERCURY_DATA_DIR"
+    );
+    ensure!(
+        !backup.try_exists()?,
+        "Previous upgrade backup exists at {}",
+        backup.display()
+    );
     let original = source.with_file_name(old.file_name().context("Missing original directory")?);
     let parent = new.parent().context("Missing data directory parent")?;
     fs::create_dir_all(parent)?;
-    let target = parent.canonicalize()?.join(new.file_name().context("Invalid data directory")?);
-    ensure!(!target.starts_with(&source), "Overlapping application roots");
+    let target = parent
+        .canonicalize()?
+        .join(new.file_name().context("Invalid data directory")?);
+    ensure!(
+        !target.starts_with(&source),
+        "Overlapping application roots"
+    );
     let homes = profiles(&source)?;
     for relative in &homes {
         let home = home_at(&source, relative);
@@ -216,9 +277,15 @@ async fn migrate(old: &Path, new: &Path) -> Result<()> {
         }
     }
     let mut locks = vec![lock(&source.join("profiles.lock"))?];
-    ensure!(profiles(&source)? == homes, "Profiles changed during gateway drain");
+    ensure!(
+        profiles(&source)? == homes,
+        "Profiles changed during gateway drain"
+    );
     if source.join("profiles").is_dir() {
-        for name in [".gateway-profile-renames.lock", ".reliquary-legacy-renames.lock"] {
+        for name in [
+            ".gateway-profile-renames.lock",
+            ".reliquary-legacy-renames.lock",
+        ] {
             locks.push(lock(&source.join("profiles").join(name))?);
         }
     }
@@ -229,7 +296,9 @@ async fn migrate(old: &Path, new: &Path) -> Result<()> {
         locks.push(try_local_owner_lock(&home)?.context("A gateway is still running")?);
         locks.push(lock(&home.join("library.lock"))?);
     }
-    let stage = tempfile::Builder::new().prefix(".mercury-upgrade-").tempdir_in(parent)?;
+    let stage = tempfile::Builder::new()
+        .prefix(".mercury-upgrade-")
+        .tempdir_in(parent)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -251,13 +320,24 @@ async fn migrate(old: &Path, new: &Path) -> Result<()> {
             continue;
         }
         ensure!(meta.is_file(), "Unexpected file type at {}", path.display());
-        ensure!(fs::copy(&path, &out)? == meta.len(), "Incomplete copy of {}", path.display());
+        ensure!(
+            fs::copy(&path, &out)? == meta.len(),
+            "Incomplete copy of {}",
+            path.display()
+        );
         if !meta.permissions().readonly() {
             OpenOptions::new().write(true).open(&out)?.sync_all()?;
         }
-        let digest =
-            |file: &Path| -> Result<_> { Ok(blake3::Hasher::new().update_reader(File::open(file)?)?.finalize()) };
-        ensure!(digest(&path)? == digest(&out)?, "Copy verification failed for {}", path.display());
+        let digest = |file: &Path| -> Result<_> {
+            Ok(blake3::Hasher::new()
+                .update_reader(File::open(file)?)?
+                .finalize())
+        };
+        ensure!(
+            digest(&path)? == digest(&out)?,
+            "Copy verification failed for {}",
+            path.display()
+        );
     }
     for relative in &homes {
         let home = home_at(&staged, relative);
@@ -270,7 +350,10 @@ async fn migrate(old: &Path, new: &Path) -> Result<()> {
         mercury_reliquary_plugin::relocate_native_profile(&home, &from, &to)?;
         #[cfg(not(feature = "reliquary"))]
         ensure!(
-            !home.join("plugin-data/reliquary-storage.json").try_exists()? && !home.join("reliquary").try_exists()?,
+            !home
+                .join("plugin-data/reliquary-storage.json")
+                .try_exists()?
+                && !home.join("reliquary").try_exists()?,
             "Use a build with Reliquary to upgrade this installation"
         );
     }
@@ -282,10 +365,14 @@ async fn migrate(old: &Path, new: &Path) -> Result<()> {
     if !recovering {
         fs::rename(old, &pending)?;
     }
-    ensure!(!populated(old)?, "The previous app restarted during migration");
+    ensure!(
+        !populated(old)?,
+        "The previous app restarted during migration"
+    );
     if let Err(error) = fs::rename(&staged, new) {
         if !recovering {
-            fs::rename(&pending, old).context("Source preserved in the pending upgrade directory")?;
+            fs::rename(&pending, old)
+                .context("Source preserved in the pending upgrade directory")?;
         }
         return Err(error.into());
     }
@@ -303,7 +390,8 @@ fn plan_copy(
 ) -> Result<()> {
     let is_home = |dir: &Path| homes.iter().any(|home| home == dir);
     let profile = is_home(relative);
-    let under_home = |dir: &Path, name: &str| dir.ends_with(name) && dir.parent().is_some_and(is_home);
+    let under_home =
+        |dir: &Path, name: &str| dir.ends_with(name) && dir.parent().is_some_and(is_home);
     let store = Path::new("plugin-data/reliquary_store");
     for entry in fs::read_dir(source)? {
         let entry = entry?;
@@ -320,25 +408,45 @@ fn plan_copy(
         if profile && matches!(name, "gateway.sock" | "gateway.sock.path") {
             continue;
         }
-        ensure!(kind.is_file(), "Cannot migrate link or special file {}", path.display());
+        ensure!(
+            kind.is_file(),
+            "Cannot migrate link or special file {}",
+            path.display()
+        );
         // Locked files cannot be copied on Windows. These coordination files
         // carry no persistent data and get recreated by the next owner.
-        if profile && matches!(name, "gateway-owner.lock" | "library.lock" | "mercury-handoff.lock")
+        if profile
+            && matches!(
+                name,
+                "gateway-owner.lock" | "library.lock" | "mercury-handoff.lock"
+            )
             || relative.as_os_str().is_empty() && name == "profiles.lock"
             || relative == Path::new("profiles")
-                && matches!(name, ".gateway-profile-renames.lock" | ".reliquary-legacy-renames.lock")
+                && matches!(
+                    name,
+                    ".gateway-profile-renames.lock" | ".reliquary-legacy-renames.lock"
+                )
         {
-            ensure!(entry.metadata()?.len() == 0, "Unexpected state in {}", path.display());
+            ensure!(
+                entry.metadata()?.len() == 0,
+                "Unexpected state in {}",
+                path.display()
+            );
             continue;
         }
         if name == "session.lock" && relative.parent().is_some_and(|p| under_home(p, "sessions"))
             || matches!(name, ".runner.lock" | ".jobs.lock") && under_home(relative, "cron")
-            || name == "service.lock" && (under_home(relative, "reliquary") || relative.parent() == Some(store))
+            || name == "service.lock"
+                && (under_home(relative, "reliquary") || relative.parent() == Some(store))
             || name == ".profiles.lock" && relative == store
             || relative == Path::new("status-report-leases")
         {
             locks.push(lock(&path)?);
-            ensure!(entry.metadata()?.len() == 0, "Unexpected state in {}", path.display());
+            ensure!(
+                entry.metadata()?.len() == 0,
+                "Unexpected state in {}",
+                path.display()
+            );
             continue;
         }
         files.push(item);
@@ -394,9 +502,10 @@ mod tests {
                 drop(owner);
                 Ok(())
             };
-            let result =
-                tokio::time::timeout(Duration::from_secs(15), async { tokio::try_join!(migrate(&old, &new), responder) })
-                    .await?;
+            let result = tokio::time::timeout(Duration::from_secs(15), async {
+                tokio::try_join!(migrate(&old, &new), responder)
+            })
+            .await?;
             if implementation == "stock" {
                 let error = result.unwrap_err();
                 assert!(error.to_string().contains("stock gateway"), "{error:#}");
@@ -428,10 +537,16 @@ mod tests {
         fs::rename(&old, pending(&old))?;
         migrate(&old, &new).await?;
         assert!(!old.exists());
-        assert_eq!(fs::read_to_string(backup(&old).join("connection.json"))?, "{}");
+        assert_eq!(
+            fs::read_to_string(backup(&old).join("connection.json"))?,
+            "{}"
+        );
         let moved = new.join("profiles/work");
         assert_eq!(fs::read_to_string(moved.join("SOUL.md"))?, "work");
-        assert_eq!(fs::read_to_string(moved.join("project/gateway.sock"))?, "user file");
+        assert_eq!(
+            fs::read_to_string(moved.join("project/gateway.sock"))?,
+            "user file"
+        );
         assert_ne!(previous, profile_id(&moved)?);
         assert_eq!(mercury_engine::profile_home::identity(&moved)?, Some(id));
         assert!(db::open_current_read_only(&moved)?.is_some());
@@ -474,12 +589,18 @@ mod tests {
         let identity = mercury_engine::profile_home::IDENTITY_FILE;
         mercury_engine::profile_home::write_identity(&moved)?;
         assert!(migrate(&old, &new).await.is_err());
-        fs::copy(pending.join("profiles/work").join(identity), moved.join(identity))?;
+        fs::copy(
+            pending.join("profiles/work").join(identity),
+            moved.join(identity),
+        )?;
 
         let database = moved.join(db::FILE);
         fs::rename(&database, dir.path().join("saved.db"))?;
         assert!(migrate(&old, &new).await.is_err());
-        assert!(!database.try_exists()?, "Recovery must not initialize an empty catalog");
+        assert!(
+            !database.try_exists()?,
+            "Recovery must not initialize an empty catalog"
+        );
         fs::write(&database, b"corrupt")?;
         assert!(migrate(&old, &new).await.is_err());
         assert_eq!(fs::read(&database)?, b"corrupt");
@@ -493,7 +614,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn migration_locks_only_profile_workers_and_preserves_workspace_lookalikes() -> Result<()> {
+    async fn migration_locks_only_profile_workers_and_preserves_workspace_lookalikes() -> Result<()>
+    {
         let dir = tempfile::tempdir()?;
         let old = dir.path().join("earlier");
         let new = dir.path().join("new");
@@ -523,7 +645,10 @@ mod tests {
         fs::remove_dir(old.join("profiles/work/reliquary"))?;
         migrate(&old, &new).await?;
         for name in locks {
-            assert_eq!(fs::read_to_string(new.join(workspace).join(name))?, "user content");
+            assert_eq!(
+                fs::read_to_string(new.join(workspace).join(name))?,
+                "user content"
+            );
         }
         Ok(())
     }
@@ -545,7 +670,10 @@ mod tests {
         assert!(lease.is_file());
         assert!(lock(&lease).is_err());
         assert_eq!(fs::read_to_string(new.join("SOUL.md"))?, "original");
-        assert_eq!(fs::read_to_string(backup(&old).join("SOUL.md"))?, "original");
+        assert_eq!(
+            fs::read_to_string(backup(&old).join("SOUL.md"))?,
+            "original"
+        );
         assert!(!pending(&old).exists());
         Ok(())
     }

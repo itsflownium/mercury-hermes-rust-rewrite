@@ -42,6 +42,8 @@ impl Receipt {
     /// Whether both receipts were started by the same claim, at one generation and
     /// owner epoch. A queued receipt has no generation, so it is never a member.
     pub(crate) fn same_execution(&self, other: &Receipt) -> bool {
-        self.generation > 0 && self.generation == other.generation && self.owner_epoch == other.owner_epoch
+        self.generation > 0
+            && self.generation == other.generation
+            && self.owner_epoch == other.owner_epoch
     }
 }

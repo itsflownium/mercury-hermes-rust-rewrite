@@ -12,13 +12,15 @@ pub(super) struct NativeSlot {
     enroll: bool,
     active: std::sync::atomic::AtomicBool,
     #[cfg(test)]
-    pub(super) test_plugin: std::sync::OnceLock<Arc<dyn mercury_library::memory_plugin::MemoryPlugin>>,
+    pub(super) test_plugin:
+        std::sync::OnceLock<Arc<dyn mercury_library::memory_plugin::MemoryPlugin>>,
     pub(super) wake: tokio::sync::Notify,
 }
 
 impl NativeSlot {
     fn profile_route(&self) -> mercury_engine::inference::ProviderRoute {
-        let selection = super::provider_catalog::profile_model(self.library.root(), &self.provider());
+        let selection =
+            super::provider_catalog::profile_model(self.library.root(), &self.provider());
         mercury_engine::inference::ProviderRoute::new(selection.config, selection.group)
     }
 
@@ -58,9 +60,7 @@ impl NativeSlot {
         self.active() || lock(&self.bots).values().any(|slot| slot.active())
     }
 
-    pub(super) fn bot_slot(
-        &self, registration: &str, profile: &str,
-    ) -> Result<Option<Arc<Self>>> {
+    pub(super) fn bot_slot(&self, registration: &str, profile: &str) -> Result<Option<Arc<Self>>> {
         let mut bots = lock(&self.bots);
         if let Some(slot) = bots.get(registration) {
             return Ok(Some(slot.clone()));
@@ -68,8 +68,12 @@ impl NativeSlot {
         if self.library.bot_registration(profile).ok().as_deref() != Some(registration) {
             return Ok(None);
         }
-        let Some(home) = self.library.canonical_bot_profile(profile)? else { return Ok(None) };
-        let Some(plugin) = stock_plugins::memory_plugin() else { return Ok(None) };
+        let Some(home) = self.library.canonical_bot_profile(profile)? else {
+            return Ok(None);
+        };
+        let Some(plugin) = stock_plugins::memory_plugin() else {
+            return Ok(None);
+        };
         if plugin.registered_capture_owner(&home, None)?.is_none() {
             return Ok(None);
         }
@@ -82,11 +86,15 @@ impl NativeSlot {
         self.slot_for_audience(self.library.roster_audience(&summary.id)?.as_ref())
     }
 
-    pub(super) fn slot_for_audience(self: &Arc<Self>, audience: Option<&mercury_library::RosterAudience>) -> Result<Option<Arc<Self>>> {
+    pub(super) fn slot_for_audience(
+        self: &Arc<Self>,
+        audience: Option<&mercury_library::RosterAudience>,
+    ) -> Result<Option<Arc<Self>>> {
         match audience {
-            Some(mercury_library::RosterAudience::Bot { registration_id, profile_name }) => {
-                self.bot_slot(registration_id, profile_name)
-            }
+            Some(mercury_library::RosterAudience::Bot {
+                registration_id,
+                profile_name,
+            }) => self.bot_slot(registration_id, profile_name),
             Some(mercury_library::RosterAudience::Group { .. }) => Ok(None),
             None => Ok(Some(self.clone())),
         }
@@ -95,11 +103,18 @@ impl NativeSlot {
     pub(super) fn drop_bot(&self, profile: &str) {
         let removed = {
             let mut bots = lock(&self.bots);
-            let keys: Vec<_> = bots.iter().filter(|(_, slot)| slot.profile_name == profile)
-                .map(|(id, _)| id.clone()).collect();
-            keys.iter().filter_map(|key| bots.remove(key)).collect::<Vec<_>>()
+            let keys: Vec<_> = bots
+                .iter()
+                .filter(|(_, slot)| slot.profile_name == profile)
+                .map(|(id, _)| id.clone())
+                .collect();
+            keys.iter()
+                .filter_map(|key| bots.remove(key))
+                .collect::<Vec<_>>()
         };
-        for slot in removed { slot.shutdown(); }
+        for slot in removed {
+            slot.shutdown();
+        }
     }
 
     fn provider(&self) -> Config {
@@ -209,7 +224,9 @@ impl NativeSlot {
     pub(super) fn shutdown(&self) {
         self.unmount(&mut lock(&self.mounted));
         let bots = std::mem::take(&mut *lock(&self.bots));
-        for slot in bots.into_values() { slot.shutdown(); }
+        for slot in bots.into_values() {
+            slot.shutdown();
+        }
     }
 }
 
@@ -219,8 +236,14 @@ pub(super) struct Selected {
 }
 
 impl Shared {
-    pub(super) async fn user_archive_search(self: &Arc<Self>, params: &Value, peer: &Peer) -> RpcResult {
-        let governed = self.requires_governed_memory().map_err(RpcError::internal)?;
+    pub(super) async fn user_archive_search(
+        self: &Arc<Self>,
+        params: &Value,
+        peer: &Peer,
+    ) -> RpcResult {
+        let governed = self
+            .requires_governed_memory()
+            .map_err(RpcError::internal)?;
         if !governed && !peer.local_native {
             return Err(RpcError::new(
                 4403,
@@ -253,10 +276,14 @@ impl Shared {
             #[cfg(feature = "reliquary")]
             {
                 if requested_project.is_some() {
-                    return Err(RpcError::invalid("A session supplies its own Archive scope"));
+                    return Err(RpcError::invalid(
+                        "A session supplies its own Archive scope",
+                    ));
                 }
                 let id = required_string(params, "session_id")?;
-                return self.search_governed_archive(id, peer, query, include_related).await;
+                return self
+                    .search_governed_archive(id, peer, query, include_related)
+                    .await;
             }
             #[cfg(not(feature = "reliquary"))]
             return Err(RpcError::unsupported("Governed Archive is unavailable"));
@@ -270,10 +297,19 @@ impl Shared {
             let session = self.resolve(params).await?;
             let project_id = lock(&session.summary).project_id.clone();
             let config = lock(&session.config).clone();
-            let group = lock(&session.settings).generation_options.provider_group.clone();
-            (project_id, mercury_engine::inference::ProviderRoute::new(config, group))
+            let group = lock(&session.settings)
+                .generation_options
+                .provider_group
+                .clone();
+            (
+                project_id,
+                mercury_engine::inference::ProviderRoute::new(config, group),
+            )
         } else if params.get("project_id").is_some() {
-            (requested_project.map(str::to_owned), self.memory.profile_route())
+            (
+                requested_project.map(str::to_owned),
+                self.memory.profile_route(),
+            )
         } else {
             (
                 self.library
@@ -308,17 +344,24 @@ impl Shared {
     }
 
     pub(super) async fn manage_notes(&self, params: &Value) -> RpcResult {
-        if self.requires_governed_memory().map_err(RpcError::internal)? {
-            return Err(RpcError::unsupported("Use the governed memory manager for this profile"));
+        if self
+            .requires_governed_memory()
+            .map_err(RpcError::internal)?
+        {
+            return Err(RpcError::unsupported(
+                "Use the governed memory manager for this profile",
+            ));
         }
         // Reviewing Markdown must never open or enroll a provider.
         let native = self.memory.active();
         let request = params.clone();
         let library = self.library.clone();
-        tokio::task::spawn_blocking(move || mercury_engine::memory::review::manage(&library, native, &request))
-            .await
-            .map_err(RpcError::internal)?
-            .map_err(|error| RpcError::invalid(error.to_string()))
+        tokio::task::spawn_blocking(move || {
+            mercury_engine::memory::review::manage(&library, native, &request)
+        })
+        .await
+        .map_err(RpcError::internal)?
+        .map_err(|error| RpcError::invalid(error.to_string()))
     }
 
     pub(super) async fn selected_memory(&self) -> Selected {
@@ -333,7 +376,10 @@ impl Shared {
         Selected { native }
     }
 
-    pub(super) fn native_slot_for(&self, summary: &SessionSummary) -> Result<Option<Arc<NativeSlot>>> {
+    pub(super) fn native_slot_for(
+        &self,
+        summary: &SessionSummary,
+    ) -> Result<Option<Arc<NativeSlot>>> {
         if !stock_plugins::has_memory_plugin() || self.requires_governed_memory()? {
             return Ok(None);
         }
@@ -347,15 +393,28 @@ impl Shared {
         let summary = summary.clone();
         let root = self.memory.clone();
         tokio::task::spawn_blocking(move || {
-            let native = root.slot_for_summary(&summary).ok().flatten().and_then(|slot| slot.with_selected(Arc::clone));
+            let native = root
+                .slot_for_summary(&summary)
+                .ok()
+                .flatten()
+                .and_then(|slot| slot.with_selected(Arc::clone));
             Selected { native }
-        }).await.unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
     }
 
-    pub(super) async fn prepare_plain_memory(self: &Arc<Self>, session: &LiveSession, summary: &SessionSummary) -> bool {
+    pub(super) async fn prepare_plain_memory(
+        self: &Arc<Self>,
+        session: &LiveSession,
+        summary: &SessionSummary,
+    ) -> bool {
         let selected = self.selected_memory_for(summary).await;
         if let Some(store) = &selected.native
-            && summary.bot.as_deref().is_some_and(|name| !name.starts_with("group:"))
+            && summary
+                .bot
+                .as_deref()
+                .is_some_and(|name| !name.starts_with("group:"))
         {
             let mut settings = lock(&session.settings);
             if settings.memory_binding.is_none()
@@ -363,7 +422,9 @@ impl Shared {
             {
                 let mut prepared = settings.clone();
                 prepared.memory_binding = Some(binding);
-                if prepared.save(&summary.directory).is_err() { return false; }
+                if prepared.save(&summary.directory).is_err() {
+                    return false;
+                }
                 *settings = prepared;
             }
         }
@@ -400,7 +461,10 @@ impl Shared {
                 "Plugin settings require the private profile client",
             ));
         }
-        if self.requires_governed_memory().map_err(RpcError::internal)? {
+        if self
+            .requires_governed_memory()
+            .map_err(RpcError::internal)?
+        {
             return Ok(json!({"enrolled":true,"projects_ready":false,"governed":true}));
         }
         let slot = self.memory.clone();
@@ -425,7 +489,9 @@ impl Selected {
     ) -> Result<Option<Value>> {
         match &self.native {
             Some(memory) => memory.memory_retention_status(binding, session, request),
-            None => Ok(Some(json!({"status":"unavailable","reason":"source_unavailable"}))),
+            None => Ok(Some(
+                json!({"status":"unavailable","reason":"source_unavailable"}),
+            )),
         }
     }
 
@@ -504,7 +570,13 @@ impl Selected {
         let retention = query.as_ref().and_then(|_| {
             let binding = lock(&session.settings).memory_binding.clone()?;
             let memory = self.native.as_ref()?.clone();
-            Some(memory_capture::retention_handler(session, memory, binding, &summary.id, admission))
+            Some(memory_capture::retention_handler(
+                session,
+                memory,
+                binding,
+                &summary.id,
+                admission,
+            ))
         });
         target.set_memory_retention(retention);
         target.set_native_memory(self.native(), query);

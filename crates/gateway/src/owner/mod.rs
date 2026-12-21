@@ -17,7 +17,8 @@ pub(super) use holder::{address_holder, bind_error};
 use mercury_engine::Config;
 use serde_json::{Value, json};
 use std::{
-    fs::{self, File, OpenOptions}, io::{self, Read, Write},
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -48,18 +49,28 @@ pub(super) fn try_profile_lock(root: &Path) -> Result<Option<ProfileLock>> {
 /// Serialize startup with profile moves. The file is outside the directory
 /// being renamed, since Windows rejects a move with the owner file open.
 pub(super) fn lock_profile_renames(root: &Path) -> Result<Option<File>> {
-    let Some(profiles) = root.parent()
-        .filter(|parent| parent.file_name().is_some_and(|name| name == "profiles")) else {
+    let Some(profiles) = root
+        .parent()
+        .filter(|parent| parent.file_name().is_some_and(|name| name == "profiles"))
+    else {
         return Ok(None);
     };
-    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
         .open(profiles.join(".gateway-profile-renames.lock"))?;
     file.lock()?;
     Ok(Some(file))
 }
 
 pub(super) fn try_local_owner_lock(root: &Path) -> Result<Option<File>> {
-    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
         .open(root.join("gateway-owner.lock"))?;
     match lock.try_lock() {
         Ok(()) => Ok(Some(lock)),
@@ -76,17 +87,22 @@ pub(super) fn advance_authority_epoch(root: &Path) -> Result<u64> {
             let mut raw = String::new();
             file.take(64).read_to_string(&mut raw)?;
             ensure!(raw.len() < 64, "Invalid gateway authority epoch state");
-            raw.trim().parse::<u64>().context("Invalid gateway authority epoch state")?
+            raw.trim()
+                .parse::<u64>()
+                .context("Invalid gateway authority epoch state")?
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
         Err(error) => return Err(error).context("Could not read gateway authority epoch"),
     };
-    let epoch = previous.checked_add(1).filter(|epoch| *epoch <= (1_u64 << 53) - 1)
+    let epoch = previous
+        .checked_add(1)
+        .filter(|epoch| *epoch <= (1_u64 << 53) - 1)
         .context("Gateway authority epoch exhausted")?;
     let mut file = tempfile::NamedTempFile::new_in(root)?;
     writeln!(file, "{epoch}")?;
     file.as_file().sync_all()?;
-    file.persist(&path).context("Could not publish gateway authority epoch")?;
+    file.persist(&path)
+        .context("Could not publish gateway authority epoch")?;
     #[cfg(unix)]
     File::open(root)?.sync_all()?;
     Ok(epoch)
@@ -119,7 +135,9 @@ impl ScopedSessionTicket {
     }
 
     pub async fn connect(self, client: &GatewayClient) -> Result<()> {
-        client.connect_scoped_grant(&self.api_base_url, &self.ticket).await?;
+        client
+            .connect_scoped_grant(&self.api_base_url, &self.ticket)
+            .await?;
         Ok(())
     }
 }
@@ -151,7 +169,9 @@ impl OwnerConnection {
             grant["instance_id"] == self.instance
                 && grant["profile_id"] == self.profile
                 && grant["runtime_protocol"] == 1
-                && grant.get("authority_epoch").is_none_or(|epoch| epoch.as_u64() == Some(self.authority_epoch)),
+                && grant
+                    .get("authority_epoch")
+                    .is_none_or(|epoch| epoch.as_u64() == Some(self.authority_epoch)),
             "Gateway returned a ticket for a different owner"
         );
         let ticket = grant["ticket"]
@@ -165,49 +185,91 @@ impl OwnerConnection {
         let mut params = self.identity();
         params["purpose"] = json!("interactive");
         let ticket = self.ticket("session-ticket", params).await?;
-        client.connect_local_grant(&self.api_base_url(), &ticket).await?;
+        client
+            .connect_local_grant(&self.api_base_url(), &ticket)
+            .await?;
         Ok(())
     }
 
     /// Issue a native ticket carrying only the listed operations and sessions.
     pub async fn mint_scoped(&self, grant: SessionGrant) -> Result<ScopedSessionTicket> {
-        ensure!(self.native, "The local owner does not issue scoped session tickets");
+        ensure!(
+            self.native,
+            "The local owner does not issue scoped session tickets"
+        );
         grant.validate()?;
         let mut params = self.identity();
         params["grant"] = serde_json::to_value(grant)?;
         let ticket = self.ticket("rust.scoped-session-ticket", params).await?;
-        Ok(ScopedSessionTicket { api_base_url: self.api_base_url(), ticket })
+        Ok(ScopedSessionTicket {
+            api_base_url: self.api_base_url(),
+            ticket,
+        })
     }
 
     /// Issue a scoped ticket for one currently native session route.
-    pub async fn mint_scoped_at_route(&self, grant: SessionGrant, expected_route_generation: u64) -> Result<ScopedSessionTicket> {
-        ensure!(self.native, "The local owner does not issue scoped session tickets");
+    pub async fn mint_scoped_at_route(
+        &self,
+        grant: SessionGrant,
+        expected_route_generation: u64,
+    ) -> Result<ScopedSessionTicket> {
+        ensure!(
+            self.native,
+            "The local owner does not issue scoped session tickets"
+        );
         grant.validate()?;
-        ensure!(grant.sessions.len() == 1 && expected_route_generation > 0, "A native route ticket requires one session and a positive generation");
+        ensure!(
+            grant.sessions.len() == 1 && expected_route_generation > 0,
+            "A native route ticket requires one session and a positive generation"
+        );
         let mut params = self.identity();
         params["grant"] = serde_json::to_value(grant)?;
         params["expected_route_generation"] = json!(expected_route_generation);
         let ticket = self.ticket("rust.scoped-session-ticket", params).await?;
-        Ok(ScopedSessionTicket { api_base_url: self.api_base_url(), ticket })
+        Ok(ScopedSessionTicket {
+            api_base_url: self.api_base_url(),
+            ticket,
+        })
     }
 
     /// Issue a one-use ticket bound to the current generation of a peer route.
-    pub async fn mint_peer(&self, session_id: &str, generation: u64) -> Result<ScopedSessionTicket> {
-        self.mint_peer_route("rust.peer-session-ticket", session_id, generation).await
+    pub async fn mint_peer(
+        &self,
+        session_id: &str,
+        generation: u64,
+    ) -> Result<ScopedSessionTicket> {
+        self.mint_peer_route("rust.peer-session-ticket", session_id, generation)
+            .await
     }
 
     /// Issue a one-use ticket for the unexpired generation of a hosted room.
-    pub async fn mint_hosted_room(&self, session_id: &str, generation: u64) -> Result<ScopedSessionTicket> {
-        self.mint_peer_route("rust.hosted-room-ticket", session_id, generation).await
+    pub async fn mint_hosted_room(
+        &self,
+        session_id: &str,
+        generation: u64,
+    ) -> Result<ScopedSessionTicket> {
+        self.mint_peer_route("rust.hosted-room-ticket", session_id, generation)
+            .await
     }
 
-    async fn mint_peer_route(&self, verb: &str, session_id: &str, generation: u64) -> Result<ScopedSessionTicket> {
-        ensure!(self.native, "The local owner does not issue peer session tickets");
+    async fn mint_peer_route(
+        &self,
+        verb: &str,
+        session_id: &str,
+        generation: u64,
+    ) -> Result<ScopedSessionTicket> {
+        ensure!(
+            self.native,
+            "The local owner does not issue peer session tickets"
+        );
         let mut params = self.identity();
         params["session_id"] = json!(session_id);
         params["generation"] = json!(generation);
         let ticket = self.ticket(verb, params).await?;
-        Ok(ScopedSessionTicket { api_base_url: self.api_base_url(), ticket })
+        Ok(ScopedSessionTicket {
+            api_base_url: self.api_base_url(),
+            ticket,
+        })
     }
 
     pub async fn connect_scoped(&self, client: &GatewayClient, grant: SessionGrant) -> Result<()> {
@@ -269,18 +331,26 @@ impl OwnerConnection {
 
     /// Read the readiness snapshot through the private profile control socket.
     pub async fn readiness(&self) -> Result<Value> {
-        ensure!(self.native, "Inspect the stock gateway with its own service controls");
+        ensure!(
+            self.native,
+            "Inspect the stock gateway with its own service controls"
+        );
         self.request("rust.readiness", self.identity()).await
     }
 
     /// Fence admission and return the remaining grace of this owner's drain.
     pub async fn begin_drain(&self, grace: Duration) -> Result<Duration> {
-        ensure!(self.native, "Manage the stock gateway with its own service controls");
+        ensure!(
+            self.native,
+            "Manage the stock gateway with its own service controls"
+        );
         crate::drain::validate_grace(grace)?;
         let mut params = self.identity();
         params["grace_ms"] = json!(u64::try_from(grace.as_millis())?);
         let reply = self.request("rust.drain", params).await?;
-        let remaining_ms = reply["remaining_ms"].as_u64().context("Missing drain deadline")?;
+        let remaining_ms = reply["remaining_ms"]
+            .as_u64()
+            .context("Missing drain deadline")?;
         let remaining = Duration::from_millis(remaining_ms);
         crate::drain::validate_grace(remaining)?;
         Ok(remaining)
@@ -288,12 +358,18 @@ impl OwnerConnection {
 
     /// Wait for the draining instance to settle and release its profile lock.
     pub async fn drain(&self, grace: Duration) -> Result<()> {
-        ensure!(self.native, "Manage the stock gateway with its own service controls");
+        ensure!(
+            self.native,
+            "Manage the stock gateway with its own service controls"
+        );
         crate::drain::validate_grace(grace)?;
         match self.begin_drain(grace).await {
             // serve() bounds post-drain teardown at 10s and then exits,
             // releasing the flock at process exit; wait past that bound.
-            Ok(remaining) => self.wait_for_release(Instant::now() + remaining + Duration::from_secs(12), None).await,
+            Ok(remaining) => {
+                self.wait_for_release(Instant::now() + remaining + Duration::from_secs(12), None)
+                    .await
+            }
             // An earlier request can finish the drain while a retry connects.
             Err(error) => self.wait_stopped(Some(error)).await,
         }
@@ -309,15 +385,31 @@ impl OwnerConnection {
         self.wait_for_release(deadline, refused).await
     }
 
-    async fn wait_for_release(&self, deadline: Instant, refused: Option<anyhow::Error>) -> Result<()> {
+    async fn wait_for_release(
+        &self,
+        deadline: Instant,
+        refused: Option<anyhow::Error>,
+    ) -> Result<()> {
         loop {
             // A draining owner can close a control connection without answering it (on Unix
             // the listener's backlog is dropped), which means it is not gone yet.
-            match discover_until(Path::new(&self.profile), deadline.min(Instant::now() + CONTROL_TIMEOUT)).await {
+            match discover_until(
+                Path::new(&self.profile),
+                deadline.min(Instant::now() + CONTROL_TIMEOUT),
+            )
+            .await
+            {
                 Ok(Some(owner)) if owner.instance != self.instance => return Ok(()),
                 Ok(None) if try_profile_lock(Path::new(&self.profile))?.is_some() => return Ok(()),
-                Err(e) if Instant::now() >= deadline => return Err(refused.unwrap_or(e).context("Gateway is still shutting down")),
-                Ok(_) if Instant::now() >= deadline => return Err(refused.unwrap_or_else(|| anyhow::anyhow!("Gateway is still shutting down"))),
+                Err(e) if Instant::now() >= deadline => {
+                    return Err(refused
+                        .unwrap_or(e)
+                        .context("Gateway is still shutting down"));
+                }
+                Ok(_) if Instant::now() >= deadline => {
+                    return Err(refused
+                        .unwrap_or_else(|| anyhow::anyhow!("Gateway is still shutting down")));
+                }
                 _ => {}
             }
             sleep(Duration::from_millis(80)).await;
@@ -345,7 +437,8 @@ fn canonical_profile_id(root: &Path) -> Result<String> {
 
 async fn query(home: &Path, verb: &str, params: Value) -> Result<Option<Value>> {
     timeout(CONTROL_TIMEOUT, exchange(home, verb, params))
-        .await.context("Local gateway control deadline exceeded")?
+        .await
+        .context("Local gateway control deadline exceeded")?
 }
 
 async fn exchange(home: &Path, verb: &str, params: Value) -> Result<Option<Value>> {
@@ -452,13 +545,18 @@ async fn resolve(home: &Path, selected: &str, parent: bool) -> Result<Option<Own
         Some(value) => value.as_str().context("Invalid local profile mount")?,
         None => "",
     };
-    ensure!(crate::host::valid_mount(mount), "Invalid local profile mount");
+    ensure!(
+        crate::host::valid_mount(mount),
+        "Invalid local profile mount"
+    );
     let instance = endpoint["instance_id"]
         .as_str()
         .filter(|s| !s.is_empty())
         .context("Missing owner instance")?
         .to_owned();
-    let authority_epoch = endpoint["authority_epoch"].as_u64().filter(|epoch| *epoch > 0)
+    let authority_epoch = endpoint["authority_epoch"]
+        .as_u64()
+        .filter(|epoch| *epoch > 0)
         .context("Missing owner authority epoch")?;
     Ok(Some(OwnerConnection {
         origin,
@@ -472,7 +570,10 @@ async fn resolve(home: &Path, selected: &str, parent: bool) -> Result<Option<Own
 }
 
 fn native_endpoint(endpoint: &Value) -> bool {
-    matches!(endpoint["implementation"].as_str(), Some("mercury" | "hermes-rust"))
+    matches!(
+        endpoint["implementation"].as_str(),
+        Some("mercury" | "hermes-rust")
+    )
 }
 
 /// Connect a private skill reader to one existing local owner, without
@@ -515,7 +616,9 @@ async fn discover_until(root: &Path, deadline: Instant) -> Result<Option<OwnerCo
             return resolve(parent, &id, true).await;
         }
         Ok(None)
-    }).await.context("Local gateway discovery deadline exceeded")?
+    })
+    .await
+    .context("Local gateway discovery deadline exceeded")?
 }
 
 pub async fn ensure_local(root: &Path, provider: &Config) -> Result<OwnerConnection> {
@@ -529,12 +632,20 @@ pub async fn ensure_configured(root: &Path, provider: &Config) -> Result<OwnerCo
     provider.validate()?;
     for _ in 0..3 {
         let owner = ensure_local(root, provider).await?;
-        ensure!(owner.is_native(), "Change provider settings through the existing gateway's own controls");
+        ensure!(
+            owner.is_native(),
+            "Change provider settings through the existing gateway's own controls"
+        );
         let mut params = owner.identity();
         params["configuration"] = json!(provider_identity(provider, owner.instance_id()));
         let reply = owner.request("rust.configure-provider", params).await?;
-        if reply["configured"] == true { return Ok(owner); }
-        ensure!(reply["stopping"] == true, "The gateway did not acknowledge provider configuration");
+        if reply["configured"] == true {
+            return Ok(owner);
+        }
+        ensure!(
+            reply["stopping"] == true,
+            "The gateway did not acknowledge provider configuration"
+        );
         owner.wait_stopped(None).await?;
     }
     bail!("Another client changed the provider; retry your selection")
@@ -552,11 +663,19 @@ fn provider_identity(provider: &Config, instance: &str) -> String {
         digest.update(provider.kind.as_str().as_bytes());
     }
     if provider.kind == mercury_engine::ProviderKind::CliProxyApi
-        && let Some(settings) = &provider.cliproxyapi {
+        && let Some(settings) = &provider.cliproxyapi
+    {
         digest.update(&[0]);
-        digest.update(&serde_json::to_vec(settings.as_ref()).expect("CLIProxyAPI settings are serializable"));
+        digest.update(
+            &serde_json::to_vec(settings.as_ref()).expect("CLIProxyAPI settings are serializable"),
+        );
     }
-    digest.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+    digest
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 async fn ensure_with(root: &Path, provider: &Config, exe: &Path) -> Result<OwnerConnection> {
     fs::create_dir_all(root)?;
@@ -565,7 +684,7 @@ async fn ensure_with(root: &Path, provider: &Config, exe: &Path) -> Result<Owner
     }
     let mut command = Command::new(exe);
     command
-        .args(["gateway","run"])
+        .args(["gateway", "run"])
         .arg("--bound-provider-env")
         .args(["--port", "0", "--ephemeral-token", "--data-dir"])
         .arg(root)
@@ -574,15 +693,21 @@ async fn ensure_with(root: &Path, provider: &Config, exe: &Path) -> Result<Owner
         .env("MERCURY_MODEL", &provider.model)
         .env("MERCURY_API_KEY", &provider.api_key)
         .env("MERCURY_PROVIDER_KIND", provider.kind.as_str())
-        .env_remove(mercury_engine::environment::legacy(mercury_engine::cliproxyapi::SETTINGS_ENV).unwrap())
+        .env_remove(
+            mercury_engine::environment::legacy(mercury_engine::cliproxyapi::SETTINGS_ENV).unwrap(),
+        )
         .env_remove(mercury_engine::cliproxyapi::SETTINGS_ENV)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     if provider.kind == mercury_engine::ProviderKind::CliProxyApi
-        && let Some(settings) = &provider.cliproxyapi {
+        && let Some(settings) = &provider.cliproxyapi
+    {
         provider.validate()?;
-        command.env(mercury_engine::cliproxyapi::SETTINGS_ENV, serde_json::to_string(settings.as_ref())?);
+        command.env(
+            mercury_engine::cliproxyapi::SETTINGS_ENV,
+            serde_json::to_string(settings.as_ref())?,
+        );
     }
     #[cfg(windows)]
     {
@@ -644,7 +769,8 @@ async fn serve_control(
                 let req = read_line(&mut stream, 64 * 1024).await?;
                 // An idle drain can finish immediately. Let its control reply leave
                 // the socket before the owner releases the profile.
-                let _ack = (req["verb"] == "rust.drain").then(|| shared.admitted_operations.token());
+                let _ack =
+                    (req["verb"] == "rust.drain").then(|| shared.admitted_operations.token());
                 let (reply, stopping) = control_reply(&req, &profile, &shared).await;
                 // A lost reply must still complete an immediate stop.
                 let _stop_when_done = stopping.then(|| stop.clone().drop_guard());
@@ -885,13 +1011,25 @@ mod tests {
         let root = directory.path();
         let held = try_profile_lock(root).unwrap().unwrap();
         let owner = OwnerConnection {
-            origin: String::new(), mount: String::new(), profile: profile_id(root).unwrap(), control_home: root.into(),
-            instance: "draining".into(), authority_epoch: 1, native: true,
+            origin: String::new(),
+            mount: String::new(),
+            profile: profile_id(root).unwrap(),
+            control_home: root.into(),
+            instance: "draining".into(),
+            authority_epoch: 1,
+            native: true,
         };
         let mut stopped = Box::pin(owner.wait_stopped(None));
-        assert!(timeout(Duration::from_millis(200), &mut stopped).await.is_err());
+        assert!(
+            timeout(Duration::from_millis(200), &mut stopped)
+                .await
+                .is_err()
+        );
         drop(held);
-        timeout(Duration::from_secs(2), stopped).await.unwrap().unwrap();
+        timeout(Duration::from_secs(2), stopped)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]
@@ -900,8 +1038,13 @@ mod tests {
         let root = directory.path();
         let held = try_profile_lock(root).unwrap().unwrap();
         let owner = OwnerConnection {
-            origin: String::new(), mount: String::new(), profile: profile_id(root).unwrap(), control_home: root.into(),
-            instance: "draining".into(), authority_epoch: 1, native: true,
+            origin: String::new(),
+            mount: String::new(),
+            profile: profile_id(root).unwrap(),
+            control_home: root.into(),
+            instance: "draining".into(),
+            authority_epoch: 1,
+            native: true,
         };
         let mut stopped = Box::pin(owner.wait_stopped(Some(anyhow::anyhow!("refused"))));
         // serve() may take up to its 10s teardown bound before exiting and
@@ -911,19 +1054,33 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(2_200)).await;
             drop(held);
         });
-        timeout(Duration::from_secs(10), &mut stopped).await.unwrap().unwrap();
+        timeout(Duration::from_secs(10), &mut stopped)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]
     async fn an_invalid_webhook_registry_releases_the_profile_before_retry() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        let config = || GatewayConfig::new(root, Config {
-            base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new(),
-            ..Default::default()
-        });
+        let config = || {
+            GatewayConfig::new(
+                root,
+                Config {
+                    base_url: "http://127.0.0.1:1/v1".into(),
+                    model: "fixture".into(),
+                    api_key: String::new(),
+                    ..Default::default()
+                },
+            )
+        };
         fs::write(root.join("webhooks.json"), "{").unwrap();
-        let error = timeout(Duration::from_secs(30), Gateway::start(config())).await.expect("startup did not release its workers").err().unwrap();
+        let error = timeout(Duration::from_secs(30), Gateway::start(config()))
+            .await
+            .expect("startup did not release its workers")
+            .err()
+            .unwrap();
         assert!(format!("{error:#}").contains("Invalid webhooks.json"));
         fs::write(root.join("webhooks.json"), "[]").unwrap();
         let gateway = Gateway::start(config()).await.unwrap();
@@ -932,7 +1089,14 @@ mod tests {
 
     #[test]
     fn provider_comparison_is_instance_scoped_and_ignores_model_selection() {
-        let mut config = Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None, base_url: "https://api.openai.com/v1/".into(), model: "first".into(), api_key: "synthetic-key".into() };
+        let mut config = Config {
+            kind: Default::default(),
+            commandcode_env_zdr: None,
+            cliproxyapi: None,
+            base_url: "https://api.openai.com/v1/".into(),
+            model: "first".into(),
+            api_key: "synthetic-key".into(),
+        };
         let first = provider_identity(&config, "owner-a");
         config.model = "second".into();
         config.base_url.pop();
@@ -955,28 +1119,71 @@ mod tests {
     async fn provider_restart_refuses_work_then_fences_late_admission() {
         let directory = tempfile::tempdir().unwrap();
         let home = profile_id(directory.path()).unwrap();
-        let config = Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None, base_url: "http://127.0.0.1:1/v1".into(), model: "first".into(), api_key: "synthetic-key".into() };
-        let gateway = Gateway::start(GatewayConfig::new(directory.path(), config.clone())).await.unwrap();
+        let config = Config {
+            kind: Default::default(),
+            commandcode_env_zdr: None,
+            cliproxyapi: None,
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model: "first".into(),
+            api_key: "synthetic-key".into(),
+        };
+        let gateway = Gateway::start(GatewayConfig::new(directory.path(), config.clone()))
+            .await
+            .unwrap();
         let summary = gateway.shared.library.create_session(None, None).unwrap();
-        let session = gateway.shared.session(&summary.id).await.unwrap_or_else(|error| panic!("{}", error.message));
+        let session = gateway
+            .shared
+            .session(&summary.id)
+            .await
+            .unwrap_or_else(|error| panic!("{}", error.message));
         super::super::lock(&session.view).running = true;
-        let request = |provider: &Config| json!({"id":1,"protocol":1,"verb":"rust.configure-provider","params":{
+        let request = |provider: &Config| {
+            json!({"id":1,"protocol":1,"verb":"rust.configure-provider","params":{
             "profile_id":home,"instance_id":gateway.shared.instance_id,
-            "configuration":provider_identity(provider, &gateway.shared.instance_id)}});
-        let mut model_only = config.clone(); model_only.model = "second".into();
+            "configuration":provider_identity(provider, &gateway.shared.instance_id)}})
+        };
+        let mut model_only = config.clone();
+        model_only.model = "second".into();
         let (same, stopping) = control_reply(&request(&model_only), &home, &gateway.shared).await;
-        assert_eq!(same["result"]["configured"], true); assert!(!stopping);
-        let mut changed = config.clone(); changed.base_url = "http://127.0.0.1:2/v1".into();
+        assert_eq!(same["result"]["configured"], true);
+        assert!(!stopping);
+        let mut changed = config.clone();
+        changed.base_url = "http://127.0.0.1:2/v1".into();
         let (busy, stopping) = control_reply(&request(&changed), &home, &gateway.shared).await;
-        assert_eq!(busy["ok"], false); assert!(!stopping); assert!(!gateway.shared.shutdown.is_cancelled());
+        assert_eq!(busy["ok"], false);
+        assert!(!stopping);
+        assert!(!gateway.shared.shutdown.is_cancelled());
         super::super::lock(&session.view).running = false;
         let (ready, stopping) = control_reply(&request(&changed), &home, &gateway.shared).await;
-        assert_eq!(ready["result"]["stopping"], true); assert!(stopping);
-        let peer = crate::Peer { id: "late-client".into(), events: Arc::default(), stop: CancellationToken::new(), canonical: true, local_native: true, provider_admin: true, verified_identity: None, member: None, principal: None, allow_unattached: false };
+        assert_eq!(ready["result"]["stopping"], true);
+        assert!(stopping);
+        let peer = crate::Peer {
+            id: "late-client".into(),
+            events: Arc::default(),
+            stop: CancellationToken::new(),
+            canonical: true,
+            local_native: true,
+            provider_admin: true,
+            verified_identity: None,
+            member: None,
+            principal: None,
+            allow_unattached: false,
+        };
         peer.subscribe(&session, &summary.id);
-        let late = gateway.shared.submit(&json!({"session_id":summary.id,"text":"late","submission_id":"late"}), &peer).await;
+        let late = gateway
+            .shared
+            .submit(
+                &json!({"session_id":summary.id,"text":"late","submission_id":"late"}),
+                &peer,
+            )
+            .await;
         assert!(late.is_err());
-        assert!(super::super::lock(&session.view).authority.receipts.is_empty());
+        assert!(
+            super::super::lock(&session.view)
+                .authority
+                .receipts
+                .is_empty()
+        );
         gateway.shutdown().await.unwrap();
     }
 
@@ -990,7 +1197,9 @@ mod tests {
             api_key: String::new(),
             ..Default::default()
         };
-        let mut gateway = Gateway::start(GatewayConfig::new(home, config)).await.unwrap();
+        let mut gateway = Gateway::start(GatewayConfig::new(home, config))
+            .await
+            .unwrap();
         let closing_connection = gateway.shared.clone();
         closing_connection.shutdown.cancel();
         gateway.scheduler_task.take().unwrap().await.unwrap();
@@ -1005,7 +1214,10 @@ mod tests {
         assert!(try_profile_lock(home).unwrap().is_none());
         drop(closing_connection);
 
-        timeout(Duration::from_secs(5), shutdown).await.unwrap().unwrap();
+        timeout(Duration::from_secs(5), shutdown)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(try_profile_lock(home).unwrap().is_some());
     }
 
@@ -1031,8 +1243,13 @@ mod tests {
         let profile = profile_id(&home).unwrap();
         let lock = try_profile_lock(&home).unwrap().unwrap();
         let gateway = Gateway::start_profile(
-            GatewayConfig::new(&home, Config::from_env()), profile.clone(), "default".into(), lock,
-        ).await.unwrap();
+            GatewayConfig::new(&home, Config::from_env()),
+            profile.clone(),
+            "default".into(),
+            lock,
+        )
+        .await
+        .unwrap();
         assert!(try_profile_lock(&home).unwrap().is_none());
         let listener = transport::Listener::bind(&home).unwrap();
         let shared = gateway.shared.clone();
@@ -1049,30 +1266,63 @@ mod tests {
         });
 
         let identifying = query(&home, "identify", json!({})).await.unwrap().unwrap();
-        let resolved = query(&home, "resolve-profile", json!({"home":profile})).await.unwrap().unwrap();
+        let resolved = query(&home, "resolve-profile", json!({"home":profile}))
+            .await
+            .unwrap()
+            .unwrap();
         let endpoint = &resolved["endpoint"];
         assert_eq!(identifying["supervisor"], "none");
-        assert_eq!(identifying["capabilities"], json!(crate::RUNTIME_CAPABILITIES));
-        for key in ["runtime_protocol", "authority_epoch", "instance_id", "api_origin", "supervisor", "capabilities"] {
+        assert_eq!(
+            identifying["capabilities"],
+            json!(crate::RUNTIME_CAPABILITIES)
+        );
+        for key in [
+            "runtime_protocol",
+            "authority_epoch",
+            "instance_id",
+            "api_origin",
+            "supervisor",
+            "capabilities",
+        ] {
             assert_eq!(identifying[key], endpoint[key], "{key}");
         }
         assert_eq!(endpoint["profile_id"], profile);
-        assert!(endpoint["authority_epoch"].as_u64().is_some_and(|epoch| epoch > 0));
+        assert!(
+            endpoint["authority_epoch"]
+                .as_u64()
+                .is_some_and(|epoch| epoch > 0)
+        );
 
         let owner = discover(&home).await.unwrap().unwrap();
         let mut request = owner.identity();
         request["purpose"] = json!("interactive");
         request["scope"] = json!("profile");
         request["restart_wait"] = json!("refuse");
-        let grant = query(&home, "session-ticket", request.clone()).await.unwrap().unwrap();
-        for key in ["runtime_protocol", "authority_epoch", "instance_id", "profile_id"] {
+        let grant = query(&home, "session-ticket", request.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        for key in [
+            "runtime_protocol",
+            "authority_epoch",
+            "instance_id",
+            "profile_id",
+        ] {
             assert_eq!(grant[key], endpoint[key], "{key}");
         }
         request["scope"] = json!("receipt-only");
-        assert!(query(&home, "session-ticket", request.clone()).await.is_err());
+        assert!(
+            query(&home, "session-ticket", request.clone())
+                .await
+                .is_err()
+        );
         request["scope"] = json!("profile");
         request["subject"] = json!("unimplemented-forwarding");
-        assert!(query(&home, "session-ticket", request.clone()).await.is_err());
+        assert!(
+            query(&home, "session-ticket", request.clone())
+                .await
+                .is_err()
+        );
         request.as_object_mut().unwrap().remove("subject");
         request["instance_id"] = json!("stale-owner");
         assert!(query(&home, "session-ticket", request).await.is_err());
@@ -1080,10 +1330,18 @@ mod tests {
         let client = GatewayClient::new(ClientOptions::default());
         owner.connect(&client).await.unwrap();
         let described = client.request("runtime.describe", json!({})).await.unwrap();
-        for key in ["authority_epoch", "instance_id", "profile_id", "capabilities"] {
+        for key in [
+            "authority_epoch",
+            "instance_id",
+            "profile_id",
+            "capabilities",
+        ] {
             assert_eq!(described[key], endpoint[key], "{key}");
         }
-        let created = client.request("session.create", json!({"source":"tui"})).await.unwrap();
+        let created = client
+            .request("session.create", json!({"source":"tui"}))
+            .await
+            .unwrap();
         assert_eq!(created["authority_epoch"], endpoint["authority_epoch"]);
         client.close();
         stop.cancel();

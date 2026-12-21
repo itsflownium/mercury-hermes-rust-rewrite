@@ -9,11 +9,19 @@ fn is_live(status: &str) -> bool {
 }
 
 fn snapshot_status(status: &str) -> &str {
-    if status == "cancelling" { "running" } else { status }
+    if status == "cancelling" {
+        "running"
+    } else {
+        status
+    }
 }
 
 fn optional_text(value: &str) -> Value {
-    if value.is_empty() { Value::Null } else { json!(value) }
+    if value.is_empty() {
+        Value::Null
+    } else {
+        json!(value)
+    }
 }
 
 /// The published `SubagentSnapshot` projection of one live ledger row.
@@ -66,7 +74,13 @@ fn failed_delegation(row: &Progress) -> Value {
 impl Shared {
     /// Live sessions sorted by id, for deterministic roster/status order.
     async fn live_sessions(&self) -> Vec<(String, Arc<LiveSession>)> {
-        let mut live: Vec<_> = self.sessions.lock().await.iter().map(|(id, s)| (id.clone(), s.clone())).collect();
+        let mut live: Vec<_> = self
+            .sessions
+            .lock()
+            .await
+            .iter()
+            .map(|(id, s)| (id.clone(), s.clone()))
+            .collect();
         live.sort_by(|left, right| left.0.cmp(&right.0));
         live
     }
@@ -104,9 +118,17 @@ impl Shared {
             .filter(|row| matches!(row.status.as_str(), "failed" | "interrupted"))
             .collect();
         delegations.sort_by(|left, right| {
-            (right.updated_at, right.started_at, &right.id).cmp(&(left.updated_at, left.started_at, &left.id))
+            (right.updated_at, right.started_at, &right.id).cmp(&(
+                left.updated_at,
+                left.started_at,
+                &left.id,
+            ))
         });
-        let delegations: Vec<_> = delegations.into_iter().take(20).map(failed_delegation).collect();
+        let delegations: Vec<_> = delegations
+            .into_iter()
+            .take(20)
+            .map(failed_delegation)
+            .collect();
         Ok(json!({"subagents": subagents, "delegations": delegations}))
     }
 
@@ -130,12 +152,17 @@ impl Shared {
         if view.authority.route.peer.is_some() {
             return Err(crate::authority::stale_route(&view));
         }
-        let cancelled = self.member_session_publication(peer.member, &summary, &["view_session", "interrupt_turn"], || {
-            session
-                .delegations
-                .cancel(Some(&subagent_id))
-                .map_err(RpcError::internal)
-        })?;
+        let cancelled = self.member_session_publication(
+            peer.member,
+            &summary,
+            &["view_session", "interrupt_turn"],
+            || {
+                session
+                    .delegations
+                    .cancel(Some(&subagent_id))
+                    .map_err(RpcError::internal)
+            },
+        )?;
         Ok(json!({"found": cancelled > 0, "subagent_id": subagent_id}))
     }
 
@@ -168,28 +195,33 @@ impl Shared {
         if view.authority.route.peer.is_some() {
             return Err(crate::authority::stale_route(&view));
         }
-        self.member_session_publication(peer.member, &summary, &["view_session", "steer_turn"], || {
-            let known = session
-                .delegations
-                .list(Some(&subagent_id))
-                .iter()
-                .any(|row| row.id == subagent_id);
-            if !known {
-                return Err(RpcError::new(
-                    4004,
-                    "not_found",
-                    "No such subagent in this session",
-                ));
-            }
-            if !session.delegations.steer(&subagent_id, text) {
-                return Err(RpcError::new(
-                    4001,
-                    "steer_unavailable",
-                    "The subagent is not accepting a steer",
-                ));
-            }
-            Ok(())
-        })?;
+        self.member_session_publication(
+            peer.member,
+            &summary,
+            &["view_session", "steer_turn"],
+            || {
+                let known = session
+                    .delegations
+                    .list(Some(&subagent_id))
+                    .iter()
+                    .any(|row| row.id == subagent_id);
+                if !known {
+                    return Err(RpcError::new(
+                        4004,
+                        "not_found",
+                        "No such subagent in this session",
+                    ));
+                }
+                if !session.delegations.steer(&subagent_id, text) {
+                    return Err(RpcError::new(
+                        4001,
+                        "steer_unavailable",
+                        "The subagent is not accepting a steer",
+                    ));
+                }
+                Ok(())
+            },
+        )?;
         Ok(json!({"steered": true, "subagent_id": subagent_id}))
     }
 
@@ -233,7 +265,10 @@ impl Shared {
             .find(|row| row.id == subagent_id)
             .ok_or_else(|| RpcError::new(4004, "not_found", "No such subagent in this session"))?;
         let record = if row.session_dir.as_os_str().is_empty() {
-            StoredConversation { history: History::default(), authority: None }
+            StoredConversation {
+                history: History::default(),
+                authority: None,
+            }
         } else {
             read_record(&row.session_dir).map_err(RpcError::internal)?
         };
@@ -284,15 +319,14 @@ impl Shared {
                 .iter()
                 .filter(|row| is_live(&row.status))
                 .count();
-            let background = session
-                .processes
-                .list()
-                .await
-                .map_or(0, |rows| rows.iter().filter(|row| row["status"] == "running").count());
+            let background = session.processes.list().await.map_or(0, |rows| {
+                rows.iter().filter(|row| row["status"] == "running").count()
+            });
             if children == 0 && background == 0 {
                 continue;
             }
-            sessions.push(json!({"session_id": id, "subagents": children, "background": background}));
+            sessions
+                .push(json!({"session_id": id, "subagents": children, "background": background}));
         }
         Ok(json!({"sessions": sessions}))
     }
@@ -311,14 +345,21 @@ impl Shared {
             .unwrap_or_default();
         let live = self.live_sessions().await;
         let paused = self.delegation_paused.load(Ordering::SeqCst)
-            || live.iter().any(|(_, session)| session.delegations.is_paused());
+            || live
+                .iter()
+                .any(|(_, session)| session.delegations.is_paused());
         let mut active = Vec::new();
         for (id, session) in &live {
             let summary = lock(&session.summary).clone();
             if !self.caller_may_see(peer, id, &summary) {
                 continue;
             }
-            for row in session.delegations.list(None).iter().filter(|row| is_live(&row.status)) {
+            for row in session
+                .delegations
+                .list(None)
+                .iter()
+                .filter(|row| is_live(&row.status))
+            {
                 active.push(active_subagent(row, id));
             }
         }

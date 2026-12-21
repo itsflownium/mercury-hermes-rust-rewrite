@@ -14,10 +14,19 @@ fn queued_route_survives_a_model_edit_and_rejects_a_replaced_endpoint() {
         "model":"admitted-model","options":GenerationOptions::default(),
         "sequence":1,"generation":0,"status":"queued","outcome":null,
         "result":null,"turn_index":null,"admitted_ns":1,
-    })).unwrap();
+    }))
+    .unwrap();
     receipt.admitted_endpoint = Some(provider_catalog::ModelEndpoint::new(None, &config).unwrap());
-    let restored: Receipt = serde_json::from_value(serde_json::to_value(&receipt).unwrap()).unwrap();
-    assert_eq!(restored.bound_route(dir.path(), config.clone()).unwrap().config.model, "admitted-model");
+    let restored: Receipt =
+        serde_json::from_value(serde_json::to_value(&receipt).unwrap()).unwrap();
+    assert_eq!(
+        restored
+            .bound_route(dir.path(), config.clone())
+            .unwrap()
+            .config
+            .model,
+        "admitted-model"
+    );
     let mut changed = config.clone();
     changed.api_key = "different-fixture-key".into();
     assert!(restored.bound_route(dir.path(), changed).is_err());
@@ -47,7 +56,12 @@ fn legacy_receipt_retry_identity_survives_edits() {
     changed.unattended = true;
     assert!(!receipt.matches_submission(&changed, local_background));
     changed = original.clone();
-    changed.attachments.push(serde_json::from_value(json!({"name":"a", "digest":"abc", "media_type":"text/plain", "bytes":1})).unwrap());
+    changed.attachments.push(
+        serde_json::from_value(
+            json!({"name":"a", "digest":"abc", "media_type":"text/plain", "bytes":1}),
+        )
+        .unwrap(),
+    );
     assert!(!receipt.matches_submission(&changed, local_background));
     receipt.replace_queued_text("first edit");
     receipt.replace_queued_text("second edit");
@@ -61,7 +75,12 @@ fn legacy_receipt_retry_identity_survives_edits() {
     changed.unattended = true;
     assert!(!recovered.matches_submission(&changed, local_background));
     changed = original.clone();
-    changed.attachments.push(serde_json::from_value(json!({"name":"a", "digest":"abc", "media_type":"text/plain", "bytes":1})).unwrap());
+    changed.attachments.push(
+        serde_json::from_value(
+            json!({"name":"a", "digest":"abc", "media_type":"text/plain", "bytes":1}),
+        )
+        .unwrap(),
+    );
     assert!(!recovered.matches_submission(&changed, local_background));
     let mut rewound = recovered;
     rewound.attachments = changed.attachments.clone();
@@ -75,23 +94,44 @@ fn legacy_receipt_retry_identity_survives_edits() {
 #[tokio::test]
 async fn a_priority_replacement_keeps_its_controller_at_claim_and_interrupt() {
     let home = tempfile::tempdir().unwrap();
-    let gateway = Gateway::start(GatewayConfig::new(home.path(), Config {
-        base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), ..Default::default()
-    })).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(
+        home.path(),
+        Config {
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model: "fixture".into(),
+            ..Default::default()
+        },
+    ))
+    .await
+    .unwrap();
     let shared = &gateway.shared;
     let sid = shared.library.create_session(None, None).unwrap().id;
     let live = shared.session(&sid).await.unwrap();
     let owner = operator_peer(&live, &sid);
     let other = Peer {
-        id: new_id(), events: Arc::default(), local_native: false, provider_admin: false,
-        principal: Some(Principal::scoped(shared.profile_id.clone(), SessionGrant {
-            actor: "other".into(), sessions: [sid.clone()].into(),
-            operations: [SessionOperation::Submit, SessionOperation::Control].into(),
-        })), ..owner.clone()
+        id: new_id(),
+        events: Arc::default(),
+        local_native: false,
+        provider_admin: false,
+        principal: Some(Principal::scoped(
+            shared.profile_id.clone(),
+            SessionGrant {
+                actor: "other".into(),
+                sessions: [sid.clone()].into(),
+                operations: [SessionOperation::Submit, SessionOperation::Control].into(),
+            },
+        )),
+        ..owner.clone()
     };
     other.subscribe(&live, &sid);
     lock(&live.view).running = true;
-    shared.submit(&json!({"session_id":sid,"text":"earlier","queued":true}), &other).await.unwrap();
+    shared
+        .submit(
+            &json!({"session_id":sid,"text":"earlier","queued":true}),
+            &other,
+        )
+        .await
+        .unwrap();
     let replacement = json!({
         "session_id":sid,"text":"replace","submission_id":"replacement","interrupt_admission_id":"already-finished"
     });
@@ -100,29 +140,66 @@ async fn a_priority_replacement_keeps_its_controller_at_claim_and_interrupt() {
     let workspace = {
         let mut view = lock(&live.view);
         view.running = false;
-        view.authority.receipts[1].workspace.replace("different".into())
+        view.authority.receipts[1]
+            .workspace
+            .replace("different".into())
     };
-    assert!(shared.claim_pending_locked(&live, None, QueueClaimSource::Worker).unwrap().is_none());
-    assert_eq!(lock(&live.view).queued_claim_failure().unwrap()["admission_id"], id);
+    assert!(
+        shared
+            .claim_pending_locked(&live, None, QueueClaimSource::Worker)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        lock(&live.view).queued_claim_failure().unwrap()["admission_id"],
+        id
+    );
     let retry = json!({"session_id":sid});
     let denied = shared.resume_queue(&retry, &other).await.unwrap_err();
     assert_eq!(denied.data["reason"], "permission_denied");
-    assert_eq!(shared.resume_queue(&retry, &owner).await.unwrap_err().data["reason"], "stale_workspace");
+    assert_eq!(
+        shared.resume_queue(&retry, &owner).await.unwrap_err().data["reason"],
+        "stale_workspace"
+    );
 
     lock(&live.view).authority.receipts[1].workspace = workspace;
     // Replaying an accepted replacement returns the original receipt without retrying it.
-    assert_eq!(shared.submit(&replacement, &owner).await.unwrap()["admission_id"], id);
+    assert_eq!(
+        shared.submit(&replacement, &owner).await.unwrap()["admission_id"],
+        id
+    );
     // Restoring the workspace does not authorize an automatic retry.
-    for source in [QueueClaimSource::Worker, QueueClaimSource::NativeWake(None), QueueClaimSource::NativeWake(Some(&other))] {
-        assert!(shared.claim_pending_locked(&live, None, source).unwrap().is_none());
+    for source in [
+        QueueClaimSource::Worker,
+        QueueClaimSource::NativeWake(None),
+        QueueClaimSource::NativeWake(Some(&other)),
+    ] {
+        assert!(
+            shared
+                .claim_pending_locked(&live, None, source)
+                .unwrap()
+                .is_none()
+        );
     }
-    assert_eq!(lock(&live.view).queued_claim_failure().unwrap()["admission_id"], id);
-    let claim = shared.claim_pending_locked(&live, None, QueueClaimSource::NativeWake(Some(&owner))).unwrap().unwrap();
+    assert_eq!(
+        lock(&live.view).queued_claim_failure().unwrap()["admission_id"],
+        id
+    );
+    let claim = shared
+        .claim_pending_locked(&live, None, QueueClaimSource::NativeWake(Some(&owner)))
+        .unwrap()
+        .unwrap();
     assert_eq!(claim.head.id, id);
     assert_eq!(claim.members.len(), 1);
-    let denied = shared.submit(&json!({
-        "session_id":sid,"text":"other replacement","interrupt_admission_id":id
-    }), &other).await.unwrap_err();
+    let denied = shared
+        .submit(
+            &json!({
+                "session_id":sid,"text":"other replacement","interrupt_admission_id":id
+            }),
+            &other,
+        )
+        .await
+        .unwrap_err();
     assert_eq!(denied.data["reason"], "permission_denied");
     assert_eq!(lock(&live.view).authority.receipts.len(), 2);
     drop(live);
@@ -132,8 +209,17 @@ async fn a_priority_replacement_keeps_its_controller_at_claim_and_interrupt() {
 #[tokio::test]
 async fn legacy_background_retry_after_restart_is_local_owner_only() {
     let dir = tempfile::tempdir().unwrap();
-    let config = || Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None, base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new() };
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config())).await.unwrap();
+    let config = || Config {
+        kind: Default::default(),
+        commandcode_env_zdr: None,
+        cliproxyapi: None,
+        base_url: "http://127.0.0.1:1/v1".into(),
+        model: "fixture".into(),
+        api_key: String::new(),
+    };
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config()))
+        .await
+        .unwrap();
     let chat = gateway.shared.library.create_session(None, None).unwrap();
     let session = gateway.shared.session(&chat.id).await.unwrap();
     // The pre-upgrade RPC used submit_background(..., false, None), with no
@@ -145,7 +231,13 @@ async fn legacy_background_retry_after_restart_is_local_owner_only() {
         "actor":{"kind":"producer","class":"delegated"}, "unattended":false, "model_route_pinned":false
     });
     let mut receipts = vec![legacy.clone()];
-    for input in ["cron:manual", "webhook:deploy:1", "teams:member:once", "pinned", "unattended"] {
+    for input in [
+        "cron:manual",
+        "webhook:deploy:1",
+        "teams:member:once",
+        "pinned",
+        "unattended",
+    ] {
         let mut other = legacy.clone();
         other["id"] = json!(format!("other-{}", receipts.len()));
         other["sequence"] = json!(receipts.len() + 1);
@@ -156,48 +248,117 @@ async fn legacy_background_retry_after_restart_is_local_owner_only() {
         other["unattended"] = json!(input == "unattended");
         receipts.push(other);
     }
-    session.writer.commit(None, &json!({"version":1, "generation":1, "receipts":receipts})).unwrap();
+    session
+        .writer
+        .commit(
+            None,
+            &json!({"version":1, "generation":1, "receipts":receipts}),
+        )
+        .unwrap();
     drop(session);
     gateway.shutdown().await.unwrap();
 
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config())).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config()))
+        .await
+        .unwrap();
     let session = gateway.shared.session(&chat.id).await.unwrap();
-    let owner = Peer { id: "owner".into(), events: Arc::default(), stop: CancellationToken::new(), canonical: true, local_native: true, provider_admin: true, verified_identity: None, member: None, principal: None, allow_unattached: false };
+    let owner = Peer {
+        id: "owner".into(),
+        events: Arc::default(),
+        stop: CancellationToken::new(),
+        canonical: true,
+        local_native: true,
+        provider_admin: true,
+        verified_identity: None,
+        member: None,
+        principal: None,
+        allow_unattached: false,
+    };
     owner.subscribe(&session, &chat.id);
     let params = json!({"session_id":chat.id, "submission_id":"once", "text":"run this"});
-    let retry = gateway.shared.submit_background_rpc(&params, &owner).await.unwrap();
+    let retry = gateway
+        .shared
+        .submit_background_rpc(&params, &owner)
+        .await
+        .unwrap();
     assert_eq!(retry["admission_id"], "original");
     assert_eq!(retry["status"], "unknown");
     assert_eq!(retry["task_id"], "once");
     let mut changed = params.clone();
     changed["text"] = json!("different");
-    let error = gateway.shared.submit_background_rpc(&changed, &owner).await.unwrap_err();
+    let error = gateway
+        .shared
+        .submit_background_rpc(&changed, &owner)
+        .await
+        .unwrap_err();
     assert_eq!(error.data["reason"], "admission_conflict");
     let error = gateway.shared.submit(&params, &owner).await.unwrap_err();
     assert_eq!(error.data["reason"], "admission_conflict");
 
-    let mut client = Peer { id: "client".into(), events: Arc::default(), local_native: false, provider_admin: false, ..owner.clone() };
+    let mut client = Peer {
+        id: "client".into(),
+        events: Arc::default(),
+        local_native: false,
+        provider_admin: false,
+        ..owner.clone()
+    };
     client.subscribe(&session, &chat.id);
-    let error = gateway.shared.submit_background_rpc(&params, &client).await.unwrap_err();
+    let error = gateway
+        .shared
+        .submit_background_rpc(&params, &client)
+        .await
+        .unwrap_err();
     assert_eq!(error.data["reason"], "admission_conflict");
-    client.principal = Some(Principal::scoped(gateway.shared.profile_id.clone(), SessionGrant {
-        actor: "other".into(), sessions: [chat.id.clone()].into(), operations: [SessionOperation::Submit].into(),
-    }));
-    let error = gateway.shared.submit_background_rpc(&params, &client).await.unwrap_err();
+    client.principal = Some(Principal::scoped(
+        gateway.shared.profile_id.clone(),
+        SessionGrant {
+            actor: "other".into(),
+            sessions: [chat.id.clone()].into(),
+            operations: [SessionOperation::Submit].into(),
+        },
+    ));
+    let error = gateway
+        .shared
+        .submit_background_rpc(&params, &client)
+        .await
+        .unwrap_err();
     assert_eq!(error.data["reason"], "admission_conflict");
 
     // A new producer need not rely on a reserved prefix to protect its key.
-    gateway.shared.submit_background(session.clone(), "run this".into(), "internal".into(), false, None, None).await.unwrap();
-    for input in receipts.iter().skip(1).map(|r| r["input_id"].as_str().unwrap()).chain(["internal"]) {
+    gateway
+        .shared
+        .submit_background(
+            session.clone(),
+            "run this".into(),
+            "internal".into(),
+            false,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    for input in receipts
+        .iter()
+        .skip(1)
+        .map(|r| r["input_id"].as_str().unwrap())
+        .chain(["internal"])
+    {
         let mut conflict = params.clone();
         conflict["submission_id"] = json!(input);
-        let error = gateway.shared.submit_background_rpc(&conflict, &owner).await.unwrap_err();
+        let error = gateway
+            .shared
+            .submit_background_rpc(&conflict, &owner)
+            .await
+            .unwrap_err();
         assert_eq!(error.data["reason"], "admission_conflict", "{input}");
     }
     {
         let view = lock(&session.view);
         assert_eq!(view.authority.receipts.len(), receipts.len() + 1);
-        assert_eq!(view.authority.receipts[0].actor, Some(EffectActor::producer("delegated")));
+        assert_eq!(
+            view.authority.receipts[0].actor,
+            Some(EffectActor::producer("delegated"))
+        );
         assert!(!view.running);
     }
     drop(session);
@@ -207,7 +368,9 @@ async fn legacy_background_retry_after_restart_is_local_owner_only() {
 async fn selected_model_admission_is_fenced_and_retryable() {
     let requests = Arc::new(StdMutex::new(Vec::<Value>::new()));
     let captured = requests.clone();
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         axum::serve(listener, axum::Router::new().route("/v1/chat/completions", axum::routing::post(move |Json(body): Json<Value>| {
@@ -220,16 +383,42 @@ async fn selected_model_admission_is_fenced_and_retryable() {
         }))).await.unwrap();
     });
     let directory = tempfile::tempdir().unwrap();
-    let gateway = Gateway::start(GatewayConfig::new(directory.path(), Config {
-        kind: Default::default(),
-        commandcode_env_zdr: None,
-        cliproxyapi: None,
-        base_url: format!("http://{address}/v1"), model: "first".into(), api_key: String::new(),
-    })).await.unwrap();
-    let peer = Peer { id: "settings-client".into(), events: Arc::default(), stop: CancellationToken::new(), canonical: true, local_native: true, provider_admin: true, verified_identity: None, member: None, principal: None, allow_unattached: false };
-    let created = gateway.shared.create(&json!({"source":"gui"}), &peer).await.unwrap_or_else(|e| panic!("{}", e.message));
+    let gateway = Gateway::start(GatewayConfig::new(
+        directory.path(),
+        Config {
+            kind: Default::default(),
+            commandcode_env_zdr: None,
+            cliproxyapi: None,
+            base_url: format!("http://{address}/v1"),
+            model: "first".into(),
+            api_key: String::new(),
+        },
+    ))
+    .await
+    .unwrap();
+    let peer = Peer {
+        id: "settings-client".into(),
+        events: Arc::default(),
+        stop: CancellationToken::new(),
+        canonical: true,
+        local_native: true,
+        provider_admin: true,
+        verified_identity: None,
+        member: None,
+        principal: None,
+        allow_unattached: false,
+    };
+    let created = gateway
+        .shared
+        .create(&json!({"source":"gui"}), &peer)
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message));
     let sid = created["session_id"].as_str().unwrap();
-    let session = gateway.shared.session(sid).await.unwrap_or_else(|e| panic!("{}", e.message));
+    let session = gateway
+        .shared
+        .session(sid)
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message));
     peer.subscribe(&session, sid);
     let before = gateway.shared.snapshot(&session, &peer, false);
     let changed = gateway.shared.mutate(&json!({"session_id":sid,"operation":"model","request_id":"select-second",
@@ -247,13 +436,25 @@ async fn selected_model_admission_is_fenced_and_retryable() {
     assert_eq!(stale.data["reason"], "owner_changed");
     assert!(lock(&session.view).authority.receipts.is_empty());
     prompt["expected_instance_id"] = json!(gateway.shared.instance_id);
-    let receipt = gateway.shared.submit(&prompt, &peer).await.unwrap_or_else(|e| panic!("{}", e.message));
+    let receipt = gateway
+        .shared
+        .submit(&prompt, &peer)
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message));
     tokio::time::timeout(Duration::from_secs(10), async {
-        while lock(&session.view).running { tokio::time::sleep(Duration::from_millis(10)).await; }
-    }).await.unwrap();
+        while lock(&session.view).running {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
     prompt["expected_instance_id"] = json!("previous-owner");
     gateway.shared.admission_paused.cancel();
-    let retry = gateway.shared.submit(&prompt, &peer).await.unwrap_or_else(|e| panic!("{}", e.message));
+    let retry = gateway
+        .shared
+        .submit(&prompt, &peer)
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message));
     assert_eq!(retry["admission_id"], receipt["admission_id"]);
     prompt["submission_id"] = json!("new-during-drain");
     let rejected = gateway.shared.submit(&prompt, &peer).await.err().unwrap();
@@ -267,7 +468,8 @@ async fn selected_model_admission_is_fenced_and_retryable() {
         assert_eq!(sent[0]["temperature"], 0.4);
         assert_eq!(sent[0]["reasoning_effort"], "high");
     }
-    gateway.shutdown().await.unwrap(); server.abort();
+    gateway.shutdown().await.unwrap();
+    server.abort();
 }
 #[tokio::test]
 async fn a_resumed_import_sends_the_remapped_workspace_and_original_attachment() {
@@ -279,9 +481,15 @@ async fn a_resumed_import_sends_the_remapped_workspace_and_original_attachment()
     let workspace = root.path().join("replacement-workspace");
     std::fs::create_dir_all(source.join("attachments")).unwrap();
     std::fs::create_dir(&workspace).unwrap();
-    std::fs::write(workspace.join(".mercury.md"), "Use the resumed project instructions.").unwrap();
+    std::fs::write(
+        workspace.join(".mercury.md"),
+        "Use the resumed project instructions.",
+    )
+    .unwrap();
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX6kAAAAASUVORK5CYII=";
-    let media = base64::engine::general_purpose::STANDARD.decode(png).unwrap();
+    let media = base64::engine::general_purpose::STANDARD
+        .decode(png)
+        .unwrap();
     std::fs::write(source.join("attachments/pixel.png"), &media).unwrap();
     let db = rusqlite::Connection::open(source.join("state.db")).unwrap();
     db.execute_batch(
@@ -290,19 +498,32 @@ async fn a_resumed_import_sends_the_remapped_workspace_and_original_attachment()
          INSERT INTO messages VALUES (1,'imported','user','Read @file:attachments/pixel.png',2),
              (2,'imported','assistant','Prior answer',3);",
     ).unwrap();
-    db.execute("INSERT INTO sessions VALUES ('imported','cli',1,?1)", [missing.to_str().unwrap()]).unwrap();
+    db.execute(
+        "INSERT INTO sessions VALUES ('imported','cli',1,?1)",
+        [missing.to_str().unwrap()],
+    )
+    .unwrap();
     drop(db);
 
     let library = Library::open(root.path().join("native")).unwrap();
     let reviewed = mercury_library::preview_upstream_profile(&source).unwrap();
     let remaps = std::collections::BTreeMap::from([(missing, workspace)]);
-    let imported = library.import_upstream_profile_with_workspaces(&source, &reviewed, &remaps).unwrap();
-    assert!(imported.pending.iter().all(|item| item.kind != mercury_library::PreviewKind::Attachment));
+    let imported = library
+        .import_upstream_profile_with_workspaces(&source, &reviewed, &remaps)
+        .unwrap();
+    assert!(
+        imported
+            .pending
+            .iter()
+            .all(|item| item.kind != mercury_library::PreviewKind::Attachment)
+    );
     let sid = &imported.conversations[0].session.id;
 
     let requests = Arc::new(StdMutex::new(Vec::<Value>::new()));
     let captured = requests.clone();
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         let app = axum::Router::new().route("/v1/chat/completions", axum::routing::post(move |Json(body): Json<Value>| {
@@ -315,16 +536,41 @@ async fn a_resumed_import_sends_the_remapped_workspace_and_original_attachment()
         }));
         axum::serve(listener, app).await.unwrap();
     });
-    let gateway = Gateway::start(GatewayConfig::new(library.root(), Config {
-        base_url: format!("http://{address}/v1"), model: "fixture".into(), api_key: String::new(),
-        ..Default::default()
-    })).await.unwrap();
-    let session = gateway.shared.session(sid).await.unwrap_or_else(|e| panic!("{}", e.message));
-    gateway.shared.submit_background(session.clone(), "Continue the project.".into(), "resume-import".into(), false, None, None)
-        .await.unwrap_or_else(|e| panic!("{}", e.message));
+    let gateway = Gateway::start(GatewayConfig::new(
+        library.root(),
+        Config {
+            base_url: format!("http://{address}/v1"),
+            model: "fixture".into(),
+            api_key: String::new(),
+            ..Default::default()
+        },
+    ))
+    .await
+    .unwrap();
+    let session = gateway
+        .shared
+        .session(sid)
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    gateway
+        .shared
+        .submit_background(
+            session.clone(),
+            "Continue the project.".into(),
+            "resume-import".into(),
+            false,
+            None,
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message));
     tokio::time::timeout(Duration::from_secs(20), async {
-        while lock(&session.view).running { tokio::time::sleep(Duration::from_millis(10)).await; }
-    }).await.unwrap();
+        while lock(&session.view).running {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
     {
         let requests = lock(&requests);
         assert_eq!(requests.len(), 1);
@@ -336,30 +582,57 @@ async fn a_resumed_import_sends_the_remapped_workspace_and_original_attachment()
     gateway.shutdown().await.unwrap();
     server.abort();
 
-    let repeated = library.import_upstream_profile_with_workspaces(&source, &reviewed, &remaps).unwrap();
+    let repeated = library
+        .import_upstream_profile_with_workspaces(&source, &reviewed, &remaps)
+        .unwrap();
     assert_eq!(&repeated.conversations[0].session.id, sid);
     let directory = library.session_dir(sid).unwrap();
     let (history, _) = mercury_engine::read_conversation(&directory).unwrap();
     assert_eq!(history.turns.len(), 2);
     assert_eq!(history.turns[0].attachments.len(), 1);
-    assert_eq!(history.turns[0].attachments[0].data(&directory).unwrap(), media);
+    assert_eq!(
+        history.turns[0].attachments[0].data(&directory).unwrap(),
+        media
+    );
     assert_eq!(history.turns[1].prompt, "Continue the project.");
 }
 
 #[tokio::test]
 async fn legacy_parked_group_expands_atomically_at_resume() {
     let dir = tempfile::tempdir().unwrap();
-    let config = Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None, base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new() };
+    let config = Config {
+        kind: Default::default(),
+        commandcode_env_zdr: None,
+        cliproxyapi: None,
+        base_url: "http://127.0.0.1:1/v1".into(),
+        model: "fixture".into(),
+        api_key: String::new(),
+    };
     let library = Library::open(dir.path()).unwrap();
     let ada = library.create_bot("Ada", "", "", "").unwrap();
     let grace = library.create_bot("Grace", "", "", "").unwrap();
-    let group = library.create_group("Review", &[ada.name, grace.name]).unwrap();
+    let group = library
+        .create_group("Review", &[ada.name, grace.name])
+        .unwrap();
     let chat = library.group_chat(&group.id).unwrap();
     std::fs::write(chat.directory.join("queued-prompts.json"), serde_json::to_vec(&json!({"entries":[{"id":2,"text":"legacy","attachments":[]}],"in_flight":{"entry":{"id":1,"text":"uncertain","attachments":[]},"turn_index":0}})).unwrap()).unwrap();
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config))
+        .await
+        .unwrap();
     let session = gateway.shared.session(&chat.id).await.unwrap();
     let id = lock(&session.view).authority.receipts[1].id.clone();
-    let peer = Peer { id: "legacy-test".into(), events: Arc::default(), stop: CancellationToken::new(), canonical: true, local_native: true, provider_admin: true, verified_identity: None, member: None, principal: None, allow_unattached: false };
+    let peer = Peer {
+        id: "legacy-test".into(),
+        events: Arc::default(),
+        stop: CancellationToken::new(),
+        canonical: true,
+        local_native: true,
+        provider_admin: true,
+        verified_identity: None,
+        member: None,
+        principal: None,
+        allow_unattached: false,
+    };
     peer.subscribe(&session, &chat.id);
     library.delete_bot("grace").unwrap();
     // A group saved by an earlier version can still name a bot that is gone.
@@ -367,19 +640,35 @@ async fn legacy_parked_group_expands_atomically_at_resume() {
     let mut saved: Value = serde_json::from_slice(&std::fs::read(&groups).unwrap()).unwrap();
     saved["groups"][0]["members"] = json!(["ada", "grace"]);
     std::fs::write(&groups, serde_json::to_vec(&saved).unwrap()).unwrap();
-    assert!(gateway.shared.resume_parked(&json!({"session_id":chat.id,"admission_id":id}), &peer).await.is_err());
+    assert!(
+        gateway
+            .shared
+            .resume_parked(&json!({"session_id":chat.id,"admission_id":id}), &peer)
+            .await
+            .is_err()
+    );
     assert_eq!(lock(&session.view).authority.receipts[1].status, "parked");
     assert_eq!(lock(&session.view).authority.receipts.len(), 2);
     library.create_bot("Grace", "", "", "").unwrap();
-    let result = gateway.shared.resume_parked(&json!({"session_id":chat.id,"admission_id":id}), &peer).await.unwrap();
+    let result = gateway
+        .shared
+        .resume_parked(&json!({"session_id":chat.id,"admission_id":id}), &peer)
+        .await
+        .unwrap();
     assert_eq!(result["admission_id"], id);
     {
         let view = lock(&session.view);
         assert_eq!(view.authority.receipts.len(), 3);
         assert_eq!(view.authority.receipts[0].status, "unknown");
         assert_eq!(view.authority.receipts[1].id, id);
-        assert_eq!(view.authority.receipts[1].group.as_ref().unwrap().name, "ada");
-        assert_eq!(view.authority.receipts[2].group.as_ref().unwrap().name, "grace");
+        assert_eq!(
+            view.authority.receipts[1].group.as_ref().unwrap().name,
+            "ada"
+        );
+        assert_eq!(
+            view.authority.receipts[2].group.as_ref().unwrap().name,
+            "grace"
+        );
         assert_eq!(view.authority.receipts[2].group.as_ref().unwrap().round, id);
         assert!(view.history.turns.is_empty());
     }
@@ -394,56 +683,109 @@ async fn revoked_group_admission_publishes_its_parked_queue_state() {
     };
 
     let home = tempfile::tempdir().unwrap();
-    fs::write(home.path().join("agent-settings.json"), r#"{"memory_provider":"off"}"#).unwrap();
-    let mut config = GatewayConfig::new(home.path(), Config {
-        base_url: "http://127.0.0.1:1/v1".into(),
-        model: "fixture".into(),
-        api_key: "fixture".into(),
-        ..Default::default()
-    });
+    fs::write(
+        home.path().join("agent-settings.json"),
+        r#"{"memory_provider":"off"}"#,
+    )
+    .unwrap();
+    let mut config = GatewayConfig::new(
+        home.path(),
+        Config {
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model: "fixture".into(),
+            api_key: "fixture".into(),
+            ..Default::default()
+        },
+    );
     config.teams_plugin = Some(stock_plugins::TEST_TEAMS);
     let gateway = Gateway::start(config).await.unwrap();
     let shared = &gateway.shared;
     let ada = shared.library.create_bot("Ada", "", "", "").unwrap();
     let grace = shared.library.create_bot("Grace", "", "", "").unwrap();
-    let group = shared.library.create_group("Review", &[ada.name, grace.name]).unwrap();
+    let group = shared
+        .library
+        .create_group("Review", &[ada.name, grace.name])
+        .unwrap();
     let chat = shared.library.group_chat(&group.id).unwrap();
     // Recover a real parked queue head so the member's round cannot start
     // until the owner removes the blocker after withdrawing the grant.
-    fs::write(chat.directory.join("queued-prompts.json"),
-        r#"{"entries":[{"id":1,"text":"blocked","attachments":[]}],"in_flight":null}"#).unwrap();
+    fs::write(
+        chat.directory.join("queued-prompts.json"),
+        r#"{"entries":[{"id":1,"text":"blocked","attachments":[]}],"in_flight":null}"#,
+    )
+    .unwrap();
     let live = shared.session(&chat.id).await.unwrap();
     let owner = Peer {
-        id: new_id(), events: Arc::default(), stop: CancellationToken::new(), canonical: true,
-        local_native: true, provider_admin: true, verified_identity: None, member: None,
-        principal: None, allow_unattached: false,
+        id: new_id(),
+        events: Arc::default(),
+        stop: CancellationToken::new(),
+        canonical: true,
+        local_native: true,
+        provider_admin: true,
+        verified_identity: None,
+        member: None,
+        principal: None,
+        allow_unattached: false,
     };
     owner.subscribe(&live, &chat.id);
-    let before = shared.resume(&json!({"session_id":chat.id}), &owner).await.unwrap();
+    let before = shared
+        .resume(&json!({"session_id":chat.id}), &owner)
+        .await
+        .unwrap();
     let blocker = &before["pending"][0];
     assert_eq!(blocker["status"], "parked");
 
     let identity = auth::mercury::VerifiedIdentity {
-        issuer: "https://accounts.google.com".into(), subject: "group-member-fixture".into(),
+        issuer: "https://accounts.google.com".into(),
+        subject: "group-member-fixture".into(),
     };
-    let catalog = shared.auth.teams.initialize(&identity.issuer,
-        VerifiedIdentity::from_verified_claims(&identity.issuer, "owner-fixture")).unwrap();
+    let catalog = shared
+        .auth
+        .teams
+        .initialize(
+            &identity.issuer,
+            VerifiedIdentity::from_verified_claims(&identity.issuer, "owner-fixture"),
+        )
+        .unwrap();
     let recovery = catalog.trusted_recovery_actor().unwrap();
     let scope = teams::resource_scope(catalog.profile(), ScopeKind::Group, &group.id);
-    let assignment = Assignment { member: MemberId::new(), role: RoleId::new(), scope };
-    let change = |changes| catalog.apply(&recovery, &PolicyMutation {
-        request_id: RequestId::new(), expected_revision: catalog.revision().unwrap(), changes,
-    }).unwrap();
+    let assignment = Assignment {
+        member: MemberId::new(),
+        role: RoleId::new(),
+        scope,
+    };
+    let change = |changes| {
+        catalog
+            .apply(
+                &recovery,
+                &PolicyMutation {
+                    request_id: RequestId::new(),
+                    expected_revision: catalog.revision().unwrap(),
+                    changes,
+                },
+            )
+            .unwrap()
+    };
     change(vec![
         PolicyChange::AddMember {
-            member: assignment.member, source: MembershipSource::Teams, identity: identity.policy_binding(),
+            member: assignment.member,
+            source: MembershipSource::Teams,
+            identity: identity.policy_binding(),
         },
         PolicyChange::SetScope {
-            scope, definition: ScopeDefinition { name: group.name, kind: ScopeKind::Group, rels: Default::default() },
+            scope,
+            definition: ScopeDefinition {
+                name: group.name,
+                kind: ScopeKind::Group,
+                rels: Default::default(),
+            },
         },
         PolicyChange::CreateRole {
-            role: assignment.role, definition: RoleDefinition {
-                name: "Group participant".into(), tier: 0, permissions: [Permission::Access].into(),
+            role: assignment.role,
+            definition: RoleDefinition {
+                name: "Group participant".into(),
+                tier: 0,
+                permissions: [Permission::Access].into(),
                 scopes: [scope].into(),
             },
         },
@@ -452,17 +794,39 @@ async fn revoked_group_admission_publishes_its_parked_queue_state() {
     ]);
     let actor = shared.auth.teams.admit(&identity.policy_binding()).unwrap();
     let member = Peer {
-        id: new_id(), events: Arc::default(), stop: CancellationToken::new(), canonical: true,
-        local_native: false, provider_admin: false,
-        verified_identity: Some(auth::mercury::VerifiedLogin::fixture(identity)), member: Some(actor),
-        principal: None, allow_unattached: false,
+        id: new_id(),
+        events: Arc::default(),
+        stop: CancellationToken::new(),
+        canonical: true,
+        local_native: false,
+        provider_admin: false,
+        verified_identity: Some(auth::mercury::VerifiedLogin::fixture(identity)),
+        member: Some(actor),
+        principal: None,
+        allow_unattached: false,
     };
-    shared.resume(&json!({"session_id":chat.id}), &member).await.unwrap();
-    let queued = shared.submit(&json!({"session_id":chat.id,"text":"Scoped review","queued":true}), &member).await.unwrap();
+    shared
+        .resume(&json!({"session_id":chat.id}), &member)
+        .await
+        .unwrap();
+    let queued = shared
+        .submit(
+            &json!({"session_id":chat.id,"text":"Scoped review","queued":true}),
+            &member,
+        )
+        .await
+        .unwrap();
     assert_eq!(queued["status"], "queued");
     let round = &queued["group_round_id"];
     change(vec![PolicyChange::RevokeAssignment(assignment)]);
-    shared.interrupt(&json!({"session_id":chat.id,"admission_id":blocker["admission_id"]}), &owner, true).await.unwrap();
+    shared
+        .interrupt(
+            &json!({"session_id":chat.id,"admission_id":blocker["admission_id"]}),
+            &owner,
+            true,
+        )
+        .await
+        .unwrap();
 
     let parked = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -475,15 +839,32 @@ async fn revoked_group_admission_publishes_its_parked_queue_state() {
                 break event["payload"]["pending"][0].clone();
             }
         }
-    }).await.unwrap();
-    let snapshot = shared.resume(&json!({"session_id":chat.id,"group_round_id":round}), &owner).await.unwrap();
+    })
+    .await
+    .unwrap();
+    let snapshot = shared
+        .resume(
+            &json!({"session_id":chat.id,"group_round_id":round}),
+            &owner,
+        )
+        .await
+        .unwrap();
     assert_eq!(snapshot["running"], false);
     assert_eq!(snapshot["pending"], json!([parked]));
     assert_eq!(snapshot["group_round"]["status"], "parked");
     let saved = read_record(&chat.directory).unwrap();
-    assert!(saved.history.turns.is_empty(), "withdrawn work wrote a transcript");
+    assert!(
+        saved.history.turns.is_empty(),
+        "withdrawn work wrote a transcript"
+    );
     let authority = saved.authority.unwrap();
-    assert_eq!(authority.group_round(round.as_str().unwrap(), false).unwrap().status, "parked");
+    assert_eq!(
+        authority
+            .group_round(round.as_str().unwrap(), false)
+            .unwrap()
+            .status,
+        "parked"
+    );
     drop(live);
     gateway.shutdown().await.unwrap();
 }
@@ -491,22 +872,66 @@ async fn revoked_group_admission_publishes_its_parked_queue_state() {
 #[tokio::test]
 async fn producer_result_is_committed_once_across_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let config = || Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None, base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new() };
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config())).await.unwrap();
+    let config = || Config {
+        kind: Default::default(),
+        commandcode_env_zdr: None,
+        cliproxyapi: None,
+        base_url: "http://127.0.0.1:1/v1".into(),
+        model: "fixture".into(),
+        api_key: String::new(),
+    };
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config()))
+        .await
+        .unwrap();
     let chat = gateway.shared.library.create_session(None, None).unwrap();
     let session = gateway.shared.session(&chat.id).await.unwrap();
-    let turn = mercury_engine::Turn { message_times: vec![], context: String::new(), attachments: vec![], prompt: "scheduled".into(), model: "fixture".into(), entries: vec![mercury_engine::Entry::Assistant { continuation: None, text: "done".into(), calls: vec![] }], status: mercury_engine::Status::Complete };
-    assert!(gateway.shared.try_publish_background_turn(&session, "run-1", &turn, || Ok(())).unwrap());
-    assert!(gateway.shared.try_publish_background_turn(&session, "run-1", &turn, || Ok(())).unwrap());
+    let turn = mercury_engine::Turn {
+        message_times: vec![],
+        context: String::new(),
+        attachments: vec![],
+        prompt: "scheduled".into(),
+        model: "fixture".into(),
+        entries: vec![mercury_engine::Entry::Assistant {
+            continuation: None,
+            text: "done".into(),
+            calls: vec![],
+        }],
+        status: mercury_engine::Status::Complete,
+    };
+    assert!(
+        gateway
+            .shared
+            .try_publish_background_turn(&session, "run-1", &turn, || Ok(()))
+            .unwrap()
+    );
+    assert!(
+        gateway
+            .shared
+            .try_publish_background_turn(&session, "run-1", &turn, || Ok(()))
+            .unwrap()
+    );
     assert_eq!(lock(&session.view).history.turns.len(), 1);
     drop(session);
     gateway.shutdown().await.unwrap();
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config())).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config()))
+        .await
+        .unwrap();
     let session = gateway.shared.session(&chat.id).await.unwrap();
-    assert!(gateway.shared.try_publish_background_turn(&session, "run-1", &turn, || Ok(())).unwrap());
+    assert!(
+        gateway
+            .shared
+            .try_publish_background_turn(&session, "run-1", &turn, || Ok(()))
+            .unwrap()
+    );
     assert_eq!(lock(&session.view).history.turns.len(), 1);
-    let mut changed = turn; changed.prompt = "different".into();
-    assert!(gateway.shared.try_publish_background_turn(&session, "run-1", &changed, || Ok(())).is_err());
+    let mut changed = turn;
+    changed.prompt = "different".into();
+    assert!(
+        gateway
+            .shared
+            .try_publish_background_turn(&session, "run-1", &changed, || Ok(()))
+            .is_err()
+    );
     drop(session);
     gateway.shutdown().await.unwrap();
 }
@@ -514,11 +939,32 @@ async fn producer_result_is_committed_once_across_restart() {
 #[tokio::test]
 async fn publishing_a_routine_result_never_waits_for_settings_under_the_view() {
     let dir = tempfile::tempdir().unwrap();
-    let config = Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None, base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), api_key: String::new() };
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap();
+    let config = Config {
+        kind: Default::default(),
+        commandcode_env_zdr: None,
+        cliproxyapi: None,
+        base_url: "http://127.0.0.1:1/v1".into(),
+        model: "fixture".into(),
+        api_key: String::new(),
+    };
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config))
+        .await
+        .unwrap();
     let chat = gateway.shared.library.create_session(None, None).unwrap();
     let session = gateway.shared.session(&chat.id).await.unwrap();
-    let turn = mercury_engine::Turn { message_times: vec![], context: String::new(), attachments: vec![], prompt: "scheduled".into(), model: "fixture".into(), entries: vec![mercury_engine::Entry::Assistant { continuation: None, text: "done".into(), calls: vec![] }], status: mercury_engine::Status::Complete };
+    let turn = mercury_engine::Turn {
+        message_times: vec![],
+        context: String::new(),
+        attachments: vec![],
+        prompt: "scheduled".into(),
+        model: "fixture".into(),
+        entries: vec![mercury_engine::Entry::Assistant {
+            continuation: None,
+            text: "done".into(),
+            calls: vec![],
+        }],
+        status: mercury_engine::Status::Complete,
+    };
     // A session read holds settings while waiting for view, so publication must not
     // need settings after it has taken view.
     let settings = lock(&session.settings);
@@ -531,7 +977,9 @@ async fn publishing_a_routine_result_never_waits_for_settings_under_the_view() {
         let result = shared.try_publish_background_turn(&live, "run-1", &turn, || Ok(()));
         let _ = sent.send(result.is_ok());
     });
-    running.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    running
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));
     // While publication waits for settings it must not hold the view: a session read
     // that already has settings would then block here and never release them.
@@ -539,7 +987,10 @@ async fn publishing_a_routine_result_never_waits_for_settings_under_the_view() {
     drop(settings);
     let published = wait.recv_timeout(std::time::Duration::from_secs(5));
     publish.join().unwrap();
-    assert!(view_is_free, "publication held the view while waiting for the settings lock");
+    assert!(
+        view_is_free,
+        "publication held the view while waiting for the settings lock"
+    );
     assert_eq!(published, Ok(true));
     assert_eq!(lock(&session.view).history.turns.len(), 1);
     drop(session);
@@ -569,12 +1020,23 @@ fn enroll_members(shared: &Shared, names: &[&str]) -> Vec<MemberFixture> {
     let scope = teams::general_scope(catalog.profile());
     let mut changes = vec![PolicyChange::SetScope {
         scope,
-        definition: ScopeDefinition { name: "General".into(), kind: ScopeKind::General, rels: Default::default() },
+        definition: ScopeDefinition {
+            name: "General".into(),
+            kind: ScopeKind::General,
+            rels: Default::default(),
+        },
     }];
     let mut enrolled = Vec::new();
     for name in names {
-        let identity = auth::mercury::VerifiedIdentity { issuer: ISSUER.into(), subject: format!("{name}-fixture") };
-        let assignment = Assignment { member: MemberId::new(), role: RoleId::new(), scope };
+        let identity = auth::mercury::VerifiedIdentity {
+            issuer: ISSUER.into(),
+            subject: format!("{name}-fixture"),
+        };
+        let assignment = Assignment {
+            member: MemberId::new(),
+            role: RoleId::new(),
+            scope,
+        };
         changes.push(PolicyChange::AddMember {
             member: assignment.member,
             source: MembershipSource::Teams,
@@ -585,21 +1047,31 @@ fn enroll_members(shared: &Shared, names: &[&str]) -> Vec<MemberFixture> {
             definition: RoleDefinition {
                 name: format!("{name} participant"),
                 tier: 0,
-                permissions: [Permission::Access, teams::permission("view_approvals").unwrap(),
-                    teams::permission("respond_to_approval").unwrap()].into(),
+                permissions: [
+                    Permission::Access,
+                    teams::permission("view_approvals").unwrap(),
+                    teams::permission("respond_to_approval").unwrap(),
+                ]
+                .into(),
                 scopes: [scope].into(),
             },
         });
         changes.push(PolicyChange::AssignRole(assignment));
-        enrolled.push(MemberFixture { identity, assignment });
+        enrolled.push(MemberFixture {
+            identity,
+            assignment,
+        });
     }
     changes.push(PolicyChange::SetTeamsEnabled(true));
     catalog
-        .apply(&recovery, &PolicyMutation {
-            request_id: RequestId::new(),
-            expected_revision: catalog.revision().unwrap(),
-            changes,
-        })
+        .apply(
+            &recovery,
+            &PolicyMutation {
+                request_id: RequestId::new(),
+                expected_revision: catalog.revision().unwrap(),
+                changes,
+            },
+        )
         .unwrap();
     enrolled
 }
@@ -610,11 +1082,14 @@ fn withdraw_assignment(shared: &Shared, assignment: reliquary_governance::Assign
     let catalog = shared.auth.teams.catalog().unwrap();
     let recovery = catalog.trusted_recovery_actor().unwrap();
     catalog
-        .apply(&recovery, &PolicyMutation {
-            request_id: RequestId::new(),
-            expected_revision: catalog.revision().unwrap(),
-            changes: vec![PolicyChange::RevokeAssignment(assignment)],
-        })
+        .apply(
+            &recovery,
+            &PolicyMutation {
+                request_id: RequestId::new(),
+                expected_revision: catalog.revision().unwrap(),
+                changes: vec![PolicyChange::RevokeAssignment(assignment)],
+            },
+        )
         .unwrap();
 }
 
@@ -643,8 +1118,17 @@ fn local_operator() -> Peer {
 
 /// A socket the Teams ticket admitted for one member of this profile.
 #[cfg(test)]
-fn member_peer(shared: &Shared, identity: &auth::mercury::VerifiedIdentity, live: &Arc<LiveSession>, sid: &str) -> Peer {
-    let member = shared.auth.teams.admit(&identity.policy_binding()).expect("the member is enrolled");
+fn member_peer(
+    shared: &Shared,
+    identity: &auth::mercury::VerifiedIdentity,
+    live: &Arc<LiveSession>,
+    sid: &str,
+) -> Peer {
+    let member = shared
+        .auth
+        .teams
+        .admit(&identity.policy_binding())
+        .expect("the member is enrolled");
     let peer = Peer {
         id: new_id(),
         events: Arc::default(),
@@ -662,12 +1146,15 @@ fn member_peer(shared: &Shared, identity: &auth::mercury::VerifiedIdentity, live
 }
 
 fn teams_config(home: &tempfile::TempDir) -> GatewayConfig {
-    let mut config = GatewayConfig::new(home.path(), Config {
-        base_url: "http://127.0.0.1:1/v1".into(),
-        model: "fixture".into(),
-        api_key: "fixture".into(),
-        ..Default::default()
-    });
+    let mut config = GatewayConfig::new(
+        home.path(),
+        Config {
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model: "fixture".into(),
+            api_key: "fixture".into(),
+            ..Default::default()
+        },
+    );
     config.teams_plugin = Some(stock_plugins::TEST_TEAMS);
     config
 }
@@ -695,28 +1182,47 @@ async fn a_withdrawn_member_cannot_answer_a_pending_tool_request() {
     let params = json!({"session_id":sid, "prompt_id":"pending", "choice":"once",
         "execution_generation":identity.execution_generation});
     let (answer, decision) = async_channel::bounded(1);
-    lock(&live.view).approvals.insert("pending".into(), Approval {
-        payload: json!({"prompt_id":"pending","choices":["once","deny"]}),
-        action: ApprovalAction::Tool(answer),
-        tool: Some("fixture_tool".into()),
-        deadline: PromptDeadline::after(300),
-        timeout: CancellationToken::new(),
-        identity: Some(identity),
-    });
-    let pending = shared.dispatch("approval.pending", &json!({"session_id":sid}), &who).await.unwrap();
+    lock(&live.view).approvals.insert(
+        "pending".into(),
+        Approval {
+            payload: json!({"prompt_id":"pending","choices":["once","deny"]}),
+            action: ApprovalAction::Tool(answer),
+            tool: Some("fixture_tool".into()),
+            deadline: PromptDeadline::after(300),
+            timeout: CancellationToken::new(),
+            identity: Some(identity),
+        },
+    );
+    let pending = shared
+        .dispatch("approval.pending", &json!({"session_id":sid}), &who)
+        .await
+        .unwrap();
     assert_eq!(pending["approvals"][0]["prompt_id"], "pending");
     let summary = lock(&live.summary).clone();
-    let check = || shared.authorize_member_session(who.member.as_ref().unwrap(), &summary, &["respond_to_approval"]);
+    let check = || {
+        shared.authorize_member_session(
+            who.member.as_ref().unwrap(),
+            &summary,
+            &["respond_to_approval"],
+        )
+    };
     check().unwrap();
     withdraw_assignment(shared, member.assignment);
     assert!(check().is_err());
     for method in ["approval.pending", "approval.respond"] {
         let error = shared.dispatch(method, &params, &who).await.unwrap_err();
-        assert_eq!(error.data["reason"], "permission_denied", "{method} {error:?}");
+        assert_eq!(
+            error.data["reason"], "permission_denied",
+            "{method} {error:?}"
+        );
     }
     assert!(decision.try_recv().is_err());
     assert!(lock(&live.view).approvals.contains_key("pending"));
-    lock(&live.view).approvals.get_mut("pending").unwrap().deadline = PromptDeadline::after(0);
+    lock(&live.view)
+        .approvals
+        .get_mut("pending")
+        .unwrap()
+        .deadline = PromptDeadline::after(0);
     shared.expire_prompt(&live, &sid, &mut lock(&live.view), "pending");
     assert_eq!(decision.try_recv(), Ok(false));
     lock(&live.view).running = false;
@@ -730,9 +1236,15 @@ fn pre_marker_recovery_keeps_missing_pinned_and_scheduled_paths() {
     let external = root.path().join("other/sessions/chat/workspace");
     for (source, cwd_explicit) in [("rust", true), ("scheduled", false)] {
         let mut settings = Settings {
-            source: source.into(), cwd_explicit, cwd: Some(external.clone()), ..Default::default()
+            source: source.into(),
+            cwd_explicit,
+            cwd: Some(external.clone()),
+            ..Default::default()
         };
-        assert_eq!(settings.relocate_workspace(&root.path().join("sessions/chat"), "chat"), None);
+        assert_eq!(
+            settings.relocate_workspace(&root.path().join("sessions/chat"), "chat"),
+            None
+        );
         assert_eq!(settings.cwd.as_ref(), Some(&external));
     }
 }
@@ -742,27 +1254,56 @@ async fn pre_marker_receipts_follow_only_the_relocated_session_workspace() {
     let root = tempfile::tempdir().unwrap();
     let before = root.path().join("before");
     let after = root.path().join("after");
-    let config = Config { base_url: "http://127.0.0.1:1/v1".into(), model: "fixture".into(), ..Default::default() };
-    let gateway = Gateway::start(GatewayConfig::new(&before, config.clone())).await.unwrap();
-    let created = gateway.shared.dispatch("session.create", &json!({"source":"gui"}), &local_operator()).await.unwrap();
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".into(),
+        model: "fixture".into(),
+        ..Default::default()
+    };
+    let gateway = Gateway::start(GatewayConfig::new(&before, config.clone()))
+        .await
+        .unwrap();
+    let created = gateway
+        .shared
+        .dispatch(
+            "session.create",
+            &json!({"source":"gui"}),
+            &local_operator(),
+        )
+        .await
+        .unwrap();
     let sid = created["session_id"].as_str().unwrap();
     let session = gateway.shared.session(sid).await.unwrap();
     let settings = Settings::read(&session.dir).unwrap();
     assert!(settings.cwd.is_none());
     let original = settings.shell_policy.unwrap().cwd;
-    let external = root.path().join("other").join("sessions").join(sid).join("workspace");
-    let row = |n: u64, path: &Path, status: &str| json!({
-        "id":format!("row-{n}"),"input_id":format!("input-{n}"),"text":"saved","attachments":[],
-        "model":"fixture","options":GenerationOptions::default(),"sequence":n,"generation":0,
-        "status":status,"workspace":path,"admitted_ns":1
-    });
-    session.writer.commit(None, &json!({"version":1,"generation":0,"receipts":[
-        row(1, &original, "parked"),row(2, &original, "queued"),row(3, &external, "parked")
-    ]})).unwrap();
+    let external = root
+        .path()
+        .join("other")
+        .join("sessions")
+        .join(sid)
+        .join("workspace");
+    let row = |n: u64, path: &Path, status: &str| {
+        json!({
+            "id":format!("row-{n}"),"input_id":format!("input-{n}"),"text":"saved","attachments":[],
+            "model":"fixture","options":GenerationOptions::default(),"sequence":n,"generation":0,
+            "status":status,"workspace":path,"admitted_ns":1
+        })
+    };
+    session
+        .writer
+        .commit(
+            None,
+            &json!({"version":1,"generation":0,"receipts":[
+                row(1, &original, "parked"),row(2, &original, "queued"),row(3, &external, "parked")
+            ]}),
+        )
+        .unwrap();
     drop(session);
     gateway.shutdown().await.unwrap();
     fs::rename(before, &after).unwrap();
-    let gateway = Gateway::start(GatewayConfig::new(&after, config)).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(&after, config))
+        .await
+        .unwrap();
     let session = gateway.shared.session(sid).await.unwrap();
     let saved = session.writer.authority().unwrap();
     for n in [0, 1] {
@@ -772,7 +1313,11 @@ async fn pre_marker_receipts_follow_only_the_relocated_session_workspace() {
     }
     assert_eq!(saved["receipts"][2]["workspace"], json!(external));
     let owner = operator_peer(&session, sid);
-    let error = gateway.shared.resume_queue(&json!({"session_id":sid}), &owner).await.unwrap_err();
+    let error = gateway
+        .shared
+        .resume_queue(&json!({"session_id":sid}), &owner)
+        .await
+        .unwrap_err();
     assert_eq!(error.data["reason"], "stale_workspace");
     drop(session);
     gateway.shutdown().await.unwrap();
@@ -791,7 +1336,12 @@ async fn restart_parks_legacy_background_work_without_a_member_grant() {
         "status":"queued", "outcome":null, "result":null, "turn_index":null, "admitted_ns":1,
         "actor":{"kind":"producer","class":"delegated"}, "unattended":false, "model_route_pinned":false
     });
-    live.writer.commit(None, &json!({"version":1, "generation":0, "receipts":[receipt]})).unwrap();
+    live.writer
+        .commit(
+            None,
+            &json!({"version":1, "generation":0, "receipts":[receipt]}),
+        )
+        .unwrap();
     withdraw_assignment(&gateway.shared, member.assignment);
     drop(live);
     gateway.shutdown().await.unwrap();
@@ -816,16 +1366,23 @@ async fn a_completed_legacy_teams_root_still_holds_its_unverified_group_child() 
     let (gateway, live, member) = teams_gateway(&home).await;
     let sid = lock(&live.summary).id.clone();
     let input = format!("teams:{}:legacy", member.assignment.member);
-    let row = |id: &str, key: &str, first: bool| json!({
-        "id":id, "input_id":key, "text":"old group message", "attachments":[],
-        "model":"fixture", "options":GenerationOptions::default(), "sequence":if first {1} else {2},
-        "status":if first {"terminal"} else {"queued"}, "generation":if first {1} else {0},
-        "admitted_ns":1, "actor":{"kind":"producer","class":"delegated"}, "model_route_pinned":false,
-        "group":{"round":"root","name":id,"display":id,"title":"group","first":first}
-    });
-    live.writer.commit(None, &json!({"version":1, "generation":1, "receipts":[
-        row("root", &input, true), row("child", "group-child:root:1", false)
-    ]})).unwrap();
+    let row = |id: &str, key: &str, first: bool| {
+        json!({
+            "id":id, "input_id":key, "text":"old group message", "attachments":[],
+            "model":"fixture", "options":GenerationOptions::default(), "sequence":if first {1} else {2},
+            "status":if first {"terminal"} else {"queued"}, "generation":if first {1} else {0},
+            "admitted_ns":1, "actor":{"kind":"producer","class":"delegated"}, "model_route_pinned":false,
+            "group":{"round":"root","name":id,"display":id,"title":"group","first":first}
+        })
+    };
+    live.writer
+        .commit(
+            None,
+            &json!({"version":1, "generation":1, "receipts":[
+                row("root", &input, true), row("child", "group-child:root:1", false)
+            ]}),
+        )
+        .unwrap();
     withdraw_assignment(&gateway.shared, member.assignment);
     drop(live);
     gateway.shutdown().await.unwrap();
@@ -835,7 +1392,11 @@ async fn a_completed_legacy_teams_root_still_holds_its_unverified_group_child() 
     let owner = operator_peer(&live, &sid);
     let params = json!({"session_id":sid,"admission_id":"child"});
     for method in ["prompt.resume_queue", "prompt.resume_parked"] {
-        let error = gateway.shared.dispatch(method, &params, &owner).await.unwrap_err();
+        let error = gateway
+            .shared
+            .dispatch(method, &params, &owner)
+            .await
+            .unwrap_err();
         assert_eq!(error.data["reason"], "permission_denied", "{error:?}");
     }
     let saved = live.writer.authority().unwrap();
@@ -854,7 +1415,11 @@ async fn a_verified_member_can_retry_an_older_background_receipt() {
     let who = member_peer(&gateway.shared, &member.identity, &live, &sid);
     lock(&live.view).running = true;
     let params = json!({"session_id":sid,"submission_id":"previous","text":"original"});
-    let first = gateway.shared.submit_background_rpc(&params, &who).await.unwrap();
+    let first = gateway
+        .shared
+        .submit_background_rpc(&params, &who)
+        .await
+        .unwrap();
     {
         let mut view = lock(&live.view);
         let row = &mut view.authority.receipts[0];
@@ -863,10 +1428,23 @@ async fn a_verified_member_can_retry_an_older_background_receipt() {
         row.verified_login = None;
         row.actor = Some(EffectActor::producer("delegated"));
     }
-    let replay = gateway.shared.submit_background_rpc(&params, &who).await.unwrap();
+    let replay = gateway
+        .shared
+        .submit_background_rpc(&params, &who)
+        .await
+        .unwrap();
     assert_eq!(replay["admission_id"], first["admission_id"]);
-    lock(&live.view).authority.receipts[0].submitter.as_mut().unwrap().identity.subject = "different".into();
-    let error = gateway.shared.submit_background_rpc(&params, &who).await.unwrap_err();
+    lock(&live.view).authority.receipts[0]
+        .submitter
+        .as_mut()
+        .unwrap()
+        .identity
+        .subject = "different".into();
+    let error = gateway
+        .shared
+        .submit_background_rpc(&params, &who)
+        .await
+        .unwrap_err();
     assert_eq!(error.data["reason"], "admission_conflict");
     assert_eq!(lock(&live.view).authority.receipts.len(), 1);
     lock(&live.view).running = false;
@@ -877,13 +1455,20 @@ async fn a_verified_member_can_retry_an_older_background_receipt() {
 #[tokio::test]
 async fn two_members_background_results_keep_their_own_execution() {
     let home = tempfile::tempdir().unwrap();
-    fs::write(home.path().join("agent-settings.json"), r#"{"memory_provider":"off"}"#).unwrap();
-    let mut config = GatewayConfig::new(home.path(), Config {
-        base_url: "http://127.0.0.1:1/v1".into(),
-        model: "fixture".into(),
-        api_key: "fixture".into(),
-        ..Default::default()
-    });
+    fs::write(
+        home.path().join("agent-settings.json"),
+        r#"{"memory_provider":"off"}"#,
+    )
+    .unwrap();
+    let mut config = GatewayConfig::new(
+        home.path(),
+        Config {
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model: "fixture".into(),
+            api_key: "fixture".into(),
+            ..Default::default()
+        },
+    );
     config.teams_plugin = Some(stock_plugins::TEST_TEAMS);
     let gateway = Gateway::start(config).await.unwrap();
     let shared = &gateway.shared;
@@ -895,11 +1480,17 @@ async fn two_members_background_results_keep_their_own_execution() {
     // A turn is already running, so both submissions queue and one claim sees both.
     lock(&live.view).running = true;
     let first = shared
-        .submit_background_rpc(&json!({"session_id":chat.id,"text":"first work","submission_id":"first"}), &ada)
+        .submit_background_rpc(
+            &json!({"session_id":chat.id,"text":"first work","submission_id":"first"}),
+            &ada,
+        )
         .await
         .unwrap();
     let second = shared
-        .submit_background_rpc(&json!({"session_id":chat.id,"text":"second work","submission_id":"second"}), &grace)
+        .submit_background_rpc(
+            &json!({"session_id":chat.id,"text":"second work","submission_id":"second"}),
+            &grace,
+        )
         .await
         .unwrap();
     lock(&live.view).running = false;
@@ -919,15 +1510,27 @@ async fn two_members_background_results_keep_their_own_execution() {
             .expect("the submission is retained")
     };
     let queued = follower(second["admission_id"].as_str().unwrap());
-    assert_eq!(queued.status, "queued", "the other member waits for its own claim");
+    assert_eq!(
+        queued.status, "queued",
+        "the other member waits for its own claim"
+    );
     assert!(claim.head.member_turn.is_some() && queued.member_turn.is_some());
     assert_eq!(claim.head.actor, Some(ada.effect_actor()));
-    let recorded = claim.head.submitter.clone().expect("the claim records the trusted submitter");
-    let other = queued.submitter.clone().expect("the queued receipt records its own submitter");
-    assert_ne!(recorded.member, other.member, "each receipt keeps the member that submitted it");
+    let recorded = claim
+        .head
+        .submitter
+        .clone()
+        .expect("the claim records the trusted submitter");
+    let other = queued
+        .submitter
+        .clone()
+        .expect("the queued receipt records its own submitter");
+    assert_ne!(
+        recorded.member, other.member,
+        "each receipt keeps the member that submitted it"
+    );
     assert_eq!(
-        recorded.identity,
-        enrolled[0].identity,
+        recorded.identity, enrolled[0].identity,
         "the submitter is the account the ticket proved, not the submission id"
     );
     drop(live);
@@ -944,20 +1547,33 @@ async fn interrupting_send_requires_both_submit_and_control() {
     let mut peer = operator_peer(&live, &sid);
     peer.local_native = false;
     peer.provider_admin = false;
-    let grant = |operations| Some(Principal::scoped(shared.profile_id.clone(), SessionGrant {
-        actor: "worker".into(), sessions: [sid.clone()].into(), operations,
-    }));
+    let grant = |operations| {
+        Some(Principal::scoped(
+            shared.profile_id.clone(),
+            SessionGrant {
+                actor: "worker".into(),
+                sessions: [sid.clone()].into(),
+                operations,
+            },
+        ))
+    };
     peer.principal = grant([Submit].into());
     let (replace, cancel) = active_turn_for_replacement(shared, &live, &peer, &sid).await;
     for operations in [[Submit].into(), [Control].into()] {
         peer.principal = grant(operations);
-        let denied = shared.dispatch("prompt.submit", &replace, &peer).await.unwrap_err();
+        let denied = shared
+            .dispatch("prompt.submit", &replace, &peer)
+            .await
+            .unwrap_err();
         assert_eq!(denied.data["reason"], "permission_denied");
         assert!(!cancel.is_cancelled());
         assert_eq!(lock(&live.view).authority.receipts.len(), 1);
     }
     peer.principal = grant([Submit, Control].into());
-    let admitted = shared.dispatch("prompt.submit", &replace, &peer).await.unwrap();
+    let admitted = shared
+        .dispatch("prompt.submit", &replace, &peer)
+        .await
+        .unwrap();
     assert_eq!(admitted["status"], "queued");
     assert!(cancel.is_cancelled());
     drop(live);
@@ -966,34 +1582,52 @@ async fn interrupting_send_requires_both_submit_and_control() {
 
 #[tokio::test]
 async fn interrupting_send_requires_the_teams_interrupt_action_on_the_session() {
-    use reliquary_governance::{Permission, PolicyChange, PolicyMutation, RequestId, RoleDefinition};
+    use reliquary_governance::{
+        Permission, PolicyChange, PolicyMutation, RequestId, RoleDefinition,
+    };
     let home = tempfile::tempdir().unwrap();
     let (gateway, live, member) = teams_gateway(&home).await;
     let shared = &gateway.shared;
     let sid = lock(&live.summary).id.clone();
     let peer = member_peer(shared, &member.identity, &live, &sid);
     let (replace, cancel) = active_turn_for_replacement(shared, &live, &peer, &sid).await;
-    let denied = shared.dispatch("prompt.submit", &replace, &peer).await.unwrap_err();
+    let denied = shared
+        .dispatch("prompt.submit", &replace, &peer)
+        .await
+        .unwrap_err();
     assert_eq!(denied.data["reason"], "permission_denied");
     assert!(!cancel.is_cancelled());
     assert_eq!(lock(&live.view).authority.receipts.len(), 1);
 
     let catalog = shared.auth.teams.catalog().unwrap();
     let recovery = catalog.trusted_recovery_actor().unwrap();
-    catalog.apply(&recovery, &PolicyMutation {
-        request_id: RequestId::new(),
-        expected_revision: catalog.revision().unwrap(),
-        changes: vec![PolicyChange::EditRole {
-            role: member.assignment.role,
-            definition: RoleDefinition {
-                name: "participant".into(), tier: 0,
-                permissions: [Permission::Access, teams::permission("interrupt_turn").unwrap()].into(),
-                scopes: [member.assignment.scope].into(),
+    catalog
+        .apply(
+            &recovery,
+            &PolicyMutation {
+                request_id: RequestId::new(),
+                expected_revision: catalog.revision().unwrap(),
+                changes: vec![PolicyChange::EditRole {
+                    role: member.assignment.role,
+                    definition: RoleDefinition {
+                        name: "participant".into(),
+                        tier: 0,
+                        permissions: [
+                            Permission::Access,
+                            teams::permission("interrupt_turn").unwrap(),
+                        ]
+                        .into(),
+                        scopes: [member.assignment.scope].into(),
+                    },
+                }],
             },
-        }],
-    }).unwrap();
+        )
+        .unwrap();
     let peer = member_peer(shared, &member.identity, &live, &sid);
-    let admitted = shared.dispatch("prompt.submit", &replace, &peer).await.unwrap();
+    let admitted = shared
+        .dispatch("prompt.submit", &replace, &peer)
+        .await
+        .unwrap();
     assert_eq!(admitted["status"], "queued");
     assert!(cancel.is_cancelled());
     drop(live);
@@ -1002,37 +1636,63 @@ async fn interrupting_send_requires_the_teams_interrupt_action_on_the_session() 
 
 // Claim an ordinary submission without starting a model worker.
 async fn active_turn_for_replacement(
-    shared: &Arc<Shared>, live: &Arc<LiveSession>, peer: &Peer, sid: &str,
+    shared: &Arc<Shared>,
+    live: &Arc<LiveSession>,
+    peer: &Peer,
+    sid: &str,
 ) -> (Value, CancellationToken) {
     lock(&live.view).running = true;
-    let first = shared.dispatch("prompt.submit", &json!({
-        "session_id":sid, "text":"ordinary", "queued":true
-    }), peer).await.unwrap();
+    let first = shared
+        .dispatch(
+            "prompt.submit",
+            &json!({
+                "session_id":sid, "text":"ordinary", "queued":true
+            }),
+            peer,
+        )
+        .await
+        .unwrap();
     assert_eq!(first["status"], "queued");
     lock(&live.view).running = false;
-    let claim = shared.claim_pending_locked(live, None, QueueClaimSource::Worker).unwrap().unwrap();
+    let claim = shared
+        .claim_pending_locked(live, None, QueueClaimSource::Worker)
+        .unwrap()
+        .unwrap();
     let cancel = lock(&live.view).cancel.clone().unwrap();
-    (json!({"session_id":sid, "text":"replacement", "interrupt_admission_id":claim.head.id}), cancel)
+    (
+        json!({"session_id":sid, "text":"replacement", "interrupt_admission_id":claim.head.id}),
+        cancel,
+    )
 }
 
 #[tokio::test]
 async fn a_member_who_lost_access_is_settled_instead_of_run() {
     let home = tempfile::tempdir().unwrap();
-    fs::write(home.path().join("agent-settings.json"), r#"{"memory_provider":"off"}"#).unwrap();
+    fs::write(
+        home.path().join("agent-settings.json"),
+        r#"{"memory_provider":"off"}"#,
+    )
+    .unwrap();
     let (gateway, live, member) = teams_gateway(&home).await;
     let shared = &gateway.shared;
     let sid = lock(&live.summary).id.clone();
     let peer = member_peer(shared, &member.identity, &live, &sid);
     lock(&live.view).running = true;
     let submitted = shared
-        .submit_background_rpc(&json!({"session_id":sid,"text":"member work","submission_id":"first"}), &peer)
+        .submit_background_rpc(
+            &json!({"session_id":sid,"text":"member work","submission_id":"first"}),
+            &peer,
+        )
         .await
         .unwrap();
     let admission = submitted["admission_id"].as_str().unwrap().to_owned();
     withdraw_assignment(shared, member.assignment);
     lock(&live.view).running = false;
     assert!(
-        shared.claim_pending_locked(&live, None, QueueClaimSource::Worker).unwrap().is_none(),
+        shared
+            .claim_pending_locked(&live, None, QueueClaimSource::Worker)
+            .unwrap()
+            .is_none(),
         "a revoked submitter is never started"
     );
     let denied = lock(&live.view)
@@ -1044,7 +1704,10 @@ async fn a_member_who_lost_access_is_settled_instead_of_run() {
         .expect("the refused receipt is retained");
     assert_eq!(denied.status, "terminal");
     assert_eq!(denied.outcome.as_deref(), Some("denied"));
-    assert_eq!(denied.result, Some(json!({"status":"denied","reason":"submitter_changed"})));
+    assert_eq!(
+        denied.result,
+        Some(json!({"status":"denied","reason":"submitter_changed"}))
+    );
     // The queue advances to the next sender instead of waiting behind the refusal.
     let owner = Peer {
         id: new_id(),
@@ -1061,7 +1724,10 @@ async fn a_member_who_lost_access_is_settled_instead_of_run() {
     owner.subscribe(&live, &sid);
     lock(&live.view).running = true;
     let mine = shared
-        .submit(&json!({"session_id":sid,"text":"after the refusal","queued":true}), &owner)
+        .submit(
+            &json!({"session_id":sid,"text":"after the refusal","queued":true}),
+            &owner,
+        )
         .await
         .unwrap();
     lock(&live.view).running = false;
@@ -1077,7 +1743,11 @@ async fn a_member_who_lost_access_is_settled_instead_of_run() {
 #[tokio::test]
 async fn a_members_delegated_result_never_joins_an_operators_prompt() {
     let home = tempfile::tempdir().unwrap();
-    fs::write(home.path().join("agent-settings.json"), r#"{"memory_provider":"off"}"#).unwrap();
+    fs::write(
+        home.path().join("agent-settings.json"),
+        r#"{"memory_provider":"off"}"#,
+    )
+    .unwrap();
     let (gateway, live, member) = teams_gateway(&home).await;
     let shared = &gateway.shared;
     let sid = lock(&live.summary).id.clone();
@@ -1086,11 +1756,17 @@ async fn a_members_delegated_result_never_joins_an_operators_prompt() {
     // Both senders queue behind a running turn, so one claim sees both receipts.
     lock(&live.view).running = true;
     let prompt = shared
-        .submit(&json!({"session_id":sid,"text":"operator prompt","queued":true}), &owner)
+        .submit(
+            &json!({"session_id":sid,"text":"operator prompt","queued":true}),
+            &owner,
+        )
         .await
         .unwrap();
     let report = shared
-        .submit_background_rpc(&json!({"session_id":sid,"text":"member report","submission_id":"report"}), &member)
+        .submit_background_rpc(
+            &json!({"session_id":sid,"text":"member report","submission_id":"report"}),
+            &member,
+        )
         .await
         .unwrap();
     lock(&live.view).running = false;
@@ -1098,9 +1774,19 @@ async fn a_members_delegated_result_never_joins_an_operators_prompt() {
         .claim_pending_locked(&live, None, QueueClaimSource::Worker)
         .unwrap()
         .expect("the operator's prompt claims");
-    assert_eq!(claim.members.len(), 1, "a member's result is not the operator's turn");
-    assert_eq!(Some(claim.head.id.as_str()), prompt["admission_id"].as_str());
-    assert_eq!(claim.head.text, "operator prompt", "the member's text stayed out of the operator's prompt");
+    assert_eq!(
+        claim.members.len(),
+        1,
+        "a member's result is not the operator's turn"
+    );
+    assert_eq!(
+        Some(claim.head.id.as_str()),
+        prompt["admission_id"].as_str()
+    );
+    assert_eq!(
+        claim.head.text, "operator prompt",
+        "the member's text stayed out of the operator's prompt"
+    );
     let queued = lock(&live.view)
         .authority
         .receipts
@@ -1108,7 +1794,10 @@ async fn a_members_delegated_result_never_joins_an_operators_prompt() {
         .find(|row| Some(row.id.as_str()) == report["admission_id"].as_str())
         .cloned()
         .expect("the member's submission is retained");
-    assert_eq!(queued.status, "queued", "the member's result waits for its own claim");
+    assert_eq!(
+        queued.status, "queued",
+        "the member's result waits for its own claim"
+    );
     drop(live);
     gateway.shutdown().await.unwrap();
 }
@@ -1116,7 +1805,11 @@ async fn a_members_delegated_result_never_joins_an_operators_prompt() {
 #[tokio::test]
 async fn an_operators_prompt_never_joins_a_members_delegated_result() {
     let home = tempfile::tempdir().unwrap();
-    fs::write(home.path().join("agent-settings.json"), r#"{"memory_provider":"off"}"#).unwrap();
+    fs::write(
+        home.path().join("agent-settings.json"),
+        r#"{"memory_provider":"off"}"#,
+    )
+    .unwrap();
     let (gateway, live, member) = teams_gateway(&home).await;
     let shared = &gateway.shared;
     let sid = lock(&live.summary).id.clone();
@@ -1124,11 +1817,17 @@ async fn an_operators_prompt_never_joins_a_members_delegated_result() {
     let owner = operator_peer(&live, &sid);
     lock(&live.view).running = true;
     let report = shared
-        .submit_background_rpc(&json!({"session_id":sid,"text":"member report","submission_id":"report"}), &member)
+        .submit_background_rpc(
+            &json!({"session_id":sid,"text":"member report","submission_id":"report"}),
+            &member,
+        )
         .await
         .unwrap();
     let prompt = shared
-        .submit(&json!({"session_id":sid,"text":"operator prompt","queued":true}), &owner)
+        .submit(
+            &json!({"session_id":sid,"text":"operator prompt","queued":true}),
+            &owner,
+        )
         .await
         .unwrap();
     lock(&live.view).running = false;
@@ -1136,8 +1835,15 @@ async fn an_operators_prompt_never_joins_a_members_delegated_result() {
         .claim_pending_locked(&live, None, QueueClaimSource::Worker)
         .unwrap()
         .expect("the member's result claims");
-    assert_eq!(claim.members.len(), 1, "the prompt does not join the member's result");
-    assert_eq!(Some(claim.head.id.as_str()), report["admission_id"].as_str());
+    assert_eq!(
+        claim.members.len(),
+        1,
+        "the prompt does not join the member's result"
+    );
+    assert_eq!(
+        Some(claim.head.id.as_str()),
+        report["admission_id"].as_str()
+    );
     assert_eq!(claim.head.text, "member report");
     let queued = lock(&live.view)
         .authority
@@ -1146,7 +1852,10 @@ async fn an_operators_prompt_never_joins_a_members_delegated_result() {
         .find(|row| Some(row.id.as_str()) == prompt["admission_id"].as_str())
         .cloned()
         .expect("the prompt is retained");
-    assert_eq!(queued.status, "queued", "the operator's prompt waits for its own claim");
+    assert_eq!(
+        queued.status, "queued",
+        "the operator's prompt waits for its own claim"
+    );
     drop(live);
     gateway.shutdown().await.unwrap();
 }
@@ -1162,18 +1871,30 @@ async fn an_operators_own_coordinated_result_still_joins_its_prompt() {
         model: "fixture".into(),
         api_key: String::new(),
     };
-    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config))
+        .await
+        .unwrap();
     let shared = &gateway.shared;
     let chat = shared.library.create_session(None, None).unwrap();
     let live = shared.session(&chat.id).await.unwrap();
     let owner = operator_peer(&live, &chat.id);
     lock(&live.view).running = true;
     let prompt = shared
-        .submit(&json!({"session_id":chat.id,"text":"operator prompt","queued":true}), &owner)
+        .submit(
+            &json!({"session_id":chat.id,"text":"operator prompt","queued":true}),
+            &owner,
+        )
         .await
         .unwrap();
     shared
-        .submit_background(live.clone(), "coordinated note".into(), "coordinated".into(), false, None, None)
+        .submit_background(
+            live.clone(),
+            "coordinated note".into(),
+            "coordinated".into(),
+            false,
+            None,
+            None,
+        )
         .await
         .unwrap();
     lock(&live.view).running = false;
@@ -1181,8 +1902,15 @@ async fn an_operators_own_coordinated_result_still_joins_its_prompt() {
         .claim_pending_locked(&live, None, QueueClaimSource::Worker)
         .unwrap()
         .expect("the operator's turn claims");
-    assert_eq!(claim.members.len(), 2, "the operator's own result runs with its prompt");
-    assert_eq!(Some(claim.head.id.as_str()), prompt["admission_id"].as_str());
+    assert_eq!(
+        claim.members.len(),
+        2,
+        "the operator's own result runs with its prompt"
+    );
+    assert_eq!(
+        Some(claim.head.id.as_str()),
+        prompt["admission_id"].as_str()
+    );
     assert_eq!(
         claim.head.text,
         "[User message]\noperator prompt\n\n[Internal notification, not user input]\ncoordinated note"

@@ -45,7 +45,10 @@ impl Access {
     /// so this is either the local operator or one verified account.
     pub(super) fn effect_actor(&self) -> crate::permissions::EffectActor {
         crate::permissions::EffectActor::operator(
-            self.identity.verified.as_ref().map(|login| crate::permissions::EffectActor::account(login.identity())),
+            self.identity
+                .verified
+                .as_ref()
+                .map(|login| crate::permissions::EffectActor::account(login.identity())),
         )
     }
 }
@@ -94,12 +97,9 @@ impl FromRequestParts<Arc<Shared>> for Access {
         let Some(ConnectInfo(peer)) = parts.extensions.get::<ConnectInfo<SocketAddr>>() else {
             return Err(StatusCode::FORBIDDEN.into_response());
         };
-        shared.auth.authorize(
-            &shared.token,
-            shared.address,
-            &parts.headers,
-            *peer,
-        )
+        shared
+            .auth
+            .authorize(&shared.token, shared.address, &parts.headers, *peer)
     }
 }
 
@@ -161,46 +161,49 @@ impl Password {
             return Ok(None);
         }
         let ttl = setting("MERCURY_DASHBOARD_BASIC_AUTH_TTL_SECONDS", None)?
-            .map(|s| s.parse::<u64>().context("Invalid MERCURY_DASHBOARD_BASIC_AUTH_TTL_SECONDS")).transpose()?
+            .map(|s| {
+                s.parse::<u64>()
+                    .context("Invalid MERCURY_DASHBOARD_BASIC_AUTH_TTL_SECONDS")
+            })
+            .transpose()?
             .or(config.session_ttl_seconds)
             .unwrap_or(43_200)
             .clamp(60, 2_592_000);
-        let (params, salt, derived) = if let Some(encoded) =
-            password_hash.filter(|_| env_password.is_none())
-        {
-            let mut fields = encoded.split('$');
-            let parse = |value: Option<&str>| value.and_then(|s| s.parse::<u32>().ok());
-            let scheme = fields.next();
-            let n = parse(fields.next());
-            let r = parse(fields.next());
-            let p = parse(fields.next());
-            let salt = fields.next().and_then(|s| STANDARD.decode(s).ok());
-            let dk = fields.next().and_then(|s| STANDARD.decode(s).ok());
-            let (Some(n), Some(r), Some(p), Some(salt), Some(dk)) = (n, r, p, salt, dk) else {
-                anyhow::bail!("Invalid dashboard.basic_auth.password_hash");
+        let (params, salt, derived) =
+            if let Some(encoded) = password_hash.filter(|_| env_password.is_none()) {
+                let mut fields = encoded.split('$');
+                let parse = |value: Option<&str>| value.and_then(|s| s.parse::<u32>().ok());
+                let scheme = fields.next();
+                let n = parse(fields.next());
+                let r = parse(fields.next());
+                let p = parse(fields.next());
+                let salt = fields.next().and_then(|s| STANDARD.decode(s).ok());
+                let dk = fields.next().and_then(|s| STANDARD.decode(s).ok());
+                let (Some(n), Some(r), Some(p), Some(salt), Some(dk)) = (n, r, p, salt, dk) else {
+                    anyhow::bail!("Invalid dashboard.basic_auth.password_hash");
+                };
+                ensure!(
+                    scheme == Some("scrypt")
+                        && fields.next().is_none()
+                        && n.is_power_of_two()
+                        && n >= 2
+                        && r > 0
+                        && p > 0
+                        && u64::from(n) * u64::from(r) <= 262_144
+                        && u64::from(n) * u64::from(r) * u64::from(p) <= 524_288
+                        && (16..=64).contains(&dk.len())
+                        && (8..=128).contains(&salt.len()),
+                    "Invalid or unsupported dashboard.basic_auth.password_hash"
+                );
+                (
+                    scrypt::Params::new(n.ilog2() as u8, r, p, dk.len())
+                        .map_err(|_| invalid_password_hash())?,
+                    salt,
+                    dk,
+                )
+            } else {
+                derive_password(&password.context("Missing dashboard password")?)?
             };
-            ensure!(
-                scheme == Some("scrypt")
-                    && fields.next().is_none()
-                    && n.is_power_of_two()
-                    && n >= 2
-                    && r > 0
-                    && p > 0
-                    && u64::from(n) * u64::from(r) <= 262_144
-                    && u64::from(n) * u64::from(r) * u64::from(p) <= 524_288
-                    && (16..=64).contains(&dk.len())
-                    && (8..=128).contains(&salt.len()),
-                "Invalid or unsupported dashboard.basic_auth.password_hash"
-            );
-            (
-                scrypt::Params::new(n.ilog2() as u8, r, p, dk.len())
-                    .map_err(|_| invalid_password_hash())?,
-                salt,
-                dk,
-            )
-        } else {
-            derive_password(&password.context("Missing dashboard password")?)?
-        };
         Ok(Some(Self {
             username,
             params,
@@ -259,7 +262,8 @@ fn invalid_password_hash() -> anyhow::Error {
 }
 
 fn setting(key: &str, configured: Option<String>) -> Result<Option<String>> {
-    Ok(mercury_engine::environment::nonempty(key)?.or(configured)
+    Ok(mercury_engine::environment::nonempty(key)?
+        .or(configured)
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty()))
 }
@@ -377,8 +381,7 @@ fn validate_dashboard_session_token(token: &str) -> Result<()> {
 }
 
 fn dashboard_token_from_file(path: &str) -> Result<String> {
-    let metadata =
-        fs::metadata(path).context("Could not read dashboard session token file")?;
+    let metadata = fs::metadata(path).context("Could not read dashboard session token file")?;
     ensure!(
         metadata.is_file(),
         "Dashboard session token path must be a regular file: {path}"
@@ -665,7 +668,8 @@ impl Auth {
             }
             return Err(unauthorized());
         }
-        if audience == Audience::Local && credentials == 1
+        if audience == Audience::Local
+            && credentials == 1
             && header_token(headers).is_some_and(|token| same_secret(token, local_token))
         {
             self.clear_token_attempts();
@@ -693,7 +697,8 @@ impl Auth {
             }
             // A proxy may supply Basic authorization alongside a deployment
             // header. Only a bearer credential can carry a native session.
-            if headers.get(header::AUTHORIZATION)
+            if headers
+                .get(header::AUTHORIZATION)
                 .is_some_and(|value| value.as_bytes().starts_with(b"Bearer "))
                 && let Some(access) = self.native_session_access(token, audience)
             {
@@ -739,10 +744,17 @@ impl Auth {
             return match self.teams.current(&member) {
                 Ok(_) => Ok(()),
                 Err(PolicyError::Denied) => Err(unauthorized()),
-                Err(_) => Err(error(StatusCode::SERVICE_UNAVAILABLE, "Teams policy is unavailable")),
+                Err(_) => Err(error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Teams policy is unavailable",
+                )),
             };
         }
-        if identity.verified.as_ref().is_none_or(|verified| self.oauth.admits(verified.identity())) {
+        if identity
+            .verified
+            .as_ref()
+            .is_none_or(|verified| self.oauth.admits(verified.identity()))
+        {
             Ok(())
         } else {
             Err(unauthorized())
@@ -756,7 +768,9 @@ impl Auth {
     pub(super) fn permits_ticket(&self, ticket: &Ticket) -> bool {
         match ticket.member() {
             Some(member) => self.teams.current(&member).is_ok(),
-            None => ticket.verified_identity().is_none_or(|login| self.oauth.admits(login.identity())),
+            None => ticket
+                .verified_identity()
+                .is_none_or(|login| self.oauth.admits(login.identity())),
         }
     }
 
@@ -770,53 +784,86 @@ impl Auth {
 
     pub(super) fn verified_login_is_live(&self, login: &mercury::VerifiedLogin) -> bool {
         let sessions = lock(&self.sign_ins);
-        sessions.native.values().chain(sessions.browser.values()).any(|session| {
-            session.live()
-                && session.identity.verified.as_ref().is_some_and(|current| current == login)
-                && self.admits(&session.identity)
-        })
+        sessions
+            .native
+            .values()
+            .chain(sessions.browser.values())
+            .any(|session| {
+                session.live()
+                    && session
+                        .identity
+                        .verified
+                        .as_ref()
+                        .is_some_and(|current| current == login)
+                    && self.admits(&session.identity)
+            })
     }
 
     #[cfg(feature = "reliquary")]
     pub(super) fn current_verified_login(
-        &self, saved: &mercury::VerifiedLogin,
+        &self,
+        saved: &mercury::VerifiedLogin,
     ) -> Option<mercury::VerifiedLogin> {
-        if self.verified_login_is_live(saved) { return Some(saved.clone()); }
+        if self.verified_login_is_live(saved) {
+            return Some(saved.clone());
+        }
         let sessions = lock(&self.sign_ins);
-        sessions.native.values().chain(sessions.browser.values()).filter_map(|session| {
-            let login = session.identity.verified.as_ref()?;
-            (session.live() && login.identity() == saved.identity() && self.admits(&session.identity)).then(|| login.clone())
-        }).next()
+        sessions
+            .native
+            .values()
+            .chain(sessions.browser.values())
+            .filter_map(|session| {
+                let login = session.identity.verified.as_ref()?;
+                (session.live()
+                    && login.identity() == saved.identity()
+                    && self.admits(&session.identity))
+                .then(|| login.clone())
+            })
+            .next()
     }
 
     pub(super) fn revoke_withdrawn_members(&self) {
         let mut sign_ins = lock(&self.sign_ins);
         let live = |identity: &Identity, cancelled: &CancellationToken| {
             if let Some(actor) = identity.member
-                && matches!(self.teams.current(&actor), Err(reliquary_governance::PolicyError::Denied))
+                && matches!(
+                    self.teams.current(&actor),
+                    Err(reliquary_governance::PolicyError::Denied)
+                )
             {
                 cancelled.cancel();
                 return false;
             }
             true
         };
-        sign_ins.native.retain(|_, session| live(&session.identity, &session.revoked));
-        sign_ins.browser.retain(|_, session| live(&session.identity, &session.revoked));
-        sign_ins.refresh.retain(|_, grant| live(&grant.identity, &grant.revoked));
+        sign_ins
+            .native
+            .retain(|_, session| live(&session.identity, &session.revoked));
+        sign_ins
+            .browser
+            .retain(|_, session| live(&session.identity, &session.revoked));
+        sign_ins
+            .refresh
+            .retain(|_, grant| live(&grant.identity, &grant.revoked));
     }
 
     pub(super) fn pending_members(&self) -> Vec<Value> {
         let mut sign_ins = lock(&self.sign_ins);
         sign_ins.prune();
-        sign_ins.pending_members.iter().map(|(request, account)| {
-            json!({"request":request,"identity":account.identity})
-        }).collect()
+        sign_ins
+            .pending_members
+            .iter()
+            .map(|(request, account)| json!({"request":request,"identity":account.identity}))
+            .collect()
     }
 
     pub(super) fn pending_member(&self, request: &str) -> Option<mercury::VerifiedIdentity> {
         let mut sign_ins = lock(&self.sign_ins);
         sign_ins.prune();
-        sign_ins.pending_members.get(request).map(|account| account.identity.clone())
+        sign_ins
+            .pending_members
+            .get(request)
+            .map(|account| account.identity.clone())
     }
 
     fn publication<'a>(
@@ -994,7 +1041,8 @@ pub(super) async fn status(
     let mut status = json!({"version":env!("CARGO_PKG_VERSION"),"implementation":"mercury",
         "gateway_running":true,"gateway_state":"running","auth_required":gated,
         "auth_flows":flows,"auth_providers":providers,"peer_access":0});
-    if auth.authorize(&shared.token, shared.address, &headers, peer)
+    if auth
+        .authorize(&shared.token, shared.address, &headers, peer)
         .is_ok_and(|access| access.member().is_none())
     {
         let root = shared.library.root().to_owned();
@@ -1011,24 +1059,41 @@ pub(super) async fn status(
 impl Auth {
     // Access came from authorize(). With no header credential, only a live
     // browser session can authenticate on the published remote authority.
-    fn inbox_owner_scope(&self, access: &Access, headers: &HeaderMap, profile: &str) -> Option<String> {
+    fn inbox_owner_scope(
+        &self,
+        access: &Access,
+        headers: &HeaderMap,
+        profile: &str,
+    ) -> Option<String> {
         let published = self.published.as_ref()?;
-        if access.audience != Audience::Remote || credential_count(headers) != 0
+        if access.audience != Audience::Remote
+            || credential_count(headers) != 0
             || !published.matches_host(&request_host(headers).ok()?)
-            || access.member().is_some() || access.inactive()
+            || access.member().is_some()
+            || access.inactive()
             || !self.is_oauth_owner(access.verified_identity()?.identity())
         {
             return None;
         }
         // Bind the form to its profile and owner without embedding a local path.
         let scope = json!([profile, access.run_scope()]);
-        Some(blake3::hash(scope.to_string().as_bytes()).to_hex().to_string())
+        Some(
+            blake3::hash(scope.to_string().as_bytes())
+                .to_hex()
+                .to_string(),
+        )
     }
 
     pub(super) fn permits_inbox_creation(
-        &self, access: &Access, headers: &HeaderMap, profile: &str, scope: &str,
+        &self,
+        access: &Access,
+        headers: &HeaderMap,
+        profile: &str,
+        scope: &str,
     ) -> bool {
-        self.published.as_ref().is_some_and(|p| one_header(headers, header::ORIGIN) == Some(p.origin.as_str()))
+        self.published
+            .as_ref()
+            .is_some_and(|p| one_header(headers, header::ORIGIN) == Some(p.origin.as_str()))
             && self.inbox_owner_scope(access, headers, profile).as_deref() == Some(scope)
     }
 }
@@ -1046,8 +1111,11 @@ pub(super) async fn landing(
     match auth.authorize(&shared.token, shared.address, &headers, peer) {
         Ok(access) => {
             let nonce = secret();
-            let scope = auth.inbox_owner_scope(&access, &headers, &shared.profile_id).unwrap_or_default();
-            let html = include_str!("auth/workspace.html").replace("__NONCE__", &nonce)
+            let scope = auth
+                .inbox_owner_scope(&access, &headers, &shared.profile_id)
+                .unwrap_or_default();
+            let html = include_str!("auth/workspace.html")
+                .replace("__NONCE__", &nonce)
                 .replace("__INBOX_SCOPE__", &scope);
             ([(header::CACHE_CONTROL, "no-store"),
                 (header::REFERRER_POLICY, "no-referrer"),
@@ -1649,14 +1717,23 @@ pub(super) async fn logout(
 
 impl Access {
     pub(super) fn run_scope(&self) -> String {
-        let scope = json!([self.identity.provider, self.identity.user, self.effect_actor()]);
-        blake3::hash(scope.to_string().as_bytes()).to_hex().to_string()
+        let scope = json!([
+            self.identity.provider,
+            self.identity.user,
+            self.effect_actor()
+        ]);
+        blake3::hash(scope.to_string().as_bytes())
+            .to_hex()
+            .to_string()
     }
 
     /// An HTTP event stream can outlive the credential that opened it.
     pub(super) fn inactive(&self) -> bool {
         self.expires.is_some_and(|until| until <= Instant::now())
-            || self.revoked.as_ref().is_some_and(|token| token.is_cancelled())
+            || self
+                .revoked
+                .as_ref()
+                .is_some_and(|token| token.is_cancelled())
     }
 }
 
@@ -1685,11 +1762,29 @@ impl Tickets {
 
     pub(super) fn issue_owner(&self, profile: &str) -> Option<String> {
         let principal = Principal::full(profile.to_owned(), "owner".into());
-        self.issue(Audience::Local, true, true, None, None, None, None, Some(principal))
+        self.issue(
+            Audience::Local,
+            true,
+            true,
+            None,
+            None,
+            None,
+            None,
+            Some(principal),
+        )
     }
 
     pub(super) fn issue_scoped(&self, principal: Principal) -> Option<String> {
-        self.issue(Audience::Local, false, false, None, None, None, None, Some(principal))
+        self.issue(
+            Audience::Local,
+            false,
+            false,
+            None,
+            None,
+            None,
+            None,
+            Some(principal),
+        )
     }
 
     fn issue(
@@ -1731,7 +1826,10 @@ impl Tickets {
 
     pub(super) fn redeem_job(&self, token: &str, profile: &str) -> bool {
         let mut jobs = lock(&self.jobs);
-        if !jobs.get(token).is_some_and(|(owner, issued)| owner == profile && issued.elapsed() < TICKET_TTL) {
+        if !jobs
+            .get(token)
+            .is_some_and(|(owner, issued)| owner == profile && issued.elapsed() < TICKET_TTL)
+        {
             return false;
         }
         jobs.remove(token);
@@ -1749,16 +1847,24 @@ impl Tickets {
         Some(id)
     }
 
-    pub(super) fn redeem(&self, token: &str, audience: Audience, profile: &str, scoped_native: bool) -> Option<Ticket> {
+    pub(super) fn redeem(
+        &self,
+        token: &str,
+        audience: Audience,
+        profile: &str,
+        scoped_native: bool,
+    ) -> Option<Ticket> {
         let mut tickets = lock(&self.sockets);
         let ticket = tickets.get(token)?;
         if ticket.audience != audience || !ticket.valid() {
             return None;
         }
         match &ticket.principal {
-            Some(principal) if principal.profile == profile && (principal.grant.is_none() || scoped_native) => {},
+            Some(principal)
+                if principal.profile == profile && (principal.grant.is_none() || scoped_native) => {
+            }
             // Only old in-process fixtures issue a ticket without a principal.
-            None if cfg!(test) => {},
+            None if cfg!(test) => {}
             _ => return None,
         }
         tickets.remove(token)
@@ -1797,7 +1903,9 @@ impl Ticket {
                 .is_none_or(|token| !token.is_cancelled())
     }
 
-    pub(super) fn principal(&self) -> Option<Principal> { self.principal.clone() }
+    pub(super) fn principal(&self) -> Option<Principal> {
+        self.principal.clone()
+    }
 
     pub(super) fn local_native(&self) -> bool {
         self.local_native
@@ -1848,12 +1956,20 @@ mod scoped_ticket_tests {
         let tickets = Tickets::default();
         let job = tickets.issue_job("first").unwrap();
         assert!(!tickets.redeem_job(&job, "other"));
-        assert!(tickets.redeem(&job, Audience::Local, "first", true).is_none());
+        assert!(
+            tickets
+                .redeem(&job, Audience::Local, "first", true)
+                .is_none()
+        );
         assert!(tickets.redeem_job(&job, "first"));
         assert!(!tickets.redeem_job(&job, "first"));
         let session = tickets.issue_owner("first").unwrap();
         assert!(!tickets.redeem_job(&session, "first"));
-        assert!(tickets.redeem(&session, Audience::Local, "first", false).is_some());
+        assert!(
+            tickets
+                .redeem(&session, Audience::Local, "first", false)
+                .is_some()
+        );
         let expired = tickets.issue_job("first").unwrap();
         lock(&tickets.jobs).get_mut(&expired).unwrap().1 -= TICKET_TTL;
         assert!(!tickets.redeem_job(&expired, "first"));
@@ -1867,11 +1983,33 @@ mod scoped_ticket_tests {
             sessions: BTreeSet::from(["session-a".into()]),
             operations: BTreeSet::from([SessionOperation::Read]),
         };
-        let id = tickets.issue_scoped(Principal::scoped("profile-a".into(), grant)).unwrap();
-        assert!(tickets.redeem(&id, Audience::Remote, "profile-a", true).is_none());
-        assert!(tickets.redeem(&id, Audience::Local, "profile-b", true).is_none());
-        assert!(tickets.redeem(&id, Audience::Local, "profile-a", false).is_none());
-        assert!(tickets.redeem(&id, Audience::Local, "profile-a", true).is_some());
-        assert!(tickets.redeem(&id, Audience::Local, "profile-a", true).is_none());
+        let id = tickets
+            .issue_scoped(Principal::scoped("profile-a".into(), grant))
+            .unwrap();
+        assert!(
+            tickets
+                .redeem(&id, Audience::Remote, "profile-a", true)
+                .is_none()
+        );
+        assert!(
+            tickets
+                .redeem(&id, Audience::Local, "profile-b", true)
+                .is_none()
+        );
+        assert!(
+            tickets
+                .redeem(&id, Audience::Local, "profile-a", false)
+                .is_none()
+        );
+        assert!(
+            tickets
+                .redeem(&id, Audience::Local, "profile-a", true)
+                .is_some()
+        );
+        assert!(
+            tickets
+                .redeem(&id, Audience::Local, "profile-a", true)
+                .is_none()
+        );
     }
 }

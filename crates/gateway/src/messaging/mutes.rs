@@ -42,7 +42,9 @@ impl MuteChange {
             "on" => return Self::Indefinite,
             _ => {}
         }
-        let digits = argument.find(|c: char| !c.is_ascii_digit()).unwrap_or(argument.len());
+        let digits = argument
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(argument.len());
         let (number, unit) = argument.split_at(digits);
         let unit = match unit.trim() {
             "" | "m" | "min" | "mins" | "minute" | "minutes" => 60,
@@ -62,7 +64,12 @@ fn room_key(room: &Room) -> Result<String> {
 }
 
 /// The end of the chat's mute at `at`: `Some(None)` is indefinite, `None` is not muted.
-fn live(tx: &rusqlite::Connection, connection: &str, room: &Room, at: i64) -> Result<Option<Option<i64>>> {
+fn live(
+    tx: &rusqlite::Connection,
+    connection: &str,
+    room: &Room,
+    at: i64,
+) -> Result<Option<Option<i64>>> {
     let until = tx
         .query_row(
             "SELECT until FROM messaging_route_mutes WHERE connection=?1 AND room=?2",
@@ -73,11 +80,21 @@ fn live(tx: &rusqlite::Connection, connection: &str, room: &Room, at: i64) -> Re
     Ok(until.filter(|until| until.is_none_or(|end| at < end)))
 }
 
-pub(super) fn muted(tx: &rusqlite::Connection, connection: &str, room: &Room, at: i64) -> Result<bool> {
+pub(super) fn muted(
+    tx: &rusqlite::Connection,
+    connection: &str,
+    room: &Room,
+    at: i64,
+) -> Result<bool> {
     Ok(live(tx, connection, room, at)?.is_some())
 }
 
-pub(super) fn change(tx: &rusqlite::Connection, route: &Route, change: MuteChange, at: i64) -> Result<InvocationOutcome> {
+pub(super) fn change(
+    tx: &rusqlite::Connection,
+    route: &Route,
+    change: MuteChange,
+    at: i64,
+) -> Result<InvocationOutcome> {
     let until = match change {
         MuteChange::Usage => return Ok(InvocationOutcome::MuteUsage),
         MuteChange::Toggle if live(tx, &route.connection, &route.room, at)?.is_some() => {
@@ -111,7 +128,10 @@ mod tests {
         assert_eq!(MuteChange::parse(" ON "), MuteChange::Indefinite);
         assert_eq!(MuteChange::parse("30"), MuteChange::For { seconds: 1_800 });
         assert_eq!(MuteChange::parse("30m"), MuteChange::For { seconds: 1_800 });
-        assert_eq!(MuteChange::parse("2 hours"), MuteChange::For { seconds: 7_200 });
+        assert_eq!(
+            MuteChange::parse("2 hours"),
+            MuteChange::For { seconds: 7_200 }
+        );
         assert_eq!(MuteChange::parse("1d"), MuteChange::For { seconds: 86_400 });
         for bad in ["0", "soon", "5y", "-3m", "9999999999999999999d", "400d"] {
             assert_eq!(MuteChange::parse(bad), MuteChange::Usage, "{bad}");

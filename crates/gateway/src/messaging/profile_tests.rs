@@ -441,13 +441,22 @@ async fn receiver_replays_a_partially_committed_envelope_across_restart() {
     let policy = owner_policy();
     let factories = [a.clone(), b.clone()];
     let names = [a.name.clone(), b.name.clone()];
-    let ids = [InstallationKey::from(&a.proof), InstallationKey::from(&b.proof)];
+    let ids = [
+        InstallationKey::from(&a.proof),
+        InstallationKey::from(&b.proof),
+    ];
     let chat = room("same-chat");
     let envelope = |text: &str| {
         let entry = |matches, text: &str| {
             let mut event = message("same-provider-id", principal("canonical"), chat.clone());
             event.body = InboundBody::Message(Message::text(text));
-            ReceiverItem { matches, input: HandoffItem { event, preparation: None } }
+            ReceiverItem {
+                matches,
+                input: HandoffItem {
+                    event,
+                    preparation: None,
+                },
+            }
         };
         vec![
             entry(vec![ids[0].clone()], text),
@@ -459,16 +468,26 @@ async fn receiver_replays_a_partially_committed_envelope_across_restart() {
     let first = ready(&qa).await;
     let second = ready(&qb).await;
     for ingress in [&first, &second] {
-        ingress.record_actor(person("canonical", chat.clone())).await.unwrap();
+        ingress
+            .record_actor(person("canonical", chat.clone()))
+            .await
+            .unwrap();
     }
-    let receiver = gateway.bind_adapter_receiver("public-receiver", &names).await.unwrap();
+    let receiver = gateway
+        .bind_adapter_receiver("public-receiver", &names)
+        .await
+        .unwrap();
     gateway.enable_adapter(&b.name, false).await.unwrap();
     assert_eq!(
-        receiver.stage_envelope("frame".into(), envelope("first account")).await,
+        receiver
+            .stage_envelope("frame".into(), envelope("first account"))
+            .await,
         Err(GatewayError::StaleConnection)
     );
     assert_eq!(
-        receiver.stage_envelope("frame".into(), envelope("changed body")).await,
+        receiver
+            .stage_envelope("frame".into(), envelope("changed body"))
+            .await,
         Err(GatewayError::Conflict)
     );
     let state = gateway.messaging_status().await.unwrap();
@@ -482,7 +501,10 @@ async fn receiver_replays_a_partially_committed_envelope_across_restart() {
     let first = ready(&qa).await;
     gateway.enable_adapter(&b.name, true).await.unwrap();
     let second = ready(&qb).await;
-    let receiver = gateway.bind_adapter_receiver("public-receiver", &names).await.unwrap();
+    let receiver = gateway
+        .bind_adapter_receiver("public-receiver", &names)
+        .await
+        .unwrap();
     let receipts = receiver
         .stage_envelope("frame".into(), envelope("first account"))
         .await
@@ -495,14 +517,26 @@ async fn receiver_replays_a_partially_committed_envelope_across_restart() {
     assert!(!receipts[2].repeated);
     assert_ne!(receipts[0].route, receipts[2].route);
     assert!(
-        receiver.stage_envelope("frame".into(), envelope("first account")).await
-            .unwrap().iter().all(|receipt| receipt.repeated)
+        receiver
+            .stage_envelope("frame".into(), envelope("first account"))
+            .await
+            .unwrap()
+            .iter()
+            .all(|receipt| receipt.repeated)
     );
     let state = gateway.messaging_status().await.unwrap();
     let inputs = state["input"].as_array().unwrap();
     assert_eq!(inputs.len(), 2);
-    assert!(inputs.iter().any(|row| row["connection"] == first.connection));
-    assert!(inputs.iter().any(|row| row["connection"] == second.connection));
+    assert!(
+        inputs
+            .iter()
+            .any(|row| row["connection"] == first.connection)
+    );
+    assert!(
+        inputs
+            .iter()
+            .any(|row| row["connection"] == second.connection)
+    );
     drop(receiver);
     gateway.shutdown().await.unwrap();
 }
@@ -527,8 +561,14 @@ async fn verified_aliases_route_together_and_membership_changes_fence_access() {
     let one = principal(&first.sender_id().unwrap());
     let two = principal(&second.sender_id().unwrap());
     let mut actor = person("canonical", room.clone());
-    let alternate = Room { chat: "another-private-room".into(), ..room.clone() };
-    actor.memberships.push(MemberEvidence { room: alternate.clone(), roles: Default::default() });
+    let alternate = Room {
+        chat: "another-private-room".into(),
+        ..room.clone()
+    };
+    actor.memberships.push(MemberEvidence {
+        room: alternate.clone(),
+        roles: Default::default(),
+    });
     actor.aliases = vec![first, second];
     ingress.record_actor(actor.clone()).await.unwrap();
     let a = ingress
@@ -575,11 +615,22 @@ async fn verified_aliases_route_together_and_membership_changes_fence_access() {
     assert_eq!(outsider.receipts[0].disposition, Disposition::Forbidden);
     assert!(ingress.authorize_operator(&policy, &room, &one).unwrap());
 
-    ingress.invalidate_actor_evidence(Some(room.clone())).await.unwrap();
+    ingress
+        .invalidate_actor_evidence(Some(room.clone()))
+        .await
+        .unwrap();
     assert!(!ingress.authorize_operator(&policy, &room, &one).unwrap());
-    assert!(ingress.authorize_operator(&policy, &alternate, &one).unwrap());
+    assert!(
+        ingress
+            .authorize_operator(&policy, &alternate, &one)
+            .unwrap()
+    );
     ingress.invalidate_actor_evidence(None).await.unwrap();
-    assert!(!ingress.authorize_operator(&policy, &alternate, &one).unwrap());
+    assert!(
+        !ingress
+            .authorize_operator(&policy, &alternate, &one)
+            .unwrap()
+    );
 
     actor.revision += 1;
     actor.aliases.pop();
@@ -625,60 +676,135 @@ async fn requester_command_rechecks_exact_room_roles_and_revocation() {
     })).unwrap();
     let gateway = open(temp.path(), &[factory], &policy).await;
     let ingress = ready(&receiver).await;
-    let exact = Room { kind: RoomKind::Group, chat: "21".into(), thread: None };
-    let foreign = Room { kind: RoomKind::Group, chat: "23".into(), thread: None };
-    let sender = Sender { id: "8".into(), roles: ["discord-role:11:31".into()].into() };
+    let exact = Room {
+        kind: RoomKind::Group,
+        chat: "21".into(),
+        thread: None,
+    };
+    let foreign = Room {
+        kind: RoomKind::Group,
+        chat: "23".into(),
+        thread: None,
+    };
+    let sender = Sender {
+        id: "8".into(),
+        roles: ["discord-role:11:31".into()].into(),
+    };
     let mut evidence = person("8", exact.clone());
     evidence.memberships[0].roles = sender.roles.clone();
     evidence.memberships.push(MemberEvidence {
-        room: foreign.clone(), roles: sender.roles.clone(),
+        room: foreign.clone(),
+        roles: sender.roles.clone(),
     });
     ingress.record_actor(evidence.clone()).await.unwrap();
     let reader = RequesterInvocation {
-        id: "private-status".into(), room: exact.clone(), sender: sender.clone(),
+        id: "private-status".into(),
+        room: exact.clone(),
+        sender: sender.clone(),
         command: RequesterCommand::Status,
     };
     let advance = |before: Option<&str>, next: &str| Advance {
-        stream: "interactions".into(), previous: before.map(str::to_owned), checkpoint: next.into(),
+        stream: "interactions".into(),
+        previous: before.map(str::to_owned),
+        checkpoint: next.into(),
     };
     assert_eq!(
-        ingress.commit_requester_command(reader.clone(), advance(None, "1")).await.unwrap(),
+        ingress
+            .commit_requester_command(reader.clone(), advance(None, "1"))
+            .await
+            .unwrap(),
         Disposition::Accepted,
     );
-    assert!(ingress.requester_command_response(&reader).unwrap().operator);
-    let wrong_room = RequesterInvocation { id: "forged-role".into(), room: foreign, ..reader.clone() };
+    assert!(
+        ingress
+            .requester_command_response(&reader)
+            .unwrap()
+            .operator
+    );
+    let wrong_room = RequesterInvocation {
+        id: "forged-role".into(),
+        room: foreign,
+        ..reader.clone()
+    };
     assert_eq!(
-        ingress.commit_requester_command(wrong_room.clone(), advance(Some("1"), "2")).await.unwrap(),
+        ingress
+            .commit_requester_command(wrong_room.clone(), advance(Some("1"), "2"))
+            .await
+            .unwrap(),
         Disposition::Forbidden,
     );
-    assert!(matches!(ingress.requester_command_response(&wrong_room), Err(GatewayError::Forbidden)));
-    let misplaced = RequesterInvocation { id: reader.id.clone(), ..wrong_room };
-    assert!(matches!(ingress.requester_command_response(&misplaced), Err(GatewayError::Forbidden)));
+    assert!(matches!(
+        ingress.requester_command_response(&wrong_room),
+        Err(GatewayError::Forbidden)
+    ));
+    let misplaced = RequesterInvocation {
+        id: reader.id.clone(),
+        ..wrong_room
+    };
+    assert!(matches!(
+        ingress.requester_command_response(&misplaced),
+        Err(GatewayError::Forbidden)
+    ));
     assert_eq!(
-        ingress.submit(vec![message("chat", sender.clone(), exact.clone())], None).await.unwrap().receipts[0].disposition,
+        ingress
+            .submit(vec![message("chat", sender.clone(), exact.clone())], None)
+            .await
+            .unwrap()
+            .receipts[0]
+            .disposition,
         Disposition::Forbidden,
     );
-    assert!(!ingress.authorize_operator(&policy, &exact, &sender).unwrap());
-    assert_eq!(ingress.checkpoint("interactions".into()).await.unwrap().as_deref(), Some("2"));
+    assert!(
+        !ingress
+            .authorize_operator(&policy, &exact, &sender)
+            .unwrap()
+    );
+    assert_eq!(
+        ingress
+            .checkpoint("interactions".into())
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("2")
+    );
 
     // Membership or even just command policy revocation fences an accepted
     // receipt before the adapter can read its private result.
-    ingress.invalidate_actor_evidence(Some(exact)).await.unwrap();
+    ingress
+        .invalidate_actor_evidence(Some(exact))
+        .await
+        .unwrap();
     assert_eq!(
-        ingress.commit_requester_command(reader.clone(), advance(Some("2"), "3")).await.unwrap(),
+        ingress
+            .commit_requester_command(reader.clone(), advance(Some("2"), "3"))
+            .await
+            .unwrap(),
         Disposition::Accepted,
     );
-    assert!(matches!(ingress.requester_command_response(&reader), Err(GatewayError::Forbidden)));
+    assert!(matches!(
+        ingress.requester_command_response(&reader),
+        Err(GatewayError::Forbidden)
+    ));
     evidence.revision += 1;
     ingress.record_actor(evidence).await.unwrap();
     assert!(ingress.requester_command_response(&reader).is_ok());
     policy.scope.rooms.get_mut("21").unwrap().requester_commands = None;
-    gateway.set_adapter_policy("requester-commands", policy).await.unwrap();
-    assert!(matches!(ingress.requester_command_response(&reader), Err(GatewayError::Forbidden)));
+    gateway
+        .set_adapter_policy("requester-commands", policy)
+        .await
+        .unwrap();
+    assert!(matches!(
+        ingress.requester_command_response(&reader),
+        Err(GatewayError::Forbidden)
+    ));
 
     let status = gateway.messaging_status().await.unwrap();
-    let entry = status["input"].as_array().unwrap().iter()
-        .find(|item| item["id"] == "private-status").unwrap();
+    let entry = status["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "private-status")
+        .unwrap();
     assert!(entry["route"].is_null() && entry["session"].is_null());
     assert_eq!(entry["state"], "done");
     assert_eq!(status["deliveries"], serde_json::json!([]));
@@ -695,42 +821,79 @@ async fn connection_observations_use_weak_provenance_without_merging_identical_t
     let gateway = open(temp.path(), &[factory.clone()], &policy).await;
     let ingress = ready(&queue).await;
     let topic = room("topic");
-    ingress.record_actor(ActorEvidence {
-        kind: ActorKind::Connection,
-        ..person("socket-principal", topic.clone())
-    }).await.unwrap();
-    ingress.record_actor(person("canonical", topic.clone())).await.unwrap();
+    ingress
+        .record_actor(ActorEvidence {
+            kind: ActorKind::Connection,
+            ..person("socket-principal", topic.clone())
+        })
+        .await
+        .unwrap();
+    ingress
+        .record_actor(person("canonical", topic.clone()))
+        .await
+        .unwrap();
     let observe = |ordinal, actor: &str| ConnectionObservation {
-        ordinal, room: topic.clone(), principal: principal(actor),
-        mentioned: true, message: Message::text("same text"),
+        ordinal,
+        room: topic.clone(),
+        principal: principal(actor),
+        mentioned: true,
+        message: Message::text("same text"),
     };
     assert_eq!(
         ingress.submit_observation(observe(0, "canonical")).await,
         Err(GatewayError::Forbidden)
     );
-    let first = ingress.submit_observation(observe(1, "socket-principal")).await.unwrap();
-    let second = ingress.submit_observation(observe(2, "socket-principal")).await.unwrap();
+    let first = ingress
+        .submit_observation(observe(1, "socket-principal"))
+        .await
+        .unwrap();
+    let second = ingress
+        .submit_observation(observe(2, "socket-principal"))
+        .await
+        .unwrap();
     assert_eq!(first.disposition, Disposition::Accepted);
     assert_eq!(second.disposition, Disposition::Accepted);
     assert_ne!(first.id, second.id);
     assert_eq!(first.route, second.route);
-    assert!(ingress.submit_observation(observe(1, "socket-principal")).await.unwrap().repeated);
+    assert!(
+        ingress
+            .submit_observation(observe(1, "socket-principal"))
+            .await
+            .unwrap()
+            .repeated
+    );
     assert_eq!(
-        ingress.submit(vec![message(&first.id, principal("canonical"), topic.clone())], None).await,
+        ingress
+            .submit(
+                vec![message(&first.id, principal("canonical"), topic.clone())],
+                None
+            )
+            .await,
         Err(GatewayError::Invalid)
     );
-    assert!(!ingress.authorize_operator(&policy, &topic, &principal("socket-principal")).unwrap());
+    assert!(
+        !ingress
+            .authorize_operator(&policy, &topic, &principal("socket-principal"))
+            .unwrap()
+    );
     gateway.shutdown().await.unwrap();
 
     let gateway = open(temp.path(), &[factory], &policy).await;
     let ingress = ready(&queue).await;
-    let next = ingress.submit_observation(observe(1, "socket-principal")).await.unwrap();
+    let next = ingress
+        .submit_observation(observe(1, "socket-principal"))
+        .await
+        .unwrap();
     assert!(!next.repeated);
     assert_ne!(next.id, first.id);
     let state = gateway.messaging_status().await.unwrap();
     let inputs = state["input"].as_array().unwrap();
     assert_eq!(inputs.len(), 3);
-    assert!(inputs.iter().all(|row| row["provenance"] == "connection_observation"));
+    assert!(
+        inputs
+            .iter()
+            .all(|row| row["provenance"] == "connection_observation")
+    );
     gateway.shutdown().await.unwrap();
 }
 
@@ -902,16 +1065,44 @@ async fn delegated_authority_pins_actor_resource_origin_and_device_across_restar
     let expires = super::profile::time_ms() + 60_000;
     let destination_room = self::room("device-destination");
     let home_room = self::room("device-home");
-    let destination = ingress.verify_destination(destination_room.clone(), expires).await.unwrap();
-    let home = ingress.verify_destination(home_room.clone(), expires).await.unwrap();
-    let source = message("device-message", principal("canonical"), address.room.clone().unwrap());
-    let cursor = Advance { stream: "history".into(), previous: None, checkpoint: "token".into() };
-    assert_eq!(ingress.submit(vec![source.clone()], Some(cursor.clone())).await.unwrap().receipts[0].disposition,
-        Disposition::Accepted);
-    ingress.begin_repair(RepairWindow {
-        id: "device-window".into(), stream: cursor.stream.clone(), room: source.room.clone(),
-        last_committed: cursor.checkpoint.clone(), expires_ms: super::profile::time_ms() + 60_000, limit: 10,
-    }).await.unwrap();
+    let destination = ingress
+        .verify_destination(destination_room.clone(), expires)
+        .await
+        .unwrap();
+    let home = ingress
+        .verify_destination(home_room.clone(), expires)
+        .await
+        .unwrap();
+    let source = message(
+        "device-message",
+        principal("canonical"),
+        address.room.clone().unwrap(),
+    );
+    let cursor = Advance {
+        stream: "history".into(),
+        previous: None,
+        checkpoint: "token".into(),
+    };
+    assert_eq!(
+        ingress
+            .submit(vec![source.clone()], Some(cursor.clone()))
+            .await
+            .unwrap()
+            .receipts[0]
+            .disposition,
+        Disposition::Accepted
+    );
+    ingress
+        .begin_repair(RepairWindow {
+            id: "device-window".into(),
+            stream: cursor.stream.clone(),
+            room: source.room.clone(),
+            last_committed: cursor.checkpoint.clone(),
+            expires_ms: super::profile::time_ms() + 60_000,
+            limit: 10,
+        })
+        .await
+        .unwrap();
     gateway.shutdown().await.unwrap();
 
     let gateway = open(temp.path(), &[factory.clone()], &policy).await;
@@ -924,27 +1115,81 @@ async fn delegated_authority_pins_actor_resource_origin_and_device_across_restar
             .credential(),
         Some("actor-credential")
     );
-    assert_eq!(ingress.checkpoint(cursor.stream.clone()).await.unwrap().as_deref(), Some("token"));
+    assert_eq!(
+        ingress
+            .checkpoint(cursor.stream.clone())
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("token")
+    );
     assert_eq!(ingress.pending_repairs().await.unwrap().len(), 1);
-    assert!(ingress.store.allows_notification(&destination, super::profile::time_ms(), &ingress.transport_scope().unwrap()).unwrap());
+    assert!(
+        ingress
+            .store
+            .allows_notification(
+                &destination,
+                super::profile::time_ms(),
+                &ingress.transport_scope().unwrap()
+            )
+            .unwrap()
+    );
     gateway.shutdown().await.unwrap();
 
     factory.proof.device = Some("device-two".into());
     let gateway = open(temp.path(), &[factory], &policy).await;
     let ingress = ready(&queue).await;
-    assert!(gateway.bind_messaging_conversation(&destination, &home).await.is_err());
-    assert!(!ingress.store.allows_notification(&destination, super::profile::time_ms(), &ingress.transport_scope().unwrap()).unwrap());
-    assert_eq!(ingress.verify_destination(destination_room, expires).await.unwrap(), destination);
-    assert_eq!(ingress.verify_destination(home_room, expires).await.unwrap(), home);
-    gateway.bind_messaging_conversation(&destination, &home).await.unwrap();
+    assert!(
+        gateway
+            .bind_messaging_conversation(&destination, &home)
+            .await
+            .is_err()
+    );
+    assert!(
+        !ingress
+            .store
+            .allows_notification(
+                &destination,
+                super::profile::time_ms(),
+                &ingress.transport_scope().unwrap()
+            )
+            .unwrap()
+    );
+    assert_eq!(
+        ingress
+            .verify_destination(destination_room, expires)
+            .await
+            .unwrap(),
+        destination
+    );
+    assert_eq!(
+        ingress
+            .verify_destination(home_room, expires)
+            .await
+            .unwrap(),
+        home
+    );
+    gateway
+        .bind_messaging_conversation(&destination, &home)
+        .await
+        .unwrap();
     assert!(matches!(
         ingress.transport_authority(&use_).await,
         Err(GatewayError::Forbidden)
     ));
     let room = address.room.as_ref().unwrap();
-    assert!(ingress.checkpoint(cursor.stream.clone()).await.unwrap().is_none());
+    assert!(
+        ingress
+            .checkpoint(cursor.stream.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert!(ingress.pending_repairs().await.unwrap().is_empty());
-    assert_eq!(gateway.messaging_status().await.unwrap()["connections"][0]["gap"], true);
+    assert_eq!(
+        gateway.messaging_status().await.unwrap()["connections"][0]["gap"],
+        true
+    );
     assert!(
         !ingress
             .authorize_sender(&policy, room, &principal("canonical"))
@@ -959,7 +1204,14 @@ async fn delegated_authority_pins_actor_resource_origin_and_device_across_restar
             .authorize_sender(&policy, room, &principal("canonical"))
             .unwrap()
     );
-    assert!(ingress.submit(vec![source], Some(cursor)).await.unwrap().receipts[0].repeated);
+    assert!(
+        ingress
+            .submit(vec![source], Some(cursor))
+            .await
+            .unwrap()
+            .receipts[0]
+            .repeated
+    );
     address.revision += 1;
     ingress
         .record_transport_address(address.clone(), Some(secret))

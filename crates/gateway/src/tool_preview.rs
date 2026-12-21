@@ -8,7 +8,7 @@
 //! Structured cards and plugin results used by a media reply need the full result.
 //! Some tools store a JSON object as text. Preview the body inside that object so
 //! readers can still parse the exit status, error and file metadata.
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Tool names whose results structured desktop cards read whole.
 pub(crate) const WHOLE_TOOLS: &[&str] = &[
@@ -42,7 +42,10 @@ fn tool_name(row: &Value) -> &str {
 }
 
 fn assistant_media(row: &Value) -> bool {
-    row["role"] == "assistant" && row["content"].as_str().is_some_and(|text| text.contains("MEDIA:"))
+    row["role"] == "assistant"
+        && row["content"]
+            .as_str()
+            .is_some_and(|text| text.contains("MEDIA:"))
 }
 
 /// Plugin renderers use the producing result. Ordinary text tools still get previews
@@ -50,27 +53,46 @@ fn assistant_media(row: &Value) -> bool {
 fn generic_text(name: &str) -> bool {
     matches!(
         name,
-        "terminal" | "execute_code" | "read_file" | "search_files" | "list_files" | "web_extract"
-            | "browser_exec" | "browser_snapshot" | "skill_view" | "session_search"
+        "terminal"
+            | "execute_code"
+            | "read_file"
+            | "search_files"
+            | "list_files"
+            | "web_extract"
+            | "browser_exec"
+            | "browser_snapshot"
+            | "skill_view"
+            | "session_search"
     )
 }
 
 /// The desktop renders agent-to-agent replies from the full result of the
 /// issuing terminal command. Other commands in the same batch remain bounded.
 fn delivery(previous: &[Value], row: &Value) -> bool {
-    let Some(id) = row["tool_call_id"].as_str() else { return false };
-    let Some(calls) = previous.iter().rev().find(|row| row["role"] == "assistant")
-        .and_then(|issuer| issuer["tool_calls"].as_array()) else { return false };
+    let Some(id) = row["tool_call_id"].as_str() else {
+        return false;
+    };
+    let Some(calls) = previous
+        .iter()
+        .rev()
+        .find(|row| row["role"] == "assistant")
+        .and_then(|issuer| issuer["tool_calls"].as_array())
+    else {
+        return false;
+    };
     calls.iter().any(|call| {
         // Imported calls may bridge provider IDs as call_id|response_item_id.
-        let paired = ["id", "call_id", "response_item_id"].iter()
+        let paired = ["id", "call_id", "response_item_id"]
+            .iter()
             .filter_map(|key| call[*key].as_str())
             .flat_map(|key| key.split('|'))
             .any(|key| !key.is_empty() && id.split('|').any(|part| part == key));
         if !paired {
             return false;
         }
-        let Some(args) = call["function"]["arguments"].as_str() else { return false };
+        let Some(args) = call["function"]["arguments"].as_str() else {
+            return false;
+        };
         let args = args.to_ascii_lowercase();
         args.split_once("-p ")
             .and_then(|(_, tail)| tail.split_once("chat"))
@@ -85,11 +107,26 @@ fn envelope(name: &str, text: &str, limit: usize) -> Option<String> {
     let (bodies, metadata): (&[&str], &[&str]) = match name {
         "terminal" | "execute_code" => (
             &["output", "stdout", "stderr"],
-            &["exit_code", "success", "ok", "status", "duration_s", "duration_seconds", "session_id"],
+            &[
+                "exit_code",
+                "success",
+                "ok",
+                "status",
+                "duration_s",
+                "duration_seconds",
+                "session_id",
+            ],
         ),
         "read_file" => (
             &["content"],
-            &["total_lines", "file_size", "path", "truncated", "next_offset", "is_binary"],
+            &[
+                "total_lines",
+                "file_size",
+                "path",
+                "truncated",
+                "next_offset",
+                "is_binary",
+            ],
         ),
         "search_files" | "browser_snapshot" => (
             &["matches_text", "snapshot"],
@@ -136,7 +173,10 @@ fn envelope(name: &str, text: &str, limit: usize) -> Option<String> {
 /// Walk backwards once. The first prompt after the page bounds the only turn
 /// that can have an attachment on a later page.
 pub(crate) fn bound(rows: &mut [Value], page: std::ops::Range<usize>, limit: usize) {
-    let mut media = rows[page.end..].iter().take_while(|row| row["role"] != "user").any(assistant_media);
+    let mut media = rows[page.end..]
+        .iter()
+        .take_while(|row| row["role"] != "user")
+        .any(assistant_media);
     for index in page.rev() {
         let (previous, rest) = rows.split_at_mut(index);
         let row = &mut rest[0];
@@ -145,12 +185,17 @@ pub(crate) fn bound(rows: &mut [Value], page: std::ops::Range<usize>, limit: usi
             Some("assistant") => media |= assistant_media(row),
             Some("tool") => {
                 let name = tool_name(row);
-                if name.is_empty() || WHOLE_TOOLS.contains(&name) || (media && !generic_text(name)) {
+                if name.is_empty() || WHOLE_TOOLS.contains(&name) || (media && !generic_text(name))
+                {
                     continue;
                 }
-                let Some(text) = row["content"].as_str() else { continue };
+                let Some(text) = row["content"].as_str() else {
+                    continue;
+                };
                 let chars = text.chars().count();
-                if chars <= limit || text.contains("MEDIA:") || text.starts_with("\0json:")
+                if chars <= limit
+                    || text.contains("MEDIA:")
+                    || text.starts_with("\0json:")
                     || (name == "terminal" && delivery(previous, row))
                 {
                     continue;
@@ -186,7 +231,12 @@ fn boundary(history: &super::History, mut offset: usize) -> (&[super::Entry], &[
 
 /// Supply only the call metadata and media flag from outside the page.
 /// Never copy an adjacent tool result or include the hints in the response.
-pub(super) fn bound_page(history: &super::History, start: usize, rows: &mut Vec<Value>, limit: usize) {
+pub(super) fn bound_page(
+    history: &super::History,
+    start: usize,
+    rows: &mut Vec<Value>,
+    limit: usize,
+) {
     use super::Entry;
     if !rows.iter().any(|row| row["role"] == "tool") {
         return;
@@ -194,13 +244,19 @@ pub(super) fn bound_page(history: &super::History, start: usize, rows: &mut Vec<
     let count = rows.len();
     let (before, _) = boundary(history, start);
     let (_, after) = boundary(history, start + count);
-    let media = after.iter().take_while(|entry| !matches!(entry, Entry::User { .. }))
+    let media = after
+        .iter()
+        .take_while(|entry| !matches!(entry, Entry::User { .. }))
         .any(|entry| matches!(entry, Entry::Assistant { text, .. } if text.contains("MEDIA:")));
-    let issuer = before.iter().rev().find(|entry| !matches!(entry, Entry::Tool { .. }));
+    let issuer = before
+        .iter()
+        .rev()
+        .find(|entry| !matches!(entry, Entry::Tool { .. }));
     let first = if let Some(Entry::Assistant { calls, .. }) = issuer {
-        let calls: Vec<_> = calls.iter().map(|call| {
-            json!({"id":call.id,"function":{"arguments":call.arguments}})
-        }).collect();
+        let calls: Vec<_> = calls
+            .iter()
+            .map(|call| json!({"id":call.id,"function":{"arguments":call.arguments}}))
+            .collect();
         rows.insert(0, json!({"role":"assistant","tool_calls":calls}));
         1
     } else {

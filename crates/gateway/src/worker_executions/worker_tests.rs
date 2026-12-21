@@ -253,7 +253,10 @@ fn registry_register_is_idempotent_conflicts_and_requires_idle() {
             "session-1",
             Some(0),
             "compute",
-            &secret, 0, 0.0)
+            &secret,
+            0,
+            0.0,
+        )
         .unwrap();
     assert_eq!(first["status"], "registered");
     assert_eq!(first["last_sequence"], 0);
@@ -267,7 +270,10 @@ fn registry_register_is_idempotent_conflicts_and_requires_idle() {
             "session-1",
             Some(0),
             "compute",
-            &secret, 0, 0.0)
+            &secret,
+            0,
+            0.0,
+        )
         .unwrap();
     assert_eq!(again, first);
     // A different claim on the same id conflicts.
@@ -283,7 +289,10 @@ fn registry_register_is_idempotent_conflicts_and_requires_idle() {
                     "session-1",
                     Some(0),
                     "compute",
-                    &other, 0, 0.0)
+                    &other,
+                    0,
+                    0.0
+                )
                 .unwrap_err()
         ),
         "admission_conflict"
@@ -300,7 +309,10 @@ fn registry_register_is_idempotent_conflicts_and_requires_idle() {
                     "session-1",
                     Some(0),
                     "compute",
-                    &other, 0, 0.0)
+                    &other,
+                    0,
+                    0.0
+                )
                 .unwrap_err()
         ),
         "stale_generation"
@@ -317,7 +329,10 @@ fn registry_register_is_idempotent_conflicts_and_requires_idle() {
                     "session-9",
                     Some(0),
                     "compute",
-                    &other, 0, 0.0)
+                    &other,
+                    0,
+                    0.0
+                )
                 .unwrap_err()
         ),
         "stale_epoch"
@@ -333,7 +348,10 @@ fn registry_register_is_idempotent_conflicts_and_requires_idle() {
                     "session-9",
                     Some(1),
                     "compute",
-                    &other, 0, 0.0)
+                    &other,
+                    0,
+                    0.0
+                )
                 .unwrap_err()
         ),
         "stale_generation"
@@ -350,7 +368,10 @@ fn registry_register_is_idempotent_conflicts_and_requires_idle() {
                     "session-1",
                     Some(0),
                     "compute",
-                    &secret, 0, 0.0)
+                    &secret,
+                    0,
+                    0.0
+                )
                 .unwrap_err()
         ),
         "stale_generation"
@@ -370,7 +391,10 @@ fn registry_verify_and_adopt_reown_with_epoch_fences() {
             "session-1",
             Some(0),
             "compute",
-            &secret, 0, 0.0)
+            &secret,
+            0,
+            0.0,
+        )
         .unwrap();
     assert_eq!(
         reason(
@@ -440,7 +464,10 @@ fn registry_verify_and_adopt_reown_with_epoch_fences() {
             "session-1",
             Some(0),
             "compute",
-            &admission_secret, 0, 0.0)
+            &admission_secret,
+            0,
+            0.0,
+        )
         .unwrap_err();
     // (exec-1 is live on session-1, so registration above refused; finish
     // is covered elsewhere. Use a fresh registry for the fence itself.)
@@ -454,7 +481,10 @@ fn registry_verify_and_adopt_reown_with_epoch_fences() {
             "session-1",
             Some(0),
             "compute",
-            &admission_secret, 0, 0.0)
+            &admission_secret,
+            0,
+            0.0,
+        )
         .unwrap();
     assert_eq!(
         reason(
@@ -499,7 +529,10 @@ fn registry_persist_replays_conflicts_and_retires_reads_on_finish() {
             "session-1",
             Some(0),
             "compute",
-            &secret, 0, 0.0)
+            &secret,
+            0,
+            0.0,
+        )
         .unwrap();
     registry
         .adopt(1, 1, || Ok(0), "exec-1", "session-1", Some(0), &secret)
@@ -515,28 +548,25 @@ fn registry_persist_replays_conflicts_and_retires_reads_on_finish() {
             _ => json!({"value": true}),
         })
     };
-    let persist = |sequence: u64,
-                   op: &str,
-                   body: Value,
-                   epoch: u64,
-                   effect: &mut dyn FnMut(
-        &EffectContext,
-        &str,
-        &Value,
-    ) -> Result<Value, RpcError>| {
-        registry.persist(
-            Some(epoch),
-            1,
-            0,
-            "exec-1",
-            "session-1",
-            Some(0),
-            Some(sequence),
-            op,
-            &body,
-            effect,
-        )
-    };
+    let persist =
+        |sequence: u64,
+         op: &str,
+         body: Value,
+         epoch: u64,
+         effect: &mut dyn FnMut(&EffectContext, &str, &Value) -> Result<Value, RpcError>| {
+            registry.persist(
+                Some(epoch),
+                1,
+                0,
+                "exec-1",
+                "session-1",
+                Some(0),
+                Some(sequence),
+                op,
+                &body,
+                effect,
+            )
+        };
     let effect_ref: &mut dyn FnMut(&EffectContext, &str, &Value) -> Result<Value, RpcError> =
         &mut effect;
 
@@ -622,7 +652,10 @@ fn registry_persist_effect_refusal_commits_no_receipt() {
             "session-1",
             Some(0),
             "compute",
-            &secret, 0, 0.0)
+            &secret,
+            0,
+            0.0,
+        )
         .unwrap();
     let fail = std::cell::Cell::new(true);
     let mut effect = |_ctx: &EffectContext, _op: &str, _body: &Value| {
@@ -843,9 +876,8 @@ fn registry_persist_fences_an_unpublished_receipt_and_replays_the_same_payload()
     );
     // A contract refusal on replay keeps the fence too: the earlier attempt
     // may already have committed.
-    let mut refusing = |_ctx: &EffectContext, _op: &str, _body: &Value| {
-        Err(invalid("fixture replay refused"))
-    };
+    let mut refusing =
+        |_ctx: &EffectContext, _op: &str, _body: &Value| Err(invalid("fixture replay refused"));
     assert_eq!(
         reason(
             &restarted
@@ -924,7 +956,11 @@ fn registry_persist_fences_an_unpublished_receipt_and_replays_the_same_payload()
             .unwrap(),
         json!({"value": true})
     );
-    assert_eq!(calls.get(), 1, "a settled receipt replays without the effect");
+    assert_eq!(
+        calls.get(),
+        1,
+        "a settled receipt replays without the effect"
+    );
 }
 
 #[test]
@@ -972,7 +1008,8 @@ fn registry_persist_contract_refusal_releases_the_sequence() {
     );
     // A proven contract refusal committed nothing, so another payload may use
     // the sequence; an internal error keeps it fenced instead.
-    let mut accepted = |_ctx: &EffectContext, _op: &str, _body: &Value| Ok(json!({"value": "empty"}));
+    let mut accepted =
+        |_ctx: &EffectContext, _op: &str, _body: &Value| Ok(json!({"value": "empty"}));
     assert_eq!(
         registry
             .persist(
@@ -1238,7 +1275,11 @@ fn registry_persist_runs_no_effect_when_the_registry_cannot_be_saved() {
         )
         .unwrap_err();
     assert_eq!(refused.code, -32603);
-    assert_eq!(applied.get(), 0, "no effect runs before its intent is durable");
+    assert_eq!(
+        applied.get(),
+        0,
+        "no effect runs before its intent is durable"
+    );
 
     drop(blocked);
     assert_eq!(
@@ -1407,5 +1448,9 @@ fn registry_persist_title_fences_and_replays_against_the_real_catalog() {
             .unwrap(),
         json!({"value": true})
     );
-    assert_eq!(calls.get(), 1, "a settled receipt replays without the effect");
+    assert_eq!(
+        calls.get(),
+        1,
+        "a settled receipt replays without the effect"
+    );
 }

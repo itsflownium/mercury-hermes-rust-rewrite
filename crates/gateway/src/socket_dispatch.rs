@@ -117,7 +117,10 @@ mod tests {
     }
 
     fn reply(id: u64) -> SocketReply {
-        SocketReply { frame: json!({"jsonrpc":"2.0","id":id}).into(), resume: None }
+        SocketReply {
+            frame: json!({"jsonrpc":"2.0","id":id}).into(),
+            resume: None,
+        }
     }
 
     fn id_of(request: &serde_json::Result<Value>) -> u64 {
@@ -136,7 +139,9 @@ mod tests {
 
     impl Gate {
         fn new() -> Self {
-            Self { release: Arc::new(Semaphore::new(0)) }
+            Self {
+                release: Arc::new(Semaphore::new(0)),
+            }
         }
         async fn enter(&self, started: &AtomicUsize) {
             started.fetch_add(1, Ordering::SeqCst);
@@ -173,7 +178,13 @@ mod tests {
         let (requests, queued) = mpsc::channel(8);
         let (replies, delivered) = mpsc::channel(8);
         let stop = CancellationToken::new();
-        let dispatch = tokio::spawn(dispatch_requests(queued, replies, stop.clone(), |id| id == "live", handle));
+        let dispatch = tokio::spawn(dispatch_requests(
+            queued,
+            replies,
+            stop.clone(),
+            |id| id == "live",
+            handle,
+        ));
         (requests, delivered, stop, dispatch)
     }
 
@@ -186,7 +197,10 @@ mod tests {
             "session.events.stats",
             "session.search",
         ] {
-            assert!(independent_read(&request(1, method), |s| s == "live"), "{method}");
+            assert!(
+                independent_read(&request(1, method), |s| s == "live"),
+                "{method}"
+            );
         }
         for method in [
             "prompt.submit",
@@ -205,10 +219,20 @@ mod tests {
             "gateway.ping",
             "",
         ] {
-            assert!(!independent_read(&request(1, method), |_| true), "{method} keeps wire order");
+            assert!(
+                !independent_read(&request(1, method), |_| true),
+                "{method} keeps wire order"
+            );
         }
-        for method in ["session.usage", "session.stats", "session.context_breakdown"] {
-            assert!(!independent_read(&request(1, method), |_| false), "cold {method}");
+        for method in [
+            "session.usage",
+            "session.stats",
+            "session.context_breakdown",
+        ] {
+            assert!(
+                !independent_read(&request(1, method), |_| false),
+                "cold {method}"
+            );
             let missing = Ok(json!({"method":method,"params":{}}));
             assert!(!independent_read(&missing, |_| true));
         }
@@ -249,7 +273,10 @@ mod tests {
             .expect("the prompt is answered")
             .unwrap();
         assert_eq!(first.frame.value["id"], json!(2));
-        assert!(delivered.try_recv().is_err(), "the held projection has not answered");
+        assert!(
+            delivered.try_recv().is_err(),
+            "the held projection has not answered"
+        );
         gate.open(1);
         let second = timeout(Duration::from_secs(5), delivered.recv())
             .await
@@ -288,16 +315,27 @@ mod tests {
         wait_starts(&started, 1).await;
         requests.send(request(2, "prompt.submit")).await.unwrap();
         assert!(
-            timeout(Duration::from_millis(250), admitted.acquire()).await.is_err(),
+            timeout(Duration::from_millis(250), admitted.acquire())
+                .await
+                .is_err(),
             "a state transition holds the lane"
         );
         gate.open(1);
-        let first = timeout(Duration::from_secs(5), delivered.recv()).await.unwrap().unwrap();
+        let first = timeout(Duration::from_secs(5), delivered.recv())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(first.frame.value["id"], json!(1));
-        let second = timeout(Duration::from_secs(5), delivered.recv()).await.unwrap().unwrap();
+        let second = timeout(Duration::from_secs(5), delivered.recv())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(second.frame.value["id"], json!(2));
         drop(requests);
-        timeout(Duration::from_secs(5), dispatch).await.expect("dispatch finished").unwrap();
+        timeout(Duration::from_secs(5), dispatch)
+            .await
+            .expect("dispatch finished")
+            .unwrap();
     }
 
     #[tokio::test]
@@ -321,13 +359,26 @@ mod tests {
         requests.send(request(1, "session.usage")).await.unwrap();
         wait_starts(&started, 1).await;
         requests.send(request(2, "session.stats")).await.unwrap();
-        let fast = timeout(Duration::from_secs(5), delivered.recv()).await.unwrap().unwrap();
-        assert_eq!(fast.frame.value["id"], json!(2), "the fast read answers first");
+        let fast = timeout(Duration::from_secs(5), delivered.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            fast.frame.value["id"],
+            json!(2),
+            "the fast read answers first"
+        );
         gate.open(1);
-        let slow = timeout(Duration::from_secs(5), delivered.recv()).await.unwrap().unwrap();
+        let slow = timeout(Duration::from_secs(5), delivered.recv())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(slow.frame.value["id"], json!(1));
         drop(requests);
-        timeout(Duration::from_secs(5), dispatch).await.expect("dispatch finished").unwrap();
+        timeout(Duration::from_secs(5), dispatch)
+            .await
+            .expect("dispatch finished")
+            .unwrap();
     }
 
     #[tokio::test]
@@ -369,7 +420,10 @@ mod tests {
         wait_starts(&started, MAX_CONCURRENT_READS + 1).await;
         gate.open(MAX_CONCURRENT_READS);
         drop(requests);
-        timeout(Duration::from_secs(5), dispatch).await.expect("dispatch finished").unwrap();
+        timeout(Duration::from_secs(5), dispatch)
+            .await
+            .expect("dispatch finished")
+            .unwrap();
     }
 
     #[tokio::test]
@@ -393,17 +447,34 @@ mod tests {
         })
         .await
         .expect("a bounded burst fits");
-        assert!(timeout(Duration::from_millis(250), requests.reserve()).await.is_err());
+        assert!(
+            timeout(Duration::from_millis(250), requests.reserve())
+                .await
+                .is_err()
+        );
         assert_eq!(started.load(Ordering::SeqCst), 4);
         stop.cancel();
-        timeout(Duration::from_secs(5), dispatch).await.unwrap().unwrap();
-        assert!(timeout(Duration::from_secs(5), delivered.recv()).await.unwrap().is_none());
+        timeout(Duration::from_secs(5), dispatch)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            timeout(Duration::from_secs(5), delivered.recv())
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(started.load(Ordering::SeqCst), 4);
     }
 
     #[tokio::test]
     async fn a_subscription_change_waits_for_pending_reads() {
-        for method in ["session.close", "session.detach", "session.activate", "session.resume"] {
+        for method in [
+            "session.close",
+            "session.detach",
+            "session.activate",
+            "session.resume",
+        ] {
             let gate = Gate::new();
             let started = Arc::new(AtomicUsize::new(0));
             let (hold, count) = (gate.clone(), started.clone());
@@ -419,14 +490,25 @@ mod tests {
             requests.send(request(1, "session.usage")).await.unwrap();
             wait_starts(&started, 1).await;
             requests.send(request(2, method)).await.unwrap();
-            assert!(timeout(Duration::from_millis(100), delivered.recv()).await.is_err(), "{method}");
+            assert!(
+                timeout(Duration::from_millis(100), delivered.recv())
+                    .await
+                    .is_err(),
+                "{method}"
+            );
             gate.open(1);
             for id in [1, 2] {
-                let next = timeout(Duration::from_secs(5), delivered.recv()).await.unwrap().unwrap();
+                let next = timeout(Duration::from_secs(5), delivered.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(next.frame.value["id"], json!(id));
             }
             drop(requests);
-            timeout(Duration::from_secs(5), dispatch).await.unwrap().unwrap();
+            timeout(Duration::from_secs(5), dispatch)
+                .await
+                .unwrap()
+                .unwrap();
         }
     }
 
@@ -457,7 +539,10 @@ mod tests {
             .unwrap();
         gate.open(1);
         let late = timeout(Duration::from_millis(300), delivered.recv()).await;
-        assert!(matches!(late, Err(_) | Ok(None)), "a revoked read sends no reply");
+        assert!(
+            matches!(late, Err(_) | Ok(None)),
+            "a revoked read sends no reply"
+        );
         drop(requests);
     }
 
@@ -486,7 +571,9 @@ mod tests {
             .expect("dispatch stops when the writer is gone")
             .unwrap();
         assert!(
-            timeout(Duration::from_millis(250), reached.acquire()).await.is_err(),
+            timeout(Duration::from_millis(250), reached.acquire())
+                .await
+                .is_err(),
             "a request behind a failed reply is not dispatched"
         );
     }
@@ -504,7 +591,9 @@ mod tests {
         };
         let (requests, mut delivered, _stop, dispatch) = serve(handle);
         requests
-            .send(Err(serde_json::Error::io(std::io::Error::other("bad frame"))))
+            .send(Err(serde_json::Error::io(std::io::Error::other(
+                "bad frame",
+            ))))
             .await
             .unwrap();
         let answer = timeout(Duration::from_secs(5), delivered.recv())
@@ -513,9 +602,15 @@ mod tests {
             .unwrap();
         assert_eq!(answer.frame.value["error"]["code"], json!(-32700));
         requests.send(request(7, "session.info")).await.unwrap();
-        let next = timeout(Duration::from_secs(5), delivered.recv()).await.unwrap().unwrap();
+        let next = timeout(Duration::from_secs(5), delivered.recv())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(next.frame.value["id"], json!(7));
         drop(requests);
-        timeout(Duration::from_secs(5), dispatch).await.expect("dispatch finished").unwrap();
+        timeout(Duration::from_secs(5), dispatch)
+            .await
+            .expect("dispatch finished")
+            .unwrap();
     }
 }
