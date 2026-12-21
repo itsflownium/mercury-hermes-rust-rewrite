@@ -269,14 +269,14 @@ async fn a_successful_summary_uses_the_provider_and_keeps_the_original_entries()
 }
 
 #[tokio::test]
-async fn an_exact_fit_uses_one_request_and_the_next_byte_starts_a_second_piece() {
+async fn an_exact_fit_uses_one_request_and_the_next_symbol_starts_a_second_piece() {
     let (provider, seen, server) = model(vec!["exact", "prefix", "split"]).await;
     let mut history = History::default();
     history.turns = vec![turn("first"), turn("second")];
     let path = Path::new(".");
-    let room = describe(&history.turns[0], path).unwrap().len()
+    let room = crate::context::text_cost::units(&describe(&history.turns[0], path).unwrap())
         + 1
-        + describe(&history.turns[1], path).unwrap().len();
+        + crate::context::text_cost::units(&describe(&history.turns[1], path).unwrap());
     let summarizer = Summarizer {
         provider: &provider,
         redact: false,

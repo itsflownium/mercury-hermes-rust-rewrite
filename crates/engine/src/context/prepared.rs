@@ -292,7 +292,7 @@ impl SummaryPreparation {
 fn covered_tokens(history: &History, already: usize, through: usize) -> usize {
     history
         .active_summary()
-        .map_or(0, |s| s.text.len().div_ceil(4))
+        .map_or(0, |s| text_cost::tokens(&s.text))
         + history.turns[already..through]
             .iter()
             .map(turn_tokens)
@@ -304,7 +304,7 @@ fn fits_input(bytes: usize) -> bool {
 }
 
 fn smaller(text: &str, covered: usize) -> bool {
-    !text.trim().is_empty() && text.len() <= MAX_OUTPUT_BYTES && text.len().div_ceil(4) < covered
+    !text.trim().is_empty() && text.len() <= MAX_OUTPUT_BYTES && text_cost::tokens(text) < covered
 }
 
 #[derive(Serialize, Deserialize)]
@@ -393,7 +393,7 @@ impl Candidate {
             .is_some_and(|t| t.status == Status::Running)
         {
             let tail: usize = history.turns[self.through..].iter().map(turn_tokens).sum();
-            if tail.saturating_add(self.text.len().div_ceil(4)) > budget {
+            if tail.saturating_add(text_cost::tokens(&self.text)) > budget {
                 return Ok(false);
             }
         }

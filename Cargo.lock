@@ -5693,6 +5693,7 @@ dependencies = [
  "fs2",
  "futures-util",
  "glob",
+ "hashlink",
  "herdr-core",
  "image",
  "keyring",

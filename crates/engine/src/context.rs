@@ -12,9 +12,9 @@ use crate::{
     provider::Provider,
 };
 use anyhow::{Result, ensure};
+use hashlink::LruCache;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     sync::{LazyLock, Mutex},
     time::Duration,
     path::Path,
@@ -39,7 +39,9 @@ const SUMMARIZE: &str = "You compress the earlier part of a conversation between
 /// The most an attached clip can cost: twenty minutes at about ten tokens a second.
 const MAX_CLIP_TOKENS: usize = crate::attachment::MAX_CLIP_SECONDS as usize * 10;
 
-/// About four bytes per token; inline images cost a fixed amount rather than their base64 size,
+mod text_cost;
+
+/// Inline images cost a fixed amount rather than their base64 size,
 /// and an audio clip costs by its playing time, bounded here from its size at the lowest bitrate.
 fn tokens(value: &Value) -> usize {
     match value {
@@ -48,13 +50,13 @@ fn tokens(value: &Value) -> usize {
             (encoded / 4 * 3 / 100).clamp(1, MAX_CLIP_TOKENS)
         }
         Value::String(text) if text.starts_with("data:image/") => IMAGE_TOKENS,
-        Value::String(text) => text.len().div_ceil(4),
+        Value::String(text) => text_cost::tokens(text),
         Value::Array(items) => items.iter().map(|item| tokens(item) + 1).sum(),
         Value::Object(fields) if fields.get("type").is_some_and(|v| v == "media") => {
             if value["mime"].as_str().is_some_and(|s| s.starts_with("image/")) { IMAGE_TOKENS }
             else { value["data"].as_str().map_or(0, |data| data.len().div_ceil(4)) }
         }
-        Value::Object(fields) => fields.iter().map(|(key, item)| key.len().div_ceil(4) + tokens(item) + 1).sum(),
+        Value::Object(fields) => fields.iter().map(|(key, item)| text_cost::tokens(key) + tokens(item) + 1).sum(),
         _ => 1,
     }
 }
@@ -82,7 +84,20 @@ fn known_window(model: &str) -> usize {
 }
 
 type WindowKey = (String, String, Option<[u8; 32]>, Option<String>);
-static WINDOWS: LazyLock<Mutex<HashMap<WindowKey, usize>>> = LazyLock::new(Default::default);
+const WINDOW_CAPACITY: usize = 512;
+type WindowCache = LruCache<WindowKey, usize>;
+static WINDOWS: LazyLock<Mutex<WindowCache>> =
+    LazyLock::new(|| Mutex::new(WindowCache::new(WINDOW_CAPACITY)));
+
+// A lookup may finish after an overflow taught us a lower limit. Preserve the
+// learned value. The cache's insert path enforces the cap even on a miss.
+fn remember_window(cache: &mut WindowCache, key: WindowKey, listed: usize) -> usize {
+    if let Some(&known) = cache.get(&key) {
+        return known;
+    }
+    cache.insert(key, listed);
+    listed
+}
 
 fn window_key(config: &Config) -> WindowKey {
     (config.base_url.clone(), config.model.clone(), models::cliproxyapi_scope(config), None)
@@ -102,7 +117,7 @@ fn catalog_window(config: &Config) -> Option<usize> {
         .filter(|length| *length >= 1_024)
 }
 
-/// The window the provider's own catalog reports for this model, looked up once per process.
+/// The provider's reported window, cached while its route stays in use.
 async fn window(config: &Config) -> usize {
     let key = window_key(config);
     if let Some(window) = WINDOWS.lock().expect("context windows").get(&key) {
@@ -117,7 +132,7 @@ async fn window(config: &Config) -> usize {
     };
     if let Some(window) = listed.and_then(|n| usize::try_from(n).ok()).filter(|n| *n >= 1_024) {
         let mut windows = WINDOWS.lock().expect("context windows");
-        *windows.entry(key).or_insert(window)
+        remember_window(&mut windows, key, window)
     } else {
         known_window(&config.model)
     }
@@ -158,9 +173,9 @@ pub(crate) fn note_overflow(provider: &Provider, size: usize) -> usize {
     let key = route_window_key(provider);
     let mut windows = WINDOWS.lock().expect("context windows");
     let lowered = (size as f64 * 0.8) as usize;
-    let window = windows.entry(key).or_insert(lowered);
-    *window = (*window).min(lowered).max(1_024);
-    (*window as f64 * FILL) as usize
+    let window = windows.get(&key).copied().unwrap_or(lowered).min(lowered).max(1_024);
+    windows.insert(key, window);
+    (window as f64 * FILL) as usize
 }
 
 /// The provider refused the body for its size in bytes. Shrink this request, but leave the
@@ -359,20 +374,6 @@ async fn open_utility_route(route: ProviderRoute) -> Result<Provider> {
         .renewing(&route.config))
 }
 
-/// `text` in pieces of at most `room` bytes, cut on character boundaries.
-fn parts(text: &str, room: usize) -> impl Iterator<Item = &str> {
-    let mut rest = text;
-    std::iter::from_fn(move || {
-        if rest.is_empty() {
-            return None;
-        }
-        let cut = if rest.len() <= room { rest.len() } else { rest.floor_char_boundary(room).max(rest.ceil_char_boundary(1)) };
-        let (part, after) = rest.split_at(cut);
-        rest = after;
-        Some(part)
-    })
-}
-
 /// One turn as plain text for the summarizer.
 fn describe(turn: &Turn, session: &Path) -> Result<String> {
     let clip = |text: &str, max: usize| match text.len() > max {
@@ -419,18 +420,23 @@ fn describe(turn: &Turn, session: &Path) -> Result<String> {
 }
 
 fn turn_tokens(turn: &Turn) -> usize {
+    use text_cost::units;
     let entries: usize = turn.entries.iter().map(|entry| match entry {
-        Entry::User { text } => text.len(),
-        Entry::Assistant { text, calls, continuation } => text.len() + continuation.as_ref().map_or(0, |c| c.reasoning_content.len()) + calls.iter().map(|call| call.arguments.len() + call.name.len()).sum::<usize>(),
-        Entry::Tool { result, content, .. } => content.as_ref().map_or(result.len(), |c| c.estimated_tokens() * 4),
+        Entry::User { text } => units(text),
+        Entry::Assistant { text, calls, continuation } => {
+            units(text) + continuation.as_ref().map_or(0, |c| units(&c.reasoning_content))
+                + calls.iter().map(|call| units(&call.arguments) + units(&call.name)).sum::<usize>()
+        }
+        Entry::Tool { result, content, .. } => content.as_ref()
+            .map_or_else(|| units(result), |c| c.estimated_tokens() * 4),
     }).sum();
-    (turn.prompt.len() + turn.context.len() + entries).div_ceil(4)
+    (units(&turn.prompt) + units(&turn.context) + entries).div_ceil(4)
         + turn.attachments.iter().map(crate::Attachment::estimated_tokens).sum::<usize>()
 }
 
 /// The size of the conversation as it would be sent now.
 pub(crate) fn conversation_size(history: &History, tools: &[Value]) -> usize {
-    let (skipped, summary) = history.active_summary().map_or((0, 0), |summary| (summary.through, summary.text.len().div_ceil(4)));
+    let (skipped, summary) = history.active_summary().map_or((0, 0), |summary| (summary.through, text_cost::tokens(&summary.text)));
     summary + history.turns[skipped..].iter().map(turn_tokens).sum::<usize>() + tools.iter().map(tokens).sum::<usize>()
 }
 
@@ -491,20 +497,24 @@ impl Summarizer<'_> {
         let mut text = history.active_summary().map(|s| s.text.clone()).unwrap_or_default();
         let mut pending = range.clone();
         let mut piece = String::new();
+        let mut used = 0;
         for index in range {
             let next = describe(&history.turns[index], session)?;
-            for part in parts(&next, room) {
-                if !piece.is_empty() && piece.len() + part.len() > room {
+            for (part, cost) in text_cost::parts(&next, room) {
+                if !piece.is_empty() && used + cost > room {
                     let Some(reply) = self.request(&text, &piece).await else {
                         return Ok(fallback::summary(&text, history, pending, self.redact));
                     };
                     text = reply;
                     pending.start = index;
                     piece.clear();
+                    used = 0;
                 }
                 piece.push_str(part);
+                used += cost;
             }
             piece.push('\n');
+            used += 1;
         }
         Ok(self.request(&text, &piece).await
             .unwrap_or_else(|| fallback::summary(&text, history, pending, self.redact)))
@@ -656,8 +666,9 @@ pub(crate) fn shorten_tool_results(messages: &mut [Value], tools: &[Value], budg
         }
         let Some(text) = message["content"].as_str().filter(|text| text.len() > 800) else { continue };
         let short = format!("{}{OMITTED}", &text[..text.floor_char_boundary(400)]);
-        size = size.saturating_sub((text.len() - short.len()) / 4);
+        let before = tokens(&message["content"]);
         message["content"] = Value::String(short);
+        size = size.saturating_sub(before) + tokens(&message["content"]);
     }
 }
 
@@ -675,6 +686,22 @@ mod tests {
     }
 
     #[test]
+    fn window_cache_evicts_idle_routes_and_preserves_a_learned_limit() {
+        let key = |id| (format!("endpoint-{id}"), "model".to_owned(), None, None);
+        let mut cache = WindowCache::new(WINDOW_CAPACITY);
+        for id in 0..WINDOW_CAPACITY {
+            remember_window(&mut cache, key(id), 16_000);
+        }
+        cache.insert(key(0), 8_000);
+        assert_eq!(remember_window(&mut cache, key(0), 64_000), 8_000);
+        remember_window(&mut cache, key(WINDOW_CAPACITY), 32_000);
+        assert_eq!(cache.len(), WINDOW_CAPACITY);
+        assert_eq!(cache.get(&key(1)), None);
+        assert_eq!(cache.get(&key(0)), Some(&8_000));
+        assert_eq!(cache.get(&key(WINDOW_CAPACITY)), Some(&32_000));
+    }
+
+    #[test]
     fn audio_context_counts_decoded_bytes_and_caps_long_recordings() {
         let clip = |length| json!({
             "type": "input_audio",
@@ -686,6 +713,16 @@ mod tests {
         assert_eq!(tokens(&clip(1_600_400)), 12_000);
         let text = json!({"type": "text", "text": "A".repeat(400)});
         assert_eq!(tokens(&text), 105);
+    }
+
+    #[test]
+    fn dense_tool_results_stop_shrinking_once_the_budget_is_met() {
+        let message = json!({"role":"tool","content":"汉".repeat(1000)});
+        let mut messages = vec![message.clone(), message.clone(), json!({}), json!({})];
+        shorten_tool_results(&mut messages, &[], 1300);
+        assert!(estimate(&messages, &[]) <= 1300);
+        assert!(messages[0]["content"].as_str().unwrap().ends_with(OMITTED));
+        assert_eq!(messages[1], message);
     }
 
     #[test]

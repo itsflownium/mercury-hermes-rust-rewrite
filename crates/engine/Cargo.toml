@@ -20,6 +20,7 @@ process-wrap.workspace = true
 async-channel.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
+hashlink = "0.12"
 base64.workspace = true
 chrono-tz = "0.10"
 chrono.workspace = true
