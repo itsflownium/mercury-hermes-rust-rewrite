@@ -131,6 +131,7 @@ mod tests {
             .trim()
             .parse()
             .expect("grandchild pid");
+        // SAFETY: Signal zero only probes the fixture process and takes no pointers.
         let alive = |pid: i32| unsafe { libc::kill(pid, 0) == 0 };
         assert!(alive(grandchild), "grandchild running before drop");
         drop(child);
@@ -141,6 +142,7 @@ mod tests {
         let survived = alive(grandchild);
         if survived {
             // Test cleanup only; the assertion below reports the leak.
+            // SAFETY: The fixture reported its own positive PID and cleanup passes only scalar arguments.
             unsafe {
                 libc::kill(grandchild, libc::SIGKILL);
             }
@@ -176,6 +178,7 @@ mod tests {
             .trim()
             .parse()
             .expect("grandchild pid");
+        // SAFETY: Signal zero only probes the fixture process and takes no pointers.
         let alive = |pid: i32| unsafe { libc::kill(pid, 0) == 0 };
         assert!(alive(grandchild), "grandchild running before drop");
         drop(wrapped);
@@ -185,6 +188,7 @@ mod tests {
         }
         let survived = alive(grandchild);
         if survived {
+            // SAFETY: The fixture reported its own positive PID and cleanup passes only scalar arguments.
             unsafe {
                 libc::kill(grandchild, libc::SIGKILL);
             }

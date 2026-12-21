@@ -217,6 +217,7 @@ pub(crate) fn prove_live(pid: u32, birth: f64) -> Result<(), LiveRefusal> {
         if snap.zombie {
             return Err(LiveRefusal::Denied);
         }
+        // SAFETY: geteuid reads the process identity without pointer arguments or preconditions.
         if snap.uid != unsafe { libc::geteuid() } {
             return Err(LiveRefusal::Denied);
         }
@@ -239,6 +240,7 @@ pub(crate) fn prove_live(pid: u32, birth: f64) -> Result<(), LiveRefusal> {
         if snap.zombie {
             return Err(LiveRefusal::Denied);
         }
+        // SAFETY: geteuid reads the process identity without pointer arguments or preconditions.
         if snap.uid != unsafe { libc::geteuid() } {
             return Err(LiveRefusal::Denied);
         }
@@ -264,6 +266,7 @@ pub(crate) fn prove_live(pid: u32, birth: f64) -> Result<(), LiveRefusal> {
 
 #[cfg(unix)]
 fn unix_exists(pid: u32) -> Result<(), LiveRefusal> {
+    // SAFETY: Signal zero performs a liveness check using scalar arguments only.
     let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
     if rc == 0 {
         return Ok(());
@@ -293,6 +296,7 @@ fn linux_snapshot(pid: u32) -> Option<LinuxSnapshot> {
     let mut fields = stat[close + 1..].split_whitespace();
     let state = fields.next()?;
     let starttime: u64 = fields.nth(18)?.parse().ok()?;
+    // SAFETY: The constant identifies a supported scalar sysconf query.
     let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
     let hertz = if ticks > 0 { ticks as f64 } else { 100.0 };
     let monotonic = starttime as f64 / hertz;
@@ -322,7 +326,9 @@ struct MacosSnapshot {
 fn macos_snapshot(pid: u32) -> Result<MacosSnapshot, LiveRefusal> {
     // libproc's BSD info carries exactly what the proof needs: status (zombie),
     // uid, and the kernel start time in seconds + microseconds.
+    // SAFETY: proc_bsdinfo consists of integer fields and byte arrays with valid zero values.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    // SAFETY: The writable buffer is sized for proc_bsdinfo. The return size is checked before use.
     let written = unsafe {
         libc::proc_pidinfo(
             pid as libc::c_int,
@@ -351,10 +357,12 @@ fn windows_birth(pid: u32) -> Result<f64, LiveRefusal> {
     use windows_sys::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
+    // SAFETY: Only the numeric PID and access flags are passed. The returned handle is checked below.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
         // ERROR_ACCESS_DENIED (5): another user's process. Anything else
         // (notably ERROR_INVALID_PARAMETER for a dead pid) is not live.
+        // SAFETY: Read the calling thread's last error immediately after OpenProcess failed.
         return Err(if unsafe { GetLastError() } == 5 {
             LiveRefusal::Denied
         } else {
@@ -367,7 +375,9 @@ fn windows_birth(pid: u32) -> Result<f64, LiveRefusal> {
         windows_sys::Win32::Foundation::FILETIME::default(),
         windows_sys::Win32::Foundation::FILETIME::default(),
     );
+    // SAFETY: The live process handle and four separate writable FILETIME values span the call.
     let ok = unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) };
+    // SAFETY: The successful OpenProcess handle is owned here and closed once after its final use.
     unsafe {
         CloseHandle(handle);
     }

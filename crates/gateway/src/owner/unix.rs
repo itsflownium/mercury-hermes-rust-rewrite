@@ -6,6 +6,7 @@ use std::{
 use tokio::net::{UnixListener, UnixStream};
 
 fn user() -> u32 {
+    // SAFETY: geteuid reads the process identity without pointer arguments or preconditions.
     unsafe { libc::geteuid() }
 }
 

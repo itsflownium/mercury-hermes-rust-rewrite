@@ -26,6 +26,7 @@ use windows_sys::Win32::{
 fn token_word(token: HANDLE, field: TOKEN_INFORMATION_CLASS) -> io::Result<u32> {
     let mut value = 0u32;
     let mut size = 0;
+    // SAFETY: Callers request only DWORD-sized fields. Both output slots are writable.
     if unsafe { GetTokenInformation(token, field, ptr::from_mut(&mut value).cast(), 4, &mut size) }
         == 0
     {
@@ -43,6 +44,7 @@ struct PeerIdentity {
 
 fn process_identity(pid: u32) -> io::Result<PeerIdentity> {
     // Process and token are pinned for the entire SID read. No impersonation is performed.
+    // SAFETY: The owned handles pin the process and token. Token storage remains live through SID conversion.
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
@@ -110,6 +112,7 @@ fn pipe_name(home: &Path) -> io::Result<String> {
 
 fn same_user(handle: HANDLE, server: bool) -> io::Result<()> {
     let mut pid = 0;
+    // SAFETY: The connected pipe remains live and pid points to a writable DWORD.
     let result = unsafe {
         if server {
             GetNamedPipeServerProcessId(handle, &mut pid)
@@ -162,6 +165,7 @@ impl Listener {
         let sddl: Vec<u16> = format!("O:{sid}D:P(A;;GA;;;{sid})\0")
             .encode_utf16()
             .collect();
+        // SAFETY: The SDDL is NUL-terminated. The descriptor stays allocated through pipe creation and is then freed.
         unsafe {
             let mut sd = ptr::null_mut();
             if ConvertStringSecurityDescriptorToSecurityDescriptorW(

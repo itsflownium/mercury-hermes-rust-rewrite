@@ -663,6 +663,7 @@ pub(crate) fn identity(directory: &Dir) -> Result<Option<(u64, u64)>> {
         };
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         // The borrowed directory handle remains open throughout the call.
+        // SAFETY: The borrowed handle stays open and the typed output buffer is writable for the call.
         unsafe { GetFileInformationByHandle(HANDLE(directory.as_raw_handle()), &mut info)?; }
         let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
         Ok(Some((u64::from(info.dwVolumeSerialNumber), index)))

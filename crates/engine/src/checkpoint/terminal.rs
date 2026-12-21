@@ -127,6 +127,7 @@ fn check_target(dir: &Dir, path: &Path) -> Result<()> {
             Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle},
         };
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: The borrowed handle stays open and the typed output buffer is writable for the call.
         unsafe {
             GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info)?;
         }
@@ -239,6 +240,7 @@ fn directory_case_capability(dir: &Dir) -> Option<bool> {
     {
         use std::os::fd::AsRawFd;
         // The descriptor remains open and this query does not modify the directory.
+        // SAFETY: The directory keeps the file descriptor open throughout the read-only query.
         posix_case_capability(unsafe { libc::fpathconf(dir.as_raw_fd(), libc::_PC_CASE_SENSITIVE) })
     }
     #[cfg(target_os = "linux")]
@@ -264,6 +266,7 @@ fn directory_case_capability(dir: &Dir) -> Option<bool> {
         };
         let mut info = FILE_CASE_SENSITIVE_INFO::default();
         // The borrowed directory handle and typed output buffer outlive this call.
+        // SAFETY: The borrowed handle stays open and the typed output buffer is writable for the call.
         unsafe {
             GetFileInformationByHandleEx(
                 HANDLE(dir.as_raw_handle()),
@@ -477,6 +480,7 @@ impl Store {
                     Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle},
                 };
                 let mut info = BY_HANDLE_FILE_INFORMATION::default();
+                // SAFETY: The borrowed handle stays open and the typed output buffer is writable for the call.
                 unsafe {
                     GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info)?;
                 }

@@ -1656,6 +1656,7 @@ fn the_portal_theme_returns_when_the_kde_scheme_disappears() {
         std::fs::create_dir(home.path().join(".config")).unwrap();
         let scheme = home.path().join(".config/kdeglobals");
         std::fs::write(&scheme, "[Colors:Window]\nBackgroundNormal=0,0,0\n").unwrap();
+        // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
             std::env::set_var("XDG_CURRENT_DESKTOP", "KDE");
             std::env::set_var("HOME", home.path());

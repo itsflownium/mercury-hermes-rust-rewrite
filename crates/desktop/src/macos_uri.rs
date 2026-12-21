@@ -21,6 +21,7 @@ define_class!(
         #[unsafe(method(handleGetURL:withReplyEvent:))]
         fn handle(&self, event: Option<&AnyObject>, _reply: Option<&AnyObject>) {
             // Never unwind across the Objective-C callback boundary.
+            // SAFETY: The event retains its descriptor for this callback. Copy the bounded UTF-8 view before the NSString expires.
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
                 let Some(event) = event else { return };
                 let descriptor: *mut AnyObject = msg_send![event, paramDescriptorForKeyword: DIRECT_OBJECT];
@@ -46,14 +47,19 @@ define_class!(
 pub(super) fn install() -> Option<Retained<UrlHandler>> {
     let main = MainThreadMarker::new()?;
     let app_class = AnyClass::get(c"NSApplication")?;
+    // SAFETY: The class lookup and main-thread marker establish the receiver of +sharedApplication.
     let app: *mut AnyObject = unsafe { msg_send![app_class, sharedApplication] };
+    // SAFETY: The shared application lives through the event loop. A nil result stops installation.
     unsafe { app.as_ref()?; }
     let class = AnyClass::get(c"NSAppleEventManager")?;
+    // SAFETY: The runtime lookup above selects NSAppleEventManager and its singleton class method.
     let manager: *mut AnyObject = unsafe { msg_send![class, sharedAppleEventManager] };
+    // SAFETY: The singleton outlives registration. Reject nil before borrowing it.
     let manager = unsafe { manager.as_ref()? };
     let allocated = UrlHandler::alloc(main).set_ivars(());
     // SAFETY: NSObject's init and the documented Apple-event selector have these signatures.
     let handler: Retained<UrlHandler> = unsafe { msg_send![super(allocated), init] };
+    // SAFETY: The handler stays retained by the caller and implements the two-argument event selector.
     unsafe {
         let _: () = msg_send![manager, setEventHandler: &*handler,
             andSelector: sel!(handleGetURL:withReplyEvent:),

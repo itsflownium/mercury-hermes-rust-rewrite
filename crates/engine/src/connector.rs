@@ -1417,6 +1417,7 @@ mod tests {
             assert_eq!(stored_default.token, None);
             // Rotation is seen without any disk write. This child process
             // runs only this test, so no concurrent reader can race it.
+            // SAFETY: The child runs only this synchronous rotation fixture, with no competing environment access.
             unsafe { std::env::set_var("MERCURY_MCP_TOKEN", "env-token-two") };
             let rotated = server(root, "mcp").unwrap().unwrap();
             assert_eq!(rotated.token.as_deref(), Some("env-token-two"));
@@ -1494,6 +1495,7 @@ mod tests {
             let stored_default = stored.iter().find(|server| server.name == "mcp").unwrap();
             assert!(stored_default.env_token);
             assert_eq!(stored_default.token, None);
+            // SAFETY: The child runs only this synchronous rotation fixture, with no competing environment access.
             unsafe { std::env::set_var("MERCURY_MCP_TOKEN", "pinned-rotated") };
             let rotated = server(root, "mcp").unwrap().unwrap();
             assert_eq!(rotated.token.as_deref(), Some("pinned-rotated"));

@@ -726,15 +726,18 @@ fn kde_background_luminance_weighs_its_channels() {
 #[test]
 fn kde_session_recognizes_either_desktop_marker() {
     isolated(|| {
+        // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
             std::env::remove_var("KDE_FULL_SESSION");
             std::env::set_var("XDG_CURRENT_DESKTOP", "ubuntu:GNOME");
         }
         assert!(!kde_session());
 
+        // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe { std::env::set_var("XDG_CURRENT_DESKTOP", "ubuntu:KDE") };
         assert!(kde_session(), "the desktop name is matched regardless of case");
 
+        // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
             std::env::set_var("XDG_CURRENT_DESKTOP", "GNOME");
             std::env::set_var("KDE_FULL_SESSION", "true");
@@ -747,6 +750,7 @@ fn kde_session_recognizes_either_desktop_marker() {
 fn kde_dark_mode_reads_the_active_scheme_from_kdeglobals() {
     isolated(|| {
         let config = tempfile::tempdir().unwrap();
+        // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
             std::env::set_var("XDG_CONFIG_HOME", config.path());
             std::env::set_var("XDG_CURRENT_DESKTOP", "KDE");
@@ -759,12 +763,14 @@ fn kde_dark_mode_reads_the_active_scheme_from_kdeglobals() {
         std::fs::write(config.path().join("kdeglobals"), "[Colors:Window]\nBackgroundNormal=239,240,241\n").unwrap();
         assert_eq!(kde_dark_mode(), Some(false));
 
+        // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe { std::env::set_var("XDG_CURRENT_DESKTOP", "GNOME") };
         assert_eq!(kde_dark_mode(), None, "only a KDE session reads the file");
 
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir(home.path().join(".config")).unwrap();
         std::fs::write(home.path().join(".config/kdeglobals"), "[General]\nColorScheme=BreezeDark\n").unwrap();
+        // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
             std::env::remove_var("XDG_CONFIG_HOME");
             std::env::remove_var("XDG_CURRENT_DESKTOP");
@@ -781,6 +787,7 @@ fn kde_config_home_ignores_an_empty_or_relative_value() {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir(home.path().join(".config")).unwrap();
         std::fs::write(home.path().join(".config/kdeglobals"), "[General]\nColorScheme=BreezeDark\n").unwrap();
+        // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
             std::env::set_var("KDE_FULL_SESSION", "true");
             std::env::remove_var("XDG_CURRENT_DESKTOP");
@@ -788,12 +795,14 @@ fn kde_config_home_ignores_an_empty_or_relative_value() {
         }
 
         for value in ["", "relative/config", "./also-relative"] {
+            // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
             unsafe { std::env::set_var("XDG_CONFIG_HOME", value) };
             assert_eq!(kde_dark_mode(), Some(true), "XDG_CONFIG_HOME={value:?} falls back to HOME/.config");
         }
 
         let config = tempfile::tempdir().unwrap();
         std::fs::write(config.path().join("kdeglobals"), "[General]\nColorScheme=Breeze\n").unwrap();
+        // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe { std::env::set_var("XDG_CONFIG_HOME", config.path()) };
         assert_eq!(kde_dark_mode(), Some(false), "an absolute XDG_CONFIG_HOME is used as-is");
     });
@@ -802,6 +811,7 @@ fn kde_config_home_ignores_an_empty_or_relative_value() {
 #[test]
 fn system_dark_prefers_the_kde_scheme_over_the_portal() {
     isolated(|| {
+        // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
             std::env::remove_var("KDE_FULL_SESSION");
             std::env::remove_var("XDG_CURRENT_DESKTOP");
@@ -813,6 +823,7 @@ fn system_dark_prefers_the_kde_scheme_over_the_portal() {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir(home.path().join(".config")).unwrap();
         std::fs::write(home.path().join(".config/kdeglobals"), "[Colors:Window]\nBackgroundNormal=0,0,0\n").unwrap();
+        // SAFETY: Only this synchronous theme test runs in the isolated child, with no concurrent environment readers.
         unsafe {
             std::env::set_var("XDG_CURRENT_DESKTOP", "KDE");
             std::env::set_var("HOME", home.path());

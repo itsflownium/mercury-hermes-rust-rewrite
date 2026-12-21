@@ -190,6 +190,7 @@ struct FdReader(libc::c_int);
 impl std::io::Read for FdReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let len = buf.len().min(libc::c_uint::MAX as usize) as libc::c_uint;
+        // SAFETY: This reader owns the descriptor and len never exceeds the writable slice length.
         let n = unsafe { libc::read(self.0, buf.as_mut_ptr().cast(), len) };
         if n < 0 {
             Err(std::io::Error::last_os_error())
@@ -202,6 +203,7 @@ impl std::io::Read for FdReader {
 #[cfg(windows)]
 impl Drop for FdReader {
     fn drop(&mut self) {
+        // SAFETY: FdReader owns the duplicated descriptor and releases it exactly once.
         unsafe {
             libc::close(self.0);
         }
@@ -221,21 +223,26 @@ fn detach_mcp_stdin() -> Result<FdReader, &'static str> {
     // Windows DLLs (e.g. OpenBLAS/MinGW CRT) calling GetFileType(STD_INPUT_HANDLE) cannot
     // deadlock behind the read pump's pending synchronous ReadFile on the MCP pipe.
     // Disable inheritance on the duplicate so child processes cannot hold the pipe open.
+    // SAFETY: Startup is single-threaded and descriptor zero has not yet been redirected.
     let dup = unsafe { libc::dup(0) };
     if dup < 0 {
         return Err("could not duplicate stdin");
     }
+    // SAFETY: dup returned a valid descriptor, kept open throughout the handle lookup.
     let handle = unsafe { libc::get_osfhandle(dup) };
     if handle == -1
+        // SAFETY: Short-circuiting excludes an invalid handle. The descriptor still owns it.
         || unsafe { SetHandleInformation(handle as *mut std::ffi::c_void, HANDLE_FLAG_INHERIT, 0) }
             == 0
     {
+        // SAFETY: The duplicate has not been transferred to FdReader and is closed only on this error path.
         unsafe {
             libc::close(dup);
         }
         return Err("could not disable handle inheritance on stdin");
     }
     if let Err(error) = redirect_worker_stdin() {
+        // SAFETY: Redirection failed before ownership transfer, so this path must close the duplicate.
         unsafe {
             libc::close(dup);
         }

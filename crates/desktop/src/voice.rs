@@ -981,6 +981,7 @@ mod mac {
     type Sender = async_channel::Sender<(u64, Signal)>;
 
     pub fn voices() -> Vec<Voice> {
+        // SAFETY: The returned array retains each voice. All indices are below its count.
         unsafe {
             let mut voices = vec![Voice {
                 id: String::new(),
@@ -1011,6 +1012,7 @@ mod mac {
                 ),
             ));
         });
+        // SAFETY: The authorization callback is a copied block owning its sender and epoch.
         unsafe {
             SFSpeechRecognizer::requestAuthorization(&block);
         }
@@ -1047,6 +1049,7 @@ mod mac {
         let block = RcBlock::new(move |granted: Bool| {
             let _ = sender.try_send((epoch, Signal::MicrophonePermission(granted.as_bool())));
         });
+        // SAFETY: The class availability check precedes the call and the completion block owns its captures.
         unsafe {
             AVAudioApplication::requestRecordPermissionWithCompletionHandler(&block);
         }
@@ -1066,6 +1069,7 @@ mod mac {
         // AVAudioEngine startup needs a real microphone and OS permission.
         #[cfg_attr(test, mutants::skip)]
         pub fn start(language: &str, device: &Choice, epoch: u64, sender: Sender) -> Result<Self, Signal> {
+            // SAFETY: The tap and recognition blocks own their captures. Recording retains the engine and request until the tap is removed.
             unsafe {
                 let recognizer = if language.trim().is_empty() {
                     SFSpeechRecognizer::init(SFSpeechRecognizer::alloc())
@@ -1144,6 +1148,7 @@ mod mac {
         // Querying the native engine requires a running macOS recording.
         #[cfg_attr(test, mutants::skip)]
         pub fn active(&self) -> bool {
+            // SAFETY: Recording owns this initialized engine for the entire status query.
             (unsafe { self.engine.isRunning() }) && self.on_selected_device()
         }
         // Read the live input unit only for an explicitly selected microphone.
@@ -1152,6 +1157,7 @@ mod mac {
             super::devices::routing::selected(self.device, || apple::current(&self.input))
         }
         pub fn finish(&mut self) {
+            // SAFETY: The recording still owns the engine and request while stopping input and ending audio.
             unsafe {
                 self.engine.stop();
                 if self.tapped {
@@ -1165,6 +1171,7 @@ mod mac {
     }
     impl Drop for Recording {
         fn drop(&mut self) {
+            // SAFETY: Drop has exclusive access and keeps the engine and recognition task alive through cancellation.
             unsafe {
                 self.engine.stop();
                 if self.tapped {
@@ -1181,10 +1188,12 @@ mod mac {
     impl Output {
         pub fn new() -> Self {
             Self {
+                // SAFETY: The framework initializer returns a retained synthesizer with no borrowed arguments.
                 synth: unsafe { AVSpeechSynthesizer::new() },
             }
         }
         fn utterance(text: &str, voice_id: &str, speed: f32) -> Result<Retained<AVSpeechUtterance>, String> {
+            // SAFETY: The text and voice objects live through configuration of the retained utterance.
             unsafe {
                 if text.trim().is_empty() {
                     return Err(crate::i18n::tr("This message has no text to read.").into());
@@ -1207,13 +1216,16 @@ mod mac {
         pub fn speak(&self, text: &str, voice_id: &str, speed: f32) -> Result<(), String> {
             self.stop();
             let utterance = Self::utterance(text, voice_id, speed)?;
+            // SAFETY: The initialized synthesizer and configured utterance are both retained through the call.
             unsafe { self.synth.speakUtterance(&utterance) };
             Ok(())
         }
         pub fn speaking(&self) -> bool {
+            // SAFETY: The status query borrows a live retained synthesizer.
             unsafe { self.synth.isSpeaking() }
         }
         pub fn stop(&self) {
+            // SAFETY: The synthesizer is retained and the boundary is an SDK enum value.
             unsafe {
                 self.synth
                     .stopSpeakingAtBoundary(AVSpeechBoundary::Immediate);
@@ -1234,13 +1246,18 @@ mod mac {
         assert!(installed[0].id.is_empty() && installed[0].locale.is_empty());
         let message = "早安，水星！";
         let utterance = Output::utterance(message, "", 0.5).unwrap();
+        // SAFETY: The fixture retains the initialized utterance while reading its string.
         assert_eq!(unsafe { utterance.speechString() }.to_string(), message);
+        // SAFETY: The initialized utterance is still retained during the rate query.
         assert_eq!(unsafe { utterance.rate() }, 0.25);
         assert!(Output::utterance(message, "missing-fixture", 1.0).is_err());
         if let Some(voice) = installed.get(1) {
             let utterance = Output::utterance(message, &voice.id, 1.0).unwrap();
+            // SAFETY: The configured utterance remains live while retrieving its voice.
             let selected = unsafe { utterance.voice() }.unwrap();
+            // SAFETY: The selected voice is retained for the identifier query.
             assert_eq!(unsafe { selected.identifier() }.to_string(), voice.id);
+            // SAFETY: The selected voice is retained for the language query.
             assert_eq!(unsafe { selected.language() }.to_string(), voice.locale);
         }
         crate::i18n::activate(None);

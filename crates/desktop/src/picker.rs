@@ -15,6 +15,7 @@ pub(super) fn choose(prompt: &'static str, directories: bool) -> Result<Option<P
     ) -> Result<Option<PathBuf>, String> {
         // AppKit confines panels to the main thread. The selected NSURL owns the
         // file-system representation until we copy the path into a Rust PathBuf.
+        // SAFETY: The marker proves main-thread access. The URL owns the C string until the path copy completes.
         unsafe {
             let panel = NSOpenPanel::openPanel(mtm);
             panel.setMessage(Some(&NSString::from_str(prompt)));
@@ -42,6 +43,7 @@ pub(super) fn choose(prompt: &'static str, directories: bool) -> Result<Option<P
 pub(super) fn save(prompt: &str, filename: &str) -> Result<Option<PathBuf>, String> {
     fn show(mtm: MainThreadMarker, prompt: &str, filename: &str) -> Result<Option<PathBuf>, String> {
         // As the open panel: AppKit confines the panel to the main thread.
+        // SAFETY: The main-thread panel and its retained URL outlive the borrowed file-system representation.
         unsafe {
             let panel = NSSavePanel::savePanel(mtm);
             panel.setMessage(Some(&NSString::from_str(prompt)));

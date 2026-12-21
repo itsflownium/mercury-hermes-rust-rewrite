@@ -62,36 +62,28 @@ fn user_messages() -> Vec<Value> {
     vec![json!({"role":"user","content":"Hello"})]
 }
 
-static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-struct EnvVar {
-    key: &'static str,
-    previous: Option<std::ffi::OsString>,
-}
-
-impl EnvVar {
-    fn set(key: &'static str, value: &str) -> Self {
-        let previous = std::env::var_os(key);
-        unsafe { std::env::set_var(key, value) };
-        Self { key, previous }
+// Give each case a private environment before the test process starts.
+// A mutex around set_var cannot protect other threads reading the environment.
+fn provider_case(case: &str, vars: &[(&str, &str)], check: impl FnOnce()) {
+    const FIXTURE: &str = "MERCURY_PROVIDER_TEST_CASE";
+    let thread = std::thread::current();
+    let name = thread.name().unwrap();
+    let tag = format!("{name}/{case}");
+    if let Ok(selected) = std::env::var(FIXTURE) {
+        if selected == tag { check(); }
+        return;
     }
-
-    fn remove(key: &'static str) -> Self {
-        let previous = std::env::var_os(key);
-        unsafe { std::env::remove_var(key) };
-        Self { key, previous }
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    for key in ["MERCURY_PROVIDER_KIND", "MERCURY_MODEL", "MERCURY_API_KEY", "MERCURY_BASE_URL",
+        "MERCURY_COMMANDCODE_ZDR", "CMD_ZDR", "COMMAND_CODE_API_KEY", "OPENCODE_GO_API_KEY"] {
+        command.env_remove(key);
+        if let Some(legacy) = crate::environment::legacy(key) { command.env_remove(legacy); }
     }
-}
-
-impl Drop for EnvVar {
-    fn drop(&mut self) {
-        unsafe {
-            match self.previous.take() {
-                Some(value) => std::env::set_var(self.key, value),
-                None => std::env::remove_var(self.key),
-            }
-        }
-    }
+    let output = command.args(["--exact",name,"--nocapture"]).env(FIXTURE,tag)
+        .envs(vars.iter().copied()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success() && stdout.contains("test result: ok. 1 passed"),
+        "{case} failed: {stdout} {}", String::from_utf8_lossy(&output.stderr));
 }
 
 #[test]
@@ -103,42 +95,45 @@ fn provider_kinds_keep_their_wire_names() {
 
 #[test]
 fn provider_config_takes_the_explicit_environment_keys() {
-    let _env = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let _kind = EnvVar::set("MERCURY_PROVIDER_KIND", "opencode_go");
-    let _model = EnvVar::set("MERCURY_MODEL", "kimi-k3");
-    let _key = EnvVar::set("MERCURY_API_KEY", "explicit-fixture-key");
-    let _base = EnvVar::remove("MERCURY_BASE_URL");
-    let _official = EnvVar::set("OPENCODE_GO_API_KEY", "official-fixture-key");
-    let config = Config::from_profile_env(None);
-    assert_eq!(config.kind, ProviderKind::OpenCodeGo);
-    assert_eq!(config.base_url, OPENCODE_GO);
-    assert_eq!(config.model, "kimi-k3");
-    assert_eq!(config.api_key, "explicit-fixture-key");
+    provider_case("config", &[
+        ("MERCURY_PROVIDER_KIND", "opencode_go"),
+        ("MERCURY_MODEL", "kimi-k3"),
+        ("MERCURY_API_KEY", "explicit-fixture-key"),
+        ("OPENCODE_GO_API_KEY", "official-fixture-key"),
+    ], || {
+        let config = Config::from_profile_env(None);
+        assert_eq!(config.kind, ProviderKind::OpenCodeGo);
+        assert_eq!(config.base_url, OPENCODE_GO);
+        assert_eq!(config.model, "kimi-k3");
+        assert_eq!(config.api_key, "explicit-fixture-key");
+    });
 }
 
 #[test]
 fn cliproxyapi_environment_selects_the_plugin_and_its_settings() {
-    let _env = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let _kind = EnvVar::set("MERCURY_PROVIDER_KIND", "cliproxyapi");
-    let _base = EnvVar::set("MERCURY_BASE_URL", "http://127.0.0.1:1/v1");
-    let _model = EnvVar::set("MERCURY_MODEL", "fixture-model");
-    let _key = EnvVar::set("MERCURY_API_KEY", "fixture-key");
-    let _options = EnvVar::set("MERCURY_CLIPROXYAPI_SETTINGS", r#"{"management_api_key":"fixture-admin"}"#);
-    let config = Config::from_profile_env(None);
-    assert_eq!(config.kind, ProviderKind::CliProxyApi);
-    assert_eq!(config.cliproxyapi.unwrap().management_api_key, "fixture-admin");
+    provider_case("config", &[
+        ("MERCURY_PROVIDER_KIND", "cliproxyapi"),
+        ("MERCURY_BASE_URL", "http://127.0.0.1:1/v1"),
+        ("MERCURY_MODEL", "fixture-model"),
+        ("MERCURY_API_KEY", "fixture-key"),
+        ("MERCURY_CLIPROXYAPI_SETTINGS", r#"{"management_api_key":"fixture-admin"}"#),
+    ], || {
+        let config = Config::from_profile_env(None);
+        assert_eq!(config.kind, ProviderKind::CliProxyApi);
+        assert_eq!(config.cliproxyapi.unwrap().management_api_key, "fixture-admin");
+    });
 }
 
 #[test]
 fn provider_config_falls_back_to_an_official_key() {
-    let _env = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let _kind = EnvVar::remove("MERCURY_PROVIDER_KIND");
-    let _base = EnvVar::set("MERCURY_BASE_URL", OPENCODE_GO);
-    let _key = EnvVar::remove("MERCURY_API_KEY");
-    let _official = EnvVar::set("OPENCODE_GO_API_KEY", "official-fixture-key");
-    let config = Config::from_profile_env(None);
-    assert_eq!(config.kind, ProviderKind::Auto);
-    assert_eq!(config.api_key, "official-fixture-key");
+    provider_case("config", &[
+        ("MERCURY_BASE_URL", OPENCODE_GO),
+        ("OPENCODE_GO_API_KEY", "official-fixture-key"),
+    ], || {
+        let config = Config::from_profile_env(None);
+        assert_eq!(config.kind, ProviderKind::Auto);
+        assert_eq!(config.api_key, "official-fixture-key");
+    });
 }
 
 #[test]
@@ -3233,12 +3228,7 @@ mod commandcode_tests {
         }));
         let (base, server) = serve(router).await;
         let options = crate::models::GenerationOptions { zdr: true, ..Default::default() };
-        // Building a Command Code provider consults the headless ZDR env, so serialize the build
-        // with the tests that mutate it; the lock is released before the request.
-        let provider = {
-            let _env = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-            Provider::new_with_options(cc_config(format!("{base}/provider/v1")), options.clone()).unwrap()
-        };
+        let provider = Provider::new_with_options(cc_config(format!("{base}/provider/v1")), options.clone()).unwrap();
         let error = provider.stream_with_tools(user_messages(), &[], |_| Ok(())).await.unwrap_err();
         let text = format!("{error:#}");
         assert!(text.contains("no ZDR-capable upstream"), "{text}");
@@ -3491,72 +3481,62 @@ mod commandcode_tests {
 
     #[test]
     fn commandcode_zdr_env_parses_every_truthy_and_falsy_spelling() {
-        let _env = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-        let _cmd = EnvVar::remove("CMD_ZDR");
-        for value in ["1", "true", "on", " true "] {
-            let _mercury = EnvVar::set("MERCURY_COMMANDCODE_ZDR", value);
-            assert_eq!(commandcode_zdr_env(), Some(true), "{value}");
+        for (value, expected) in [("1", Some(true)), ("true", Some(true)), ("on", Some(true)), (" true ", Some(true)),
+            ("0", Some(false)), ("false", Some(false)), ("off", Some(false)), ("junk", None)] {
+            provider_case(value, &[("MERCURY_COMMANDCODE_ZDR", value)], || {
+                assert_eq!(commandcode_zdr_env(), expected, "{value}");
+            });
         }
-        for value in ["0", "false", "off"] {
-            let _mercury = EnvVar::set("MERCURY_COMMANDCODE_ZDR", value);
-            assert_eq!(commandcode_zdr_env(), Some(false), "{value}");
-        }
-        let _mercury = EnvVar::set("MERCURY_COMMANDCODE_ZDR", "junk");
-        assert_eq!(commandcode_zdr_env(), None, "unrecognized values leave the default alone");
-        let _mercury = EnvVar::remove("MERCURY_COMMANDCODE_ZDR");
-        assert_eq!(commandcode_zdr_env(), None);
-        let _cmd = EnvVar::set("CMD_ZDR", "on");
-        assert_eq!(commandcode_zdr_env(), Some(true), "falls back to CMD_ZDR");
+        provider_case("absent", &[], || assert_eq!(commandcode_zdr_env(), None));
+        provider_case("fallback", &[("CMD_ZDR", "on")], || assert_eq!(commandcode_zdr_env(), Some(true)));
     }
 
     #[test]
     fn commandcode_zdr_defaults_on_from_env() {
-        let _env = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-        let _kind = EnvVar::set("MERCURY_PROVIDER_KIND", "commandcode");
-        let _model = EnvVar::set("MERCURY_MODEL", "claude-sonnet-5-5");
-        let _key = EnvVar::remove("MERCURY_API_KEY");
-        let _base = EnvVar::remove("MERCURY_BASE_URL");
-        let _official = EnvVar::set("COMMAND_CODE_API_KEY", "cc-env-key");
-        let _cmd = EnvVar::remove("CMD_ZDR");
-        let _mercury = EnvVar::remove("MERCURY_COMMANDCODE_ZDR");
-        let config = Config::from_profile_env(None);
-        assert_eq!(config.kind, ProviderKind::CommandCode);
-        assert_eq!(config.api_key, "cc-env-key");
-        let provider = Provider::new_with_options(config, crate::models::GenerationOptions::default()).unwrap();
-        assert!(provider.options().zdr);
-
-        for env_choice in [false, true] {
-            let _choice = EnvVar::set("MERCURY_COMMANDCODE_ZDR", if env_choice { "1" } else { "0" });
+        let vars = [("MERCURY_PROVIDER_KIND", "commandcode"), ("MERCURY_MODEL", "claude-sonnet-5-5"), ("COMMAND_CODE_API_KEY", "cc-env-key")];
+        provider_case("default", &vars, || {
             let config = Config::from_profile_env(None);
-            let provider = Provider::new_with_options(config.clone(), crate::models::GenerationOptions::default()).unwrap();
-            assert_eq!(provider.options().zdr, env_choice);
+            assert_eq!(config.kind, ProviderKind::CommandCode);
+            assert_eq!(config.api_key, "cc-env-key");
+            let provider = Provider::new_with_options(config, crate::models::GenerationOptions::default()).unwrap();
+            assert!(provider.options().zdr);
+        });
+        for env_choice in [false, true] {
+            let value = if env_choice { "1" } else { "0" };
+            let mut settings = vars.to_vec();
+            settings.push(("MERCURY_COMMANDCODE_ZDR", value));
+            provider_case(value, &settings, || {
+                let config = Config::from_profile_env(None);
+                let provider = Provider::new_with_options(config.clone(), crate::models::GenerationOptions::default()).unwrap();
+                assert_eq!(provider.options().zdr, env_choice);
 
-            // Loading the same connection from disk never inherits the environment's posture.
-            let home = tempfile::tempdir().unwrap();
-            let store = crate::credentials::EndpointStore::open(home.path()).unwrap();
-            let id = store.save(None, "Saved Command Code", &config).unwrap().id;
-            store.set_route(&id, Some(&crate::models::NativeRoute {
-                protocol: Some("messages".into()),
-                zdr: !env_choice,
-                ..Default::default()
-            })).unwrap();
-            let mut options = crate::models::GenerationOptions::default();
-            options.set_native_route(&store.native_route(&id).unwrap().unwrap());
-            let saved = Provider::new_with_options(store.config(&id).unwrap(), options).unwrap();
-            let request = saved.post(saved.endpoint(), &json!({}), "application/json", "fixture-key").build().unwrap();
-            assert_eq!(request.headers().contains_key("x-cmd-zdr"), !env_choice);
+                // Loading the same connection from disk never inherits the environment's posture.
+                let home = tempfile::tempdir().unwrap();
+                let store = crate::credentials::EndpointStore::open(home.path()).unwrap();
+                let id = store.save(None, "Saved Command Code", &config).unwrap().id;
+                store.set_route(&id, Some(&crate::models::NativeRoute {
+                    protocol: Some("messages".into()),
+                    zdr: !env_choice,
+                    ..Default::default()
+                })).unwrap();
+                let mut options = crate::models::GenerationOptions::default();
+                options.set_native_route(&store.native_route(&id).unwrap().unwrap());
+                let saved = Provider::new_with_options(store.config(&id).unwrap(), options).unwrap();
+                let request = saved.post(saved.endpoint(), &json!({}), "application/json", "fixture-key").build().unwrap();
+                assert_eq!(request.headers().contains_key("x-cmd-zdr"), !env_choice);
+            });
         }
     }
 
     #[test]
     fn commandcode_headless_default_model_is_documented() {
-        let _env = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-        let _kind = EnvVar::set("MERCURY_PROVIDER_KIND", "commandcode");
-        let _model = EnvVar::remove("MERCURY_MODEL");
-        let _base = EnvVar::remove("MERCURY_BASE_URL");
-        let config = Config::from_profile_env(None);
-        assert_eq!(config.base_url, COMMANDCODE);
-        assert_eq!(config.model, "deepseek/deepseek-v4.1-flash");
+        provider_case("config", &[
+            ("MERCURY_PROVIDER_KIND", "commandcode"),
+        ], || {
+            let config = Config::from_profile_env(None);
+            assert_eq!(config.base_url, COMMANDCODE);
+            assert_eq!(config.model, "deepseek/deepseek-v4.1-flash");
+        });
     }
 }
 

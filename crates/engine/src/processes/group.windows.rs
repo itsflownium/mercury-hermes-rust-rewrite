@@ -209,6 +209,7 @@ mod tests {
         command.wrap(GroupKillOnDrop);
         let child = command.spawn().expect("spawn sleeper");
         let pid = child.id().expect("leader pid");
+        // SAFETY: This is the spawned child's PID. Only synchronization access is requested.
         let wait_handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }
             .expect("open wait handle before drop");
         assert_ne!(
@@ -219,6 +220,7 @@ mod tests {
         drop(child);
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let waited = loop {
+            // SAFETY: The owned wait handle remains open throughout the bounded wait.
             let result = unsafe { WaitForSingleObject(wait_handle, 100) };
             if result == WAIT_OBJECT_0 {
                 break true;

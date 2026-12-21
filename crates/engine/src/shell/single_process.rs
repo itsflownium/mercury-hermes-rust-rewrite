@@ -26,13 +26,16 @@ pub(super) struct Limit {
 impl CommandWrapper for Limit {
     fn pre_spawn(&mut self, command: &mut Command, _core: &CommandWrap) -> io::Result<()> {
         command.creation_flags((CREATE_NO_WINDOW | CREATE_SUSPENDED).0);
+        // SAFETY: Both optional pointer arguments are absent, creating an unnamed job.
         let handle = unsafe { CreateJobObjectW(None, None) }?;
         // The unnamed job handle is owned here and is never inherited.
+        // SAFETY: A successful creation transfers one new handle to this sole owner.
         let job = unsafe { OwnedHandle::from_raw_handle(handle.0) };
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         info.BasicLimitInformation.LimitFlags =
             JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         info.BasicLimitInformation.ActiveProcessLimit = 1;
+        // SAFETY: The typed job-limit structure and handle remain valid through the synchronous call.
         unsafe {
             SetInformationJobObject(
                 handle,
@@ -59,6 +62,7 @@ impl CommandWrapper for Limit {
             .raw_handle()
             .ok_or_else(|| io::Error::other("Missing Git process"))?;
         // process-wrap runs post_spawn before JobObject::wrap_child resumes the child.
+        // SAFETY: The job and child own both borrowed handles for the duration of assignment.
         unsafe { AssignProcessToJobObject(HANDLE(handle.as_raw_handle()), HANDLE(child_handle)) }?;
         Ok(())
     }

@@ -225,6 +225,7 @@ async fn deliver(body:&str,mute:bool)->Result<(),String>{
         document.LoadXml(&HSTRING::from(xml.as_str())).map_err(|e|e.to_string())?;
         let mut key=ptr::null_mut();
         let app=wide(OsStr::new(&format!("Software\\Classes\\AppUserModelId\\{APP_ID}")));
+        // SAFETY: The registry strings are NUL-terminated UTF-16. The output key and data buffers remain live through the writes.
         unsafe{
             let status=RegCreateKeyExW(HKEY_CURRENT_USER,app.as_ptr(),0,ptr::null(),REG_OPTION_NON_VOLATILE,KEY_SET_VALUE,ptr::null(),&mut key,ptr::null_mut());
             if status!=0{return Err(std::io::Error::from_raw_os_error(status as i32).to_string())}
@@ -253,6 +254,7 @@ async fn deliver(body:&str,mute:bool)->Result<(),String>{
     // Objective-C objects and blocks are created and registered in synchronous
     // scopes. Only the owned Rust channels cross suspension points.
     let (send,auth)=async_channel::bounded(1);
+    // SAFETY: The copied completion block owns the sender and only borrows the optional NSError during the callback.
     unsafe{
         if NSBundle::mainBundle().bundleIdentifier().is_none(){return Err(tr("Open the packaged Mercury app to send macOS notifications.").into());}
         let callback=RcBlock::new(move|granted:Bool,error:*mut NSError|{
@@ -263,6 +265,7 @@ async fn deliver(body:&str,mute:bool)->Result<(),String>{
     }
     auth.recv().await.map_err(|_|tr("Notification authorization was interrupted"))??;
     let (send,delivered)=async_channel::bounded(1);
+    // SAFETY: The request retains its notification content and the strings are valid through submission.
     unsafe{
         let content=UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str("Mercury"));content.setBody(&NSString::from_str(body));

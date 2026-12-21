@@ -1208,9 +1208,11 @@ mod keychain {
     const NOT_FOUND: i32 = -25300;
     fn string(reference: CFStringRef) -> CFString {
         // These framework-owned constants remain alive for the process lifetime.
+        // SAFETY: Callers pass only process-lifetime Security framework constants, retained here under the Get rule.
         unsafe { CFString::wrap_under_get_rule(reference) }
     }
     fn query(namespace: &str, account: &str) -> Vec<(CFString, CFType)> {
+        // SAFETY: All kSec symbols here are framework-owned CFString constants.
         unsafe {
             vec![
                 (
@@ -1236,6 +1238,7 @@ mod keychain {
             let value = pairs.iter().find(|(name, _)| *name == string(key)).unwrap().1.clone();
             value.downcast_into::<CFString>().unwrap().to_string()
         };
+        // SAFETY: Both field selectors are process-lifetime CFString constants from Security.
         unsafe {
             assert_eq!(field(kSecAttrService), service);
             assert_eq!(field(kSecAttrAccount), account);
@@ -1256,6 +1259,7 @@ mod keychain {
     }
     pub fn read(namespace: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         let mut pairs = query(namespace, account);
+        // SAFETY: These query keys and the match-limit value are valid framework CFString constants.
         unsafe {
             pairs.push((string(kSecReturnData), CFBoolean::true_value().as_CFType()));
             pairs.push((
@@ -1265,8 +1269,10 @@ mod keychain {
         }
         let query = CFDictionary::from_CFType_pairs(&pairs);
         let mut result: CFTypeRef = ptr::null();
+        // SAFETY: The dictionary stays alive and the result slot is writable for the synchronous query.
         let code = unsafe { SecItemCopyMatching(query.as_concrete_TypeRef(), &mut result) };
         // Even unexpected error results must release the framework-owned object.
+        // SAFETY: A non-null Copy result transfers exactly one owned CF reference.
         let result = (!result.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(result) });
         if code == NOT_FOUND { return Ok(None); }
         status(code)?;
@@ -1281,20 +1287,24 @@ mod keychain {
     pub fn write(namespace: &str, account: &str, secret: &[u8], edit: bool) -> Result<(), String> {
         let mut pairs = query(namespace, account);
         let value = CFData::from_buffer(secret);
+        // SAFETY: The constant key is valid and the CFData value remains retained by the update dictionary.
         let data = unsafe { (string(kSecValueData), value.as_CFType()) };
         let code = if edit {
             let query = CFDictionary::from_CFType_pairs(&pairs);
             let update = CFDictionary::from_CFType_pairs(&[data]);
+            // SAFETY: Both dictionaries own their entries for the duration of SecItemUpdate.
             unsafe { SecItemUpdate(query.as_concrete_TypeRef(), update.as_concrete_TypeRef()) }
         } else {
             pairs.push(data);
             let attributes = CFDictionary::from_CFType_pairs(&pairs);
+            // SAFETY: The attributes own all values and the API accepts a null result when none is requested.
             unsafe { SecItemAdd(attributes.as_concrete_TypeRef(), ptr::null_mut()) }
         };
         status(code)
     }
     pub fn remove(namespace: &str, account: &str) -> Result<(), String> {
         let query = CFDictionary::from_CFType_pairs(&query(namespace, account));
+        // SAFETY: The query and its entries remain live until SecItemDelete returns.
         let code = unsafe { SecItemDelete(query.as_concrete_TypeRef()) };
         // A prior successful delete whose metadata commit failed is retryable.
         if code == NOT_FOUND {
@@ -1361,6 +1371,7 @@ mod keychain {
     impl Drop for Credential {
         fn drop(&mut self) {
             // CredReadW returns a writable allocation owned by CredFree.
+            // SAFETY: This guard exclusively owns the CredReadW allocation through wiping and the single CredFree call.
             unsafe {
                 if !self.0.is_null() {
                     let value = &mut *self.0;
@@ -1380,8 +1391,10 @@ mod keychain {
     }
     fn lookup(target: &[u16]) -> Result<Option<Credential>, String> {
         let mut credential = ptr::null_mut();
+        // SAFETY: The target is NUL-terminated and the output pointer is writable until CredReadW returns.
         let success = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) };
         if success == 0 {
+            // SAFETY: Read this thread's last error immediately after the failed CredReadW.
             let code = unsafe { GetLastError() };
             if code == ERROR_NOT_FOUND {
                 return Ok(None);
@@ -1396,6 +1409,7 @@ mod keychain {
     pub fn read(namespace: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         let target = target(namespace, account);
         let Some(credential) = lookup(&target)? else { return Ok(None) };
+        // SAFETY: Lookup rejects null. The credential guard keeps the allocation live while borrowed.
         let value = unsafe { &*credential.0 };
         if value.CredentialBlobSize as usize > MAX_SECRET_BYTES {
             return Err(tr("This saved credential exceeds the Windows size limit.").into());
@@ -1408,6 +1422,7 @@ mod keychain {
         }
         // The allocation remains owned by `credential` until after the copy.
         Ok(Some(Zeroizing::new(
+            // SAFETY: The checked size and non-null blob refer to the live CredReadW allocation until the copy finishes.
             unsafe {
                 slice::from_raw_parts(value.CredentialBlob, value.CredentialBlobSize as usize)
             }
@@ -1443,7 +1458,9 @@ mod keychain {
             UserName: username.as_mut_ptr(),
             ..CREDENTIALW::default()
         };
+        // SAFETY: All backing buffers, including the NUL-terminated target, live through the synchronous write.
         if unsafe { CredWriteW(&credential, 0) } == 0 {
+            // SAFETY: Read the current thread's error immediately after CredWriteW failed.
             Err(error(unsafe { GetLastError() }))
         } else {
             Ok(())
@@ -1451,7 +1468,9 @@ mod keychain {
     }
     pub fn remove(namespace: &str, account: &str) -> Result<(), String> {
         let target = target(namespace, account);
+        // SAFETY: The NUL-terminated UTF-16 target stays live during deletion.
         if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
+            // SAFETY: Read the thread-local error immediately after the failed deletion.
             let code = unsafe { GetLastError() };
             if code == ERROR_NOT_FOUND {
                 Ok(())

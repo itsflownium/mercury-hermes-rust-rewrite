@@ -97,6 +97,7 @@ fn name(id: u32) -> Result<String, String> {
     if !routing::valid_name_response(status, name.is_null(), bytes) {
         return Err(LIST_ERROR.into());
     }
+    // SAFETY: Core Audio returns an owned CFString for the name. Status, pointer and output size were checked above.
     Ok(unsafe { CFString::wrap_under_create_rule(name) }.to_string())
 }
 
