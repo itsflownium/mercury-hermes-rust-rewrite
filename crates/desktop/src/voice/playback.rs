@@ -291,7 +291,7 @@ impl Mercury {
         })
     }
 
-    pub(super) fn voices_discovered(&mut self, scan: discovery::Scan) -> Task<Message> {
+    pub(super) fn voices_discovered(&mut self, scan: discovery::Scan<Voice>) -> Task<Message> {
         if self.voice.discovery != Discovery::Loading {
             return Task::none();
         }
@@ -322,7 +322,7 @@ impl Mercury {
     }
 }
 
-async fn installed() -> discovery::Scan {
+async fn installed() -> discovery::Scan<Voice> {
     #[cfg(target_os = "macos")]
     let scan = async {
         tokio::task::spawn_blocking(|| objc2::rc::autoreleasepool(|_| mac::voices()))

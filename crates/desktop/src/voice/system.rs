@@ -48,7 +48,7 @@ fn powershell(path: PathBuf, script: &str) -> Command {
     command
 }
 
-pub(super) async fn voices() -> discovery::Scan {
+pub(super) async fn voices() -> discovery::Scan<Voice> {
     let Some(path) = program() else {
         // A missing Windows host cannot establish which voices are installed.
         #[cfg(target_os = "windows")]

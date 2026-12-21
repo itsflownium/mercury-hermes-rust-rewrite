@@ -36,7 +36,7 @@ const fn platform_dictation_unavailable() -> Option<&'static str> {
 #[derive(Clone)]
 pub(super) enum Action {
     FirstFrame(iced::window::Id),
-    Discovered(discovery::Scan),
+    Discovered(discovery::Scan<Voice>),
     Devices(devices::Change),
     Record,
     StopRecord,

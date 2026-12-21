@@ -1,6 +1,6 @@
 //! Voice discovery can start on demand before the main window draws.
 //! An unsuccessful scan tells us nothing about which voices are installed.
-use super::{Voice, tr};
+use crate::i18n::tr;
 use iced::{Subscription, window};
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ impl Failure {
     }
 }
 
-pub(crate) type Scan = Result<Vec<Voice>, Failure>;
+pub(crate) type Scan<T> = Result<Vec<T>, Failure>;
 
 pub(super) fn first_redraw(already_seen: bool) -> Subscription<window::Id> {
     if already_seen {
@@ -42,7 +42,7 @@ pub(super) fn first_redraw(already_seen: bool) -> Subscription<window::Id> {
     })
 }
 
-pub(super) async fn bounded(scan: impl Future<Output = Scan>, limit: Duration) -> Scan {
+pub(super) async fn bounded<T>(scan: impl Future<Output = Scan<T>>, limit: Duration) -> Scan<T> {
     tokio::time::timeout(limit, scan)
         .await
         .map_err(|_| Failure::TimedOut)?
@@ -54,18 +54,18 @@ mod tests {
 
     #[tokio::test]
     async fn timeout_failure_and_a_successful_empty_scan_are_distinct() {
-        let slow = std::future::pending::<Scan>();
+        let slow = std::future::pending::<Scan<()>>();
         assert_eq!(
             bounded(slow, Duration::from_millis(1)).await,
             Err(Failure::TimedOut)
         );
         let failed = async { Err(Failure::Unavailable) };
         assert_eq!(
-            bounded(failed, Duration::from_secs(1)).await,
+            bounded::<()>(failed, Duration::from_secs(1)).await,
             Err(Failure::Unavailable)
         );
         assert_eq!(
-            bounded(async { Ok(vec![]) }, Duration::from_secs(1)).await,
+            bounded::<()>(async { Ok(vec![]) }, Duration::from_secs(1)).await,
             Ok(vec![])
         );
     }
