@@ -156,10 +156,8 @@ impl Shared {
                 .ok_or_else(|| RpcError::new(4001, "untrusted_submitter", "A member submission needs a verified sign-in"))?
                 .identity()
                 .clone();
-            (
-                format!("teams:{}:{submission_id}", actor.member()),
-                Some(Submitter { member: actor.member().to_string(), identity }),
-            )
+            let input_id = format!("teams:{}:{submission_id}", actor.member());
+            (input_id, Some(Submitter { member: actor.member().to_string(), identity }))
         } else {
             (submission_id.clone(), None)
         };
@@ -167,7 +165,7 @@ impl Shared {
             return Err(RpcError::invalid("Invalid background submission"));
         }
         let origin = AdmissionOrigin::Background {
-            unattended: false, scheduled_route: None, submitter, caller: Some(peer.effect_actor()),
+            unattended: false, scheduled_route: None, submitter, client: Some(peer),
         };
         let receipt = self.admit(session, text, Vec::new(), Some(input_id), true, origin, None).await?;
         let mut result = if peer.canonical {
@@ -183,7 +181,7 @@ impl Shared {
         if !mercury_engine::text::valid_prompt(&text) || submission_id.is_empty() || submission_id.len() > 256 {
             return Err(RpcError::invalid("Invalid background submission"));
         }
-        let origin = AdmissionOrigin::Background { unattended, scheduled_route, submitter, caller: None };
+        let origin = AdmissionOrigin::Background { unattended, scheduled_route, submitter, client: None };
         self.admit(session, text, Vec::new(), Some(submission_id), true, origin, None).await
     }
 
@@ -240,11 +238,11 @@ impl Receipt {
         ))
     }
 
-    pub(super) fn check_retry(&self, candidate: &Receipt, view: &View) -> Result<(), RpcError> {
+    pub(super) fn check_retry(&self, candidate: &Receipt, view: &View, local_background: bool) -> Result<(), RpcError> {
         if !view.authority.route.matches_receipt(self) {
             return Err(stale_route(view));
         }
-        if !self.matches_submission(candidate) {
+        if !self.matches_submission(candidate, local_background) {
             return Err(RpcError::new(
                 4001,
                 "admission_conflict",

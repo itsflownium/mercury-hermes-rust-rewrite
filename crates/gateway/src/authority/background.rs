@@ -15,13 +15,6 @@ pub(crate) struct Submitter {
 }
 
 impl AdmissionOrigin<'_> {
-    pub(super) fn delegated_by(&self) -> Option<EffectActor> {
-        match self {
-            Self::Background { caller, .. } => caller.clone(),
-            _ => None,
-        }
-    }
-
     /// The member a delegated submission speaks for, recorded with the receipt so the
     /// claim can recheck the permission it was admitted under.
     pub(super) fn submitter(&self) -> Option<Submitter> {

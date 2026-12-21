@@ -4,7 +4,8 @@ use crate::owner;
 use anyhow::{Context, Result, ensure};
 use mercury_library::{Library, memory_plugin::MemoryPlugin};
 use reliquary_governance::{PolicyCatalog, ProfileId, ScopeId, VerifiedIdentity};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// An optional protocol adapter. Core authenticates each mounted request
 /// and supplies a scoped `RunClient` after validating the profile.
@@ -54,6 +55,31 @@ pub enum WorkerReport {
 
 type InitializeTeams =
     fn(&Path, &str, VerifiedIdentity, ProfileId, ScopeId) -> Result<PolicyCatalog>;
+
+/// One rendered document page: the 1-based page number and the image file the
+/// document plugin wrote under the gateway's staging directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedPage {
+    pub page: u32,
+    pub path: PathBuf,
+}
+
+/// A static failure message from the document plugin. Renderer output and
+/// paths never reach error text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DocumentRenderError {
+    pub message: &'static str,
+}
+
+/// Rendering entry points supplied by the stock document plugin.
+#[derive(Clone, Copy)]
+pub struct DocumentPlugin {
+    /// Whether a PDF page renderer is available, checked without running a process.
+    pub available: fn() -> bool,
+    /// Render pages `first_page..=last_page` of `pdf` as PNG files under `dir`.
+    pub render:
+        fn(&Path, &Path, u32, u32, Duration) -> Result<Vec<RenderedPage>, DocumentRenderError>,
+}
 
 /// Policy storage entry points supplied by the stock Teams plugin.
 #[derive(Clone, Copy)]

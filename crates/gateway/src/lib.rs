@@ -270,6 +270,7 @@ pub struct GatewayConfig {
     pub teams_plugin: Option<stock_plugins::TeamsPlugin>,
     pub worker_plugin: Option<stock_plugins::WorkerPlugin>,
     pub run_adapter: Option<stock_plugins::RunAdapter>,
+    pub document_plugin: Option<stock_plugins::DocumentPlugin>,
     pub optimization_plugin: Option<OptimizationPlugin>,
     pub messaging_audio: Option<Arc<dyn messaging::AudioService>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -301,6 +302,7 @@ impl GatewayConfig {
             teams_plugin: None,
             worker_plugin: None,
             run_adapter: None,
+            document_plugin: None,
             optimization_plugin: None,
             messaging_audio: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -650,6 +652,7 @@ impl Gateway {
             optimization_plugin: config.optimization_plugin,
             worker_plugin: config.worker_plugin,
             run_adapter: config.run_adapter,
+            document_plugin: config.document_plugin,
             token: config.token,
             address,
             listen: bound,
@@ -865,6 +868,7 @@ struct Shared {
     optimization_plugin: Option<OptimizationPlugin>,
     worker_plugin: Option<stock_plugins::WorkerPlugin>,
     run_adapter: Option<stock_plugins::RunAdapter>,
+    document_plugin: Option<stock_plugins::DocumentPlugin>,
     authority_epoch: u64,
     hosted_rooms: bool,
     profile_id: String,
@@ -1410,13 +1414,6 @@ impl Approval {
     fn tool_is_live(&self) -> bool {
         matches!(&self.action, ApprovalAction::Tool(answer) if !answer.is_closed())
             && self.deadline.live()
-    }
-
-    /// Whether this approval belongs to the given actor and turn.
-    fn settles(&self, settler: &EffectActor, profile: &str, session: &str, generation: u64) -> bool {
-        self.identity.as_ref().is_none_or(|identity| {
-            identity.admit_settlement(settler, profile, session, generation).is_ok()
-        })
     }
 
     fn decline(&self) {
@@ -2053,8 +2050,28 @@ impl Shared {
             })
     }
 
+    fn discover(&self, peer: &Peer) -> Value {
+        let protocols = if peer.scoped() { vec![PROTOCOL] } else { vec!["legacy", PROTOCOL] };
+        let methods: Vec<_> = static_methods()
+            .filter(|method| self.discovers_static_method(method))
+            .filter(|method| peer.member.is_none_or(|actor| self.member_discovers(&actor, method)))
+            .map(str::to_owned)
+            .chain(self.messaging.stock_methods().into_iter().filter(|_| peer.member.is_none()))
+            .chain(self.worker_methods(peer).iter().copied().map(str::to_owned))
+            .filter(|method| peer.advertises(method)).filter(|method| self.allows_method(peer, method)).collect();
+        let mut result = json!({"implementation":"mercury","version":env!("CARGO_PKG_VERSION"),"protocols":protocols,
+            "methods":methods,"limitations":["one running turn per session","event replay is bounded to the current process"]});
+        if methods.iter().any(|method| method == "pdf.attach") {
+            result["pdf.attach"] = json!({"max_inline_bytes":methods::PDF_INLINE_MAX_BYTES,
+                "max_path_bytes":methods::PDF_MAX_BYTES});
+        }
+        result
+    }
+
     fn discovers_static_method(&self, method: &str) -> bool {
-        self.auth.teams.installed() || !teams::METHODS.contains(&method)
+        (self.auth.teams.installed() || !teams::METHODS.contains(&method))
+            && (method != "pdf.attach"
+                || self.document_plugin.is_some_and(|plugin| (plugin.available)()))
     }
 
     async fn worker_or_profile_method(
@@ -2138,18 +2155,7 @@ impl Shared {
                 }
                 Ok(result)
             },
-            "rpc.discover" => {
-                let protocols = if peer.scoped() { vec![PROTOCOL] } else { vec!["legacy", PROTOCOL] };
-                let methods: Vec<_> = static_methods()
-                    .filter(|method| self.discovers_static_method(method))
-                    .filter(|method| peer.member.is_none_or(|actor| self.member_discovers(&actor, method)))
-                    .map(str::to_owned)
-                    .chain(self.messaging.stock_methods().into_iter().filter(|_| peer.member.is_none()))
-                    .chain(self.worker_methods(peer).iter().copied().map(str::to_owned))
-                    .filter(|method| peer.advertises(method)).filter(|method| self.allows_method(peer, method)).collect();
-                Ok(json!({"implementation":"mercury","version":env!("CARGO_PKG_VERSION"),"protocols":protocols,
-                    "methods":methods,"limitations":["one running turn per session","event replay is bounded to the current process"]}))
-            }
+            "rpc.discover" => Ok(self.discover(peer)),
             "gateway.capabilities" => Ok(json!({"per_session_exclusive_submit":true,
                 "client_mcp":client_mcp_enabled(peer),
                 "hosted_room_execution":self.can_execute_hosted_rooms(peer).await})),
@@ -3420,6 +3426,7 @@ impl Shared {
                 .find(|r| r.id == admission_id)
                 .cloned()
                 .ok_or_else(|| RpcError::new(4004, "not_found", "Admission is not retained"))?;
+            receipt.check_controller(peer)?;
             if receipt.status == "terminal" {
                 return Ok(receipt.value(&self.profile_id, &id, self.authority_epoch, false));
             }
@@ -3475,6 +3482,14 @@ impl Shared {
             }
         }
         let interrupted = view.running;
+        if interrupted && !admission {
+            Self::check_active_controller(&view, peer)?;
+            // A session interrupt also parks queued work; a scoped actor may not
+            // park a different actor's admissions as a side effect.
+            for queued in view.authority.receipts.iter().filter(|r| r.status == "queued") {
+                queued.check_controller(peer)?;
+            }
+        }
         self.member_session_publication(peer.member, &summary, &[action], || {
             Self::stop_active_turn(&session, &mut view, !admission)
         })?;
@@ -3539,6 +3554,7 @@ impl Shared {
         let mut resolved = 0;
         let mut identity = Vec::new();
         {
+            let settings = lock(&session.settings);
             let mut view = lock(&session.view);
             peer.check_native_route(&view)?;
             if peer.canonical {
@@ -3569,11 +3585,16 @@ impl Shared {
                 // "The pending approval" means this actor's live tool approval; a draft
                 // review and another actor's request are answered only by id.
                 live_tool_approvals(&view.approvals)
-                    .find(|(_, approval)| approval.settles(&settler, &self.profile_id, &session_id, view.generation))
+                    .find(|(_, approval)| approval.identity.as_ref().is_some_and(|identity| {
+                        self.check_prompt_identity(&session_id, &view, settings.cwd.as_deref(), identity, &settler).is_ok()
+                    }))
                     .map(|(id, _)| id.clone()).into_iter().collect()
             };
             for id in ids {
-                if self.answer_tool_approval(&session, &session_id, &mut view, &id, choice == "once", &settler)? {
+                if self.answer_tool_approval(
+                    &session, &session_id, &mut view, settings.cwd.as_deref(),
+                    &id, choice == "once", &settler, || Ok(()),
+                )? {
                     resolved += 1;
                     continue;
                 }

@@ -1355,7 +1355,7 @@ impl Session {
                                     && !request_approval(call.clone(), events, self.settings.approval_timeout).await?
                                 {
                                     denied()
-                                } else if !attachments.authorized() || !tool_enabled_now(&self.profile_root, &call.name) {
+                                } else if !attachments.authorized() || current_tool_settings(&self.profile_root, &call.name).is_none() {
                                     (false, unavailable_tool().to_string())
                                 } else {
                                     attachment_reads.push((self.history.turns[index].entries.len(), read));
@@ -1581,10 +1581,6 @@ fn current_tool_settings(profile: &Path, name: &str) -> Option<settings::Profile
     settings::ProfileSettings::load(profile).ok().filter(|current| current.tool_enabled(name))
 }
 
-fn tool_enabled_now(profile: &Path, name: &str) -> bool {
-    current_tool_settings(profile, name).is_some()
-}
-
 fn pinned_tool_is_current(
     owner: Option<&str>, spec: Option<&Value>, live_owner: Option<&str>, live_spec: Option<&Value>,
 ) -> bool {
@@ -1627,7 +1623,7 @@ fn redact_system(system: &mut String, redact: bool, provider: &Config) {
 }
 
 async fn handle_tool(call: &ToolCall, index: usize, events: &Sender<Event>, context: &tools::Context, processes: Option<&mut processes::Registry>, memory: Option<&mut memory::MemoryStore>, mcp: &mut [mcp::Mcp], settings: &settings::ProfileSettings, profile: &Path, contract: ToolContract<'_>) -> Result<(bool, Value)> {
-    if !tool_enabled_now(profile, &call.name) { return Ok((false, unavailable_tool())); }
+    if current_tool_settings(profile, &call.name).is_none() { return Ok((false, unavailable_tool())); }
     let args: Value = match serde_json::from_str(&call.arguments) {
         Ok(Value::Object(map)) => Value::Object(map),
         _ => return Ok((false, json!({"error":"Tool arguments must be a JSON object"}))),
@@ -1644,7 +1640,7 @@ async fn handle_tool(call: &ToolCall, index: usize, events: &Sender<Event>, cont
         {
             return Ok((false, denial_result()));
         }
-        if !tool_enabled_now(profile, &call.name) {
+        if current_tool_settings(profile, &call.name).is_none() {
             return Ok((false, unavailable_tool()));
         }
         let value = managed_skill_tool::invoke(profile, &args, contract.session_id)

@@ -445,6 +445,7 @@ impl Shared {
         // work, so they stay open to any canonical peer; the boot scan settles runs.
         let changes = (method == "cron.manage" && params["action"].as_str().is_some_and(|action| action != "list"))
             || mutates_plugins(method, params)
+            || (method == "pdf.attach" && teams::actions::host_pdf_path(params))
             || (method == "cron.recover"
                 && params.get("job_id").is_none_or(|value| value.is_null())
                 && params.get("request_id").is_none_or(|value| value.is_null()));
@@ -461,7 +462,9 @@ impl Shared {
         peer: &Peer,
     ) -> RpcResult {
         // A missing method has the same error on every transport.
-        let (operation, _) = profile_registry::resolve(method).ok_or_else(|| {
+        let (operation, _) = profile_registry::resolve(method)
+            .filter(|(method, _)| *method != Method::PdfAttach || self.document_plugin.is_some())
+            .ok_or_else(|| {
             RpcError::new(
                 -32601,
                 "method_not_found",
@@ -470,6 +473,7 @@ impl Shared {
         })?;
         Self::check_profile_control(method, params, peer)?;
         match operation {
+            Method::PdfAttach => self.native_pdf_attach(params, peer).await,
             Method::SessionSearch => session_queries::search(self.library.clone(), params).await,
             Method::SessionSearchRebuild => {
                 session_queries::search_rebuild(self.library.clone(), params).await

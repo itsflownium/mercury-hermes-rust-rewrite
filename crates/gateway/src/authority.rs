@@ -82,6 +82,9 @@ pub(super) struct Receipt {
     pub(super) python_delivery: Option<python_memory::PythonDelivery>,
     #[serde(default)]
     pub(super) unattended: bool,
+    /// Distinguish new internal jobs from older RPCs that also ran as `delegated`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    internal_background: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) model_route_pinned: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +112,7 @@ pub(super) struct Receipt {
     pub(super) workspace: Option<String>,
     /// Only a workspace created under this session may move with a profile copy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(rename = "session_workspace", alias = "private_workspace")]
     private_workspace: bool,
     /// The member this background submission speaks for, recorded from the credential
     /// that submitted it. The claim rechecks it; a submission ID never proves it.
@@ -158,7 +162,53 @@ impl Receipt {
         Ok(mercury_engine::inference::ProviderRoute::new(current, self.options.provider_group.clone()))
     }
 
-    fn matches_submission(&self, candidate: &Receipt) -> bool {
+    // A legacy Teams key identifies member work but cannot prove its grant.
+    fn unverified_member_background(&self) -> bool {
+        !self.internal_background && self.submitter.is_none() && self.member_turn.is_none()
+            && matches!(&self.actor, Some(EffectActor::Producer { class }) if class == "delegated")
+            && self.input_id.as_deref().is_some_and(|id| id.starts_with("teams:"))
+    }
+
+    pub(super) fn check_controller(&self, peer: &Peer) -> Result<(), RpcError> {
+        let controller = peer.effect_actor();
+        let allowed = match self.effect_actor() {
+            Some(actor) => actor.admit_controller(&controller).is_ok(),
+            None => matches!(controller, EffectActor::Operator { .. }),
+        };
+        if !allowed {
+            return Err(RpcError::new(4403, "permission_denied", "This client cannot control that admission"));
+        }
+        Ok(())
+    }
+
+    fn legacy_background_rpc(&self) -> bool {
+        // Old RPCs and manual, unpinned cron runs shared the delegated actor.
+        // Never recover a producer's key, a member's namespace or a group child.
+        !self.internal_background && !self.unattended && self.model_route_pinned == Some(false)
+            && self.group.as_ref().is_none_or(|group| group.first)
+            && self.input_id.as_deref().is_some_and(|id| {
+                !id.starts_with("cron:") && !id.starts_with("webhook:") && !id.starts_with("teams:")
+            })
+    }
+
+    fn matches_submission(&self, candidate: &Receipt, local_background: bool) -> bool {
+        // Replaying an id is not supervision: even an operator cannot adopt
+        // somebody else's key. Pre-identity receipts are recoverable by the
+        // profile owner or by the authenticated producer on its original route.
+        let same_actor = match self.effect_actor() {
+            // Only the local owner retrying prompt.background can recover an
+            // old RPC. Return the original receipt without changing its actor.
+            Some(EffectActor::Producer { class }) if class == "delegated"
+                && matches!(candidate.effect_actor(), Some(EffectActor::Operator { account: None }))
+                && local_background
+                => self.legacy_background_rpc(),
+            Some(actor) => candidate.effect_actor() == Some(actor),
+            None => matches!(candidate.effect_actor(), None | Some(EffectActor::Operator { .. } | EffectActor::Producer { .. }))
+                || self.peer_admission.is_some() && self.peer_admission == candidate.peer_admission,
+        };
+        if !same_actor {
+            return false;
+        }
         let text_matches = match self.original_text_digest {
             Some(original) => ring::digest::digest(&ring::digest::SHA256, candidate.text.as_bytes()).as_ref() == original,
             None => self.text == candidate.text,
@@ -170,8 +220,7 @@ impl Receipt {
             None => self.attachments == candidate.attachments,
         };
         text_matches && attachments_match && self.unattended == candidate.unattended
-            && (self.actor.is_none() || self.actor == candidate.actor)
-            && self.delegated_by == candidate.delegated_by && self.submitter == candidate.submitter
+            && self.submitter == candidate.submitter
     }
 
     fn remember_original_text(&mut self) {
@@ -245,7 +294,6 @@ impl Receipt {
         receipt
     }
 }
-
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Authority {
     version: u32,
@@ -315,6 +363,10 @@ impl Authority {
             .max(settings.execution_generation)
             .max(turns as u64);
         for receipt in &mut authority.receipts {
+            if receipt.status == "queued" && receipt.unverified_member_background() {
+                receipt.status = "parked".into();
+                changed = true;
+            }
             changed |= receipt.restore_workspace(dir, settings);
             if receipt.admitted_endpoint.is_none()
                 && receipt.status != "terminal"
@@ -408,6 +460,7 @@ impl Authority {
                 python_selection: None,
                 python_delivery: None,
                 unattended: false,
+                internal_background: false,
                 model_route_pinned: None,
                 channel: None,
                 ordinary_chat: false,
@@ -573,29 +626,41 @@ impl Authority {
     /// Start the FIFO head and the compatible queued prefix behind it as one execution,
     /// at one generation, in one durable write. `allow_loop` is answered once, for a
     /// scheduled head only; a loop wake is never batched with anything else.
+    /// A stale workspace returns the blocked index without consuming a generation.
     fn claim(&mut self, turns: usize, authority_epoch: u64, hosted_rooms: bool,
-        drain: bool, allow_loop: impl FnOnce() -> bool,
-        admits: &dyn Fn(&Receipt) -> bool) -> Option<Claim> {
-        self.route.check_hosted_execution(hosted_rooms).ok()?;
+        settings: &Settings, drain: bool, allow_loop: impl FnOnce() -> bool,
+        admits: &dyn Fn(&Receipt) -> bool) -> Result<Option<Claim>, usize> {
+        if self.route.check_hosted_execution(hosted_rooms).is_err() {
+            return Ok(None);
+        }
         let allows_scheduled_work = self.allows_background();
-        let head_index = self.receipts.iter().position(|item| item.status != "terminal")?;
+        let Some(head_index) = self.receipts.iter().position(|item| item.status != "terminal") else {
+            return Ok(None);
+        };
         let head = &self.receipts[head_index];
         if head.status != "queued" || !self.route.matches_receipt(head)
             || (head.loop_occurrence.is_some() && (!allows_scheduled_work || !allow_loop()))
         {
-            return None;
+            return Ok(None);
+        }
+        if !head.matches_workspace(settings.cwd.as_deref()) {
+            return Err(head_index);
         }
         // A submitter's permission is rechecked at claim time, not only at admission.
         if !admits(head) {
-            return None;
+            return Ok(None);
         }
         let plan = if drain {
             self.drain_plan(head_index, admits)
         } else {
             vec![head_index]
         };
-        Some(self.start_execution(&plan, turns, authority_epoch))
+        Ok(Some(self.start_execution(&plan, turns, authority_epoch)))
     }
+}
+
+fn stale_workspace(view: &View) -> RpcError {
+    RpcError::fenced(Refusal::StaleWorkspace.reason(), Refusal::StaleWorkspace.message(), view)
 }
 
 #[derive(Deserialize)]
@@ -631,7 +696,7 @@ enum AdmissionOrigin<'a> {
         unattended: bool,
         scheduled_route: Option<&'a provider_catalog::Selection>,
         submitter: Option<Submitter>,
-        caller: Option<EffectActor>,
+        client: Option<&'a Peer>,
     },
     Channel,
     Telegram,
@@ -665,7 +730,7 @@ impl AdmissionOrigin<'_> {
             Self::Member { actor, .. } => EffectActor::Member { account: EffectActor::account(actor.account()) },
             Self::Peer { admission, .. } => EffectActor::Peer { actor: admission.identity.actor.clone() },
             Self::Loop(_) => EffectActor::producer("scheduled"),
-            Self::Background { .. } => EffectActor::producer("delegated"),
+            Self::Background { client, .. } => client.map(Peer::effect_actor).unwrap_or_else(|| EffectActor::producer("delegated")),
             Self::Channel => EffectActor::producer("channel"),
             Self::Telegram => EffectActor::producer("telegram"),
         }
@@ -688,6 +753,10 @@ impl AdmissionOrigin<'_> {
                         error
                     }
                 });
+            }
+            Self::Background { client: Some(peer), .. } => {
+                peer.check_native_route(view)?;
+                authority.allows_background()
             }
             Self::Loop(_) | Self::Background { .. } | Self::Channel | Self::Telegram => authority.allows_background(),
         };
@@ -712,6 +781,13 @@ struct SubmissionFence {
     instance: String,
     revision: u64,
     generation: u64,
+}
+
+// Hold both locks through publication, releasing the members before the group.
+#[derive(Default)]
+struct RosterGuards {
+    _bots: Vec<OwnedRwLockReadGuard<()>>,
+    _group: Option<OwnedRwLockReadGuard<()>>,
 }
 
 /// The staged-set refusal for one candidate, shared by `file.attach` and
@@ -1063,7 +1139,7 @@ impl Shared {
             generation: authority.generation, owner_epoch: Some(self.authority_epoch), status: "terminal".into(), outcome: Some("published".into()),
             route_generation: authority.route.generation, peer_admission: None, client_turn: None,
             result: Some(payload), turn_index: Some(turn_index), admitted_ns: chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0), unattended: true, model_route_pinned: None, channel: None,
-            committed_ns: None, python_selection: None, python_delivery: None,
+            committed_ns: None, python_selection: None, python_delivery: None, internal_background: false,
             capture: None, memory_retention: None, ordinary_chat: false, legacy_turn_hint: None, group: None, member_turn: None, verified_login: None, governed_memory: None,
             actor: Some(producer),
             workspace,
@@ -1077,6 +1153,32 @@ impl Shared {
         view.revision += 1;
         view.authority = authority;
         Ok(true)
+    }
+
+    async fn lock_admission_roster(
+        &self, summary: &SessionSummary, missing_bot: &'static str,
+    ) -> Result<RosterGuards, RpcError> {
+        let Some(owner) = &summary.bot else { return Ok(RosterGuards::default()); };
+        // Lock the group key before looking up its members so edits and
+        // deletion cannot race a new admission or a parked one resuming.
+        let (group, bots) = if owner.starts_with("group:") {
+            let guard = self.bot_read_guard(owner).await;
+            let names = self.library.groups().map_err(RpcError::internal)?
+                .into_iter().find(|group| group.id == owner.trim_start_matches("group:"))
+                .map(|group| group.members).unwrap_or_default();
+            (Some(guard), self.bot_read_guards(&names).await)
+        } else {
+            (None, vec![self.bot_read_guard(owner).await])
+        };
+        let registered = self.library.session(&summary.id).ok().filter(|current| current.bot == summary.bot)
+            .and_then(|current| self.library.active_roster_audience(&current).ok().flatten());
+        if registered.is_none() {
+            return Err(RpcError::new(4004, "not_found", "The roster chat is no longer active"));
+        }
+        if group.is_none() && !self.library.bots().map_err(RpcError::internal)?.iter().any(|bot| &bot.name == owner) {
+            return Err(RpcError::new(4004, "not_found", missing_bot));
+        }
+        Ok(RosterGuards { _bots: bots, _group: group })
     }
 
     async fn admit(self: &Arc<Self>, session: Arc<LiveSession>, text:String, attachments:Vec<Attachment>, input:Option<String>, queue: bool, origin: AdmissionOrigin<'_>, fence: Option<SubmissionFence>) -> RpcResult {
@@ -1093,41 +1195,23 @@ impl Shared {
             return Err(RpcError::invalid("Telegram conversations only accept messages from their connector"));
         }
         let summary = lock(&session.summary).clone();
-        // Serialize group membership edits/deletion with this admission. A
-        // group key is distinct from the bot profile names it contains.
-        let group_keys: Vec<_> = summary.bot.iter().filter(|owner| owner.starts_with("group:")).cloned().collect();
-        let _group_guards = self.bot_read_guards(&group_keys).await;
-        let bot_names = match summary.bot.as_deref() {
-            Some(name) if !name.starts_with("group:") => vec![name.to_owned()],
-            Some(name) if name.starts_with("group:") => self.library.groups().map_err(RpcError::internal)?
-                .into_iter().find(|group| group.id == name.trim_start_matches("group:"))
-                .map(|group| group.members).unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        let _bot_guards = self.bot_read_guards(&bot_names).await;
-        if summary.bot.is_some() {
-            let registered = self.library.session(&summary.id).ok().filter(|current| current.bot == summary.bot)
-                .and_then(|current| self.library.active_roster_audience(&current).ok().flatten());
-            if registered.is_none() {
-                return Err(RpcError::new(4004, "not_found", "The roster chat is no longer active"));
-            }
-        }
-
-        if let Some(name) = summary.bot.as_deref().filter(|name| !name.starts_with("group:"))
-            && !self.library.bots().map_err(RpcError::internal)?.iter().any(|bot| bot.name == name)
-        {
-            return Err(RpcError::new(4004, "not_found", "This bot no longer exists"));
-        }
+        let _roster = self.lock_admission_roster(&summary, "This bot no longer exists").await?;
         let sid = summary.id.clone();
         let config = lock(&session.config).clone();
-        let (options, accepts_profile_memory, workspace) = {
+        let (accepts_profile_memory, workspace) = {
             let settings = lock(&session.settings);
-            (settings.generation_options.clone(), settings.accepts_profile_memory(),
-             settings.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned()))
+            (settings.accepts_profile_memory(), settings.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned()))
         };
         let (member_turn, verified_login) = match &origin {
             AdmissionOrigin::Chat { login, .. } => (None, login.clone()),
             AdmissionOrigin::Member { actor, login, .. } => (Some(actor.clone()), Some(login.clone())),
+            AdmissionOrigin::Background { client: Some(peer), .. } => {
+                let member_turn = peer.member.map(|member| {
+                    let login = peer.verified_identity.as_ref().ok_or_else(teams::denied)?;
+                    self.member_turn_at_admission(&member, login.identity().clone(), &summary, false)
+                }).transpose()?;
+                (member_turn, peer.verified_identity.clone())
+            }
             _ => (None, None),
         };
         let actor = origin.actor();
@@ -1158,8 +1242,8 @@ impl Shared {
             original_text_digest: None,
             attachments,
             rewound_attachments_digest: None,
-            options,
-            model: config.model.clone(),
+            options: GenerationOptions::default(),
+            model: String::new(),
             admitted_endpoint: None,
             sequence: 0,
             generation: 0,
@@ -1182,6 +1266,7 @@ impl Shared {
             unattended: telegram || matches!(
                 origin, AdmissionOrigin::Loop(_) | AdmissionOrigin::Peer { .. } | AdmissionOrigin::Background { unattended: true, .. }
             ),
+            internal_background: matches!(origin, AdmissionOrigin::Background { client: None, .. }),
             model_route_pinned: match origin {
                 AdmissionOrigin::Background { scheduled_route, .. } => Some(scheduled_route.is_some()),
                 _ => None,
@@ -1199,7 +1284,7 @@ impl Shared {
             workspace,
             private_workspace: false,
             submitter: origin.submitter(),
-            delegated_by: origin.delegated_by(),
+            delegated_by: None,
         };
         let started = {
             let _admissions = lock(&self.admissions);
@@ -1242,7 +1327,8 @@ impl Shared {
                 }),
             };
             if let Some(existing) = existing {
-                existing.check_retry(&candidate, &view)?;
+                let local_background = matches!(&origin, AdmissionOrigin::Background { client: Some(peer), .. } if peer.local_native);
+                existing.check_retry(&candidate, &view, local_background)?;
                 return Ok(self.admission_value(existing, &sid));
             }
             self.require_admission()?;
@@ -1353,7 +1439,7 @@ impl Shared {
             let claim = if view.running || channel || telegram {
                 None
             } else {
-                next.claim(view.history.turns.len(), self.authority_epoch, self.hosted_rooms, true, || {
+                next.claim(view.history.turns.len(), self.authority_epoch, self.hosted_rooms, &settings, true, || {
                     if !matches!(origin, AdmissionOrigin::Loop(_)) {
                         catalog = self.catalog_edits.try_lock().ok();
                         if catalog.is_none() {
@@ -1362,7 +1448,7 @@ impl Shared {
                     }
                     self.library.session(&sid).is_ok_and(|summary| !summary.archived)
                         && view.authority.loop_ready(&session)
-                }, &|receipt| self.submitter_admits(&summary, receipt))
+                }, &|receipt| self.submitter_admits(&summary, receipt)).map_err(|_| stale_workspace(&view))?
             };
             if claim.is_none() && next.cancel_unavailable_hosted_queue(self.hosted_rooms) {
                 candidate = next.receipts.iter().find(|receipt| receipt.id == candidate.id)
@@ -1460,6 +1546,7 @@ impl Shared {
         // it once so neither queue settlement nor the claim reverses that order.
         let summary = lock(&session.summary).clone();
         let sid = &summary.id;
+        let settings = lock(&session.settings);
         let mut view = lock(&session.view);
         let report_failure = matches!(source, QueueClaimSource::Worker);
         self.settle_unavailable_hosted_queue(session, &mut view).inspect_err(|error| {
@@ -1489,7 +1576,7 @@ impl Shared {
         }
         let mut catalog = None;
         let drain = !matches!(source, QueueClaimSource::Connector);
-        let Some(claim) = next.claim(view.history.turns.len(), self.authority_epoch, self.hosted_rooms, drain, || {
+        let attempt = next.claim(view.history.turns.len(), self.authority_epoch, self.hosted_rooms, &settings, drain, || {
             if !view.authority.loop_ready(session) {
                 return false;
             }
@@ -1497,19 +1584,17 @@ impl Shared {
             // loop queued for the scheduler to retry.
             catalog = self.catalog_edits.try_lock().ok();
             catalog.is_some() && self.library.session(sid).is_ok_and(|summary| !summary.archived)
-        }, &admits) else {
-            return Ok(None);
-        };
+        }, &admits);
         let retain_failure = !matches!(source, QueueClaimSource::Connector) && view.authority.route.is_native();
-        next.persist(&session.writer, None).inspect_err(|error| {
+        let mut failed = |claim: &Receipt, message: std::fmt::Arguments<'_>| {
             if report_failure || retain_failure {
                 // The claim is not published, so use its identity from the
                 // attempted transaction, not the preceding turn or a later head.
                 let mut payload = json!({
-                    "reason":"queued_claim_failed","admission_id":claim.head.id,
-                    "message":format!("Could not claim queued turn: {error:#}"),
+                    "reason":"queued_claim_failed","admission_id":claim.id,
+                    "message":format!("Could not claim queued turn: {message}"),
                 });
-                if let Some(group) = &claim.head.group {
+                if let Some(group) = &claim.group {
                     payload["group_round_id"] = json!(group.round);
                 }
                 if report_failure {
@@ -1519,7 +1604,16 @@ impl Shared {
                     view.queued_claim_failure = Some(payload);
                 }
             }
-        })?;
+        };
+        let claim = match attempt {
+            Ok(Some(claim)) => claim,
+            Ok(None) => return Ok(None),
+            Err(index) => {
+                failed(&next.receipts[index], format_args!("{}", Refusal::StaleWorkspace.message()));
+                return Ok(None);
+            }
+        };
+        next.persist(&session.writer, None).inspect_err(|error| failed(&claim.head, format_args!("{error:#}")))?;
         view.authority = next;
         view.revision += 1;
         self.skill_curator.note_activity();
@@ -1577,6 +1671,9 @@ impl Shared {
         &self, next: &mut Authority, index: usize, peer: &Peer, summary: &SessionSummary, cwd: Option<&Path>,
     ) -> Result<Receipt, RpcError> {
         let mut root = next.receipts[index].clone();
+        if root.unverified_member_background() {
+            return Err(teams::denied());
+        }
         root.check_parked_scope(cwd, peer, &self.profile_id, &summary.id)?;
         root.member_turn = self.refresh_member_turn(root.member_turn.as_ref(), peer, summary)?;
         if let Some(login) = peer.verified_identity.as_ref()
@@ -1635,36 +1732,13 @@ impl Shared {
         }
         let session = self.attached(params, peer).await?;
         let summary = lock(&session.summary).clone();
-        // Serialize group membership edits/deletion with this admission. A
-        // group key is distinct from the bot profile names it contains.
-        let group_keys: Vec<_> = summary.bot.iter().filter(|owner| owner.starts_with("group:")).cloned().collect();
-        let _group_guards = self.bot_read_guards(&group_keys).await;
-        let bot_names = match summary.bot.as_deref() {
-            Some(name) if !name.starts_with("group:") => vec![name.to_owned()],
-            Some(name) if name.starts_with("group:") => self.library.groups().map_err(RpcError::internal)?
-                .into_iter().find(|group| group.id == name.trim_start_matches("group:"))
-                .map(|group| group.members).unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        let _bot_guards = self.bot_read_guards(&bot_names).await;
-        if summary.bot.is_some() {
-            let registered = self.library.session(&summary.id).ok().filter(|current| current.bot == summary.bot)
-                .and_then(|current| self.library.active_roster_audience(&current).ok().flatten());
-            if registered.is_none() {
-                return Err(RpcError::new(4004, "not_found", "The roster chat is no longer active"));
-            }
-        }
-
-        if let Some(name) = summary.bot.as_deref().filter(|name| !name.starts_with("group:"))
-            && !self.library.bots().map_err(RpcError::internal)?.iter().any(|bot| bot.name == name)
-        {
-            return Err(RpcError::new(4004, "not_found", "This bot no longer exists; the prompt remains parked"));
-        }
+        let _roster = self.lock_admission_roster(&summary, "This bot no longer exists; the prompt remains parked").await?;
         let sid = summary.id.clone();
         let id = required_string(params, "admission_id")?;
         let result = {
             let _admissions = lock(&self.admissions);
-            let cwd = lock(&session.settings).cwd.clone();
+            let settings = lock(&session.settings);
+            let cwd = &settings.cwd;
             let mut view = lock(&session.view);
             peer.check_native_route(&view)?;
             if view.authority.route.hosted_room.is_some() {
@@ -1676,8 +1750,12 @@ impl Shared {
             if !next.route.matches_receipt(&next.receipts[index]) {
                 return Err(stale_route(&view));
             }
+            next.receipts[index].check_controller(peer)?;
             if next.receipts[index].status != "parked" {
                 return Ok(next.receipts[index].value(&self.profile_id, &sid, self.authority_epoch, false));
+            }
+            if next.receipts[index].workspace.is_some() && !next.receipts[index].matches_workspace(cwd.as_deref()) {
+                return Err(stale_workspace(&view));
             }
             self.require_admission()?;
             let root = self.queue_parked_receipt(&mut next, index, peer, &summary, cwd.as_deref())?;
@@ -1717,42 +1795,28 @@ impl Shared {
         }
         let session = self.attached(params, peer).await?;
         let summary = lock(&session.summary).clone();
-        let group_keys: Vec<_> = summary.bot.iter().filter(|owner| owner.starts_with("group:")).cloned().collect();
-        let _group_guards = self.bot_read_guards(&group_keys).await;
-        let bot_names = match summary.bot.as_deref() {
-            Some(name) if !name.starts_with("group:") => vec![name.to_owned()],
-            Some(name) if name.starts_with("group:") => self.library.groups().map_err(RpcError::internal)?
-                .into_iter().find(|group| group.id == name.trim_start_matches("group:"))
-                .map(|group| group.members).unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        let _bot_guards = self.bot_read_guards(&bot_names).await;
-        if summary.bot.is_some() {
-            let registered = self.library.session(&summary.id).ok().filter(|current| current.bot == summary.bot)
-                .and_then(|current| self.library.active_roster_audience(&current).ok().flatten());
-            if registered.is_none() {
-                return Err(RpcError::new(4004, "not_found", "The roster chat is no longer active"));
-            }
-        }
-        if let Some(name) = summary.bot.as_deref().filter(|name| !name.starts_with("group:"))
-            && !self.library.bots().map_err(RpcError::internal)?.iter().any(|bot| bot.name == name)
-        {
-            return Err(RpcError::new(4004, "not_found", "This bot no longer exists; the queue remains parked"));
-        }
+        let _roster = self.lock_admission_roster(&summary, "This bot no longer exists; the queue remains parked").await?;
         let sid = summary.id.clone();
         let should_wake = {
             let _admissions = lock(&self.admissions);
-            let cwd = lock(&session.settings).cwd.clone();
+            let settings = lock(&session.settings);
+            let cwd = &settings.cwd;
             let mut view = lock(&session.view);
             peer.check_native_route(&view)?;
             if view.authority.route.hosted_room.is_some() {
                 return Err(stale_route(&view));
             }
+            let retry_claim = view.queued_claim_failure().is_some();
+            if retry_claim && let Some(head) = view.authority.receipts.iter().find(|receipt| receipt.status != "terminal") {
+                head.check_controller(peer)?;
+                if !head.matches_workspace(cwd.as_deref()) {
+                    return Err(stale_workspace(&view));
+                }
+            }
             let parked: Vec<String> = view.authority.receipts.iter()
                 .filter(|receipt| receipt.status == "parked")
                 .map(|receipt| receipt.id.clone()).collect();
             if parked.is_empty() {
-                let retry_claim = view.queued_claim_failure().is_some();
                 if retry_claim {
                     self.require_admission()?;
                 }
@@ -1857,6 +1921,7 @@ impl Shared {
                     &view,
                 ));
             }
+            receipt.check_controller(peer)?;
             if receipt.status == "terminal"
                 && receipt
                     .result

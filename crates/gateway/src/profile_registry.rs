@@ -110,6 +110,7 @@ profile_methods! {
     MemoryNotes => ("memory.notes", Local),
     ModelOptions => ("model.options", StockRead),
     OnboardingState => ("onboarding.state", Probe),
+    PdfAttach => ("pdf.attach", Native),
     PluginsCatalogLookup => ("plugins.catalog.lookup", Native),
     PluginsList => ("plugins.list", StockRead),
     PluginsManage => ("plugins.manage", Native),
@@ -271,7 +272,7 @@ mod tests {
             assert!(seen.insert(name), "Duplicate profile method {name}");
             assert_eq!(access(name), Some(rule));
         }
-        assert_eq!(seen.len(), 148);
+        assert_eq!(seen.len(), 149);
         assert_eq!(access("unknown.method"), None);
         assert_eq!(access("terminal.resize"), Some(Member));
         assert_eq!(access("plugins.manage"), Some(Native));
