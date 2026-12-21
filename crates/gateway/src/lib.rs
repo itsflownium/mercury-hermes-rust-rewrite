@@ -1296,6 +1296,8 @@ struct View {
     authority: Authority,
     sequence: u64,
     replay: VecDeque<Value>,
+    // Lazily allocated for HTTP observers. Never put event payloads in this signal.
+    run_updates: Option<tokio::sync::watch::Sender<()>>,
     replay_bytes: usize,
     evicted_through: u64,
     mutations: VecDeque<(String, String, Value)>,
@@ -1789,6 +1791,7 @@ impl Shared {
                 replay_epoch: new_id(),
                 sequence: 0,
                 replay: VecDeque::new(),
+                run_updates: None,
                 replay_bytes: 0,
                 evicted_through: 0,
                 mutations: VecDeque::new(),
@@ -1861,6 +1864,9 @@ impl Shared {
                 view.replay_bytes -= event.to_string().len();
                 view.evicted_through = view.evicted_through.max(event["seq"].as_u64().unwrap_or(0));
             }
+        }
+        if let Some(updates) = &view.run_updates {
+            let _ = updates.send(());
         }
         let frame: Arc<str> = json!({"jsonrpc":"2.0","method":"event","params":params}).to_string().into();
         // Queueing is synchronous and ordered with the view.  A lagging subscription

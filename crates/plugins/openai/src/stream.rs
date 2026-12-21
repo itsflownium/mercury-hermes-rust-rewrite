@@ -8,28 +8,17 @@ use axum::response::{
 };
 use mercury_gateway_core::RunTicket;
 use serde_json::{Value, json};
-use std::{collections::VecDeque, convert::Infallible, time::Duration};
+use std::{collections::VecDeque, convert::Infallible};
 
-pub(super) async fn serve(protocol: Protocol, ticket: RunTicket) -> Reply {
-    let first = ticket.snapshot(0, None).await?;
-    let mut stream = Observer {
-        ticket,
-        protocol,
-        cursor: 0,
-        epoch: None,
-        pending: Value::Null,
-        queue: VecDeque::new(),
-        sequence: 0,
-        sent: String::new(),
-        started: false,
-        done: false,
-        gap: false,
-    };
-    stream.update(first);
-    let events = futures_util::stream::unfold(stream, |mut stream| async move {
-        let event = stream.next().await?;
-        Some((Ok::<_, Infallible>(event), stream))
-    });
+pub(super) async fn serve(protocol: Protocol, mut ticket: RunTicket) -> Reply {
+    let first = ticket.next_snapshot().await?;
+    let mut stream = Observer::new(protocol, ticket.id());
+    stream.update(wire::metadata(&ticket, &first), first);
+    let events =
+        futures_util::stream::unfold((ticket, stream), |(mut ticket, mut stream)| async move {
+            let event = stream.next(&mut ticket).await?;
+            Some((Ok::<_, Infallible>(event), (ticket, stream)))
+        });
     let mut response = Sse::new(events)
         .keep_alive(KeepAlive::default())
         .into_response();
@@ -40,21 +29,35 @@ pub(super) async fn serve(protocol: Protocol, ticket: RunTicket) -> Reply {
 }
 
 struct Observer {
-    ticket: RunTicket,
+    run: String,
     protocol: Protocol,
-    cursor: u64,
-    epoch: Option<String>,
     pending: Value,
     queue: VecDeque<Event>,
     sequence: u64,
     sent: String,
+    reply_start: usize,
     started: bool,
     done: bool,
     gap: bool,
 }
 
 impl Observer {
-    async fn next(&mut self) -> Option<Event> {
+    fn new(protocol: Protocol, run: String) -> Self {
+        Self {
+            run,
+            protocol,
+            pending: Value::Null,
+            queue: VecDeque::new(),
+            sequence: 0,
+            sent: String::new(),
+            reply_start: 0,
+            started: false,
+            done: false,
+            gap: false,
+        }
+    }
+
+    async fn next(&mut self, ticket: &mut RunTicket) -> Option<Event> {
         loop {
             if let Some(event) = self.queue.pop_front() {
                 return Some(event);
@@ -62,13 +65,8 @@ impl Observer {
             if self.done {
                 return None;
             }
-            tokio::time::sleep(Duration::from_millis(40)).await;
-            match self
-                .ticket
-                .snapshot(self.cursor, self.epoch.as_deref())
-                .await
-            {
-                Ok(snapshot) => self.update(snapshot),
+            match ticket.next_snapshot().await {
+                Ok(snapshot) => self.update(wire::metadata(ticket, &snapshot), snapshot),
                 Err(_) => {
                     self.done = true;
                     self.error("Run access ended");
@@ -117,19 +115,19 @@ impl Observer {
                 self.event("response.in_progress", json!({"response":response}));
             }
         }
+        self.pending = state["pending"].clone();
         self.started = true;
     }
 
     fn begin_message(&mut self) {
-        let run = self.ticket.id();
         self.event(
             "response.output_item.added",
-            json!({"output_index":0,"item":wire::message(&run,None)}),
+            json!({"output_index":0,"item":wire::message(&self.run,None)}),
         );
         self.event(
             "response.content_part.added",
             json!({"output_index":0,"content_index":0,
-            "item_id":wire::message_id(&run),"part":wire::part("")}),
+            "item_id":wire::message_id(&self.run),"part":wire::part("")}),
         );
     }
 
@@ -152,7 +150,7 @@ impl Observer {
                 self.event(
                     "response.output_text.delta",
                     json!({"output_index":0,
-                    "content_index":0,"item_id":wire::message_id(&self.ticket.id()),
+                    "content_index":0,"item_id":wire::message_id(&self.run),
                     "delta":delta,"logprobs":[]}),
                 );
             }
@@ -206,7 +204,18 @@ impl Observer {
             // A completed replay can have no deltas, or a ring-buffer gap.
             // Send only the unseen suffix of the authoritative result.
             let text = state["text"].as_str().unwrap_or_default();
-            let delta = text.strip_prefix(&self.sent).unwrap_or(text);
+            // SSE is append-only. If the owner rewrote this segment, replaying
+            // the whole answer would silently corrupt the client's transcript.
+            let Some(delta) = self
+                .sent
+                .get(self.reply_start..)
+                .and_then(|sent| text.strip_prefix(sent))
+            else {
+                self.error(
+                    "The final reply changed during streaming. Retrieve the native run receipt",
+                );
+                return;
+            };
             self.text(receipt, state, delta);
         }
         match self.protocol {
@@ -219,18 +228,20 @@ impl Observer {
         }
     }
 
-    fn update(&mut self, state: Value) {
-        self.cursor = state["sequence"].as_u64().unwrap_or_default();
-        self.epoch = state["epoch"].as_str().map(str::to_owned);
-        let receipt = wire::metadata(&self.ticket, &state);
+    fn update(&mut self, receipt: Value, state: Value) {
         if !self.started {
             self.open(&receipt, &state);
+        }
+        self.gap |= state["gap"] == true;
+        if !self.gap
+            && let Some(offset) = state["reply_start"].as_u64()
+        {
+            self.reply_start = self.sent.len().saturating_add(offset as usize);
         }
         if wire::terminal(&state) {
             self.finish(&receipt, &state);
             return;
         }
-        self.gap |= state["gap"] == true;
         if !self.gap {
             self.text(
                 &receipt,
@@ -250,3 +261,6 @@ impl Observer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

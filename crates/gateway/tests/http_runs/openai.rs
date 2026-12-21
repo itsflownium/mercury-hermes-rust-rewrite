@@ -384,13 +384,15 @@ with client.responses.stream(model=model, input="sdk text slowly", previous_resp
     assert final.status == "completed"
 pending = client.responses.create(model=model, input="tool approval", extra_headers={"Idempotency-Key":"sdk-tool"})
 assert pending.status == "in_progress"
-receipt = pending.mercury
-control = receipt["pending"]
-answer = {"choice":"once", "request_id":control["request_id"], "execution_generation":control["execution_generation"]}
-request = urllib.request.Request(base+"/runs/"+receipt["run_id"]+"/approval", json.dumps(answer).encode(),
-            headers={"Authorization":"Bearer "+token, "Content-Type":"application/json"})
-with urllib.request.urlopen(request, timeout=15) as result:
-    assert result.status == 200
+def approve_fixture(receipt):
+    control = receipt["pending"]
+    answer = {"choice":"once", "request_id":control["request_id"], "execution_generation":control["execution_generation"]}
+    request = urllib.request.Request(base+"/runs/"+receipt["run_id"]+"/approval", json.dumps(answer).encode(),
+                headers={"Authorization":"Bearer "+token, "Content-Type":"application/json"})
+    with urllib.request.urlopen(request, timeout=15) as result:
+        assert result.status == 200
+
+approve_fixture(pending.mercury)
 with client.responses.stream(model=model, input="tool approval", extra_headers={"Idempotency-Key":"sdk-tool"}) as stream:
     stream.until_done()
     done = stream.get_final_response()
@@ -398,6 +400,18 @@ assert done.id == pending.id and done.output_text == "Approved command completed
 assert [item.type for item in done.output] == ["message","function_call","function_call_output"]
 assert done.output[1].call_id == done.output[2].call_id
 assert done.output[1].arguments == "{}" and "http-run-fixture" not in done.output[2].output
+approval_messages = [{"role":"user","content":"wait for approval"}]
+with client.chat.completions.create(model=model, messages=approval_messages, stream=True) as stream:
+    approvals, parts = 0, []
+    for chunk in stream:
+        if chunk.mercury["pending"]:
+            approvals += 1
+            assert approvals == 1
+            approve_fixture(chunk.mercury)
+        if chunk.choices[0].delta.content:
+            parts.append(chunk.choices[0].delta.content)
+    assert approvals == 1 and "".join(parts) == "Approved command completed."
+    assert chunk.choices[0].finish_reason == "stop"
 try:
     client.responses.create(model=model, input="sdk text", temperature=0.5)
     raise AssertionError("A sampling override was silently accepted")

@@ -190,18 +190,13 @@ enum WaitFor {
 }
 
 async fn observe(ticket: &RunTicket, until: WaitFor) -> Result<Value, RunError> {
-    let mut snapshot = ticket.snapshot(0, None).await?;
+    let mut observer = ticket.clone();
+    let mut snapshot = observer.next_snapshot().await?;
     while !wire::terminal(&snapshot) {
         if matches!(until, WaitFor::ResultOrPrompt) && !snapshot["pending"].is_null() {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        snapshot = ticket
-            .snapshot(
-                snapshot["sequence"].as_u64().unwrap_or_default(),
-                snapshot["epoch"].as_str(),
-            )
-            .await?;
+        snapshot = observer.next_snapshot().await?;
     }
     Ok(snapshot)
 }

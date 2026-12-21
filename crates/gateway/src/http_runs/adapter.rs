@@ -1,5 +1,6 @@
 //! Stock HTTP routes share the native run access and idempotency checks.
 use super::*;
+use tokio::sync::watch;
 
 /// An adapter failure keeps the gateway's complete HTTP response, including
 /// headers and status, off the success path of each receipt operation.
@@ -36,6 +37,27 @@ pub struct RunTicket {
     client: RunClient,
     run: Run,
     replayed: bool,
+    cursor: Option<RunCursor>,
+}
+
+#[derive(Clone)]
+struct RunCursor {
+    after: u64,
+    epoch: Option<String>,
+    changes: watch::Receiver<()>,
+}
+
+impl RunCursor {
+    async fn wait(&mut self, shutdown: &CancellationToken, revoked: Option<&CancellationToken>) {
+        // Session eviction closes the sender. Refresh from the owner then, or
+        // periodically for access expiry and changes without a replay event.
+        tokio::select! {
+            _ = self.changes.changed() => {}
+            _ = shutdown.cancelled() => {}
+            _ = revoked.unwrap_or(shutdown).cancelled(), if revoked.is_some() => {}
+            _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+        }
+    }
 }
 
 async fn authorize_adapter(
@@ -122,6 +144,7 @@ impl RunClient {
             client: self.clone(),
             run,
             replayed: false,
+            cursor: None,
         })
     }
 
@@ -170,6 +193,7 @@ impl RunClient {
             client: self.clone(),
             run,
             replayed,
+            cursor: None,
         })
     }
 }
@@ -199,9 +223,51 @@ impl RunTicket {
     /// Expose a bounded projection. Never export tool arguments, tool
     /// output, approval commands or the session's earlier transcript.
     pub async fn snapshot(&self, after: u64, epoch: Option<&str>) -> Result<Value, RunError> {
+        self.read(after, epoch).await.map(|(state, _)| state)
+    }
+
+    /// The first read is immediate. Subsequent reads wake on changes to the
+    /// session. Clones observe independently and never keep a session resident.
+    pub async fn next_snapshot(&mut self) -> Result<Value, RunError> {
+        self.client.active()?;
+        if let Some(cursor) = &mut self.cursor {
+            cursor
+                .wait(
+                    &self.client.shared.shutdown,
+                    self.client.access.revoked.as_ref(),
+                )
+                .await;
+        }
+        if self.client.shared.shutdown.is_cancelled() {
+            return Err(failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                -32603,
+                "unavailable",
+                "Gateway stopping",
+            )
+            .into());
+        }
+        let (after, epoch) = self
+            .cursor
+            .as_ref()
+            .map_or((0, None), |cursor| (cursor.after, cursor.epoch.as_deref()));
+        let (state, changes) = self.read(after, epoch).await?;
+        self.cursor = Some(RunCursor {
+            after: state["sequence"].as_u64().unwrap_or_default(),
+            epoch: state["epoch"].as_str().map(str::to_owned),
+            changes,
+        });
+        Ok(state)
+    }
+
+    async fn read(
+        &self,
+        after: u64,
+        epoch: Option<&str>,
+    ) -> Result<(Value, watch::Receiver<()>), RunError> {
         self.client.active()?;
         let shared = &self.client.shared;
-        let state = self
+        let (state, changes) = self
             .run
             .adapter_snapshot(shared, after, epoch)
             .await
@@ -212,11 +278,65 @@ impl RunTicket {
             "request_id":id,"kind":prompt["kind"],"execution_generation":prompt["execution_generation"],
             "expires_ms":prompt["expires_ms"]
         }));
-        Ok(json!({
+        let snapshot = json!({
             "status":public::status(&state),"model":state["model"],"created":state["created"],
             "settled":state["receipt"]["status"] == "terminal","tools":state["tools"],"pending":pending,"text":state["receipt"]["result"]["text"],
             "delta":state["delta"],"epoch":state["epoch"],"sequence":state["sequence"],
-            "gap":state["gap"]
-        }))
+            "gap":state["gap"],"reply_start":state["reply_start"]
+        });
+        Ok((snapshot, changes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::FutureExt;
+
+    fn cursor(changes: watch::Receiver<()>) -> RunCursor {
+        RunCursor {
+            after: 0,
+            epoch: None,
+            changes,
+        }
+    }
+
+    #[tokio::test]
+    async fn publication_before_wait_reaches_every_observer_once() {
+        let shutdown = CancellationToken::new();
+        let (updates, rx) = watch::channel(());
+        let mut first = cursor(rx);
+        let mut second = first.clone();
+        updates.send_replace(());
+        for reader in [&mut first, &mut second] {
+            assert!(reader.wait(&shutdown, None).now_or_never().is_some());
+            assert!(reader.wait(&shutdown, None).now_or_never().is_none());
+        }
+        drop(updates);
+        assert!(first.wait(&shutdown, None).now_or_never().is_some());
+    }
+
+    #[tokio::test]
+    async fn revocation_and_shutdown_interrupt_idle_observers() {
+        let shutdown = CancellationToken::new();
+        let revoked = CancellationToken::new();
+        let (_updates, rx) = watch::channel(());
+        let mut observer = cursor(rx);
+        assert!(
+            observer
+                .wait(&shutdown, Some(&revoked))
+                .now_or_never()
+                .is_none()
+        );
+        revoked.cancel();
+        assert!(
+            observer
+                .wait(&shutdown, Some(&revoked))
+                .now_or_never()
+                .is_some()
+        );
+        assert!(observer.wait(&shutdown, None).now_or_never().is_none());
+        shutdown.cancel();
+        assert!(observer.wait(&shutdown, None).now_or_never().is_some());
     }
 }

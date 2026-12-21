@@ -280,7 +280,9 @@ Mercury manages tools on the server. Chat reports tool metadata under `mercury.t
 
 Unset JSON options such as `"temperature": null` are ignored. An unknown option with a value returns HTTP 400 before admission. The `error.param` field identifies the first unsupported parameter, for example `messages[0].name`. Parameter values stay out of the error.
 
-When approval or clarification is needed, the `mercury.pending` field identifies the control. Inspect the command or question and answer it through the [native run API](#public-api-sessions-and-live-runs) using `mercury.run_id` or the `X-Mercury-Run-Id` header. Streams remain open. Non-streaming Responses returns `in_progress` and Chat returns HTTP 409 with `action_required`. The adapter never approves a tool.
+When approval or clarification is needed, the `mercury.pending` field identifies the control. Inspect the command or question and answer it through the [native run API](#public-api-sessions-and-live-runs) using `mercury.run_id` or the `X-Mercury-Run-Id` header. Streams stay open and wait for session changes. A two-second fallback checks access expiry and state changes without an event. Non-streaming Responses returns `in_progress` and Chat returns HTTP 409 with `action_required`. The adapter never approves a tool.
+
+Streaming sends only the unseen suffix of the saved answer after any pre-tool narration. If the saved reply rewrites text already sent in that segment, the stream ends with an error. Read `GET /v1/runs/{run_id}` for the saved result and replace the partial text.
 
 A disconnect leaves the owner running. Send a fresh `Idempotency-Key` per logical turn. Reuse the same key and input to reconnect or obtain a completed JSON result. You may change between JSON and streaming. A changed input, protocol, session, predecessor or model conflicts with a bound key. A new stream replays from the start of the response, so replace any partially displayed response.
 

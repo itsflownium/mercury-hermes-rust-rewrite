@@ -335,9 +335,12 @@ impl Run {
         shared: &Shared,
         after: u64,
         epoch: Option<&str>,
-    ) -> RpcResult {
+    ) -> Result<(Value, tokio::sync::watch::Receiver<()>), RpcError> {
         let session = shared.session(&self.session).await?;
-        let view = lock(&session.view);
+        let mut view = lock(&session.view);
+        // Subscribe under the same lock as the read. A publication between the
+        // snapshot and the next wait stays visible even if the client is slow.
+        let changes = view.run_updates.get_or_insert_with(|| tokio::sync::watch::Sender::new(())).subscribe();
         let receipt = view
             .authority
             .receipts
@@ -347,30 +350,49 @@ impl Run {
         let active = view.running && view.current_admission.as_deref() == Some(&self.admission);
         let pending = active.then(|| open_requests(&view).next()).flatten();
         let gap = view.replay_requires_snapshot(after, epoch);
-        let mut delta = String::new();
-        if active && !gap {
-            for event in view.replay_after(after) {
-                if event["admission_id"] == self.admission
-                    && event["type"] == "message.delta"
-                    && let Some(text) = event["payload"]["text"].as_str()
-                {
-                    delta.push_str(text);
-                }
-            }
-        }
+        let (delta, reply_start) = if !gap && (active || (after != 0 && receipt.status == "terminal")) {
+            adapter_output(view.replay_after(after), &self.admission, active)
+        } else {
+            (String::new(), None)
+        };
         let tools = if receipt.status == "terminal" {
             completed_tools(&view, receipt)
         } else {
             Vec::new()
         };
-        Ok(json!({
+        let snapshot = json!({
             "receipt":{"status":receipt.status, "outcome":receipt.outcome,
                 "result":{"text":receipt.result.as_ref().and_then(|result|result["text"].as_str())}},
             "model":receipt.model, "created":receipt.admitted_ns / 1_000_000_000,
-            "tools":tools, "open_requests":[pending], "delta":delta,
+            "tools":tools, "open_requests":[pending], "delta":delta, "reply_start":reply_start,
             "epoch":view.replay_epoch,"sequence":view.sequence,"gap":gap
-        }))
+        });
+        Ok((snapshot, changes))
     }
+}
+
+// The receipt holds the final assistant segment, excluding pre-tool narration.
+// Report its byte offset in this batch. Never forward the user's correction.
+// At settlement only the receipt may supply new text.
+fn adapter_output<'a>(
+    events: impl Iterator<Item = &'a Value>,
+    admission: &str,
+    active: bool,
+) -> (String, Option<usize>) {
+    let mut delta = String::new();
+    let mut reply_start = None;
+    for event in events.filter(|event| event["admission_id"] == admission) {
+        match event["type"].as_str() {
+            Some("message.interim" | "message.correction") => reply_start = Some(delta.len()),
+            Some("message.delta") if active => {
+                if let Some(text) = event["payload"]["text"].as_str() {
+                    delta.push_str(text);
+                }
+            }
+            _ => {}
+        }
+    }
+    (delta, reply_start)
 }
 
 fn completed_tools(view: &View, receipt: &Receipt) -> Vec<Value> {
@@ -635,6 +657,22 @@ mod tests {
     use crate::{Clarification, Config, Gateway, GatewayConfig, History, PromptDeadline};
     use mercury_engine::{Entry, Status, ToolCall, Turn};
 
+    #[test]
+    fn adapter_tracks_only_this_runs_assistant_segments() {
+        let events = [
+            json!({"type":"message.delta","admission_id":"one","payload":{"text":"你好"}}),
+            json!({"type":"message.interim","admission_id":"one","payload":{"text":"你好"}}),
+            json!({"type":"message.delta","admission_id":"two","payload":{"text":"other"}}),
+            json!({"type":"message.delta","admission_id":"one","payload":{"text":"!"}}),
+            json!({"type":"message.correction","admission_id":"one","payload":{"text":"private"}}),
+            json!({"type":"message.delta","admission_id":"one","payload":{"text":"reply"}}),
+            json!({"type":"message.interim","admission_id":"two"}),
+        ];
+        assert_eq!(adapter_output(events.iter(), "one", true), ("你好!reply".into(), Some("你好!".len())));
+        assert_eq!(adapter_output(events.iter(), "one", false), (String::new(), Some(0)));
+        assert_eq!(adapter_output(events[5..].iter(), "one", true), ("reply".into(), None));
+    }
+
     #[tokio::test]
     async fn gap_and_epoch_recovery_bound_tool_aliases_without_changing_history_or_pending_requests() {
         let home = tempfile::tempdir().unwrap();
@@ -694,6 +732,20 @@ mod tests {
             assert!(!serialized.contains(credential));
             assert!(!serialized.contains(&shared.token));
         }
+        // Subscribing and reading are atomic even if events arrive before
+        // the HTTP client asks for its next frame. The watch may coalesce them.
+        let run = Run { session: chat.id.clone(), admission: "run-1".into() };
+        let epoch = Some("current-epoch");
+        let (before, updates) = run.adapter_snapshot(shared, 30, epoch).await.unwrap();
+        assert_eq!(before["sequence"], 30);
+        assert!(!updates.has_changed().unwrap());
+        shared.emit(&session, "message.delta", json!({"text":"hello"}));
+        shared.emit(&session, "message.delta", json!({"text":" world"}));
+        assert!(updates.has_changed().unwrap());
+        let (after, next) = run.adapter_snapshot(shared, 30, epoch).await.unwrap();
+        assert_eq!(after["delta"], "hello world");
+        assert_eq!(after["sequence"], 32);
+        assert!(!next.has_changed().unwrap());
         {
             let mut view = lock(&session.view);
             assert_eq!(view.history.turns[0].entries, entries);
