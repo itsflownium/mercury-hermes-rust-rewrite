@@ -83,7 +83,7 @@ git fetch origin main
 scripts/dev.sh check
 ```
 
-Set `MERCURY_BASE_REF=upstream/main` to compare against another fetched branch. The command reuses the verified Warlock tools in `.warlock/tools` and fetches them on first use. It runs the same architecture, naming, catalog, documentation and source checks as the individual scripts. It exits with a diff if the complexity ceilings tighten.
+Set `MERCURY_BASE_REF=upstream/main` to compare against another fetched branch. The command reuses the verified Warlock tools in `.warlock/tools` and fetches them on first use. It builds a disposable candidate index and runs the same architecture, naming, catalog, documentation and source checks as the individual scripts. It exits with a diff if the complexity ceilings tighten.
 
 | Command | Purpose |
 | --- | --- |

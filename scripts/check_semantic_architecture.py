@@ -133,9 +133,11 @@ def check_naming(repo: Path, pitlord: str, deadline: float) -> None:
             raise ValueError("Unapproved legacy names:\n" + "\n".join(violations))
 
 
-def build_snapshot(repo: Path, lexicon: str, arcana: str, adapters: Path, deadline: float) -> Path:
-    lexicon_state = repo / ".warlock/lexicon"
-    arcana_state = repo / ".warlock/arcana"
+def build_snapshot(repo: Path, lexicon: str, arcana: str, adapters: Path, deadline: float,
+                   *, state: Path | None = None) -> Path:
+    state = state or repo / ".warlock"
+    lexicon_state = state / "lexicon"
+    arcana_state = state / "arcana"
     if (lexicon_state / "config.json").is_file():
         scan = [lexicon, "scan", "--repo", str(repo)]
     else:
@@ -181,6 +183,7 @@ def main() -> int:
     mode.add_argument("--adapters", type=Path, help="adapter directory from the pinned Lexicon source")
     mode.add_argument("--naming-only", action="store_true", help="check tracked names without loading the Rust graph")
     parser.add_argument("--base-repo", type=Path, help="separate checkout for layer and scan regression checks")
+    parser.add_argument("--fresh-index", action="store_true", help="build the candidate graph in a disposable directory")
     parser.add_argument("--tighten", action="store_true", help="record improvements to existing complexity ceilings")
     args = parser.parse_args()
     if (args.base_repo or args.tighten) and args.naming_only:
@@ -189,6 +192,7 @@ def main() -> int:
     repo = args.repo.resolve(strict=True)
     policy = repo / POLICY
     deadline = time.monotonic() + (600 if args.base_repo else 420)
+    scratch = None
     try:
         pitlord = executable(args.pitlord, "pitlord")
         if args.naming_only:
@@ -203,7 +207,12 @@ def main() -> int:
             check_ceilings(repo, base)
         print(run([pitlord, "validate", "--policy", str(policy)], repo, deadline), end="")
         adapters = args.adapters.resolve(strict=True)
-        snapshot = build_snapshot(repo, lexicon, arcana, adapters, deadline)
+        # A reused index can exceed the platform filename limit on incremental
+        # scans. A fresh candidate must still use the original source root.
+        if args.fresh_index:
+            scratch = tempfile.TemporaryDirectory()
+        snapshot = build_snapshot(repo, lexicon, arcana, adapters, deadline,
+                                  state=Path(scratch.name) if scratch else None)
         common = ["--repo", str(repo)]
         graph_args = [*common, "--snapshot", str(snapshot)]
         analysis = run([pitlord, "analyze", *graph_args, "--policy", str(policy), "--scope", "crates",
@@ -225,6 +234,9 @@ def main() -> int:
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)
         return 1
+    finally:
+        if scratch is not None:
+            scratch.cleanup()
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@ standards() {
   "$py" -B -m unittest discover -s benchmarks
   "$py" -B scripts/check_semantic_architecture.py --naming-only
   "$py" -B scripts/check_semantic_architecture.py --adapters "$LEXICON_ADAPTERS" \
-    --base-repo "$work/base" --tighten
+    --base-repo "$work/base" --fresh-index --tighten
   git diff --exit-code HEAD -- tools/pitlord/complexity-ratchet.json
   "$py" -B scripts/check_docs.py
   "$py" -B .standards/docs_policy/check.py --repo . --changed-from "$base"
