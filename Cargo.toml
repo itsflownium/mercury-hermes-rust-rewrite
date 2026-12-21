@@ -64,6 +64,7 @@ incremental = true
 debug = "line-tables-only"
 
 [profile.local.package."*"]
+opt-level = 2
 debug = 0
 
 # Mutation testing (CI's "Changed code is tested"): rebuilds one crate per mutant, so keep

@@ -79,38 +79,24 @@ Describe the behavior that changed, how you verified it, and which platform you 
 Run this from the repository root in Bash with Python 3.12, `curl`, `tar` and `jq`. If your Python command is `python`, run `export PYO3_PYTHON=python` first. For a fork, replace `origin` with the remote that hosts the PR target. Update your branch against that target and stage new or renamed files so the naming check sees them.
 
 ```bash
-(
-  set -euo pipefail
-  git fetch origin main
-  py=${PYO3_PYTHON:-python3}
-  bundle="$PWD/.warlock/tools"
-  bash scripts/fetch-warlock.sh "$bundle"
-  export PATH="$bundle/bin:$PATH" LEXICON_ADAPTERS="$bundle/adapters"
-  work=$(mktemp -d)
-  echo "Temporary check files in $work"
-  mkdir "$work/base"
-  git archive origin/main | tar -x -C "$work/base"
-
-  bash scripts/check-rust-only.sh "$(git merge-base origin/main HEAD)" HEAD "$(git branch --show-current)"
-  bash scripts/check-rust-size.sh origin/main HEAD
-  bash scripts/check-new-rust-format.sh origin/main HEAD
-  "$py" -B scripts/check_crate_boundaries.py
-  "$py" -B scripts/test_standards.py
-  "$py" -B scripts/check_semantic_architecture.py --naming-only
-  "$py" -B scripts/check_semantic_architecture.py --adapters "$LEXICON_ADAPTERS" \
-    --base-repo "$work/base" --tighten
-  git diff HEAD -- tools/pitlord/complexity-ratchet.json
-
-  "$py" -B scripts/check_docs.py
-  "$py" -B .standards/docs_policy/check.py --repo . --changed-from origin/main
-  scribe check --repo . --json | tee "$work/archivist.json" | \
-    jq -e '.ok and all(.diagnostics[]; .code != "DOC_ORPHAN")'
-)
+git fetch origin main
+scripts/dev.sh check
 ```
+
+Set `MERCURY_BASE_REF=upstream/main` to compare against another fetched branch. The command reuses the verified Warlock tools in `.warlock/tools` and fetches them on first use. It runs the same architecture, naming, catalog, documentation and source checks as the individual scripts. It exits with a diff if the complexity ceilings tighten.
+
+| Command | Purpose |
+| --- | --- |
+| `scripts/dev.sh build -p mercury-desktop` | Build incrementally with optimized dependencies in the local profile. |
+| `scripts/dev.sh test -p mercury-engine --lib property_` | Pass a package and a test filter through to Cargo. |
+| `scripts/dev.sh bench` | Compare SQLite revision reads on Unix and time composer edits and 128-delta bursts against 100 mounted turns. The UI harness uses a disposable profile and reports ten warmed frames. Compare the same profile, renderer and machine. |
+| `scripts/dev.sh mutants` | Run cargo-mutants on Rust changes since the merge base, including tracked local edits. Stage new files first. |
+
+The Build workflow offers an optional nextest run on manual dispatch. It runs each test in its own process and checks doctests separately. The local 46-test storage comparison took 3.26 seconds under nextest and 2.72 seconds under libtest on Apple silicon. Use the same test filters and concurrency when comparing the runners.
 
 **Review the diff before pushing.** `--tighten` writes lower or removed CC ceilings. Commit those changes with the refactor. CI repeats the pass and fails on an uncommitted difference. Without `--base-repo` the layer and scan comparisons are skipped. The wrapper seeds dependency checks from the base alone. Never seed them from the candidate.
 
-The Rust-only, file size and documentation impact checks compare commits through `HEAD`. Run them again after committing. Fix broken links and section anchors, and give every orphan page an incoming link. Archivist reports orphans as warnings, but CI fails them. Check the temporary `archivist.json` for details. You can remove the temporary directory after reviewing the results. Keep the verified bundle under `.warlock/tools` because Lexicon stores its adapter path.
+The Rust-only, file size and documentation impact checks compare commits through `HEAD`. Run them again after committing. Fix broken links and section anchors, and give every orphan page an incoming link. Archivist reports orphans as warnings, but CI fails them. The script prints the Archivist report on failure and removes its temporary files. Keep the verified bundle under `.warlock/tools` because Lexicon stores its adapter path.
 
 ## Read your PR's checks
 

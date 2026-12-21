@@ -7,6 +7,10 @@ on:
     types: [labeled]
   workflow_dispatch:
     inputs:
+      nextest:
+        description: Run isolated test processes with cargo-nextest and run doctests separately
+        type: boolean
+        default: false
       stock_composer:
         description: Compare shell.exec with the pinned stock gateway on each native runner
         type: boolean
@@ -115,6 +119,7 @@ jobs:
           -A clippy::all -W clippy::perf
           -D clippy::correctness -D clippy::suspicious
           -D clippy::await_holding_lock -D clippy::dbg_macro
+          -D clippy::undocumented_unsafe_blocks
       - name: Install cargo-audit 0.22.0 (prebuilt, checksum pinned)
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/audit.tgz" https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.22.0/cargo-audit-x86_64-unknown-linux-gnu-v0.22.0.tgz
@@ -251,9 +256,23 @@ jobs:
       - name: Verify the Warlock MCP test server
         shell: bash
         run: bash scripts/fetch-warlock.sh "$RUNNER_TEMP/warlock-test" >> "$GITHUB_ENV"
-      # Every failing test is reported, not only the first crate's.
-      - run: cargo test --locked --workspace --features mercury-cliproxyapi-launcher/gateway --no-fail-fast
+      # Keep the faster libtest path by default. The manual matrix measures
+      # nextest on the same inputs before rolling it out to other builds.
+      - name: Run workspace tests
+        if: ${{ !inputs.nextest }}
+        run: cargo test --locked --workspace --features mercury-cliproxyapi-launcher/gateway --no-fail-fast
         shell: bash
+      - name: Run isolated workspace tests
+        if: inputs.nextest
+        shell: bash
+        run: |
+          bash scripts/install-nextest.sh "$RUNNER_TEMP/nextest"
+          export PATH="$RUNNER_TEMP/nextest:$PATH"
+          cargo nextest run --locked --workspace --features mercury-cliproxyapi-launcher/gateway --no-fail-fast
+      - name: Run workspace doctests
+        if: always() && !cancelled() && inputs.nextest
+        shell: bash
+        run: cargo test --doc --locked --workspace --features mercury-cliproxyapi-launcher/gateway --no-fail-fast
       - name: Record the Windows desktop dependency footprint
         if: runner.os == 'Windows'
         shell: pwsh
