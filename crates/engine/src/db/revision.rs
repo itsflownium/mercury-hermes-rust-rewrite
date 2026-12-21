@@ -1,5 +1,5 @@
-//! Reuse a single idle read-only connection per library. The slot holds no
-//! transaction, so each lookup observes the latest committed catalog.
+//! Share read-only catalog connections across clones. A read owns its handle
+//! until the statement or snapshot transaction has finished.
 use super::*;
 
 #[cfg(unix)]
@@ -8,6 +8,9 @@ struct FileId {
     path: PathBuf,
     device: u64,
     inode: u64,
+    mode: u32,
+    owner: u32,
+    group: u32,
 }
 
 #[cfg(unix)]
@@ -26,52 +29,86 @@ fn file_id(root: &Path) -> Result<Option<FileId>> {
         path: path.canonicalize()?,
         device: meta.dev(),
         inode: meta.ino(),
+        mode: meta.mode(),
+        owner: meta.uid(),
+        group: meta.gid(),
     }))
 }
 
-/// Clones share one idle handle. Never retain a Windows file handle between
-/// probes, since it could prevent profile moves or deletion.
+/// The catalog and its change watcher can read concurrently. Keep at most
+/// one idle handle for each. Windows closes every handle to allow profile moves.
 #[derive(Debug, Clone, Default)]
 pub struct RevisionReader {
     #[cfg(unix)]
-    idle: std::sync::Arc<std::sync::Mutex<Option<(FileId, Connection)>>>,
+    idle: std::sync::Arc<std::sync::Mutex<Vec<(FileId, Connection)>>>,
 }
 
 impl RevisionReader {
-    #[cfg(not(unix))]
     pub fn read(&self, root: &Path, name: &str) -> Result<Option<i64>> {
+        #[cfg(unix)]
+        if let Some(revision) = self.with_reader(root, |db| query_revision(db, name))? {
+            return Ok(revision);
+        }
         document_revision(root, name)
     }
 
+    /// Read all records in one snapshot. Initialization and migrations use
+    /// the same open path as a catalog writer.
+    pub fn read_catalog(&self, root: &Path, name: &str) -> Result<Option<Document>> {
+        #[cfg(unix)]
+        if let Some(document) = self.with_reader(root, |db| read_document(db, name))? {
+            return Ok(document);
+        }
+        read_document(&mut open(root)?, name)
+    }
+
+    // Close every stale handle outside the lock. SQLite can keep file descriptors
+    // alive until the last connection closes, including after a permission change.
     #[cfg(unix)]
-    pub fn read(&self, root: &Path, name: &str) -> Result<Option<i64>> {
-        // Take the connection out before filesystem work or a SQLite busy wait.
-        let previous = self.idle.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let Some(id) = file_id(root)? else {
+    fn checkout(&self, id: Option<&FileId>) -> Option<Connection> {
+        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        if idle.iter().any(|(old, _)| Some(old) != id) {
+            let stale = std::mem::take(&mut *idle);
+            drop(idle);
+            drop(stale);
+            return None;
+        }
+        idle.pop().map(|(_, db)| db)
+    }
+
+    #[cfg(unix)]
+    fn with_reader<T>(
+        &self,
+        root: &Path,
+        read: impl FnOnce(&mut Connection) -> Result<T>,
+    ) -> Result<Option<T>> {
+        // Only hold the mutex while moving handles. Opening, dropping and
+        // checking a connection can all touch the filesystem.
+        let identity = file_id(root);
+        let previous = self.checkout(identity.as_ref().ok().and_then(Option::as_ref));
+        let Some(id) = identity? else {
             return Ok(None);
         };
-        let db = match previous {
-            Some((key, db)) if key == id && current_reader(&db)? => db,
+        let mut db = match previous {
+            Some(db) if db.is_autocommit() && current_reader(&db)? => db,
             _ => {
                 let Some(db) = open_current_read_only(root)? else {
-                    // Keep migration and refusal of incompatible databases on the normal path.
-                    return document_revision(root, name);
+                    return Ok(None);
                 };
                 db
             }
         };
-        let value = query_revision(&db, name)?;
+        let value = read(&mut db)?;
         if file_id(root)?.as_ref() != Some(&id) {
-            drop(db);
-            return document_revision(root, name);
+            return Ok(None);
         }
-        let old = self
-            .idle
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .replace((id, db));
-        drop(old);
-        Ok(value)
+        if db.is_autocommit() && id.mode & 0o222 != 0 {
+            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+            if idle.len() < 2 {
+                idle.push((id, db));
+            }
+        }
+        Ok(Some(value))
     }
 }
 
@@ -120,7 +157,7 @@ mod tests {
                 .idle
                 .lock()
                 .unwrap()
-                .as_ref()
+                .last()
                 .unwrap()
                 .1
                 .is_readonly("main")
@@ -134,7 +171,67 @@ mod tests {
         fs::create_dir(&third).unwrap();
         std::os::unix::fs::symlink(saved.join(FILE), third.join(FILE)).unwrap();
         assert!(probe.read(&third, "catalog").is_err());
-        assert!(probe.idle.lock().unwrap().is_none());
+        assert!(probe.idle.lock().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_profiles_do_not_keep_previously_writable_descriptors() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        drop(seed(dir.path()));
+        let reader = RevisionReader::default();
+        let read = || reader.read_catalog(dir.path(), "catalog").unwrap().unwrap();
+        assert_eq!(read().body, "{}");
+        assert_eq!(reader.idle.lock().unwrap().len(), 1);
+        fs::set_permissions(dir.path().join(FILE), fs::Permissions::from_mode(0o400)).unwrap();
+        assert_eq!(read().body, "{}");
+        assert!(reader.idle.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn catalog_and_watcher_see_the_same_commits_and_reject_newer_schemas() {
+        let dir = tempfile::tempdir().unwrap();
+        let reader = RevisionReader::default();
+        let writer = seed(dir.path());
+        let snapshot = || reader.read_catalog(dir.path(), "catalog");
+        assert_eq!(snapshot().unwrap().unwrap().body, "{}");
+        writer
+            .execute("UPDATE documents SET body = 'changed', revision = 2", [])
+            .unwrap();
+        assert_eq!(reader.clone().read(dir.path(), "catalog").unwrap(), Some(2));
+        assert_eq!(snapshot().unwrap().unwrap().body, "changed");
+        writer
+            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        assert!(snapshot().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overlapping_snapshots_return_only_two_idle_read_only_handles() {
+        let dir = tempfile::tempdir().unwrap();
+        let _writer = seed(dir.path());
+        let reader = RevisionReader::default();
+        let other = reader.clone();
+        reader
+            .with_reader(dir.path(), |first| {
+                let tx = first.transaction()?;
+                other.with_reader(dir.path(), |_| {
+                    assert_eq!(reader.read(dir.path(), "catalog")?, Some(1));
+                    Ok(())
+                })?;
+                tx.commit()?;
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+        let idle = reader.idle.lock().unwrap();
+        assert_eq!(idle.len(), 2);
+        assert!(
+            idle.iter()
+                .all(|(_, db)| db.is_autocommit() && db.is_readonly("main").unwrap())
+        );
     }
 
     #[cfg(unix)]

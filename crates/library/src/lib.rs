@@ -1156,8 +1156,25 @@ impl Library {
     ) -> Result<T> {
         #[cfg(test)]
         catalog_snapshot::CATALOG_READS.set(catalog_snapshot::CATALOG_READS.get() + 1);
-        let mut db = db::open(&self.root)?;
-        let saved = db::read_document(&mut db, CATALOG)?;
+        // A read-write SQLite open may silently fall back to read-only. Reject
+        // that fallback before the mutation callback stages any chat folders.
+        let mut writer = save
+            .then(|| {
+                let db = db::open(&self.root)?;
+                ensure!(
+                    !db.is_readonly("main")?
+                        && !fs::metadata(self.root.join(db::FILE))?
+                            .permissions()
+                            .readonly(),
+                    "The native conversation catalog is read-only"
+                );
+                Ok::<_, anyhow::Error>(db)
+            })
+            .transpose()?;
+        let saved = match &mut writer {
+            Some(db) => db::read_document(db, CATALOG)?,
+            None => self.revisions.read_catalog(&self.root, CATALOG)?,
+        };
         // The catalog was this file before the database.
         let legacy = self.root.join("library.json");
         let mut catalog = match &saved {
@@ -1183,7 +1200,7 @@ impl Library {
             usable
         });
         let result = f(&mut catalog)?;
-        if save {
+        if let Some(mut db) = writer {
             for (index, record) in std::mem::take(&mut catalog.unavailable) {
                 if !catalog
                     .sessions
@@ -1219,7 +1236,7 @@ impl Library {
     }
 
     fn has_catalog(&self) -> Result<bool> {
-        Ok(db::document_revision(&self.root, CATALOG)?.is_some()
+        Ok(self.revisions.read(&self.root, CATALOG)?.is_some()
             || self.root.join("library.json").exists())
     }
 
