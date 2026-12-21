@@ -43,6 +43,13 @@ pub fn populated(root: &Path) -> Result<bool> {
     Ok(false)
 }
 
+/// Return the active data directory only after any native profile migration has finished.
+pub fn default_dir() -> Result<PathBuf> {
+    let (root, pending) = resolve()?;
+    ensure!(pending.is_none(), "Start Mercury or its gateway to finish migrating native profiles");
+    Ok(root)
+}
+
 /// The gateway owns draining and memory relocation. Other consumers must wait.
 pub fn resolve() -> Result<(PathBuf, Option<PathBuf>)> {
     if let Some(path) = crate::environment::var_os("MERCURY_DATA_DIR") {

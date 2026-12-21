@@ -489,9 +489,7 @@ struct Saved {
 
 impl Store {
     pub fn default_dir() -> Result<PathBuf> {
-        let (root, pending) = crate::native_root::resolve()?;
-        anyhow::ensure!(pending.is_none(), "Start Mercury or its gateway to finish migrating native profiles");
-        Ok(root)
+        crate::native_root::default_dir()
     }
 
     pub(crate) fn application_dir() -> Result<PathBuf> {

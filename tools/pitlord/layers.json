@@ -53,7 +53,8 @@
       "paths": [
         "crates/engine/src/inference.rs", "crates/engine/src/inference",
         "crates/engine/src/fallback.rs", "crates/engine/src/fallback",
-        "crates/engine/src/subagents.rs", "crates/engine/src/subagents"
+        "crates/engine/src/subagents.rs", "crates/engine/src/subagents",
+        "crates/engine/src/turn_plan.rs"
       ]
     },
     {

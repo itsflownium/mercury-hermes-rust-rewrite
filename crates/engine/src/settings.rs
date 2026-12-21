@@ -263,6 +263,14 @@ impl ProfileSettings {
         self.provider_routing.as_ref()?.openrouter_provider_json(model)
     }
 
+    /// Sample current settings for a turn without blocking the runtime on profile IO.
+    pub(crate) async fn load_for_turn(root: &Path) -> Result<Self> {
+        let root = root.to_owned();
+        tokio::task::spawn_blocking(move || Self::load(&root))
+            .await
+            .context("Could not read the current agent settings")?
+    }
+
     pub fn load(root:&Path)->Result<Self>{
         match fs::File::open(root.join("agent-settings.json")) {
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(Self::default()),

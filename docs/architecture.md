@@ -36,7 +36,11 @@ The engine saves the system instructions and ordered tool definitions before a c
 
 Plugin prompt text joins this snapshot before the first model request. A fresh snapshot collects the current prompt sections and context reference registrations. A saved reference resolver can run only while its registered plugin generation is still active.
 
+The [turn plan](../crates/engine/src/turn_plan.rs) determines the input mode, snapshot scope and available tools. On a cache miss it reads profile instructions and walks the workspace on a blocking worker. Restricted turns skip both sources. The saved catalog describes what the model can request. The engine checks current grants, tool ownership and definitions again before execution.
+
 The [engine route resolver](../crates/engine/src/inference.rs) keeps endpoint, model, group, and transport together for native and nested inference. The [gateway](../crates/gateway/src/provider_catalog.rs) supplies the saved profile or session choice and fences queued work against changed endpoint authority. Each provider request shares classified recovery for a rejected managed credential or a short transient failure. The conversation driver checks a fallback's context window before sending and retains partial output in the terminal receipt when a turn stops.
+
+A [stream decoder](../crates/engine/src/provider/decoder.rs) follows one protocol for the request. It records partial output before propagating a parser error. This prevents fallback from repeating work after a text delta, a tool call or another committed output. [Media conversion](../crates/engine/src/provider/media.rs) receives captured content and never opens files or invokes tools.
 
 The [profile method registry](../crates/gateway/src/profile_registry.rs) supplies discovery names and the baseline transport rules. [Dispatch](../crates/gateway/src/methods/dispatch.rs) also checks the requested operation. For example, reading the terminal size and setting its width have different permissions. Team policy, session grants and provider administration remain separate checks.
 

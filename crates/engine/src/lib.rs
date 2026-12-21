@@ -1,7 +1,6 @@
 mod attachment;
 pub use attachment::{Attachment, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES};
-/// The largest prompt the gateway admits; generated prompts are built to fit it.
-pub const MAX_PROMPT_BYTES: usize = 262_144;
+pub use text::MAX_PROMPT_BYTES;
 mod channel_attachments;
 mod channel_context;
 mod channel_skill;
@@ -76,6 +75,7 @@ mod context;
 mod turn_compaction;
 use turn_compaction::TurnCompaction;
 mod turn_controls;
+mod turn_plan;
 pub mod models;
 pub mod credentials;
 pub mod secret;
@@ -510,12 +510,12 @@ impl Session {
         }
         options.validate()?;
         Attachment::validate_set(&attachments)?;
-        let input = if controls.restricted { SessionInput::TextOnly } else { self.input };
+        let input = self.turn_input(&controls);
         let text_only = input == SessionInput::TextOnly;
         ensure!(!text_only || controls.restricted || attachments.is_empty(), "This conversation accepts only text");
         let prompt = prompt.trim().to_owned();
         ensure!(!prompt.is_empty() || !attachments.is_empty(), "Enter a message or attach a file");
-        let mut latest=settings::ProfileSettings::load(&self.profile_root)?;
+        let mut latest=settings::ProfileSettings::load_for_turn(&self.profile_root).await?;
         if input == SessionInput::Channel && let Some(mode) = &controls.channel_policy.approval_mode {
             ensure!(matches!(mode.as_str(), "manual" | "smart" | "off"), "Invalid channel approval policy");
             latest.approval_mode.clone_from(mode);
@@ -808,58 +808,39 @@ impl Session {
     ) -> Result<()> {
         self.reasoning_summaries.clear();
         let mut continuation_route = provider.continuation_route();
-        let input = if controls.restricted { SessionInput::TextOnly } else { self.input };
-        let text_only = input == SessionInput::TextOnly;
+        let plan = turn_plan::TurnPlan::prepare(self, controls);
+        let input = plan.input;
         let channel_policy = (input == SessionInput::Channel).then_some(&controls.channel_policy);
-        let allow_tools = input == SessionInput::Native || (channel_policy.is_some() && controls.channel_tools);
-        let bot_dm = input == SessionInput::Native && self.bot_chat.is_some() && !self.child;
-        let scoped_memory = controls.restricted && self.native_query.is_some();
-        let scope = match input {
-            SessionInput::Native if self.child => "child",
-            SessionInput::Native if self.scheduled => "scheduled",
-            // Bot Chats pin a distinct snapshot surface: the roster section and
-            // message_agent tool must not be shadowed by a pre-Bot-Mode pin.
-            SessionInput::Native if self.bot_chat.is_some() => "native-bot-chat",
-            SessionInput::Native => "native",
-            SessionInput::Channel if allow_tools && controls.clarify => "channel-interactive",
-            SessionInput::Channel if allow_tools => "channel-tools",
-            SessionInput::Channel if controls.clarify => "channel-questions",
-            SessionInput::Channel => "channel",
-            SessionInput::TextOnly if scoped_memory => "scoped-memory",
-            SessionInput::TextOnly if controls.restricted => "restricted",
-            SessionInput::TextOnly => "text",
-        };
-        let surface = connector::snapshot_surface(scope, &controls.client_mcp);
+        let surface = connector::snapshot_surface(plan.scope, &controls.client_mcp);
         let snapshot_key = prompt_snapshot::scope(&self.directory, &self.profile_root, surface);
         let channel_attachments = channel_policy.and_then(|policy| policy.attachments.as_ref());
-        let attachment_tool = allow_tools && channel_attachments.is_some()
+        let attachment_tool = plan.allow_tools && channel_attachments.is_some()
             && self.settings.tool_enabled(channel_attachments::TOOL);
         let allowed_skills = channel_policy.and_then(|policy| policy.skills.as_ref());
         let selected_skill = channel_policy.and_then(|policy| policy.selected_skill.as_deref())
             .map(|name| {
-                ensure!(allow_tools && self.settings.skill_tools && allowed_skills.is_some_and(|scope| scope.contains(name)),
+                ensure!(plan.allow_tools && self.settings.skill_tools && allowed_skills.is_some_and(|scope| scope.contains(name)),
                     "This skill is unavailable for the channel");
                 channel_skill::read(&self.profile_root, &self.tools, name)
             }).transpose()?;
         let channel_instructions = channel_policy.and_then(|policy| policy.prompt.as_deref())
             .into_iter().chain(selected_skill.as_deref()).collect::<Vec<_>>().join("\n\n");
-        let runtime = allow_tools.then(|| self.plugin_runtime.get_or_insert_with(|| {
+        let runtime = plan.allow_tools.then(|| self.plugin_runtime.get_or_insert_with(|| {
             plugins::PluginRuntime::new_route(self.profile_root.clone(), Some(active_provider_route(&provider)))
         }).clone());
         let turn = &self.history.turns[index];
-        let native_contributions = matches!((scope, self.settings.mcp_tools), ("native", true));
-        let plugin_references = if native_contributions {
+        let plugin_references = if plan.native_contributions {
             references::parse_plugins(&turn.prompt)
         } else {
             Vec::new()
         };
         let selected = self.settings.memory_provider.clone().resolve(self.native_enrolled);
-        let memory_eligible = (input == SessionInput::Native || scoped_memory) && !self.scheduled && !self.child && turn.attachments.is_empty()
+        let memory_eligible = (input == SessionInput::Native || plan.scoped_memory) && !self.scheduled && !self.child && turn.attachments.is_empty()
             && turn.context.is_empty() && !memory_capture::contains_inline_data(&turn.prompt)
             && references::parse(&turn.prompt).is_empty()
             && plugin_references.is_empty()
             && !provider.config().contains_credential(&turn.prompt);
-        let scoped_tools = if scoped_memory && selected == settings::MemoryProvider::Reliquary && self.settings.memory_tool {
+        let scoped_tools = if plan.scoped_memory && selected == settings::MemoryProvider::Reliquary && self.settings.memory_tool {
             let mut tools = self.native_query.as_ref().map(|query| query.tools()).unwrap_or_default();
             if tools.contains(&native_memory::MemoryTool::Context) {
                 tools.extend(native_memory::MemoryTool::context_tools(true));
@@ -886,103 +867,34 @@ impl Session {
         };
         let mut memory_results = Vec::new();
         let mut python_results = Vec::new();
-        let mut mcp = connector::client_servers(&controls.client_mcp, &self.profile_root, native_contributions, allow_tools).await?;
-        if allow_tools && self.settings.connect_profile_mcp() {
-            match connector::connect_all(&self.profile_root).await {
-                Ok((connected, failed)) => {
-                    mcp.extend(connected);
-                    if failed {
-                        let _ = events.try_send(Event::Warning("The profile MCP server is unavailable for this turn.".into()));
-                    }
-                }
-                Err(error) => {
-                    eprintln!("profile MCP server unavailable: {error:#}");
-                    let _ = events.try_send(Event::Warning("The profile MCP server is unavailable for this turn.".into()));
-                }
-            }
-        }
+        let mut mcp = plan.connect(&self.profile_root, &self.settings, controls, events).await?;
         // Enabled catalog plugins (Agent Plugins v1) add their MCP servers; one that fails is skipped.
         if let Some(runtime) = &runtime && self.settings.mcp_tools {
             let (live, errors) = runtime.tool_connections().await;
             let (_, conversation) = db::place(&self.directory);
             let session_id = conversation.strip_prefix("sessions/")
                 .map(str::to_owned).unwrap_or_else(|| self.opencode_session_id());
-            let context = runtime.callback_context(&session_id, self.tools.workspace_root(), scope);
+            let context = runtime.callback_context(&session_id, self.tools.workspace_root(), plan.scope);
             mcp.extend(live.into_iter().map(|server| server.with_plugin_context(&context)));
             for error in errors {
                 eprintln!("plugin server unavailable: {error}");
             }
         }
-        let interactive_native = input == SessionInput::Native && !self.child && !self.scheduled && !controls.unattended;
-        self.resume_children(interactive_native, &provider, controls, runtime.as_ref(), cancel, events);
+        self.resume_children(plan.interactive_native, &provider, controls, runtime.as_ref(), cancel, events);
         #[cfg(feature = "warlock")]
         let warlock = native_warlock::Turn::open(
             &mut self.warlock, &self.tools, &self.profile_root, &self.settings,
-            interactive_native && controls.hosted_lease_expires_at_ms.is_none(),
+            plan.interactive_native && controls.hosted_lease_expires_at_ms.is_none(),
         ).await;
-        let managed_skill_available = interactive_native && self.settings.skill_tools;
-        let memory_spec = (allow_tools && self.settings.memory_tool).then(|| self.memory.as_ref().and_then(|memory| memory.tool_spec())).flatten();
-        let mut live = PromptSnapshot {
-            system: String::new(), host_system: None, plugin_prompt: String::new(),
-            plugin_references: Vec::new(), tools: Vec::new(), owners: Default::default(),
-        };
-        if allow_tools {
-            prompt_snapshot::add_tools(&mut live, "stock", tools::tool_specs().into_iter().filter(|spec| {
-                spec["function"]["name"].as_str().is_some_and(|name| {
-                    self.settings.tool_enabled(name) && (name != "skill_manage" || managed_skill_available)
-                })
-            }));
-            // A child turn runs as a native session, so it cannot carry a channel's approval,
-            // skill and memory limits: only native turns delegate.
-            if self.delegates() {
-                prompt_snapshot::add_tools(&mut live, "delegate", [subagents::spec()]);
-            }
-            // message_agent exists only in a canonical Bot Chat (upstream gate).
-            if bot_dm {
-                prompt_snapshot::add_tools(&mut live, "bot-dm", [bot_relay::spec()]);
-            }
-            prompt_snapshot::add_tools(&mut live, "notes", memory_spec.iter().cloned());
-            if self.processes.is_some() && self.settings.terminal_tools {
-                prompt_snapshot::add_tools(&mut live, "processes", processes::specs(self.settings.checkpoints_enabled));
-            }
-            #[cfg(feature = "warlock")]
-            if let Some(turn) = &warlock {
-                prompt_snapshot::add_tools(&mut live, "native-warlock", turn.tool_specs());
-            }
-            for server in &mcp {
-                if let Some(owner) = server.owner() && server.current(&self.profile_root, &self.settings) {
-                    prompt_snapshot::add_tools(&mut live, owner, server.model_specs().into_iter().filter(|spec| {
-                        spec["function"]["name"] != "skill_manage"
-                            && (self.processes.is_none()
-                                || !matches!(spec["function"]["name"].as_str(), Some("terminal" | "process_manage")))
-                    }));
-                }
-            }
-        }
-        if allow_tools && channel_policy.is_some() && self.settings.tool_enabled(channel_attachments::TOOL) {
-            prompt_snapshot::add_tools(&mut live, "channel-attachment", [channel_attachments::spec()]);
-        }
-        let clarify = !text_only && controls.clarify && self.settings.tool_enabled("clarify");
-        if clarify {
-            prompt_snapshot::add_tools(&mut live, "clarification", [turn_controls::clarification_spec()]);
-        }
-        if ego.is_some() && self.settings.memory_tool {
-            prompt_snapshot::add_tools(&mut live, "ego", native_ego::specs());
-        }
-        let native_catalog = input == SessionInput::Native && !self.scheduled && !self.child
-            && self.native_enrolled && selected == settings::MemoryProvider::Reliquary
-            && self.settings.memory_tool;
-        if native_catalog {
-            prompt_snapshot::add_tools(&mut live, "retention", [memory_capture::retention_tool()]);
-            prompt_snapshot::add_tools(&mut live, "native-memory",
-                native_memory::MemoryTool::catalog(self.settings.memory_context_enabled).into_iter().map(native_memory::MemoryTool::spec));
-        } else {
-            prompt_snapshot::add_tools(&mut live, "native-memory", scoped_tools.into_iter().map(native_memory::MemoryTool::spec));
-        }
+        let memory_spec = (plan.allow_tools && self.settings.memory_tool).then(|| self.memory.as_ref().and_then(|memory| memory.tool_spec())).flatten();
+        let mut live = plan.live_tools(self, &mcp, memory_spec.as_ref(),
+            #[cfg(feature = "warlock")] warlock.as_ref(),
+        );
+        plan.finish_catalog(self, &mut live, &selected, scoped_tools, ego.is_some());
         let python = if let Some(mut binding) = python_memory
             && let Some(runtime) = &runtime
             && runtime.is_current(&binding.plugin).await
-            && let Ok(settings) = settings::ProfileSettings::load(&self.profile_root)
+            && let Ok(settings) = settings::ProfileSettings::load_for_turn(&self.profile_root).await
             && python_memory::TurnMemory::selection_matches(&binding, &settings)
         {
             binding.plugin = binding.plugin.follow_active_route();
@@ -1003,7 +915,7 @@ impl Session {
             "cwd": self.tools.workspace_root(),
             "source":"native",
         });
-        let inventory = if native_contributions && (saved.is_none() || !plugin_references.is_empty())
+        let inventory = if plan.native_contributions && (saved.is_none() || !plugin_references.is_empty())
             && let Some(runtime) = &runtime
         {
             runtime.inventory().await
@@ -1014,18 +926,9 @@ impl Session {
             Some(saved) => saved,
             None => {
                 let mut candidate = live.clone();
-                let soul = if controls.restricted {
-                    String::new()
-                } else {
-                    std::fs::read_to_string(self.profile_root.join("SOUL.md")).unwrap_or_default()
-                };
-                // Read when the prompt is pinned, so the conversation keeps them until a refresh.
-                // A restricted turn is text-only, so it never sees them either.
-                let project = (input != SessionInput::TextOnly)
-                    .then(|| project_instructions::load(self.tools.workspace_root()))
-                    .flatten()
-                    .map(|section| format!("\n\n{section}"))
-                    .unwrap_or_default();
+                let (soul, project) = plan.prompt_files(
+                    controls, &self.profile_root, self.tools.workspace_root(),
+                ).await?;
                 let mut host = self.system_instructions(input, soul.trim()) + &project;
                 redact_system(&mut host, self.settings.redact_secrets, provider.config());
                 if let Some(ego) = &ego
@@ -1037,7 +940,7 @@ impl Session {
                 } else {
                     candidate.system = host;
                 }
-                if native_contributions && let Some(runtime) = &runtime {
+                if plan.native_contributions && let Some(runtime) = &runtime {
                     (candidate.plugin_prompt, candidate.plugin_references) =
                         plugins::contributions::pin(runtime, &inventory, &active_route, &plugin_context, &self.profile_root).await;
                     redact_system(&mut candidate.plugin_prompt, self.settings.redact_secrets, provider.config());
@@ -1091,7 +994,7 @@ impl Session {
             messages[0]["content"] = Value::String(system.clone());
             let current_entries = self.history.turns[index].entries.len();
             if !memory_results.is_empty() {
-                let current = settings::ProfileSettings::load(&self.profile_root)?;
+                let current = settings::ProfileSettings::load_for_turn(&self.profile_root).await?;
                 if current.memory_tool && current.memory_provider.resolve(self.native_enrolled) == settings::MemoryProvider::Reliquary {
                     native_memory::attach_to_request(&mut messages, self.history.turns[index].entries.len(), std::mem::take(&mut memory_results)).await?;
                 } else {
@@ -1116,7 +1019,7 @@ impl Session {
                 ensure!(advertised.iter().all(|spec| prompt_snapshot::safe_tool_definition(spec, &credentials)),
                     "The active provider credential conflicts with a saved tool definition");
                 let mut request = messages.clone();
-                let current = settings::ProfileSettings::load(&self.profile_root)?;
+                let current = settings::ProfileSettings::load_for_turn(&self.profile_root).await?;
                 let request_plan = compaction.for_request(&mut provider, current.subscription_compaction, retried);
                 if let Some(host) = &snapshot.host_system {
                     let approved = if let Some(ego) = &ego {
@@ -1189,7 +1092,7 @@ impl Session {
                         attachment_tool && current.tool_enabled(channel_attachments::TOOL)
                             && snapshot.owners.contains_key(channel_attachments::TOOL))?;
                 }
-                if round == 0 && !retried && scoped_memory && current.memory_tool
+                if round == 0 && !retried && plan.scoped_memory && current.memory_tool
                     && current.memory_provider.resolve(self.native_enrolled) == settings::MemoryProvider::Reliquary
                     && let Some(query) = &native
                 {
@@ -1364,7 +1267,7 @@ impl Session {
                 for server in &mut mcp { server.close().await; }
                 return Ok(());
             }
-            ensure!(!text_only || scoped_memory, "This conversation cannot execute tool calls");
+            ensure!(input != SessionInput::TextOnly || plan.scoped_memory, "This conversation cannot execute tool calls");
             if let Some(Entry::Assistant { calls: dest, .. }) = self.history.turns[index].entries.last_mut() {
                 dest.clone_from(&calls);
             }
@@ -1373,7 +1276,7 @@ impl Session {
             let mut memory_called = false;
             let mut remaining = calls.as_slice();
             while let Some((call, next)) = remaining.split_first() {
-                if allow_tools
+                if plan.allow_tools
                     && let Some(batch) = mcp_batch::Batch::select(remaining, &snapshot, &live, &mcp, &self.profile_root)
                 {
                     let results = batch.run(&mut mcp, &self.settings, &self.profile_root, events).await?;
@@ -1420,7 +1323,7 @@ impl Session {
                                 && spec.is_some_and(|spec| memory.matches_spec(spec));
                         }
                         current.tool_enabled(&call.name) && match owner.map(String::as_str) {
-                            Some("clarification") => clarify,
+                            Some("clarification") => plan.clarify,
                             Some("notes") => self.notes_config == current.memory_config(
                                 self.scheduled || self.input != SessionInput::Native, self.native_enrolled),
                             Some("channel-attachment") => attachment_tool,
@@ -1432,15 +1335,15 @@ impl Session {
                             #[cfg(feature = "warlock")]
                             Some("native-warlock") => warlock.as_ref().is_some_and(|turn| turn.allowed(&current)),
                             Some("stock" | "delegate" | "processes") => true,
-                            Some("bot-dm") => bot_dm,
+                            Some("bot-dm") => plan.bot_dm,
                             _ => external.is_some_and(|server| server.current(&self.profile_root, &current)),
                         }
                     });
                 let (approved, result) = if !available {
                     (false, unavailable_tool().to_string())
-                } else if call.name == "clarify" && clarify {
+                } else if call.name == "clarify" && plan.clarify {
                     turn_controls::clarify(&call, events, self.settings.approval_timeout).await?
-                } else if !allow_tools && !(scoped_memory
+                } else if !plan.allow_tools && !(plan.scoped_memory
                     && native_memory::MemoryTool::from_name(&call.name).is_some_and(|tool| native_tools.contains(&tool)))
                 {
                     (false, json!({"error":"This tool is unavailable for the conversation"}).to_string())
@@ -1465,7 +1368,7 @@ impl Session {
                     } else {
                         (false, json!({"error":"Channel attachment reads are unavailable"}).to_string())
                     }
-                } else if call.name == "skill_manage" && !managed_skill_available {
+                } else if call.name == "skill_manage" && !plan.managed_skill_available {
                     (false, json!({"error":"Managed skill proposals are available only in attended native turns"}).to_string())
                 } else if call.name == "skill_view"
                     && let Some(scope) = allowed_skills
@@ -1512,7 +1415,7 @@ impl Session {
                         (false, json!({"error":"Call one memory tool per model round so results can be checked and returned first"}).to_string())
                     } else if let Some(query) = &native && native_tools.contains(&tool) {
                         memory_called = true;
-                        let reply = native_memory::invoke(query.clone(), &call, &active_route, events, &self.settings, !scoped_memory, || {
+                        let reply = native_memory::invoke(query.clone(), &call, &active_route, events, &self.settings, !plan.scoped_memory, || {
                             query.tools().contains(&tool) && settings::ProfileSettings::load(&self.profile_root).is_ok_and(|current| {
                                 current.memory_tool && current.memory_context_enabled == self.settings.memory_context_enabled
                                     && current.memory_provider.resolve(self.native_enrolled) == settings::MemoryProvider::Reliquary
@@ -1549,7 +1452,7 @@ impl Session {
                     // Dispatch re-checks the Bot Chat gate: a forged call outside
                     // a canonical Bot Chat gets a structured error, never a send.
                     let args: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
-                    if !bot_dm {
+                    if !plan.bot_dm {
                         (true, json!({"error":"message_agent is only available in a Bot Mode 'Bot Chat' session. This session is not one; do not retry.","reason":"not_bot_chat"}).to_string())
                     } else if let Some(cancel_id) = args.get("cancel").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
                         let value = bot_relay::cancel_dm(&self.profile_root, cancel_id);

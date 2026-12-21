@@ -1413,7 +1413,7 @@ impl Mercury {
 
     fn about(&self) -> Element<'_, Message> {
         let p = palette(self.dark);
-        let data = Session::default_dir().map(|p| p.display().to_string()).unwrap_or_default();
+        let data = mercury_engine::native_root::default_dir().map(|p| p.display().to_string()).unwrap_or_default();
         container(container(column![row![text(tr("About Mercury")).size(20).font(medium()), Space::new().width(Fill), icon_button("close", tr("Close"), Message::Navigate(Screen::Chat), p)].align_y(Alignment::Center),
             text(format!("Mercury {}", crate::updates::current())).size(13), text(crate::tr_format!("Local profile: {}", "本地配置文件：{}", "本機設定檔：{}", super::profiles::current_name())).size(13),
             text(data).size(11).font(Font::MONOSPACE).color(p.muted),

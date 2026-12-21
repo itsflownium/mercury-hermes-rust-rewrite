@@ -207,7 +207,7 @@ fn block(heading: &str, intro: &str, body: &str, prompt: &str) -> String {
     const NOTE: &str = "\n… (shortened to fit the prompt)";
     let frame = |body: &str| format!("## {heading}\n{intro}\n\n```\n{body}\n```\n\n{prompt}");
     let body = references::inert(body);
-    let room = crate::MAX_PROMPT_BYTES.saturating_sub(frame("").len());
+    let room = crate::text::MAX_PROMPT_BYTES.saturating_sub(frame("").len());
     if body.len() <= room {
         return frame(&body);
     }
@@ -314,7 +314,7 @@ mod tests {
         let job = store.create(crate::cron::Draft { prompt: "check".repeat(1000), script: "loud.sh".into(), ..Default::default() }, chrono::Utc::now()).unwrap();
         let claim = store.claim_now(&job.id, chrono::Utc::now()).unwrap();
         let Preflight::Agent(prompt) = preflight(&store, &claim).await.unwrap() else { panic!("the agent runs") };
-        assert!(prompt.len() <= crate::MAX_PROMPT_BYTES, "{}", prompt.len());
+        assert!(prompt.len() <= crate::text::MAX_PROMPT_BYTES, "{}", prompt.len());
         assert!(prompt.ends_with(&"check".repeat(1000)), "the job's own prompt is kept whole");
     }
 

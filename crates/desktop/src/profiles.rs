@@ -130,7 +130,7 @@ impl State {
 
 /// The profile this window runs (its data directory is `<root>/profiles/<name>`), else "default".
 pub(super) fn current_name() -> String {
-    mercury_engine::Session::default_dir().map(|home| mercury_library::profiles::name_for_home(&home).to_owned())
+    mercury_engine::native_root::default_dir().map(|home| mercury_library::profiles::name_for_home(&home).to_owned())
         .unwrap_or_else(|_| "default".into())
 }
 

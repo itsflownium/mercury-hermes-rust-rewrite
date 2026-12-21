@@ -312,7 +312,7 @@ fn launch_keys() -> HashSet<String> {
     let stock_home = env::var_os("HERMES_HOME")
         .map(PathBuf::from)
         .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.home_dir().join(".hermes")));
-    [stock_home, crate::Session::default_dir().ok()]
+    [stock_home, crate::native_root::default_dir().ok()]
         .into_iter()
         .flatten()
         .flat_map(|home| {

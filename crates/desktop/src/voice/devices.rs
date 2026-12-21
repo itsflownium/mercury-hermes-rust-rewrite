@@ -124,7 +124,7 @@ fn path() -> Option<PathBuf> {
         .data_local_dir()
         .to_owned();
     #[cfg(test)]
-    let directory = Session::default_dir().ok()?.join("test-machine");
+    let directory = mercury_engine::native_root::default_dir().ok()?.join("test-machine");
     Some(directory.join("devices.json"))
 }
 

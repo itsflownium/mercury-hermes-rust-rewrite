@@ -1,6 +1,6 @@
 //! Responses replay state. Persist opaque reasoning and message phases, and
 //! rebuild visible text and tool calls from the transcript.
-use super::{MAX_REPLY_BYTES, response_text};
+use super::{MAX_REPLY_BYTES, responses::response_text};
 use crate::history::ProviderContinuation;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

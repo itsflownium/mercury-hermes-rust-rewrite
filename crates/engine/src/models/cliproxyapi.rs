@@ -150,7 +150,7 @@ pub(crate) fn cliproxyapi_fallbacks(profile: &std::path::Path) -> crate::fallbac
 
 pub fn catalog_storage_root() -> Result<std::path::PathBuf> {
     let standard = crate::history::Store::application_dir()?;
-    let active = crate::Session::default_dir()?;
+    let active = crate::native_root::default_dir()?;
     Ok(if active.starts_with(&standard) {
         standard
     } else {

@@ -1156,7 +1156,7 @@ fn an_empty_final_output_keeps_the_streamed_items() {
     let call = r#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c1","name":"measure","arguments":"{}"}}"#;
     let text = r#"{"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"done"}]}}"#;
     let empty = r#"{"type":"response.completed","response":{"output":[]}}"#;
-    let mut stream = ResponsesStream { keep_items: true, ..ResponsesStream::default() };
+    let mut stream = ResponsesStream::new(true, false, false);
     let mut emit = |_: &str| Ok(());
     for event in [call, empty] { stream.accept(event, &mut emit).unwrap(); }
     assert_eq!(stream.items.len(), 1, "the streamed tool call is still the response");
@@ -1206,7 +1206,7 @@ fn reasoning_expiry_precedes_final_text_calls_and_replay() {
                 {"type":"function_call","call_id":"late","name":"read_file","arguments":"{}"}
             ]
         }});
-        let mut stream = ResponsesStream { keep_items:true, ..Default::default() };
+        let mut stream = ResponsesStream::new(true, false, false);
         let error = stream.accept(&event.to_string(), &mut |_| panic!("expired output")).unwrap_err();
         assert!(error.to_string().contains("reasoning_deadline_exceeded"));
         assert!(!can_fallback(&error));
@@ -2597,7 +2597,7 @@ async fn opencode_go_reasoning_uses_family_rules_and_the_catalog_field() {
 
 #[test]
 fn opencode_go_reasoning_field_is_configurable() {
-    let mut stream = OpenAiStream { reasoning_field: "reasoning_text".into(), ..OpenAiStream::default() };
+    let mut stream = OpenAiStream::new(false, "reasoning_text".into());
     stream.accept(r#"{"choices":[{"index":0,"delta":{"reasoning_text":"private"},"finish_reason":null}]}"#, &mut |_| Ok(())).unwrap();
     stream.accept(r#"{"choices":[{"index":0,"delta":{"content":"Answer"},"finish_reason":"stop"}]}"#, &mut |_| Ok(())).unwrap();
     assert_eq!(stream.reasoning_content.as_deref(), Some("private"));
@@ -2688,7 +2688,7 @@ fn opencode_reserved_response_tools_are_aliased_and_restored() {
     let plain = responses_body_aliased("grok-4.7", messages, &tools, false);
     assert_eq!(plain["tools"][0]["name"], "web_search");
 
-    let mut stream = ResponsesStream { aliases: true, ..ResponsesStream::default() };
+    let mut stream = ResponsesStream::new(false, true, false);
     let call = json!({"type":"function_call","call_id":"call-1","name":"mercury_search_files","arguments":"{}"});
     for event in [
         json!({"type":"response.output_item.done","item":call}),
