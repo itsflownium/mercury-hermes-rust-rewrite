@@ -2650,7 +2650,6 @@ impl Provider {
             }
             .await;
             elapsed.finish(attempt.is_ok());
-            drop(elapsed);
             let error = match attempt {
                 Ok(output) => return Ok((output, scope)),
                 Err(error) => error,
