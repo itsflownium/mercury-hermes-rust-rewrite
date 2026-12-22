@@ -1172,7 +1172,7 @@ async fn a_failed_channel_receipt_write_keeps_the_original_reply_claimed() {
     driver.push(dm("first", "one", "approval")).await;
     let card = driver.sent_for("initial approval card").await;
     let action = prompt_id(&card.attempt).to_owned();
-    card.finish(confirmed("card"));
+    card.confirm_saved(&gateway, "card").await;
     ingress
         .store
         .write(|tx| {
@@ -1218,7 +1218,8 @@ async fn a_failed_channel_receipt_write_keeps_the_original_reply_claimed() {
     driver
         .sent_for("reply after receipt failure and adapter restart")
         .await
-        .finish(confirmed("reply"));
+        .confirm_saved(&gateway, "reply")
+        .await;
     gateway.shutdown().await.unwrap();
 }
 

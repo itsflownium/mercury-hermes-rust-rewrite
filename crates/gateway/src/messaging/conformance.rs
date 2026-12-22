@@ -44,6 +44,15 @@ struct Sent {
 }
 
 impl Sent {
+    /// A successful adapter callback can precede the durable delivery receipt.
+    async fn confirm_saved(self, gateway: &RunningGateway, receipt: &str) {
+        let key = (self.attempt.delivery_id.clone(), self.attempt.part);
+        self.finish(confirmed(receipt));
+        status(gateway, |snapshot| {
+            delivery(snapshot, &key.0, key.1).is_some_and(|part| part["part_state"] == "sent")
+        })
+        .await;
+    }
     fn finish(self, result: DeliveryResult) {
         self.evidence.expect("manual send").send(result).unwrap();
     }
