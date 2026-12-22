@@ -1,4 +1,4 @@
-# cargo deny --locked check advisories bans licenses sources
+# cargo deny --locked check --warn unmaintained --hide-inclusion-graph advisories bans licenses sources
 [graph]
 all-features = true
 
