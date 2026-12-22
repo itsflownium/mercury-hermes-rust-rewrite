@@ -23,9 +23,11 @@ try {
     $null = New-Item -ItemType Directory -Path $Destination -Force
     # mercury-python-host embeds this exact CPython; it ships in python\ with its DLLs beside the host.
     if (!$env:PYO3_PYTHON) { $env:PYO3_PYTHON = & (Join-Path $PSScriptRoot "python-runtime.ps1") }
-    cargo build --locked --release -p mercury-cliproxyapi-launcher --features embedded-herdr --bin mercury-cliproxyapi-desktop
+    $buildCommand = @("build")
+    if ($env:MERCURY_AUDITABLE -eq "1") { $buildCommand = @("auditable", "build") }
+    cargo @buildCommand --locked --release -p mercury-cliproxyapi-launcher --features embedded-herdr --bin mercury-cliproxyapi-desktop
     if ($LASTEXITCODE -ne 0) { throw "Cargo build failed ($LASTEXITCODE)" }
-    cargo build --locked --release -p mercury-python-host
+    cargo @buildCommand --locked --release -p mercury-python-host
     if ($LASTEXITCODE -ne 0) { throw "Cargo build failed ($LASTEXITCODE)" }
     $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw "Cargo metadata failed" }

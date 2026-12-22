@@ -24,8 +24,15 @@ if [ -z "${PYO3_CONFIG_FILE:-}" ]; then
 $python_settings
 EOF
 fi
-cargo build --locked --release -p mercury-cliproxyapi-launcher --features embedded-herdr --bin mercury-cliproxyapi-desktop
-cargo build --locked --release -p mercury-python-host
+build_package() {
+    if [ "${MERCURY_AUDITABLE:-0}" = 1 ]; then
+        cargo auditable build "$@"
+    else
+        cargo build "$@"
+    fi
+}
+build_package --locked --release -p mercury-cliproxyapi-launcher --features embedded-herdr --bin mercury-cliproxyapi-desktop
+build_package --locked --release -p mercury-python-host
 target_dir=$(cargo metadata --locked --no-deps --format-version 1 | plutil -extract target_directory raw -o - -)
 mkdir -p "$destination/Contents/MacOS" "$destination/Contents/Resources"
 install -m 755 "$target_dir/release/mercury-cliproxyapi-desktop" "$destination/Contents/MacOS/mercury"

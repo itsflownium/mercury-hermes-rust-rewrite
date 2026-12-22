@@ -20,8 +20,15 @@ fi
 # Releases build optimized. A pull request only smoke-tests the package, so CI sets PACKAGE_PROFILE=dev
 # there: that reuses every crate its tests just compiled instead of building the release from scratch.
 profile=${PACKAGE_PROFILE:-release}
-cargo build --locked --profile "$profile" -p mercury-cliproxyapi-launcher --features embedded-herdr --bin mercury-cliproxyapi-desktop
-cargo build --locked --profile "$profile" -p mercury-python-host
+build_package() {
+    if [ "${MERCURY_AUDITABLE:-0}" = 1 ]; then
+        cargo auditable build "$@"
+    else
+        cargo build "$@"
+    fi
+}
+build_package --locked --profile "$profile" -p mercury-cliproxyapi-launcher --features embedded-herdr --bin mercury-cliproxyapi-desktop
+build_package --locked --profile "$profile" -p mercury-python-host
 target=$(cargo metadata --locked --no-deps --format-version 1 | "$PYO3_PYTHON" -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
 case $profile in dev) out=debug ;; *) out=$profile ;; esac
 stage="$build/Mercury"

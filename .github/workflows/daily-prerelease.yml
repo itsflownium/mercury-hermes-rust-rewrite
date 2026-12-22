@@ -63,6 +63,14 @@ jobs:
               done
             done
           done
+          for inventory in "$RUNNER_TEMP"/prerelease/Mercury-*/*.cdx.json; do
+            test -s "$inventory"
+            packages+=("$inventory")
+          done
+          for file in "${packages[@]}"; do
+            (cd "$(dirname "$file")" && sha256sum "$(basename "$file")")
+          done > "$RUNNER_TEMP/SHA256SUMS"
+          packages+=("$RUNNER_TEMP/SHA256SUMS")
           gh release create "v${version}-main.${run_number}" "${packages[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$sha" --prerelease --generate-notes \
             --title "Mercury ${version} · build ${run_number}"

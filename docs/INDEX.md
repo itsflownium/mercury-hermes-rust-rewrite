@@ -15,6 +15,9 @@
 
 - [Read the bundled plugin catalog](plugin-catalog.md) to see which plugins an offline profile offers and how the snapshot is reconciled.
 
+- [Manage a deployment](ops/managed-deployments.md) with administrator rules, tool isolation and private metrics.
+- [Check compatibility](COMPATIBILITY.md) for the supported wire types, recovery rules and test fixtures.
+
 ## Roadmap and evidence
 
 Start with [the workflow tracker](https://github.com/itsflownium/mercury-hermes-rust-rewrite/issues/326) for dependencies and acceptance tests. The [first milestone](https://github.com/itsflownium/mercury-hermes-rust-rewrite/milestone/1) covers profile migration and restart. Review [the backend plan](../BACKEND_PARITY_PLAN.md) for implementation order and [the verification map](verification.md) for tests already in the tree.

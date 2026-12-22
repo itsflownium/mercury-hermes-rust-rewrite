@@ -52,7 +52,7 @@ jobs:
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/deny.tgz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/$archive.tar.gz"
           echo "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  $RUNNER_TEMP/deny.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/deny.tgz" -C "$HOME/.cargo/bin" --strip-components=1 "$archive/cargo-deny"
-      - run: cargo deny --locked check licenses sources
+      - run: cargo deny --locked check advisories bans licenses sources
       - name: Review upstream releases for Cargo patches
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: python3 -B scripts/report-patches.py --upstream >> "$GITHUB_STEP_SUMMARY"

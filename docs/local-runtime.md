@@ -251,7 +251,11 @@ In the Review pane, select a file to see additions in green and removals in red.
 
 ## Patch existing workspace files
 
-Read every page of each file in the conversation first. The local `patch` tool edits up to eight UTF-8 files in one request. It follows the file tool setting and the same approval policy as `write_file`. The JSON arguments and each resulting file have a 64 KiB limit.
+The local `patch` tool edits up to eight UTF-8 files in one request. Each file can include the `revision` returned by `read_file`. Read all changed and context rows of that revision in the same session. An edit anywhere in the file invalidates the revision. Reread the affected range before trying again. The resulting file can contain up to 1 MiB. Without a revision, read every page first and keep the result within 64 KiB. The JSON arguments still have a 64 KiB limit. Replacing an existing file with `write_file` requires a complete read.
+
+The approval card shows a unified diff for compact edits when the observed revision is available. Inspect the original arguments below it. The buttons apply to the full call. Deny and request a new proposal to change one hunk. A missing preview leaves the original arguments visible. Checks run again before the save.
+
+Foreground terminal tools can display a recent output line while running. Previews can skip long lines or rapid updates. Use the completed tool result to determine the outcome. See [managed deployments](ops/managed-deployments.md) for process restrictions.
 
 Each hunk names the first original line, counting from one. Supply the exact original rows in `remove` and their replacements in `insert`, without line endings. Use an empty `insert` array to delete rows. Order hunks by their position in the original file and avoid overlapping removals. Optional `before` and `after` arrays check the immediately adjacent rows, ignoring trailing spaces and tabs in context only.
 

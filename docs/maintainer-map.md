@@ -12,6 +12,9 @@ Read [How a chat runs](architecture.md) for the relationship between the desktop
 
 | Change | Start here | Verify |
 | --- | --- | --- |
+| Managed deployments | [Administrator policy](../crates/support/policy/src/lib.rs), [child process controls](../crates/support/sandbox/src/lib.rs) and [metrics](../crates/support/operations/src/lib.rs) | [Operations guide](ops/managed-deployments.md) |
+| Gateway contracts | [Wire types](../crates/support/protocol/src/lib.rs) and [Rust client](../crates/support/client/src/lib.rs) | [Compatibility tests](COMPATIBILITY.md) |
+| Agent evaluation | [Scripted provider](../crates/engine/eval/src/fixture.rs) and [scorecard](../crates/engine/eval/src/lib.rs) | `cargo test -p mercury-eval` |
 | Chat display or composer input | [Desktop entry point](../crates/desktop/src/main.rs), [chat view](../crates/desktop/src/chat_view.rs), and [desktop gateway client](../crates/desktop/src/remote.rs) | [Desktop interaction tests](../crates/desktop/src/interaction_tests.rs) and [build and run](../README.md#build-from-source) |
 | Keyboard focus or model picker layout | [Keyboard focus](../crates/desktop/src/keyboard_focus.rs) and [model picker](../crates/desktop/src/models/picker.rs) | [Focus tests](../crates/desktop/src/keyboard_focus.rs) and [software-rendered screenshots](../crates/desktop/src/screens/visual_tests.rs) |
 | Workspace search or review | [Search rules](../crates/engine/src/tools/search.rs) and [diff previews](../crates/desktop/src/git/preview.rs) | [Workspace guide](local-runtime.md#search-the-workspace) and [search tests](../crates/engine/src/tools/tests/search_files.rs) |

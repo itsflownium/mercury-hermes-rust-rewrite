@@ -33,6 +33,21 @@ The [maintainer map](maintainer-map.md) routes everyday changes. This map record
 | Embedded plugins and memory integration | [Python host protocol](../crates/python-host/README.md) and [profile memory](../crates/gateway/README.md#profile-memory-provider) | [Host tests](../crates/python-host/tests/plugin.rs) and [memory verification commands](../crates/gateway/README.md#verification) |
 | Build, release, and standards | [Development](development.md) and [Pitlord operations](../tools/pitlord/README.md) | [Build workflow](../.github/workflows/build.yml) and [Standards workflow](../.github/workflows/standards.yml) |
 
+## Managed installations and offline checks
+
+Follow the [compatibility table](COMPATIBILITY.md) and [administrator guide](ops/managed-deployments.md). Run the following from the repository root.
+
+```sh
+cargo test --locked -p mercury-sandbox -p mercury-policy -p mercury-operations --features mercury-operations/otel
+cargo test --locked -p mercury-protocol -p mercury-client -p mercury-eval
+cargo test --locked -p mercury-engine --lib tools::tests::ranges
+cargo test --locked -p mercury-engine --test turn truncated_sse
+cargo test --locked -p mercury-gateway --test drain_readiness
+cargo run --locked -p mercury-eval -- --format markdown
+```
+
+The scripted evaluation uses a disposable profile and loopback server. It checks an edit, a stale revision, refusal recovery, an unchanged request prefix, summary recall, time to first text and reported cache usage. A script chooses the tools, so these results measure runtime behavior. Run `mercury eval --format json` for the same report from the desktop executable. The optional `--live` flag before `--format` adds one synthetic recall question using the configured environment provider. This may incur charges. It never grants tools to that request.
+
 ## Durable behavior
 
 For Chinese release testing, start with an empty library in each script. Select a language on the welcome screen, restart, and confirm the selection persists. In chat, Quick Entry and the terminal, use Pinyin and Zhuyin to choose a candidate with Enter. Check that it appears once and that a separate Enter submits it. Cancel a candidate with Escape. In the command palette, confirm that choosing a candidate leaves the palette open and that a separate Enter runs the selected command. Test with a narrow window, an approval request, a custom endpoint and a saved conversation containing mixed Chinese and code. Search the sidebar for part of the chat title. Use [`session.search`](../crates/gateway/README.md#search-saved-session-history) to find a Han character present only in the message body. Repeat on Windows, macOS and Linux with Fcitx or IBus. Test actual microphones, installed voices, offline setup and provider connectivity in the target region separately from headless tests.
