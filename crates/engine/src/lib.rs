@@ -437,15 +437,16 @@ impl Session {
             self.require_clip_route(index, &provider).await?;
             let route = active_provider_route(&provider);
             // Keep the model-turn state out of the nested route and lease futures.
-            let profile=self.profile_root.clone();
-            let workspace=self.tools.workspace_root().to_owned();
-            let model_turn = Box::pin(mercury_policy::scope(&profile,&workspace,self.run_model(
+            let profile = self.profile_root.clone();
+            let workspace = self.tools.workspace_root().to_owned();
+            let model_turn = Box::pin(self.run_model(
                 index, provider, fallbacks, tried, python_memory, &events, &cancel, &controls,
-            )));
-            let trace=mercury_operations::Trace::child();
-            let _active=mercury_operations::active();
-            let _turn=trace.span(mercury_operations::Phase::Turn);
-            trace.scope(plugin_worker::scope_route(route,model_turn)).await
+            ));
+            let trace = mercury_operations::Trace::child();
+            let _active = mercury_operations::active();
+            let _turn = trace.span(mercury_operations::Phase::Turn);
+            let scoped = mercury_policy::scope(&profile, &workspace, model_turn);
+            trace.scope(plugin_worker::scope_route(route, scoped)).await
         }).await;
         let result = match result {
             Ok(result) => result,

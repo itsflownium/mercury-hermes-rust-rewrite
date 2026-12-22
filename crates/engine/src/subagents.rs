@@ -556,7 +556,8 @@ async fn run_child(
     let undelivered_rx = steer_rx.clone();
     controls.corrections = Some(steer_rx);
     let result = {
-        let turn = child.execute(
+        // Keep nested turn state off the parent's polling stack.
+        let mut turn = Box::pin(child.execute(
             config,
             options,
             prompt,
@@ -565,8 +566,7 @@ async fn run_child(
             cancel.clone(),
             expires_at.is_none(),
             controls,
-        );
-        tokio::pin!(turn);
+        ));
         tokio::select! {
             outcome = &mut turn => outcome,
             _ = &mut timeout => {
