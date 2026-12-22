@@ -105,8 +105,7 @@ fn exact_signed_in_route_requires_opt_in_and_a_bound_grant() {
     let mut proxy = provider("fixture-key");
     proxy.config.kind = ProviderKind::CliProxyApi;
     assert!(prepare(&proxy, &mut initial()).is_none());
-    let mut fallback = provider("fixture-key");
-    fallback.fallback_credentials = Some(Vec::new());
+    let fallback = provider("fixture-key").protect_fallback(Vec::new());
     assert!(prepare(&fallback, &mut initial()).is_none());
 }
 
