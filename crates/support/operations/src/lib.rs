@@ -4,6 +4,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},
     time::Instant,
 };
+mod process;
 mod trace;
 pub use trace::{Phase, Span, Trace};
 
@@ -196,27 +197,7 @@ pub fn render() -> String {
             );
         }
     }
-    #[cfg(target_os = "linux")]
-    if let Ok(status) = std::fs::read_to_string("/proc/self/status")
-        && let Some(rss) = status
-            .lines()
-            .find_map(|line| line.strip_prefix("VmRSS:"))
-            .and_then(|line| line.split_whitespace().next()?.parse::<u64>().ok())
-    {
-        let _ = writeln!(
-            s,
-            "process_resident_memory_bytes {}",
-            rss.saturating_mul(1024)
-        );
-    }
-    #[cfg(unix)]
-    if let Ok(entries) = std::fs::read_dir(if cfg!(target_os = "linux") {
-        "/proc/self/fd"
-    } else {
-        "/dev/fd"
-    }) {
-        let _ = writeln!(s, "process_open_fds {}", entries.count().saturating_sub(1));
-    }
+    process::render(&mut s);
     s
 }
 
