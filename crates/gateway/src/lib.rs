@@ -4989,15 +4989,16 @@ async fn upgrade(
                 },
                 auth::Ticket::watch_session,
             );
-            trace
-                .scope(serve_socket(
-                    shared,
-                    socket,
-                    canonical,
-                    ticket.as_ref(),
-                    revoked,
-                ))
-                .await;
+            // Scope the handle so tracing does not carry the full socket
+            // state machine through task-local polling frames.
+            let connection = Box::pin(serve_socket(
+                shared,
+                socket,
+                canonical,
+                ticket.as_ref(),
+                revoked,
+            ));
+            trace.scope(connection).await;
             drop(handler);
         })
         .into_response()
@@ -5197,7 +5198,12 @@ async fn serve_socket(
             let trace = mercury_operations::Trace::capture();
             move |request| {
                 let (shared, peer, trace) = (shared.clone(), peer.clone(), trace.clone());
-                async move { trace.request(socket_reply(&shared, &peer, request)).await }
+                async move {
+                    // The dispatch future includes all RPC variants. Box it
+                    // before entering the per-request trace for the same reason.
+                    let reply = Box::pin(socket_reply(&shared, &peer, request));
+                    trace.request(reply).await
+                }
             }
         },
     );
