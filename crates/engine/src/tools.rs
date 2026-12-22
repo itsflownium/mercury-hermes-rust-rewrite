@@ -310,7 +310,27 @@ mod catalog;
 mod patch;
 mod search;
 pub use catalog::{builtin_tool_spec, builtin_tool_specs, tool_spec};
-pub(crate) use search::previous_search_definition;
+
+pub(crate) fn previous_search_definition(saved: &Value, current: &Value) -> bool {
+    let Some(mut original) = tool_specs()
+        .into_iter()
+        .find(|s| s["function"]["name"] == "search_files")
+    else {
+        return false;
+    };
+    if original != *current {
+        return false;
+    }
+    original["function"]["description"] = Value::from(
+        "Search workspace UTF-8 file contents for a literal string, or find filenames using '*' and '?' wildcards. This native subset uses literal content matching, not regular expressions. Traversal, scanned bytes and results are bounded; generated/dependency directories and symlinks are skipped.",
+    );
+    let Some(fields) = original["function"]["parameters"]["properties"].as_object_mut() else {
+        return false;
+    };
+    fields.remove("regex");
+    fields.remove("respect_gitignore");
+    *saved == original
+}
 
 fn spec(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({"type":"function","function":{
@@ -662,7 +682,12 @@ fn parse(name: &str, args: &Value, context: &Context) -> Result<Operation> {
                 );
             }
             let path = relative_path(context, &args.path)?;
-            let matcher = search::Matcher::compile(&args)?;
+            let matcher = search::Matcher::compile(
+                &args.pattern,
+                &args.target,
+                args.regex,
+                args.case_sensitive,
+            )?;
             Ok(Operation::Search {
                 path,
                 args,
@@ -1115,11 +1140,29 @@ fn skipped_directory(name: &str) -> bool {
     )
 }
 
+// All path access stays behind the same workspace capability as read_file.
+fn read_ignore(context: &Context, file: &Path, remaining: usize) -> Result<Option<String>> {
+    let metadata = match context.dir.symlink_metadata(file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    if !metadata.is_file() {
+        return Ok(None);
+    }
+    ensure!(
+        metadata.len() <= remaining as u64,
+        "Workspace ignore files exceed 256 KiB"
+    );
+    read_text(context, file).map(Some)
+}
+
 fn walk(context: &Context, start: &Path, respect_gitignore: bool) -> Result<Walk> {
     check_path(context, start, false)?;
     let metadata = context.dir.symlink_metadata(start)?;
-    let mut filters = search::Filters::new(respect_gitignore);
-    if filters.excludes_start(context, start, metadata.is_dir())? {
+    let mut filters = search::Filters::new(respect_gitignore, |file, remaining| {
+        read_ignore(context, file, remaining)
+    });
+    if filters.excludes_start(start, metadata.is_dir())? {
         return Ok(Walk {
             skipped: 1,
             ..Walk::default()
@@ -1154,7 +1197,7 @@ fn walk(context: &Context, start: &Path, respect_gitignore: bool) -> Result<Walk
         result.scanned += listing.entries.len() + listing.skipped;
         result.skipped += listing.skipped;
         result.truncated |= listing.truncated;
-        filters.enter(context, &path)?;
+        filters.enter(&path)?;
         let mut directories = Vec::new();
         for (name, kind, _) in listing.entries {
             let child = path.join(&name);

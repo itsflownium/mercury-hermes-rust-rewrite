@@ -1,8 +1,7 @@
 //! Bounded line matching and workspace-local ignore rules for native search.
-use super::{Context, SearchArgs, read_text};
 use anyhow::{Context as _, Result, ensure};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use std::{io::ErrorKind, path::Path};
+use std::path::Path;
 
 const REGEX_BYTES: usize = 1024 * 1024;
 const RULE_BYTES: usize = 256 * 1024;
@@ -15,11 +14,16 @@ pub(super) enum Matcher {
 }
 
 impl Matcher {
-    pub(super) fn compile(args: &SearchArgs) -> Result<Self> {
-        if args.regex {
-            ensure!(args.target == "content", "regex requires target=content");
-            let matcher = regex::RegexBuilder::new(&args.pattern)
-                .case_insensitive(!args.case_sensitive)
+    pub(super) fn compile(
+        pattern: &str,
+        target: &str,
+        regex: bool,
+        case_sensitive: bool,
+    ) -> Result<Self> {
+        if regex {
+            ensure!(target == "content", "regex requires target=content");
+            let matcher = regex::RegexBuilder::new(pattern)
+                .case_insensitive(!case_sensitive)
                 .size_limit(REGEX_BYTES)
                 .dfa_size_limit(REGEX_BYTES)
                 .nest_limit(64)
@@ -27,10 +31,10 @@ impl Matcher {
                 .context("Invalid or oversized search regular expression")?;
             return Ok(Self::Regex(matcher));
         }
-        Ok(if args.case_sensitive {
-            Self::Literal(args.pattern.clone())
+        Ok(if case_sensitive {
+            Self::Literal(pattern.to_owned())
         } else {
-            Self::Folded(args.pattern.to_lowercase())
+            Self::Folded(pattern.to_lowercase())
         })
     }
 
@@ -45,7 +49,8 @@ impl Matcher {
 
 /// The walker visits a directory before its children. Only rules belonging to
 /// the current ancestry stay live. Budgets cover the entire search.
-pub(super) struct Filters {
+pub(super) struct Filters<F> {
+    read: F,
     enabled: bool,
     levels: Vec<Gitignore>,
     bytes: usize,
@@ -56,10 +61,11 @@ fn normalized(path: &Path) -> &Path {
     path.strip_prefix(".").unwrap_or(path)
 }
 
-impl Filters {
-    pub(super) fn new(enabled: bool) -> Self {
+impl<F: Fn(&Path, usize) -> Result<Option<String>>> Filters<F> {
+    pub(super) fn new(enabled: bool, read: F) -> Self {
         Self {
             enabled,
+            read,
             levels: Vec::new(),
             bytes: 0,
             patterns: 0,
@@ -78,18 +84,13 @@ impl Filters {
     }
 
     /// A search starting below the root must respect excluded ancestors too.
-    pub(super) fn excludes_start(
-        &mut self,
-        context: &Context,
-        path: &Path,
-        directory: bool,
-    ) -> Result<bool> {
+    pub(super) fn excludes_start(&mut self, path: &Path, directory: bool) -> Result<bool> {
         if !self.enabled {
             return Ok(false);
         }
         let mut parent = std::path::PathBuf::new();
         for part in normalized(path).components() {
-            self.enter(context, &parent)?;
+            self.enter(&parent)?;
             parent.push(part);
             if self.excluded(&parent, parent != path || directory) {
                 return Ok(true);
@@ -98,27 +99,16 @@ impl Filters {
         Ok(false)
     }
 
-    pub(super) fn enter(&mut self, context: &Context, path: &Path) -> Result<()> {
+    pub(super) fn enter(&mut self, path: &Path) -> Result<()> {
         if !self.enabled {
             return Ok(());
         }
         let base = normalized(path);
         self.levels.retain(|level| base.starts_with(level.path()));
         let file = base.join(".gitignore");
-        let metadata = match context.dir.symlink_metadata(&file) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-            other => other?,
-        };
-        if !metadata.is_file() {
+        let Some(text) = (self.read)(&file, RULE_BYTES - self.bytes)? else {
             return Ok(());
-        }
-        ensure!(
-            metadata.len() <= (RULE_BYTES - self.bytes) as u64,
-            "Workspace ignore files exceed 256 KiB"
-        );
-        // Read through the same directory capability and checks as read_file.
-        // Never consult the user's global git configuration or follow a symlink.
-        let text = read_text(context, &file)?;
+        };
         self.bytes += text.len();
         ensure!(
             self.bytes <= RULE_BYTES,
@@ -144,23 +134,4 @@ impl Filters {
         }
         Ok(())
     }
-}
-
-pub(crate) fn previous_search_definition(saved: &super::Value, current: &super::Value) -> bool {
-    let Some(definition) = super::tool_spec("search_files") else {
-        return false;
-    };
-    let mut original = super::json!({"type":"function","function":definition});
-    if original != *current {
-        return false;
-    }
-    original["function"]["description"] = super::Value::from(
-        "Search workspace UTF-8 file contents for a literal string, or find filenames using '*' and '?' wildcards. This native subset uses literal content matching, not regular expressions. Traversal, scanned bytes and results are bounded; generated/dependency directories and symlinks are skipped.",
-    );
-    let Some(fields) = original["function"]["parameters"]["properties"].as_object_mut() else {
-        return false;
-    };
-    fields.remove("regex");
-    fields.remove("respect_gitignore");
-    *saved == original
 }
