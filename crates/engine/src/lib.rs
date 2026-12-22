@@ -2,6 +2,7 @@ mod skill_receipts;
 use skill_receipts::*;
 mod dedicated_tools;
 mod tool_policy;
+mod tool_recovery;
 use tool_policy::*;
 mod session_setup;
 mod turn_entry;
@@ -837,6 +838,7 @@ impl Session {
         let snapshot =
             native_warlock::refresh_catalog(snapshot, &live, &provider.failed_credentials());
         let snapshot = refresh_pinned_terminal(snapshot, &live);
+        let snapshot = refresh_pinned_search(snapshot, &live, &provider.failed_credentials());
         let snapshot = prompt_snapshot::refresh_profile_tools(
             snapshot,
             &live,
@@ -876,6 +878,7 @@ impl Session {
             )?;
             messages[0]["content"] = Value::String(system.clone());
             let current_entries = self.history.turns[index].entries.len();
+            let retry_advice = tool_recovery::advice(&self.history.turns[index].entries);
             if !memory_results.is_empty() {
                 let current = settings::ProfileSettings::load_for_turn(&self.profile_root).await?;
                 if current.memory_tool
@@ -960,6 +963,7 @@ impl Session {
                         system.push_str("\n\n");
                         system.push_str(&channel_instructions);
                     }
+                    system.push_str(retry_advice);
                     redact_system(system, current.redact_secrets, provider.config());
                 }
                 if memory_eligible

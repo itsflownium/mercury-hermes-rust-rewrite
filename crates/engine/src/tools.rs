@@ -253,7 +253,7 @@ pub fn tool_specs() -> Vec<Value> {
         ),
         spec(
             "search_files",
-            "Search workspace UTF-8 file contents for a literal string, or find filenames using '*' and '?' wildcards. This native subset uses literal content matching, not regular expressions. Traversal, scanned bytes and results are bounded; generated/dependency directories and symlinks are skipped.",
+            "Search workspace UTF-8 lines for a literal string or opt into a bounded regular expression. Filename searches support '*' and '?' wildcards. Workspace .gitignore rules apply by default. Traversal, scanned bytes and results are bounded. Skips generated directories and symlinks.",
             json!({
                 "pattern":{"type":"string","minLength":1,"maxLength":512},
                 "target":{"type":"string","enum":["content","files"],"default":"content"},
@@ -261,7 +261,9 @@ pub fn tool_specs() -> Vec<Value> {
                 "file_glob":{"type":"string","description":"Optional '*'/'?' filename filter"},
                 "limit":{"type":"integer","minimum":1,"maximum":200,"default":50},
                 "offset":{"type":"integer","minimum":0,"maximum":10000,"default":0},
-                "case_sensitive":{"type":"boolean","default":true}
+                "case_sensitive":{"type":"boolean","default":true},
+                "regex":{"type":"boolean","default":false,"description":"Match a Rust regular expression within each line of content. Unavailable for filename searches."},
+                "respect_gitignore":{"type":"boolean","default":true,"description":"Apply workspace .gitignore files while descending directories."}
             }),
             &["pattern"],
         ),
@@ -306,7 +308,9 @@ pub fn tool_specs() -> Vec<Value> {
 
 mod catalog;
 mod patch;
+mod search;
 pub use catalog::{builtin_tool_spec, builtin_tool_specs, tool_spec};
+pub(crate) use search::previous_search_definition;
 
 fn spec(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({"type":"function","function":{
@@ -357,7 +361,7 @@ pub fn validate(name: &str, args: &Value, context: &Context) -> Result<Approval>
                 false,
             )
         }
-        Operation::Search { args, path } => {
+        Operation::Search { args, path, .. } => {
             check_path(context, path, false)?;
             (
                 format!(
@@ -445,7 +449,11 @@ pub fn invoke(name: &str, args: &Value, context: &Context) -> Result<Value> {
             offset,
             limit,
         } => read_file(context, &path, offset, limit),
-        Operation::Search { args, path } => search_files(context, &path, &args),
+        Operation::Search {
+            args,
+            path,
+            matcher,
+        } => search_files(context, &path, &args, &matcher),
         Operation::Write { path, content } => {
             ensure!(
                 context.write_approved,
@@ -518,6 +526,10 @@ struct SearchArgs {
     offset: usize,
     #[serde(default = "yes")]
     case_sensitive: bool,
+    #[serde(default)]
+    regex: bool,
+    #[serde(default = "yes")]
+    respect_gitignore: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -577,6 +589,7 @@ enum Operation {
     Search {
         path: PathBuf,
         args: SearchArgs,
+        matcher: search::Matcher,
     },
     Write {
         path: PathBuf,
@@ -649,7 +662,12 @@ fn parse(name: &str, args: &Value, context: &Context) -> Result<Operation> {
                 );
             }
             let path = relative_path(context, &args.path)?;
-            Ok(Operation::Search { path, args })
+            let matcher = search::Matcher::compile(&args)?;
+            Ok(Operation::Search {
+                path,
+                args,
+                matcher,
+            })
         }
         "write_file" => {
             let args: WriteArgs = decode(args)?;
@@ -1097,9 +1115,16 @@ fn skipped_directory(name: &str) -> bool {
     )
 }
 
-fn walk(context: &Context, start: &Path) -> Result<Walk> {
+fn walk(context: &Context, start: &Path, respect_gitignore: bool) -> Result<Walk> {
     check_path(context, start, false)?;
     let metadata = context.dir.symlink_metadata(start)?;
+    let mut filters = search::Filters::new(respect_gitignore);
+    if filters.excludes_start(context, start, metadata.is_dir())? {
+        return Ok(Walk {
+            skipped: 1,
+            ..Walk::default()
+        });
+    }
     if metadata.is_file() {
         return Ok(Walk {
             files: vec![start.to_owned()],
@@ -1129,9 +1154,14 @@ fn walk(context: &Context, start: &Path) -> Result<Walk> {
         result.scanned += listing.entries.len() + listing.skipped;
         result.skipped += listing.skipped;
         result.truncated |= listing.truncated;
+        filters.enter(context, &path)?;
         let mut directories = Vec::new();
         for (name, kind, _) in listing.entries {
             let child = path.join(&name);
+            if filters.excluded(&child, kind == "directory") {
+                result.skipped += 1;
+                continue;
+            }
             match kind {
                 "file" => result.files.push(child),
                 "directory" if skipped_directory(&name) => result.skipped += 1,
@@ -1204,18 +1234,18 @@ fn truncate_text(text: &str, bytes: usize) -> (&str, bool) {
     (&text[..boundary], true)
 }
 
-fn search_files(context: &Context, path: &Path, args: &SearchArgs) -> Result<Value> {
-    let mut walked = walk(context, path)?;
+fn search_files(
+    context: &Context,
+    path: &Path,
+    args: &SearchArgs,
+    matcher: &search::Matcher,
+) -> Result<Value> {
+    let mut walked = walk(context, path, args.respect_gitignore)?;
     let mut matches = Vec::new();
     let mut matched = 0;
     let mut scanned_files = 0;
     let mut scanned_bytes = 0;
     let mut output_bytes = 0;
-    let needle = if args.case_sensitive {
-        args.pattern.clone()
-    } else {
-        args.pattern.to_lowercase()
-    };
     'files: for file in &walked.files {
         if args
             .file_glob
@@ -1271,12 +1301,7 @@ fn search_files(context: &Context, path: &Path, args: &SearchArgs) -> Result<Val
         scanned_files += 1;
         scanned_bytes += text.len();
         for (index, line) in text.lines().enumerate() {
-            let found = if args.case_sensitive {
-                line.contains(&needle)
-            } else {
-                line.to_lowercase().contains(&needle)
-            };
-            if !found {
+            if !matcher.matches(line) {
                 continue;
             }
             matched += 1;
@@ -1619,7 +1644,7 @@ fn frontmatter_field(text: &str, field: &str) -> Option<String> {
 }
 
 fn discover_skills(context: &Context) -> Result<(Vec<Skill>, Walk)> {
-    let mut walked = walk(context, Path::new("."))?;
+    let mut walked = walk(context, Path::new("."), false)?;
     let mut skills = Vec::new();
     let mut bytes = 0;
     for path in &walked.files {
@@ -1732,7 +1757,7 @@ fn skill_view(
         context.root.to_string_lossy().as_bytes()
     ));
     if file_path.is_none() {
-        let linked = walk(context, parent)?;
+        let linked = walk(context, parent, false)?;
         let files: Vec<_> = linked
             .files
             .iter()

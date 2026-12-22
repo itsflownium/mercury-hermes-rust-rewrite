@@ -22,6 +22,7 @@ use super::*;
 use tempfile::TempDir;
 
 mod edits;
+mod search_files;
 
 fn workspace() -> (TempDir, Context) {
     let directory = tempfile::tempdir().unwrap();

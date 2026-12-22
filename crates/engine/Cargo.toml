@@ -29,6 +29,7 @@ cap-std.workspace = true
 eventsource-stream = "0.2"
 fs2.workspace = true
 glob.workspace = true
+ignore = "0.4"
 regex.workspace = true
 flate2.workspace = true
 fancy-regex = "0.19"

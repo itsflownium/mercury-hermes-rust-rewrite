@@ -102,3 +102,55 @@ fn a_tool_with_a_pinned_schema_requires_its_live_owner_and_supported_definition(
         None
     ));
 }
+
+#[test]
+fn pinned_search_upgrade_requires_the_original_owner_schema_and_safe_live_definition() {
+    let current = json!({"type":"function","function":tools::tool_spec("search_files").unwrap()});
+    let mut original = current.clone();
+    original["function"]["description"] = Value::from(
+        "Search workspace UTF-8 file contents for a literal string, or find filenames using '*' and '?' wildcards. This native subset uses literal content matching, not regular expressions. Traversal, scanned bytes and results are bounded; generated/dependency directories and symlinks are skipped.",
+    );
+    let fields = original["function"]["parameters"]["properties"]
+        .as_object_mut()
+        .unwrap();
+    fields.remove("regex");
+    fields.remove("respect_gitignore");
+    let make = |owner: &str, spec: &Value| history::PromptSnapshot {
+        system: String::new(),
+        host_system: None,
+        plugin_prompt: String::new(),
+        plugin_references: Vec::new(),
+        tools: vec![spec.clone()],
+        owners: [("search_files".to_owned(), owner.to_owned())].into(),
+    };
+    let live = make("stock", &current);
+    let old = make("stock", &original);
+    assert_eq!(
+        refresh_pinned_search(old.clone(), &live, &[]).tools[0],
+        current
+    );
+    assert_eq!(
+        refresh_pinned_search(old.clone(), &live, &["respect_gitignore".into()]).tools[0],
+        original
+    );
+    assert_eq!(
+        refresh_pinned_search(make("plugin", &original), &live, &[]).tools[0],
+        original
+    );
+    assert_eq!(
+        refresh_pinned_search(old.clone(), &make("plugin", &current), &[]).tools[0],
+        original
+    );
+    let mut other = original.clone();
+    other["function"]["parameters"]["required"] = json!([]);
+    assert_eq!(
+        refresh_pinned_search(make("stock", &other), &live, &[]).tools[0],
+        other
+    );
+    let mut unsafe_current = current.clone();
+    unsafe_current["function"]["description"] = json!("other");
+    assert_eq!(
+        refresh_pinned_search(old, &make("stock", &unsafe_current), &[]).tools[0],
+        original
+    );
+}

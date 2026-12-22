@@ -743,6 +743,71 @@ async fn denied_tool_sends_denial_and_never_returns_time() {
 }
 
 #[tokio::test]
+async fn three_denials_add_only_a_request_local_hint_and_keep_each_approval() {
+    async fn model(State(requests): State<Requests>, Json(body): Json<Value>) -> Response {
+        let mut requests = requests.lock().unwrap();
+        let round = requests.len();
+        requests.push(body);
+        if round < 3 {
+            model_reply(
+                json!({"tool_calls":[{"index":0,"id":format!("attempt-{round}"),"type":"function","function":{"name":"get_current_time","arguments":"{}"}}]}),
+                "tool_calls",
+            )
+        } else {
+            model_reply(json!({"content":"I will stop."}), "stop")
+        }
+    }
+
+    let (config, seen) = setup_with(post(model)).await;
+    let dir = tempdir().unwrap();
+    manual(dir.path());
+    let mut session = Session::open(dir.path()).unwrap();
+    let (tx, rx) = async_channel::unbounded();
+    let task = tokio::spawn(async move {
+        session
+            .turn(
+                config.clone(),
+                "Time?".into(),
+                tx.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        session
+            .turn(config, "New topic".into(), tx, CancellationToken::new())
+            .await
+            .unwrap();
+        session
+    });
+    let mut approvals = 0;
+    while let Ok(event) = rx.recv().await {
+        if let Event::Approval { answer, .. } = event {
+            approvals += 1;
+            answer.send(false).await.unwrap();
+        }
+    }
+    let session = task.await.unwrap();
+    assert_eq!(approvals, 3);
+    let marker = "repeated the same failed tool request";
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.len(), 5);
+    for (round, request) in requests.iter().enumerate() {
+        assert_eq!(
+            request["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains(marker),
+            round == 3
+        );
+    }
+    assert!(
+        !serde_json::to_string(session.history())
+            .unwrap()
+            .contains(marker)
+    );
+}
+
+#[tokio::test]
 async fn a_clock_revoked_while_approval_is_pending_stays_advertised_but_never_runs() {
     let (config, seen) = setup().await;
     let dir = tempdir().unwrap();

@@ -32,6 +32,33 @@ pub(super) fn pinned_tool_is_current(
     }
 }
 
+// Refresh only the exact stock schema saved before regex support. A plugin
+// definition, a disabled tool or an unrecognized snapshot stays pinned.
+pub(super) fn refresh_pinned_search(
+    mut snapshot: history::PromptSnapshot,
+    live: &history::PromptSnapshot,
+    credentials: &[String],
+) -> history::PromptSnapshot {
+    const NAME: &str = "search_files";
+    if snapshot.owners.get(NAME).map(String::as_str) == Some("stock")
+        && live.owners.get(NAME).map(String::as_str) == Some("stock")
+        && let Some(current) = live
+            .tools
+            .iter()
+            .find(|spec| spec["function"]["name"] == NAME)
+        && let Some(pinned) = snapshot
+            .tools
+            .iter_mut()
+            .find(|spec| spec["function"]["name"] == NAME)
+        && pinned != current
+        && tools::previous_search_definition(pinned, current)
+        && prompt_snapshot::safe_tool_definition(current, credentials)
+    {
+        *pinned = current.clone();
+    }
+    snapshot
+}
+
 pub(super) fn refresh_pinned_terminal(
     mut snapshot: history::PromptSnapshot,
     live: &history::PromptSnapshot,
