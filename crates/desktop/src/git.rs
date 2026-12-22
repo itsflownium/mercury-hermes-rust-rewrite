@@ -4,9 +4,10 @@
 //! Ported from the upstream right-sidebar Review pane: compact chrome, changed
 //! file rows and the selected diff below them. The implemented scope is
 //! Uncommitted. Remaining upstream UI gaps are tree/list switching, Branch and
-//! Last turn scopes, per-file line counts, syntax highlighting, stage/revert,
+//! Last turn scopes, syntax highlighting, stage/revert,
 //! and the commit/push/PR ship bar. These are absent rather than inert controls.
 
+mod preview;
 use crate::appearance::text;
 use crate::i18n::tr;
 use iced::widget::text as text_widget;
@@ -146,11 +147,7 @@ impl GitPanel {
                     .selected
                     .and_then(|index| self.snapshot.as_ref()?.changes.get(index))
                 {
-                    self.mode = if change.staged() {
-                        DiffMode::Staged
-                    } else {
-                        DiffMode::WorkingTree
-                    };
+                    self.mode = change.default_source();
                 }
                 return self.begin_diff();
             }
@@ -238,7 +235,7 @@ impl GitPanel {
 
     /// The upstream Review pane: compact header, change list above a selected
     /// file's diff. The shell supplies its right-hand placement and close action.
-    pub fn view(&self) -> Element<'_, GitMessage> {
+    pub fn view(&self, dark: bool) -> Element<'_, GitMessage> {
         let refresh = tooltip(
             button(
                 text("\u{eb37}")
@@ -358,6 +355,11 @@ impl GitPanel {
                     "↪" => Color::from_rgb8(56, 139, 253),
                     _ => Color::from_rgb8(191, 135, 0),
                 };
+                let mode = if self.selected == Some(index) {
+                    self.mode
+                } else {
+                    change.default_source()
+                };
                 let label = row![
                     text(glyph).size(12).width(13).color(color),
                     text(label(&name))
@@ -367,8 +369,13 @@ impl GitPanel {
                         .size(10)
                         .wrapping(text_widget::Wrapping::None),
                     iced::widget::Space::new().width(Length::Fill),
-                    text(if change.staged() { "S" } else { "" }).size(10),
                 ]
+                .extend(
+                    change
+                        .counts(mode)
+                        .map(|counts| preview::badge(counts, dark)),
+                )
+                .push(text(if change.staged() { "S" } else { "" }).size(10))
                 .spacing(5)
                 .align_y(iced::Alignment::Center);
                 files = files.push(
@@ -433,18 +440,13 @@ impl GitPanel {
             } else {
                 &self.diff
             };
-            let diff = scrollable(
-                text(preview)
-                    .font(Font::MONOSPACE)
-                    .size(11)
-                    .wrapping(text_widget::Wrapping::None),
-            )
-            .direction(scrollable::Direction::Both {
-                vertical: Default::default(),
-                horizontal: Default::default(),
-            })
-            .height(Length::Fill)
-            .width(Length::Fill);
+            let diff = scrollable(preview::render(preview, dark))
+                .direction(scrollable::Direction::Both {
+                    vertical: Default::default(),
+                    horizontal: Default::default(),
+                })
+                .height(Length::Fill)
+                .width(Length::Fill);
             content = content.push(rule::horizontal(1)).push(
                 column![diff_heading, container(diff).padding([0, 4])]
                     .height(Length::FillPortion(55)),
@@ -541,6 +543,8 @@ struct Change {
     status: String,
     path: String,
     original: Option<String>,
+    staged_counts: Option<preview::Counts>,
+    working_counts: Option<preview::Counts>,
 }
 impl Change {
     fn untracked(&self) -> bool {
@@ -909,6 +913,8 @@ fn parse_status(bytes: &[u8]) -> (Vec<Change>, usize) {
             status,
             path,
             original,
+            staged_counts: None,
+            working_counts: None,
         });
     }
     (changes, omitted)
@@ -1023,7 +1029,7 @@ fn load_snapshot(workspace: &Path) -> Result<Snapshot, String> {
     });
     let status = checked(git(&repo, &filter_prefixes, &status_args, MAX_STATUS)?)?;
     let (changes, omitted) = parse_status(&status.bytes);
-    Ok(Snapshot {
+    let mut snapshot = Snapshot {
         repo,
         workspace,
         scope,
@@ -1032,7 +1038,9 @@ fn load_snapshot(workspace: &Path) -> Result<Snapshot, String> {
         filter_prefixes,
         truncated: status.truncated || omitted > 0,
         omitted,
-    })
+    };
+    preview::load_counts(&mut snapshot);
+    Ok(snapshot)
 }
 
 fn diff_part(snapshot: &Snapshot, selected: Option<usize>, staged: bool) -> Result<String, String> {
@@ -1271,7 +1279,7 @@ mod tests {
         repo.commit();
         repo.write("note.txt", "staged edit\n");
         repo.command(&["add", "--", "note.txt"]);
-        repo.write("note.txt", "latest local edit\n");
+        repo.write("note.txt", "latest local edit\none more line\n");
         let index_before = std::fs::read(repo.directory.join(".git/index")).unwrap();
 
         let mut panel = GitPanel::new(repo.directory.clone());
@@ -1281,6 +1289,20 @@ mod tests {
         assert_eq!(snapshot.changes.len(), 1);
         assert_eq!(snapshot.changes[0].status, "MM");
         assert!(snapshot.changes[0].has_both_diff_sources());
+        assert_eq!(
+            snapshot.changes[0].counts(DiffMode::Staged),
+            Some(preview::Counts {
+                added: 1,
+                removed: 1
+            })
+        );
+        assert_eq!(
+            snapshot.changes[0].counts(DiffMode::WorkingTree),
+            Some(preview::Counts {
+                added: 2,
+                removed: 1
+            })
+        );
 
         let task = panel.update(GitMessage::Select(Some(0)));
         finish_tasks(&mut panel, task).await;
@@ -1414,6 +1436,18 @@ mod tests {
         let snapshot = load_snapshot(&repo.directory).unwrap();
         assert_eq!(snapshot.branch, "main");
         assert_eq!(snapshot.changes.len(), 3);
+        for change in &snapshot.changes {
+            let expected = (!change.untracked()).then_some(preview::Counts {
+                added: 1,
+                removed: 1,
+            });
+            assert_eq!(
+                change.counts(change.default_source()),
+                expected,
+                "{}",
+                change.path
+            );
+        }
         assert_eq!(
             snapshot
                 .changes

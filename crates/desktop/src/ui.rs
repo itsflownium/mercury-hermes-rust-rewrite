@@ -16,6 +16,7 @@ use mercury_engine::Status;
 mod visuals;
 use visuals::hex;
 pub(super) use visuals::{Palette, icon, palette, theme_for};
+pub(super) mod code_blocks;
 mod composer_pages;
 mod gateway_controls;
 pub(super) use gateway_controls::gateway_controls;
@@ -1153,7 +1154,12 @@ impl Mercury {
                             assistant = assistant.push(markdown::view_with(
                                 content.items(),
                                 settings,
-                                &Reply,
+                                &Reply {
+                                    app: self,
+                                    turn: turn_index,
+                                    entry: entry_index,
+                                    ordinal: std::cell::Cell::new(0),
+                                },
                             ));
                         }
                         // Completed calls are represented by the result group. Keep unanswered
@@ -1631,9 +1637,40 @@ const CONVERSATION_BUBBLE: f32 = 560.0;
 /// Replies in the bundled faces. iced draws **strong** at `Weight::Bold`, which Mona Sans does not
 /// ship (Regular, Medium, SemiBold), and cosmic-text's fallback then takes another family's bold:
 /// a monospace face mid-sentence. Strong spans take SemiBold, the heaviest face Mercury bundles.
-struct Reply;
+struct Reply<'a> {
+    app: &'a Mercury,
+    turn: usize,
+    entry: usize,
+    ordinal: std::cell::Cell<usize>,
+}
 
-impl<'a> markdown::Viewer<'a, Message> for Reply {
+impl<'a> markdown::Viewer<'a, Message> for Reply<'a> {
+    fn code_block(
+        &self,
+        settings: markdown::Settings,
+        language: Option<&'a str>,
+        code: &'a str,
+        _lines: &'a [markdown::Text],
+    ) -> Element<'a, Message> {
+        let ordinal = self.ordinal.get();
+        self.ordinal.set(ordinal + 1);
+        let key = code_blocks::Block {
+            epoch: self.app.run_id,
+            turn: self.turn,
+            entry: self.entry,
+            ordinal,
+        };
+        code_blocks::view(
+            &self.app.code_blocks,
+            key,
+            settings,
+            language,
+            code,
+            palette(self.app.dark),
+            self.app.dark,
+        )
+    }
+
     fn on_link_click(url: markdown::Uri) -> Message {
         Message::Link(url)
     }

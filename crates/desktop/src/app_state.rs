@@ -164,6 +164,7 @@ pub(super) struct Mercury {
     pub(super) voice: voice::State,
     pub(super) draft_files: attachments::DraftFiles,
     pub(super) agents_menu: bool,
+    pub(super) code_blocks: ui::code_blocks::State,
     pub(super) thinking_open: std::collections::BTreeSet<(usize, usize)>,
     pub(super) session_menu: Option<String>,
     pub(super) composer_menu: bool,
@@ -249,6 +250,12 @@ pub(super) struct Mercury {
 }
 
 impl Mercury {
+    pub(super) fn toggle_thinking(&mut self, turn: usize, entry: usize) {
+        if !self.thinking_open.remove(&(turn, entry)) {
+            self.thinking_open.insert((turn, entry));
+        }
+    }
+
     pub(super) fn is_portal(&self) -> bool {
         self.config.kind.is_auto() && portal::is_portal(&self.config.base_url)
     }

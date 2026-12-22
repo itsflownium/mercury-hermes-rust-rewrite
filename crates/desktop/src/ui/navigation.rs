@@ -269,7 +269,7 @@ impl Mercury {
         let p = palette(self.dark);
         let content = match pane {
             RightPane::Files => self.files.view().map(Message::Files),
-            RightPane::Review => self.git.view().map(Message::Git),
+            RightPane::Review => self.git.view(self.dark).map(Message::Git),
             RightPane::Terminal => self
                 .terminal
                 .view(self.shortcuts.bindings(), self.shortcuts.is_capturing())

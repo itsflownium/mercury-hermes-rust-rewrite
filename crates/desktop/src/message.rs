@@ -103,6 +103,7 @@ pub(super) enum Message {
     RenameChanged(String),
     RenameSave,
     Copy(String),
+    CodeBlock(ui::code_blocks::Action),
     Link(String),
     Scrolled(bool, bool, widget::scrollable::AbsoluteOffset),
     HistoryPage(u64, chat_scroll::Direction),

@@ -219,6 +219,26 @@ A moved profile can reopen a chat whose private workspace path no longer exists.
 
 If the gateway reports `session_busy`, identify the process still holding the conversation, then close it gracefully. Protect the existing profile and try a disposable profile to distinguish setup problems from corrupt or unreadable saved state.
 
+## Repeated tool failures
+
+After three consecutive failures of the same tool with identical arguments and results, Mercury asks the model to try a different approach or seek clarification. The reminder applies to the next model request. It leaves approvals, tool results, the saved conversation and the round limit unchanged.
+
+## Copy a code block
+
+A fenced code example in a reply has a language label and its own **Copy code** action. Examples longer than 24 lines initially show the first 16. Select **Expand code** to see the rest. Copy always uses the complete code inside the fence, including lines hidden in a collapsed block.
+
+## Search the workspace
+
+The built-in `search_files` tool matches literal text by default. For a line-by-line Rust regular expression, set `regex` to true. This example finds either of two Rust functions.
+
+```json
+{"pattern":"^\\s*fn\\s+(foo|bar)\\b","regex":true,"file_glob":"*.rs"}
+```
+
+Filename searches support the existing wildcard syntax. Regular expressions apply only to content and have a 512-byte pattern limit and a 1 MiB compiled size limit. Search honors nested `.gitignore` files in the workspace by default. Set `"respect_gitignore": false` to include ignored files. Workspace boundaries, symlink restrictions, scan limits and generated directory exclusions still apply. Direct file reads and skill discovery keep their own rules.
+
+In the Review pane, select a file to see additions in green and removals in red. Tracked files show line counts for the selected source. Switching between staged and unstaged changes updates the counts. Binary files and files without available statistics have no count. Review leaves the Git index unchanged.
+
 ## Patch existing workspace files
 
 Read every page of each file in the conversation first. The local `patch` tool edits up to eight UTF-8 files in one request. It follows the file tool setting and the same approval policy as `write_file`. The JSON arguments and each resulting file have a 64 KiB limit.

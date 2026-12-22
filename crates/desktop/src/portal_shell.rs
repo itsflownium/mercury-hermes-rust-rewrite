@@ -910,7 +910,7 @@ impl Mercury {
         // The pane's own header sits on the same line as the tab row's pills.
         let body: Element<'_, Message> = match pane {
             RightPane::Files => self.files.view().map(Message::Files),
-            RightPane::Review => self.git.view().map(Message::Git),
+            RightPane::Review => self.git.view(self.dark).map(Message::Git),
             RightPane::Terminal => self
                 .terminal
                 .view(self.shortcuts.bindings(), self.shortcuts.is_capturing())

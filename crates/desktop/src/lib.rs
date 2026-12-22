@@ -688,6 +688,7 @@ impl Mercury {
             voice: voice::State::default(),
             draft_files: attachments::DraftFiles::default(),
             agents_menu: false,
+            code_blocks: Default::default(),
             thinking_open: Default::default(),
             session_menu: None,
             composer_menu: false,
@@ -2289,11 +2290,8 @@ impl Mercury {
                     self.refresh_gateway_route();
                 }
             }
-            Message::ToggleThinking(turn, entry) => {
-                if !self.thinking_open.remove(&(turn, entry)) {
-                    self.thinking_open.insert((turn, entry));
-                }
-            }
+            Message::ToggleThinking(turn, entry) => self.toggle_thinking(turn, entry),
+            Message::CodeBlock(action) => return self.code_blocks.update(action, self.run_id),
             Message::ArchiveFilter(filter) => {
                 self.archive_filter = filter;
                 self.session_filter_menu = false;
