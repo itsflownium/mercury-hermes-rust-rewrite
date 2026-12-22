@@ -1020,6 +1020,21 @@ impl Mercury {
     fn ready(&self) -> bool {
         self.config.validate().is_ok() && (!self.is_portal() || self.portal_connected)
     }
+    fn update_files(&mut self, action: files::Action) -> Task<Message> {
+        match action {
+            files::Action::OpenFolder => {
+                self.screen = Screen::Workspaces;
+                self.update(Message::BrowseWorkspace)
+            }
+            files::Action::Mention {
+                epoch,
+                request,
+                path,
+            } => slash::mention_file(self, epoch, request, &path),
+            action => self.files.update(action).map(Message::Files),
+        }
+    }
+
     fn workspace(&self) -> Option<PathBuf> {
         if self.chat.is_remote() {
             return None;
@@ -2809,18 +2824,7 @@ impl Mercury {
                     self.pending_scroll_restore = false;
                 }
             }
-            Message::Files(files::Action::OpenFolder) => {
-                self.screen = Screen::Workspaces;
-                return self.update(Message::BrowseWorkspace);
-            }
-            Message::Files(files::Action::Mention {
-                epoch,
-                request,
-                path,
-            }) => {
-                return slash::mention_file(self, epoch, request, &path);
-            }
-            Message::Files(action) => return self.files.update(action).map(Message::Files),
+            Message::Files(action) => return self.update_files(action),
             Message::Terminal(terminal::Action::AddToChat(selection)) => {
                 self.composer
                     .perform(text_editor::Action::Edit(text_editor::Edit::Paste(
