@@ -14,7 +14,20 @@ struct Channel {
     secrets: Arc<Vec<String>>,
 }
 tokio::task_local! {static PREVIEW:Channel;}
-pub(super) async fn scope<T>(
+pub(super) async fn with_preview<T>(
+    call: &crate::ToolCall,
+    events: &Sender<Event>,
+    provider: &crate::Config,
+    work: impl Future<Output = T>,
+) -> T {
+    if call.name != "terminal" {
+        return work.await;
+    }
+    let secrets = provider.credential_values().map(str::to_owned).collect();
+    scope(events, &call.id, secrets, work).await
+}
+
+async fn scope<T>(
     events: &Sender<Event>,
     id: &str,
     secrets: Vec<String>,

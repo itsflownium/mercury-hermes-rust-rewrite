@@ -1384,10 +1384,7 @@ impl Session {
                 self.settings.max_turns
             );
             let mut memory_called = false;
-            let policy = mercury_policy::current()?;
-            for call in &calls {
-                policy.tool(&call.name)?;
-            }
+            tool_policy::validate_batch(&calls)?;
             let mut remaining = calls.as_slice();
             while let Some((call, next)) = remaining.split_first() {
                 if plan.allow_tools
@@ -1507,17 +1504,16 @@ impl Session {
                             }
                     });
                 let mut elapsed = mercury_operations::Call::tool(&call.name);
-                let (approved, result) = if !available {
-                    (false, unavailable_tool().to_string())
-                } else if policy.approval(&call.name)
-                    && matches!(
-                        owner.map(String::as_str),
-                        Some("delegate" | "bot-dm" | "retention")
-                    )
-                    && !request_approval(call.clone(), events, self.settings.approval_timeout)
-                        .await?
-                {
-                    (false, denial_result().to_string())
+                let refusal = tool_policy::preflight(
+                    &call,
+                    available,
+                    owner.map(String::as_str),
+                    events,
+                    self.settings.approval_timeout,
+                )
+                .await?;
+                let (approved, result) = if let Some(refusal) = refusal {
+                    refusal
                 } else if call.name == "clarify" && plan.clarify {
                     turn_controls::clarify(&call, events, self.settings.approval_timeout).await?
                 } else if !plan.allow_tools
@@ -1802,16 +1798,9 @@ impl Session {
                         &self.profile_root,
                         contract,
                     );
-                    let (approved, output) = if call.name == "terminal" {
-                        let secrets = provider
-                            .config()
-                            .credential_values()
-                            .map(str::to_owned)
-                            .collect();
-                        tool_output::scope(events, &call.id, secrets, pending).await?
-                    } else {
-                        pending.await?
-                    };
+                    let (approved, output) =
+                        tool_output::with_preview(&call, events, provider.config(), pending)
+                            .await?;
                     if approved
                         && tool_media::has_media(&output)
                         && mcp.iter().any(|server| server.contains(&call.name))
@@ -1822,11 +1811,7 @@ impl Session {
                         (approved, output.to_string())
                     }
                 };
-                elapsed.finish(
-                    approved
-                        && !serde_json::from_str::<Value>(&result)
-                            .is_ok_and(|v| v.get("error").is_some()),
-                );
+                elapsed.finish(tool_policy::succeeded(approved, &result));
                 drop(elapsed);
                 self.finish_tool(
                     index,
@@ -1952,12 +1937,7 @@ async fn handle_tool(
                 .then(|| call.clone())
         });
     if let Some(review) = review {
-        let preview = if external.is_none() && matches!(call.name.as_str(), "patch" | "write_file")
-        {
-            tools::preview(&call.name, &args, context).ok()
-        } else {
-            None
-        };
+        let preview = tool_policy::edit_preview(external.is_some(), call, &args, context);
         let approved =
             tool_policy::request_review(review, preview, events, settings.approval_timeout).await?;
         if !approved {

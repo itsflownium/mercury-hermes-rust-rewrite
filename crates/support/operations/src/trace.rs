@@ -8,6 +8,7 @@ use uuid::Uuid;
 pub enum Phase {
     Http,
     WebSocket,
+    Rpc,
     Admission,
     Authority,
     Turn,
@@ -65,6 +66,16 @@ impl Trace {
             parent: None,
             flags: 1,
         }
+    }
+    pub fn capture() -> Self {
+        CURRENT
+            .try_with(Clone::clone)
+            .unwrap_or_else(|_| Self::incoming(None))
+    }
+    pub async fn request<T>(&self, future: impl Future<Output = T>) -> T {
+        let trace = Self::incoming(Some(&self.header()));
+        let _span = trace.span(Phase::Rpc);
+        trace.scope(future).await
     }
     pub fn child() -> Self {
         Self::incoming(CURRENT.try_with(Self::header).ok().as_deref())

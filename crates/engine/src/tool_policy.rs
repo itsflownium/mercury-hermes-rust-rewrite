@@ -1,5 +1,49 @@
 use super::*;
 
+pub(super) fn validate_batch(calls: &[ToolCall]) -> Result<()> {
+    let policy = mercury_policy::current()?;
+    for call in calls {
+        policy.tool(&call.name)?;
+    }
+    Ok(())
+}
+
+/// Owners with dedicated dispatch have no ordinary built-in approval step.
+pub(super) async fn preflight(
+    call: &ToolCall,
+    available: bool,
+    owner: Option<&str>,
+    events: &Sender<Event>,
+    timeout: u64,
+) -> Result<Option<(bool, String)>> {
+    if !available {
+        return Ok(Some((false, unavailable_tool().to_string())));
+    }
+    if mercury_policy::current()?.approval(&call.name)
+        && matches!(owner, Some("delegate" | "bot-dm" | "retention"))
+        && !request_approval(call.clone(), events, timeout).await?
+    {
+        return Ok(Some(denied()));
+    }
+    Ok(None)
+}
+
+pub(super) fn succeeded(approved: bool, result: &str) -> bool {
+    approved && !serde_json::from_str::<Value>(result).is_ok_and(|v| v.get("error").is_some())
+}
+
+pub(super) fn edit_preview(
+    external: bool,
+    call: &ToolCall,
+    args: &Value,
+    context: &tools::Context,
+) -> Option<String> {
+    if external || !matches!(call.name.as_str(), "patch" | "write_file") {
+        return None;
+    }
+    tools::preview(&call.name, args, context).ok()
+}
+
 pub(super) fn unavailable_tool() -> Value {
     json!({"error":"Tool is unavailable for this turn"})
 }

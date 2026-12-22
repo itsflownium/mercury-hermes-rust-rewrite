@@ -23,3 +23,7 @@ Tracing and counters use fixed fields. An operator can discard either without af
 ## Related docs
 
 [How a chat runs](../architecture.md) · [Operations guide](../ops/managed-deployments.md) · [Compatibility](../COMPATIBILITY.md)
+
+## Notes
+
+A future multi-host budget service would need its own transaction and failure model. The current counters coordinate callers that use the same local database.

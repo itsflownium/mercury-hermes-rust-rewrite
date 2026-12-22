@@ -15,7 +15,7 @@
 
 - [Read the bundled plugin catalog](plugin-catalog.md) to see which plugins an offline profile offers and how the snapshot is reconciled.
 
-- [Manage a deployment](ops/managed-deployments.md) with administrator rules, tool isolation and private metrics.
+- [Manage a deployment](ops/INDEX.md) with administrator rules, tool isolation and private metrics.
 - [Check compatibility](COMPATIBILITY.md) for the supported wire types, recovery rules and test fixtures.
 
 ## Roadmap and evidence

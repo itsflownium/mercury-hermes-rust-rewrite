@@ -628,11 +628,13 @@ impl Gateway {
             shared.memory.wake.notify_one();
         }
         readiness::Readiness::start(&shared).await;
-        let router = profile_router(shared.clone()).merge(
-            adapter
-                .routes
-                .with_state(peer_adapter::PeerOwner(shared.clone())),
-        );
+        let router = profile_router(shared.clone())
+            .merge(
+                adapter
+                    .routes
+                    .with_state(peer_adapter::PeerOwner(shared.clone())),
+            )
+            .layer(axum::middleware::from_fn(observe_request));
         let services = shared.clone();
         let services_task = tokio::spawn(async move {
             services.shutdown.cancelled().await;
@@ -780,6 +782,13 @@ async fn restore_authority_host(
     {
         request.headers_mut().insert(header::HOST, value);
     }
+    next.run(request).await
+}
+
+async fn observe_request(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
     use mercury_operations::{Phase, Trace};
     let trace = Trace::incoming(
         request
@@ -4965,6 +4974,7 @@ async fn upgrade(
     };
     let handler = shared.gateway_tasks.token();
     let failed = Arc::downgrade(&shared);
+    let trace = mercury_operations::Trace::capture();
     upgraded
         .on_failed_upgrade(move |_| {
             if let Some(shared) = failed.upgrade() {
@@ -4979,7 +4989,15 @@ async fn upgrade(
                 },
                 auth::Ticket::watch_session,
             );
-            serve_socket(shared, socket, canonical, ticket.as_ref(), revoked).await;
+            trace
+                .scope(serve_socket(
+                    shared,
+                    socket,
+                    canonical,
+                    ticket.as_ref(),
+                    revoked,
+                ))
+                .await;
             drop(handler);
         })
         .into_response()
@@ -5176,9 +5194,10 @@ async fn serve_socket(
         {
             let shared = shared.clone();
             let peer = peer.clone();
+            let trace = mercury_operations::Trace::capture();
             move |request| {
-                let (shared, peer) = (shared.clone(), peer.clone());
-                async move { socket_reply(&shared, &peer, request).await }
+                let (shared, peer, trace) = (shared.clone(), peer.clone(), trace.clone());
+                async move { trace.request(socket_reply(&shared, &peer, request)).await }
             }
         },
     );

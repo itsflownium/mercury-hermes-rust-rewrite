@@ -86,3 +86,7 @@ Build with `--features mercury-gateway/otel` and explicitly set `OTEL_EXPORTER_O
 ## Related docs
 
 [Compatibility](../COMPATIBILITY.md) · [Verification](../verification.md) · [Security](../../SECURITY.md)
+
+## Notes
+
+Test changes in an isolated profile before rolling them out. A service restart also reloads environment settings.

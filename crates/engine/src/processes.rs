@@ -324,6 +324,18 @@ fn incomplete_tail(bytes: &[u8]) -> usize {
     0
 }
 
+// Sandboxed commands cannot reopen the private state file outside their working directory.
+fn foreground_state(
+    background: bool,
+    policy: &mercury_policy::Policy,
+) -> Result<Option<tempfile::NamedTempFile>> {
+    if background || policy.sandbox().is_some() {
+        Ok(None)
+    } else {
+        Ok(Some(tempfile::NamedTempFile::new()?))
+    }
+}
+
 async fn drain(
     mut reader: impl AsyncRead + Unpin,
     log: Arc<Mutex<Log>>,
@@ -773,11 +785,7 @@ impl Registry {
             pending.attached();
             return Ok(job.result(false));
         }
-        let state = if a.background || policy.sandbox().is_some() {
-            None
-        } else {
-            Some(tempfile::NamedTempFile::new()?)
-        };
+        let state = foreground_state(a.background, policy)?;
         let mut command = CommandWrap::from(mercury_sandbox::launch(
             policy.sandbox(),
             &shell,

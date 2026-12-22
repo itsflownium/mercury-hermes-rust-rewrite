@@ -1478,46 +1478,7 @@ impl Mercury {
                             }
                         }
                     }
-                    "tool.output" if self.running => {
-                        self.tool_output =
-                            p["text"].as_str().filter(|v| v.len() <= 4096).map(|line| {
-                                format!(
-                                    "{}  {}",
-                                    if p["stream"] == "stderr" {
-                                        "stderr"
-                                    } else {
-                                        "stdout"
-                                    },
-                                    crate::ui::short(line, 160)
-                                )
-                            });
-                    }
-                    "tool.complete" => self.tool_output = None,
-                    "message.delta" => self.append_streamed_text(std::slice::from_ref(&frame)),
-                    "reasoning.delta" | "reasoning.available" | "thinking.delta" => {
-                        self.append_streamed_thinking(&frame)
-                    }
-                    "session.usage" => self.statusbar.usage_reported(&p["usage"]),
-                    "memory.recall" => {
-                        if let Ok(status) = serde_json::from_value(p.clone()) {
-                            self.show_memory_recall(status);
-                        }
-                    }
-                    "subagent.progress" => {
-                        if let Ok(progress) =
-                            serde_json::from_value::<mercury_engine::subagents::Progress>(p.clone())
-                        {
-                            if let Some(old) =
-                                self.subagents.iter_mut().find(|s| s.id == progress.id)
-                            {
-                                *old = progress;
-                            } else {
-                                self.subagents.push(progress);
-                            }
-                        }
-                    }
-                    // The owner pushed the goal and loop it now holds; no extra read is needed.
-                    _ => self.accept_other_event(&frame),
+                    _ => self.runtime_event(frame),
                 }
             }
             Update::Offline(e) => {
@@ -1861,4 +1822,49 @@ pub(super) fn goal_test_app() -> (Mercury, Arc<remote::Connection>) {
     let connection = app.pooled_gateway(root, route);
     app.chat.tasks.clear();
     (app, connection)
+}
+
+impl Mercury {
+    fn runtime_event(&mut self, frame: Value) {
+        let p = &frame["payload"];
+        match frame["type"].as_str().unwrap_or_default() {
+            "tool.output" if self.running => {
+                self.tool_output = p["text"].as_str().filter(|v| v.len() <= 4096).map(|line| {
+                    format!(
+                        "{}  {}",
+                        if p["stream"] == "stderr" {
+                            "stderr"
+                        } else {
+                            "stdout"
+                        },
+                        crate::ui::short(line, 160)
+                    )
+                });
+            }
+            "tool.complete" => self.tool_output = None,
+            "message.delta" => self.append_streamed_text(std::slice::from_ref(&frame)),
+            "reasoning.delta" | "reasoning.available" | "thinking.delta" => {
+                self.append_streamed_thinking(&frame)
+            }
+            "session.usage" => self.statusbar.usage_reported(&p["usage"]),
+            "memory.recall" => {
+                if let Ok(status) = serde_json::from_value(p.clone()) {
+                    self.show_memory_recall(status);
+                }
+            }
+            "subagent.progress" => {
+                if let Ok(progress) =
+                    serde_json::from_value::<mercury_engine::subagents::Progress>(p.clone())
+                {
+                    if let Some(old) = self.subagents.iter_mut().find(|s| s.id == progress.id) {
+                        *old = progress;
+                    } else {
+                        self.subagents.push(progress);
+                    }
+                }
+            }
+            // The owner pushed the goal and loop it now holds; no extra read is needed.
+            _ => self.accept_other_event(&frame),
+        }
+    }
 }

@@ -25,3 +25,7 @@ Run `cargo test --locked -p mercury-protocol`. If a contract change is deliberat
 ## Related docs
 
 [Verification](verification.md) · [Deployment settings](ops/managed-deployments.md) · [Architecture decisions](decisions/INDEX.md)
+
+## Notes
+
+The gateway and client can have different build versions. Discover capabilities before relying on optional fields.

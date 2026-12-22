@@ -222,6 +222,7 @@ impl Shared {
         let mut tasks = lock(&self.turns);
         tasks.retain(|t| !t.is_finished());
         let owner = self.clone();
+        let mut trace = mercury_operations::Trace::capture();
         tasks.push(tokio::spawn(async move {
             let mut claim = first;
             loop {
@@ -246,10 +247,15 @@ impl Shared {
                     .cancel
                     .clone()
                     .expect("claimed turn has cancellation token");
-                let cont = owner
-                    .clone()
-                    .run_turn(session.clone(), config, claim, cancel)
+                let cont = trace
+                    .scope(
+                        owner
+                            .clone()
+                            .run_turn(session.clone(), config, claim, cancel),
+                    )
                     .await;
+                // A later queued claim may belong to a different caller.
+                trace = mercury_operations::Trace::incoming(None);
                 // The turn ended: a key rotation deferred while it ran
                 // applies now, ahead of claiming the next receipt.
                 owner.apply_pending_rotation(&session);
