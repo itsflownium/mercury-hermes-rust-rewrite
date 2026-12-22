@@ -308,7 +308,40 @@ pub fn tool_specs() -> Vec<Value> {
 mod catalog;
 mod patch;
 mod preview;
-pub(crate) use preview::preview;
+
+/// Validate the proposed edit again when it executes. The preview never
+/// grants access or replaces the immutable operation awaiting approval.
+pub(crate) fn preview(name: &str, args: &Value, context: &Context) -> Result<String> {
+    let mut out = String::new();
+    match parse(name, args, context)? {
+        Operation::Write { path, content } => {
+            let original = current_file(context, &path, None)?
+                .map(|(bytes, _)| bytes)
+                .unwrap_or_default();
+            preview::append(
+                &mut out,
+                &display(&path),
+                std::str::from_utf8(&original)?,
+                &content,
+            )?;
+        }
+        Operation::Patch(targets) => {
+            for (path, file) in targets {
+                let (original, _) =
+                    current_file(context, &path, Some(&file))?.context("Missing file")?;
+                let before = std::str::from_utf8(&original)?;
+                let after = file.apply(before)?;
+                preview::append(&mut out, &display(&path), before, &after)?;
+            }
+        }
+        _ => anyhow::bail!("No edit to preview"),
+    }
+    ensure!(
+        !out.is_empty() && out.lines().count() <= 300,
+        "No compact preview available"
+    );
+    Ok(crate::privacy::redact_capture(&out, &[]))
+}
 mod search;
 pub use catalog::{builtin_tool_spec, builtin_tool_specs, tool_spec};
 

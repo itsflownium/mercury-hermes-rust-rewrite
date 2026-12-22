@@ -1,6 +1,32 @@
 //! Check model capacity and audio support before committing to a route.
 use super::*;
 
+pub(super) struct FallbackRequest<'a> {
+    pub(super) messages: &'a mut Vec<Value>,
+    pub(super) advertised: &'a [Value],
+    pub(super) request_size: usize,
+    pub(super) replay: Option<&'a str>,
+    pub(super) events: &'a Sender<Event>,
+    pub(super) restricted: bool,
+}
+
+pub(super) fn needs_saved_native_route(
+    options: &models::GenerationOptions,
+    config: &Config,
+) -> bool {
+    options.api_protocol.is_none() && config.kind.uses_catalog_route()
+}
+
+pub(super) fn active_provider_route(provider: &Provider) -> inference::ProviderRoute {
+    inference::ProviderRoute::new(
+        provider.turn_config(),
+        provider.options().provider_group.clone(),
+    )
+    .with_wire(provider.wire())
+    .with_native(provider.options().native_route())
+    .with_session(provider.options().session_id.clone())
+}
+
 impl Session {
     /// Whether any of these turns carries a clip this profile sends as audio.
     pub(super) fn sends_clip(&self, turns: std::ops::Range<usize>) -> bool {

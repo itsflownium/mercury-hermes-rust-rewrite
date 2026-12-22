@@ -8,6 +8,29 @@
 
 use reqwest::{ClientBuilder, Url};
 
+pub(super) fn authorize(url: &Url) -> anyhow::Result<()> {
+    mercury_policy::current()?.provider(url.as_str())
+}
+
+/// Reservations count each transport attempt, including renewed credentials.
+/// Only content-free lifecycle information reaches the telemetry backend.
+pub(super) struct Attempt(mercury_operations::Call);
+
+impl Attempt {
+    pub(super) async fn begin(endpoint: &str, model: &str) -> anyhow::Result<Self> {
+        mercury_policy::reserve(endpoint, model.trim()).await?;
+        Ok(Self(mercury_operations::Call::provider()))
+    }
+
+    pub(super) fn text(&mut self, part: &str) {
+        self.0.text(part);
+    }
+
+    pub(super) fn finish(mut self, ok: bool) {
+        self.0.finish(ok);
+    }
+}
+
 /// True when the endpoint is this machine talking to itself in plaintext.
 ///
 /// Only `http` counts: a TLS endpoint named `localhost` may still be a real name resolved by an

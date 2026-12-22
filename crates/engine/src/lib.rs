@@ -132,29 +132,88 @@ use std::{
 };
 pub use tokio_util::sync::CancellationToken;
 
-pub use turn_controls::{ChannelTurnPolicy, Event, TurnControls, TurnCorrection};
+use model_routing::{FallbackRequest, active_provider_route, needs_saved_native_route};
 
-struct FallbackRequest<'a> {
-    messages: &'a mut Vec<Value>,
-    advertised: &'a [Value],
-    request_size: usize,
-    replay: Option<&'a str>,
-    events: &'a Sender<Event>,
-    restricted: bool,
+#[derive(Debug, Clone)]
+pub enum Event {
+    Snapshot(History),
+    Text(String),
+    ToolOutput {
+        id: String,
+        stderr: bool,
+        text: String,
+    },
+    Warning(String),
+    /// Both clocks follow the request through queues and delegated agents.
+    /// The monotonic deadline controls delivery. Clients display expires_ms.
+    Approval {
+        call: ToolCall,
+        preview: Option<String>,
+        answer: Sender<bool>,
+        deadline: tokio::time::Instant,
+        expires_ms: i64,
+    },
+    Clarification {
+        question: String,
+        choices: Vec<String>,
+        answer: Sender<String>,
+        deadline: tokio::time::Instant,
+    },
+    Correction {
+        text: String,
+    },
+    /// A delegated child agent changed state (Agents page spawn tree).
+    Subagent(subagents::Progress),
+    /// The selected provider contributed recall context to the current turn.
+    MemoryRecall(RecallStatus),
+    /// A provider request finished and reported the tokens it used.
+    Usage(usage::Record),
 }
 
-fn needs_saved_native_route(options: &models::GenerationOptions, config: &Config) -> bool {
-    options.api_protocol.is_none() && config.kind.uses_catalog_route()
+#[derive(Clone, Debug)]
+pub enum TurnCorrection {
+    Steer(String),
+    Redirect(String),
 }
 
-fn active_provider_route(provider: &Provider) -> inference::ProviderRoute {
-    inference::ProviderRoute::new(
-        provider.turn_config(),
-        provider.options().provider_group.clone(),
-    )
-    .with_wire(provider.wire())
-    .with_native(provider.options().native_route())
-    .with_session(provider.options().session_id.clone())
+#[derive(Default)]
+pub struct TurnControls {
+    /// Connections offered by the submitting local client for this turn only.
+    pub client_mcp: Vec<connector::ClientMcp>,
+    pub corrections: Option<async_channel::Receiver<TurnCorrection>>,
+    pub clarify: bool,
+    pub channel_tools: bool,
+    /// The caller cannot present a durable operator review. Managed skill
+    /// proposals are deliberately unavailable on these executions.
+    pub unattended: bool,
+    /// Keep intermediate snapshots in memory until the caller commits the turn.
+    pub volatile_history: bool,
+    /// Absolute hosted-room deadline, if the gateway owns this turn under a lease.
+    pub hosted_lease_expires_at_ms: Option<i64>,
+    /// Receives the mode selected for the turn before the first tool can run.
+    pub on_approval_mode: Option<Box<dyn FnOnce(&str) + Send + Sync>>,
+    pub channel_policy: ChannelTurnPolicy,
+    /// Text-only execution whose durable publication belongs to a host authorization fence.
+    pub restricted: bool,
+    pub model_route_pinned: bool,
+    pub delegate_wire: Option<crate::cliproxyapi::Wire>,
+}
+
+impl TurnControls {
+    fn defer_history(&self) -> bool {
+        self.restricted || self.volatile_history
+    }
+}
+
+/// Owner-supplied controls that apply to just one channel execution.
+#[derive(Default, Clone)]
+pub struct ChannelTurnPolicy {
+    pub prompt: Option<String>,
+    pub approval_mode: Option<String>,
+    pub skills: Option<std::collections::BTreeSet<String>>,
+    pub selected_skill: Option<String>,
+    pub context: Option<ChannelContextSource>,
+    pub attachments: Option<ChannelAttachments>,
 }
 
 #[cfg(test)]
