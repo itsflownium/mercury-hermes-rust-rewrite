@@ -764,12 +764,11 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          packages=()
-          for file in dist/{Mercury,Hermes}-{windows-AMD64-setup.exe,windows-AMD64.zip,macOS.dmg,macOS.zip,linux-x86_64.tar.gz,linux-amd64.deb}; do
-            test -s "$file" || { echo "::error::Missing release asset $file"; exit 1; }
-            packages+=("$file")
-          done
-          packages+=(dist/*.cdx.json dist/SHA256SUMS dist/provenance.jsonl)
+          packages=(dist/SHA256SUMS dist/provenance.jsonl)
+          while read -r _ file; do
+            test -s "dist/$file" || { echo "::error::Missing release asset $file"; exit 1; }
+            packages+=("dist/$file")
+          done < dist/SHA256SUMS
           notes="releases/$GITHUB_REF_NAME.md"
           if [[ -f "$notes" ]]; then
             title=$(head -n 1 "$notes" | sed 's/^# *//')
