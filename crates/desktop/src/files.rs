@@ -102,6 +102,11 @@ pub enum Action {
     ToggleDirectory(PathBuf),
     Select(PathBuf),
     OpenFile(PathBuf),
+    Mention {
+        epoch: u64,
+        request: u64,
+        path: PathBuf,
+    },
     Refresh,
     ToggleIgnored,
     CollapseAll,
@@ -492,7 +497,28 @@ impl Files {
             result.push(Visible::Placeholder(tr("Loading…").into(), depth, false));
         }
     }
-    pub fn view(&self) -> Element<'_, Action> {
+    /// A delayed click may arrive after the root or its listing was replaced.
+    pub(super) fn mention_path(&self, request: u64, path: &Path) -> Option<String> {
+        if request != self.root_request || self.root_loading || self.workspace.is_none() {
+            return None;
+        }
+        let listing = self.branches.get(path.parent()?)?.listing.as_ref()?;
+        if !listing
+            .rows
+            .iter()
+            .any(|row| !row.directory && row.path == path)
+        {
+            return None;
+        }
+        let relative = local_path(path).ok()?;
+        let parts = relative
+            .iter()
+            .map(|part| part.to_str())
+            .collect::<Option<Vec<_>>>()?;
+        Some(format!("./{}", parts.join("/")))
+    }
+
+    pub fn view(&self, epoch: u64) -> Element<'_, Action> {
         let Some(root) = &self.root else {
             return container(
                 column![
@@ -627,7 +653,7 @@ impl Files {
                 let mut tree = column![].spacing(0);
                 for item in visible {
                     tree = tree.push(match item {
-                        Visible::Entry(item, depth) => self.row_view(item, depth),
+                        Visible::Entry(item, depth) => self.row_view(item, depth, epoch),
                         Visible::Placeholder(message, depth, error) => container(
                             row![
                                 ui::icon(
@@ -657,7 +683,7 @@ impl Files {
             .style(surface)
             .into()
     }
-    fn row_view<'a>(&'a self, item: &'a Row, depth: usize) -> Element<'a, Action> {
+    fn row_view<'a>(&'a self, item: &'a Row, depth: usize, epoch: u64) -> Element<'a, Action> {
         let selected = self.selected.as_ref() == Some(&item.path);
         let hovered = self.hovered.as_ref() == Some(&item.path);
         let open = self.expanded.contains(&item.path);
@@ -693,7 +719,20 @@ impl Files {
             .size(14)
             .width(14)
             .style(muted_text);
-        let content = container(row![glyph, name].spacing(4).align_y(Alignment::Center))
+        let mut line = row![glyph, name].spacing(4).align_y(Alignment::Center);
+        if (hovered || selected) && !item.directory && !self.root_loading {
+            line = line.push(
+                button(text(tr("+ Mention")).size(11))
+                    .style(quiet_button)
+                    .padding([2, 4])
+                    .on_press(Action::Mention {
+                        epoch,
+                        request: self.root_request,
+                        path: item.path.clone(),
+                    }),
+            );
+        }
+        let content = container(line)
             .width(Fill)
             .height(22)
             .padding(Padding {

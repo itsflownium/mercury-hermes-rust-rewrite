@@ -659,6 +659,47 @@ fn reference_path_value(path: &str) -> Option<(String, bool)> {
 
 const UNSUPPORTED_REFERENCE_NAME: &str = "This name cannot be used in a reference. Rename it to remove newlines or one of its quote styles.";
 
+/// Keep the path visible in the draft. Expansion only occurs on send.
+pub(super) fn mention_file(
+    app: &mut Mercury,
+    epoch: u64,
+    request: u64,
+    path: &std::path::Path,
+) -> Task<Message> {
+    if app.run_id != epoch
+        || app.chat.is_remote()
+        || app.screen != Screen::Chat
+        || app.right_pane != Some(super::RightPane::Files)
+        || app.reasoning.anchor.is_some()
+        || app.files.root.is_none()
+        || app.files.root != app.workspace()
+    {
+        return Task::none();
+    }
+    let Some(relative) = app.files.mention_path(request, path) else {
+        return Task::none();
+    };
+    let Some((value, _)) = reference_path_value(&relative).filter(|_| {
+        !relative.chars().any(|ch| ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}'))
+    }) else {
+        app.error(tr("This file name cannot be mentioned safely."));
+        return Task::none();
+    };
+    let draft = app.composer.text();
+    let separator = if draft.is_empty() || draft.ends_with(char::is_whitespace) {
+        ""
+    } else {
+        " "
+    };
+    let insert = format!("{separator}@file:{value} ");
+    app.composer
+        .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+    let edit = app.update_inner(Message::Edit(text_editor::Action::Edit(
+        text_editor::Edit::Paste(Arc::new(insert)),
+    )));
+    Task::batch([edit, iced::widget::operation::focus(super::COMPOSER_ID)])
+}
+
 /// `@` completions (app/chat/composer: kinds, then workspace paths for @file:/@folder:).
 fn reference_items(app: &Mercury, line: &str) -> Option<Vec<Item>> {
     let token = reference_token(line)?;

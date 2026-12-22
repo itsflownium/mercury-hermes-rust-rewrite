@@ -214,3 +214,24 @@ fn the_transcript_uses_readable_tool_labels_and_keeps_exact_length_text() {
     assert_eq!(super::short("éab", 3), "éab");
     assert_eq!(super::short("éabc", 3), "éa…");
 }
+
+#[test]
+fn the_file_target_follows_the_call_into_the_collapsed_summary() {
+    isolated_ui_test(|| {
+        let (mut app, _) = Mercury::new();
+        let mut request = asks("read_file");
+        if let Entry::Assistant { calls, .. } = &mut request {
+            calls[0].arguments = r#"{"path":"src/main.rs","other":"do not print"}"#.into();
+        }
+        app.history.turns = vec![turn(vec![request], Status::Running)];
+        let label = "Read file src/main.rs";
+        assert!(texts(&app).iter().any(|s| s == label));
+        app.history.turns[0].entries.push(result("read_file", "ok"));
+        app.history.turns[0].status = Status::Complete;
+        let shown = texts(&app);
+        assert!(shown.iter().any(|s| s == label));
+        assert!(!shown.iter().any(|s| s.contains("do not print")));
+        click_summary(&mut app, label);
+        assert!(texts(&app).iter().any(|s| s == "ok"));
+    });
+}

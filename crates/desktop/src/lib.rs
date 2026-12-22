@@ -2813,6 +2813,13 @@ impl Mercury {
                 self.screen = Screen::Workspaces;
                 return self.update(Message::BrowseWorkspace);
             }
+            Message::Files(files::Action::Mention {
+                epoch,
+                request,
+                path,
+            }) => {
+                return slash::mention_file(self, epoch, request, &path);
+            }
             Message::Files(action) => return self.files.update(action).map(Message::Files),
             Message::Terminal(terminal::Action::AddToChat(selection)) => {
                 self.composer

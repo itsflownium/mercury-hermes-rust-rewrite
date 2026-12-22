@@ -12,7 +12,82 @@ use iced::{
     Alignment, Border, Color, Fill,
     widget::{button, row},
 };
-use mercury_engine::{Entry, Status, Turn};
+use mercury_engine::{Entry, Status, ToolCall, Turn};
+
+pub(super) fn local_key(app: &crate::Mercury, imported: bool) -> Option<&str> {
+    (!imported && !app.chat.is_remote()).then_some(app.config.api_key.as_str())
+}
+
+// The collapsed pill is visible without opening the transcript details. Only
+// project short local paths, identifiers or exact familiar commands. Never
+// display arbitrary shell arguments, file bodies or plugin payloads here.
+fn target(call: &ToolCall, protected: &str) -> Option<String> {
+    let field = match call.name.as_str() {
+        "read_file" | "write_file" | "list_directory" => "path",
+        "search_files" => "pattern",
+        "terminal" => "command",
+        _ => return None,
+    };
+    if call.arguments.len() > 8192 {
+        return None;
+    }
+    let args: serde_json::Value = serde_json::from_str(&call.arguments).ok()?;
+    let value = args.get(field)?.as_str()?;
+    if !displayable(value, protected) {
+        return None;
+    }
+    match field {
+        "path" if safe_path(value) => Some(crate::ui::short(value, 60)),
+        "pattern"
+            if value
+                .chars()
+                .all(|c| c.is_alphanumeric() || "_.-".contains(c)) =>
+        {
+            Some(format!("“{}”", crate::ui::short(value, 48)))
+        }
+        "command"
+            if matches!(
+                value,
+                "cargo test"
+                    | "cargo build"
+                    | "cargo check"
+                    | "cargo fmt"
+                    | "cargo clippy"
+                    | "git status"
+                    | "git diff"
+            ) =>
+        {
+            Some(value.into())
+        }
+        _ => None,
+    }
+}
+
+fn displayable(value: &str, protected: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 256
+        && (protected.is_empty() || !value.contains(protected))
+        && !value
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .any(|part| part.len() >= 32)
+        && mercury_engine::native_memory::redact_text(value) == value
+}
+
+fn safe_path(value: &str) -> bool {
+    !value.starts_with(['/', '\\'])
+        && !value.split(['/', '\\']).any(|part| part == "..")
+        && value
+            .chars()
+            .all(|c| c.is_alphanumeric() || " _./\\-".contains(c))
+}
+
+pub(super) fn call_label(call: &ToolCall, label: fn(&str) -> &str, key: Option<&str>) -> String {
+    let name = label(&call.name);
+    match key.and_then(|key| target(call, key)) {
+        Some(target) => format!("{name} {target}"),
+        None => name.to_owned(),
+    }
+}
 
 /// Whether a run of tool calls starts at `index`: a tool row whose previous entry is not one.
 pub(super) fn starts_run(entries: &[Entry], index: usize) -> bool {
@@ -26,7 +101,8 @@ pub(super) struct Run<'a> {
     names: Vec<&'a str>,
     failed: usize,
     refused: usize,
-    pending: Option<&'a str>,
+    first_call: Option<&'a ToolCall>,
+    pending: Option<&'a ToolCall>,
 }
 
 impl<'a> Run<'a> {
@@ -58,17 +134,22 @@ impl<'a> Run<'a> {
         }
         // A finished call has its row. The run is live only while the assistant message that asked
         // for these calls still has one without a row, and the turn is running.
+        let requested = match start.checked_sub(1).and_then(|at| turn.entries.get(at)) {
+            Some(Entry::Assistant { calls, .. }) => calls.as_slice(),
+            _ => &[],
+        };
+        let first_call = requested.iter().find(|call| {
+            ids.first() == Some(&call.id.as_str()) && names.first() == Some(&call.name.as_str())
+        });
         let pending = (turn.status == Status::Running && start + calls.len() == turn.entries.len())
-            .then(|| start.checked_sub(1).and_then(|at| turn.entries.get(at)))
-            .flatten()
-            .and_then(|entry| match entry {
-                Entry::Assistant { calls, .. } => {
-                    calls.iter().find(|call| !ids.contains(&call.id.as_str()))
-                }
-                _ => None,
+            .then(|| {
+                requested
+                    .iter()
+                    .find(|call| !ids.contains(&call.id.as_str()))
             })
-            .map(|call| call.name.as_str());
+            .flatten();
         Self {
+            first_call,
             names,
             failed: failed_calls,
             refused,
@@ -81,10 +162,17 @@ impl<'a> Run<'a> {
         self.failed > 0 || self.refused > 0
     }
 
-    pub(super) fn label(&self, tool_label: fn(&str) -> &str) -> String {
-        let first = self.names.first().map_or("", |name| tool_label(name));
+    pub(super) fn label(&self, tool_label: fn(&str) -> &str, key: Option<&str>) -> String {
+        let first = match self.first_call {
+            Some(call) => call_label(call, tool_label, key),
+            None => self
+                .names
+                .first()
+                .map_or("", |name| tool_label(name))
+                .to_owned(),
+        };
         let mut label = match self.names.len() {
-            0 | 1 => first.to_owned(),
+            0 | 1 => first,
             n => match crate::i18n::language() {
                 crate::i18n::Language::English => format!(
                     "{first} and {} more step{}",
@@ -100,7 +188,7 @@ impl<'a> Run<'a> {
                 "Waiting on {}…",
                 "正在等待 {}…",
                 "正在等待 {}…",
-                tool_label(pending)
+                call_label(pending, tool_label, key)
             );
         }
         if self.failed > 0 {
@@ -249,6 +337,55 @@ mod tests {
     }
 
     #[test]
+    fn targets_follow_the_matching_call_and_hide_untrusted_or_sensitive_arguments() {
+        let mut call = ToolCall {
+            id: "read_file".into(),
+            name: "read_file".into(),
+            arguments: r#"{"path":"src/main.rs"}"#.into(),
+        };
+        assert_eq!(call_label(&call, label, Some("")), "read_file src/main.rs");
+        assert_eq!(call_label(&call, label, None), "read_file");
+        assert_eq!(call_label(&call, label, Some("main")), "read_file");
+        for path in [
+            "/home/private",
+            "../hidden",
+            "a\nb",
+            "trick\u{202e}txt",
+            "a".repeat(257).as_str(),
+        ] {
+            call.arguments = serde_json::json!({"path":path}).to_string();
+            assert!(target(&call, "").is_none());
+        }
+        call.name = "terminal".into();
+        call.arguments = r#"{"command":"cargo test"}"#.into();
+        assert_eq!(target(&call, "").as_deref(), Some("cargo test"));
+        call.arguments = r#"{"command":"cargo test --token secret"}"#.into();
+        assert!(target(&call, "").is_none());
+        call.name = "search_files".into();
+        call.arguments = r#"{"pattern":"run_model"}"#.into();
+        assert_eq!(target(&call, "").as_deref(), Some("“run_model”"));
+        call.arguments = r#"{"pattern":"Bearer private"}"#.into();
+        assert!(target(&call, "").is_none());
+        call.arguments = r#"{"pattern":"run_model"}"#.into();
+        let live = turn(
+            vec![
+                Entry::Assistant {
+                    text: String::new(),
+                    continuation: None,
+                    calls: vec![call],
+                },
+                tool("search_files", true, "ok"),
+            ],
+            Status::Complete,
+        );
+        assert_eq!(
+            Run::of(&live, 1).label(label, Some("")),
+            "search_files",
+            "different ID"
+        );
+    }
+
+    #[test]
     fn consecutive_calls_fold_into_one_run_and_an_answer_ends_it() {
         let entries = vec![
             asks(&["get_current_time", "read_file", "search_files"]),
@@ -271,9 +408,12 @@ mod tests {
         );
         let done = turn(entries, Status::Complete);
         let first = Run::of(&done, 1);
-        assert_eq!(first.label(label), "Read system clock and 2 more steps");
+        assert_eq!(
+            first.label(label, Some("")),
+            "Read system clock and 2 more steps"
+        );
         assert!(!first.starts_open());
-        assert_eq!(Run::of(&done, 5).label(label), "write_file");
+        assert_eq!(Run::of(&done, 5).label(label, Some("")), "write_file");
     }
 
     #[test]
@@ -297,7 +437,7 @@ mod tests {
         );
         let run = Run::of(&done, 0);
         assert_eq!(
-            run.label(label),
+            run.label(label, Some("")),
             "mcp_fixture__read and 1 more step · 1 failed · 1 not run"
         );
         assert!(run.starts_open());
@@ -314,7 +454,7 @@ mod tests {
             Status::Running,
         );
         assert_eq!(
-            Run::of(&live, 1).label(label),
+            Run::of(&live, 1).label(label, Some("")),
             "Waiting on read_file…",
             "queued or awaiting approval, not known to run"
         );
@@ -326,7 +466,10 @@ mod tests {
             ],
             Status::Running,
         );
-        assert_eq!(Run::of(&waiting, 1).label(label), "Read system clock");
+        assert_eq!(
+            Run::of(&waiting, 1).label(label, Some("")),
+            "Read system clock"
+        );
         let done = turn(
             vec![
                 asks(&["get_current_time"]),
@@ -334,7 +477,10 @@ mod tests {
             ],
             Status::Complete,
         );
-        assert_eq!(Run::of(&done, 1).label(label), "Read system clock");
+        assert_eq!(
+            Run::of(&done, 1).label(label, Some("")),
+            "Read system clock"
+        );
     }
 
     #[test]
@@ -344,12 +490,18 @@ mod tests {
             tool("get_current_time", true, "{}"),
         ];
         let stopped = turn(entries.clone(), Status::Interrupted);
-        assert_eq!(Run::of(&stopped, 1).label(label), "Read system clock");
+        assert_eq!(
+            Run::of(&stopped, 1).label(label, Some("")),
+            "Read system clock"
+        );
         let mut redirected = turn(entries, Status::Running);
         redirected.entries.push(Entry::User {
             text: "Change course".into(),
         });
-        assert_eq!(Run::of(&redirected, 1).label(label), "Read system clock");
+        assert_eq!(
+            Run::of(&redirected, 1).label(label, Some("")),
+            "Read system clock"
+        );
     }
 
     #[test]

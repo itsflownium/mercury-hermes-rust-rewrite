@@ -203,6 +203,37 @@ fn fence(path: &Path) -> &'static str {
     }
 }
 
+/// A file selected from the workspace tree uses an explicit ./ reference.
+/// Recheck its resolved target at send time, then use one file handle for
+/// inspection, line selection and reading, even if the directory is renamed.
+fn open_reference(workspace: &Path, target: &str, path: &Path) -> Result<std::fs::File, String> {
+    if !target.starts_with("./") {
+        return std::fs::File::open(path).map_err(|e| e.to_string());
+    }
+    let root = workspace.canonicalize().map_err(|e| e.to_string())?;
+    let relative = path
+        .strip_prefix(&root)
+        .map_err(|_| "file reference leaves the workspace".to_owned())?;
+    let directory = cap_std::fs::Dir::open_ambient_dir(&root, cap_std::ambient_authority())
+        .map_err(|e| e.to_string())?;
+    directory
+        .open(relative)
+        .map(|file| file.into_std())
+        .map_err(|e| e.to_string())
+}
+
+fn read_reference(file: &std::fs::File) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err("file grew beyond the reference limit".into());
+    }
+    Ok(bytes)
+}
+
 fn expand_file(
     r: &Reference,
     workspace: &Path,
@@ -214,9 +245,9 @@ fn expand_file(
     if !path.is_file() {
         return Err("path is not a file".into());
     }
-    let size = path.metadata().map_err(|e| e.to_string())?.len();
+    let mut file = open_reference(workspace, &target, &path)?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
     // Look before reading: a large log or binary must not be loaded whole just to be refused.
-    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
     let mut head = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(&file, 8192), &mut head)
         .map_err(|e| e.to_string())?;
@@ -239,11 +270,11 @@ fn expand_file(
             size / 4
         ));
     }
+    std::io::Seek::rewind(&mut file).map_err(|e| e.to_string())?;
     let body = match start {
         // A range reads only up to its last line, and inlines at most the size limit.
         Some(a) => {
-            let mut reader =
-                std::io::BufReader::new(std::fs::File::open(&path).map_err(|e| e.to_string())?);
+            let mut reader = std::io::BufReader::new(file);
             let (first, last) = (a.max(1), end.unwrap_or(a).max(a.max(1)));
             let (mut lines, mut kept, mut line, mut number) = (Vec::new(), 0u64, Vec::new(), 0);
             while number < last && kept <= MAX_FILE_BYTES {
@@ -268,7 +299,7 @@ fn expand_file(
             lines.join("\n")
         }
         None => {
-            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            let bytes = read_reference(&file)?;
             String::from_utf8_lossy(&bytes)
                 .trim_start_matches('\u{feff}')
                 .to_owned()
@@ -718,6 +749,40 @@ pub async fn expand(prompt: &str, workspace: &Path, profile_root: &Path) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn explicit_workspace_references_stay_in_the_selected_tree() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("project");
+        std::fs::create_dir(&workspace).unwrap();
+        std::fs::write(workspace.join("a b.rs"), "first\nsecond\n").unwrap();
+        std::fs::write(root.path().join("outside"), "outside sentinel").unwrap();
+        let send = |prompt| expand(prompt, &workspace, root.path());
+        let attached = send("@file:\"./a b.rs\":2").await;
+        assert!(attached.contains("second") && !attached.contains("first"));
+        let refused = send("@file:./../outside").await;
+        assert!(refused.contains("leaves the workspace"));
+        assert!(!refused.contains("outside sentinel"));
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(workspace.join("a b.rs")).unwrap();
+            std::os::unix::fs::symlink(root.path().join("outside"), workspace.join("a b.rs"))
+                .unwrap();
+            let swapped = send("@file:\"./a b.rs\"").await;
+            assert!(swapped.contains("leaves the workspace"));
+            assert!(!swapped.contains("outside sentinel"));
+        }
+    }
+
+    #[test]
+    fn file_references_never_read_unbounded_growth() {
+        let mut file = tempfile::tempfile().unwrap();
+        file.set_len(MAX_FILE_BYTES).unwrap();
+        assert_eq!(read_reference(&file).unwrap().len() as u64, MAX_FILE_BYTES);
+        file.set_len(MAX_FILE_BYTES + 1).unwrap();
+        std::io::Seek::rewind(&mut file).unwrap();
+        assert!(read_reference(&file).is_err());
+    }
 
     #[tokio::test]
     async fn prompt_and_skill_references_use_the_selected_profile_home() {

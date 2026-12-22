@@ -219,6 +219,16 @@ A moved profile can reopen a chat whose private workspace path no longer exists.
 
 If the gateway reports `session_busy`, identify the process still holding the conversation, then close it gracefully. Protect the existing profile and try a disposable profile to distinguish setup problems from corrupt or unreadable saved state.
 
+## Mention a workspace file
+
+In a local chat, open **Files**, hover over or select a file, then choose **+ Mention**. Mercury appends an editable reference such as `@file:"./design notes.md"` to the draft. Review it before sending. Sending expands the reference under the existing file, size and credential checks.
+
+A file reference beginning with `./` stays inside the active workspace. Mercury checks its destination again when you send. If the file was replaced by a link pointing outside the workspace, the chat shows a context warning and omits the file. The composer also offers completions when you type `@file:` or `@folder:`.
+
+## Tool activity
+
+Local tool summaries can show the requested relative path, a short search identifier or a recognized command such as `cargo test`. Imported and remote chats keep the generic labels. The summary does not display file bodies or arbitrary command lines. A request marked as waiting can still be queued or awaiting approval.
+
 ## Repeated tool failures
 
 After three consecutive failures of the same tool with identical arguments and results, Mercury asks the model to try a different approach or seek clarification. The reminder applies to the next model request. It leaves approvals, tool results, the saved conversation and the round limit unchanged.

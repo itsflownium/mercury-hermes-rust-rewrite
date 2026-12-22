@@ -995,6 +995,7 @@ impl Mercury {
             .current
             .as_ref()
             .is_some_and(|s| matches!(s.source, mercury_library::SessionSource::Upstream { .. }));
+        let tool_key = super::tool_summary::local_key(self, imported);
         let mut messages = column![].spacing(18).padding([20, 24]);
         if imported {
             messages = messages.push(text(tr("Imported session · Historical tool records do not establish approval in this app.")).size(11).color(p.muted));
@@ -1176,7 +1177,11 @@ impl Mercury {
                                 row![
                                     icon("chevron-right", 11, p.muted),
                                     icon("tools", 12, p.muted),
-                                    text(tool_label(&call.name)).size(11).color(p.muted)
+                                    text(super::tool_summary::call_label(
+                                        call, tool_label, tool_key
+                                    ))
+                                    .size(11)
+                                    .color(p.muted)
                                 ]
                                 .spacing(5)
                                 .align_y(Alignment::Center),
@@ -1275,7 +1280,7 @@ impl Mercury {
                             turn_block = turn_block.push(
                                 container(super::tool_summary::pill(
                                     &run,
-                                    run.label(tool_label),
+                                    run.label(tool_label, tool_key),
                                     run_open,
                                     toggle,
                                     p,

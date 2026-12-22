@@ -909,7 +909,7 @@ impl Mercury {
     fn portal_pane(&self, pane: RightPane) -> Element<'_, Message> {
         // The pane's own header sits on the same line as the tab row's pills.
         let body: Element<'_, Message> = match pane {
-            RightPane::Files => self.files.view().map(Message::Files),
+            RightPane::Files => self.files.view(self.run_id).map(Message::Files),
             RightPane::Review => self.git.view(self.dark).map(Message::Git),
             RightPane::Terminal => self
                 .terminal

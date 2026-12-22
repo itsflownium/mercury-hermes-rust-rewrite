@@ -268,7 +268,7 @@ impl Mercury {
     pub(super) fn right_sidebar(&self, pane: RightPane) -> Element<'_, Message> {
         let p = palette(self.dark);
         let content = match pane {
-            RightPane::Files => self.files.view().map(Message::Files),
+            RightPane::Files => self.files.view(self.run_id).map(Message::Files),
             RightPane::Review => self.git.view(self.dark).map(Message::Git),
             RightPane::Terminal => self
                 .terminal
