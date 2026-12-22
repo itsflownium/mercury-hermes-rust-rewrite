@@ -229,7 +229,10 @@ async fn composer_capture_requires_private_local_provenance_and_a_frozen_local_w
         ClientError::Rpc { data, .. } => assert_eq!(
             data,
             json!({
-                "reason":"unsupported_terminal_backend","field":"terminal.backend","detail":"docker"
+                "reason": "unsupported_terminal_backend",
+                "field": "terminal.backend",
+                "detail": "docker",
+                "retryable": false
             })
         ),
         other => panic!("unexpected terminal backend refusal: {other}"),
