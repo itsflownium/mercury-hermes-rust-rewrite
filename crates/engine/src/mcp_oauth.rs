@@ -531,18 +531,21 @@ struct PendingFlow {
     seq: u64,
 }
 
+impl Drop for PendingFlow {
+    fn drop(&mut self) {
+        self.clear_secrets();
+    }
+}
+
 impl PendingFlow {
     fn clear_secrets(&mut self) {
-        // The engine has no zeroize dependency, so secret material is
-        // dropped here rather than scrubbed; `clear` also releases the
-        // authorization URL (which carries PKCE/state material in its
-        // query) on every terminal transition.
-        self.verifier.clear();
-        self.client_secret = None;
-        self.expected_state.clear();
-        self.auth_url.clear();
-        self.credential_snapshot.token = None;
-        self.credential_snapshot.authorization_header = None;
+        use zeroize::Zeroize;
+        self.verifier.zeroize();
+        self.client_secret.zeroize();
+        self.expected_state.zeroize();
+        self.auth_url.zeroize();
+        self.credential_snapshot.token.zeroize();
+        self.credential_snapshot.authorization_header.zeroize();
     }
 
     fn fail(&mut self, message: String) {

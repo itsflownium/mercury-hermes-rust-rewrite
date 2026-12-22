@@ -5777,6 +5777,7 @@ dependencies = [
  "winapi-util",
  "windows 0.101.0",
  "yaml_serde",
+ "zeroize",
 ]
 
 [[package]]

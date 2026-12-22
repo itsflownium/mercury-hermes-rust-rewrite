@@ -18,6 +18,10 @@ Mercury loads policy once per process. Restart the gateway and desktop after cha
 
 An administrator building Mercury may set `MERCURY_SYSTEM_POLICY_PATH` to a different absolute location at build time. Set `MERCURY_POLICY_PUBLIC_KEY_HEX` at build time to pin a 32-byte hexadecimal Ed25519 verification key and require signed policy. Place the detached 64-byte signature over the exact file bytes in `mercury-policy.toml.sig` beside the policy. Protect the binary, configuration directories and budget database from modification. An optional environment path alone cannot impose a mandatory installation policy.
 
+## Handle credentials
+
+The engine redacts request keys during debug formatting. It clears its request and rotation buffers on drop and wipes pending MCP authorization secrets on completion, cancellation or expiry. Configuration, upstream libraries and protocol buffers can hold other copies. Protect the process, its memory and the credential store accordingly.
+
 ## Restrict model and tool use
 
 The example uses a placeholder provider. Omit a list to leave it unrestricted. An empty allowlist denies every member. Explicit denials take precedence. A user can still disable additional tools.

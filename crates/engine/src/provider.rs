@@ -36,6 +36,8 @@ mod checkpoints;
 pub(crate) use checkpoints::RefitRequired;
 mod dialing;
 mod inference;
+mod keys;
+use keys::{ActiveKeys, ProviderKey};
 mod limits;
 mod missing_model;
 pub(crate) use responses_reasoning::clear_replay;
@@ -1290,7 +1292,7 @@ type Renew = Arc<dyn Fn() -> Renewal<RequestCredential> + Send + Sync>;
 
 /// A request's exact credential and, for a locally owned grant, its single recovery action.
 pub(crate) struct RequestCredential {
-    key: String,
+    key: ProviderKey,
     grant: Option<String>,
     recover: Option<Recovery>,
 }
@@ -1298,7 +1300,7 @@ pub(crate) struct RequestCredential {
 impl RequestCredential {
     pub(crate) fn borrowed(key: String) -> Self {
         Self {
-            key,
+            key: ProviderKey::new(key),
             grant: None,
             recover: None,
         }
@@ -1310,7 +1312,7 @@ impl RequestCredential {
         recover: impl FnOnce(String) -> Renewal<Option<String>> + Send + 'static,
     ) -> Self {
         Self {
-            key,
+            key: ProviderKey::new(key),
             grant: Some(grant),
             recover: Some(Box::new(recover)),
         }
@@ -1323,23 +1325,16 @@ impl RequestCredential {
         let Some(recover) = self.recover.take() else {
             return Ok(false);
         };
-        let Some(key) = recover(self.key.clone()).await? else {
+        let Some(key) = recover(self.key.expose().to_owned()).await? else {
             return Ok(false);
         };
-        if key.is_empty() || key == self.key {
+        let key = ProviderKey::new(key);
+        if key.expose().is_empty() || key == self.key {
             return Ok(false);
         }
         self.key = key;
         Ok(true)
     }
-}
-
-/// Retain the keys used by this provider so later error and fallback redaction covers rotations.
-#[derive(Default)]
-struct ActiveKeys {
-    current: Option<String>,
-    grant: Option<String>,
-    previous: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -1375,7 +1370,7 @@ pub(crate) struct Provider {
     /// this turn (a delegated child) to renew the sign-in itself.
     unresolved: Option<Config>,
     cliproxyapi_route: crate::models::ModelRoute,
-    fallback_credentials: Option<Vec<String>>,
+    fallback_credentials: Option<zeroize::Zeroizing<Vec<String>>>,
     fallback_lacks_pdf: bool,
     pub(crate) pool_member: Option<crate::fallback::Member>,
 }
@@ -1504,7 +1499,7 @@ impl Provider {
             options,
             renew: None,
             keys: Mutex::new(ActiveKeys {
-                current: route_key,
+                current: route_key.map(ProviderKey::new),
                 ..ActiveKeys::default()
             }),
             unresolved: None,
@@ -1579,7 +1574,7 @@ impl Provider {
     }
 
     pub(crate) fn route_identity(&self) -> [u8; 32] {
-        self.identity_for(&self.endpoint, &self.key())
+        self.identity_for(&self.endpoint, self.key().expose())
     }
 
     pub(crate) fn cooldown_identity(&self) -> [u8; 32] {
@@ -1587,7 +1582,11 @@ impl Provider {
             .keys
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let key = keys.current.as_deref().unwrap_or(&self.config.api_key);
+        let key = keys
+            .current
+            .as_ref()
+            .map(ProviderKey::expose)
+            .unwrap_or(&self.config.api_key);
         self.cooldown_identity_for(&self.endpoint, key, keys.grant.as_deref())
     }
 
@@ -1626,12 +1625,16 @@ impl Provider {
     }
 
     pub(crate) fn protect_fallback(mut self, credentials: Vec<String>) -> Self {
-        self.fallback_credentials = Some(credentials);
+        self.fallback_credentials = Some(zeroize::Zeroizing::new(credentials));
         self
     }
 
     pub(crate) fn failed_credentials(&self) -> Vec<String> {
-        let mut credentials = self.fallback_credentials.clone().unwrap_or_default();
+        let mut credentials = self
+            .fallback_credentials
+            .as_deref()
+            .cloned()
+            .unwrap_or_default();
         credentials.extend(self.config.credential_values().map(str::to_owned));
         let keys = self
             .keys
@@ -1641,7 +1644,7 @@ impl Provider {
             keys.previous
                 .iter()
                 .chain(keys.current.iter())
-                .map(|key| key.trim().to_owned()),
+                .map(|key| key.expose().trim().to_owned()),
         );
         credentials.retain(|key| !key.is_empty());
         credentials.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
@@ -1729,13 +1732,13 @@ impl Provider {
         self
     }
 
-    fn key(&self) -> String {
+    fn key(&self) -> ProviderKey {
         self.keys
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .current
             .clone()
-            .unwrap_or_else(|| self.config.api_key.clone())
+            .unwrap_or_else(|| ProviderKey::new(self.config.api_key.clone()))
     }
 
     fn record_credential(&self, credential: &RequestCredential) {
@@ -1743,16 +1746,7 @@ impl Provider {
             .keys
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        keys.grant.clone_from(&credential.grant);
-        let key = &credential.key;
-        if keys.current.as_deref() == Some(key) {
-            return;
-        }
-        if let Some(prior) = keys.current.replace(key.to_owned())
-            && !keys.previous.contains(&prior)
-        {
-            keys.previous.push(prior);
-        }
+        keys.record(&credential.key, &credential.grant);
     }
 
     pub(crate) fn continuation_route(&self) -> Option<String> {
@@ -2263,7 +2257,7 @@ impl Provider {
                         request.bearer_auth(key)
                     }
                 } else {
-                    self.authenticate(request, &endpoint, &self.key())
+                    self.authenticate(request, &endpoint, self.key().expose())
                 }
             })
             .collect())
@@ -2283,8 +2277,8 @@ impl Provider {
             .timeout(Duration::from_secs(35));
         let key = self.key();
         let response = Self::send_request(
-            self.authenticate(request, &endpoint, &key),
-            !key.trim().is_empty(),
+            self.authenticate(request, &endpoint, key.expose()),
+            !key.expose().trim().is_empty(),
             self.config.kind,
         )
         .await?;
@@ -2310,13 +2304,13 @@ impl Provider {
     ) -> Result<(Response, String)> {
         loop {
             match Self::send_request(
-                request(&credential.key),
-                !credential.key.trim().is_empty(),
+                request(credential.key.expose()),
+                !credential.key.expose().trim().is_empty(),
                 ProviderKind::Auto,
             )
             .await
             {
-                Ok(response) => return Ok((response, credential.key)),
+                Ok(response) => return Ok((response, credential.key.into_string())),
                 Err(error) => {
                     if let Some(failure) = error.downcast_ref::<ProviderFailure>() {
                         if credential.recover_rejected(failure).await.unwrap_or(false) {
@@ -2568,7 +2562,7 @@ impl Provider {
                     self.error_message(&format!("{error:#}")),
                 )
             })?,
-            None => RequestCredential::borrowed(self.key()),
+            None => RequestCredential::borrowed(self.key().into_string()),
         };
         let mut transient_retry = false;
         let mut rejected_reasoning = false;
@@ -2587,9 +2581,12 @@ impl Provider {
                 .into());
             }
             self.record_credential(&credential);
-            let route = self.identity_for(endpoint, &credential.key);
-            let cooldown_route =
-                self.cooldown_identity_for(endpoint, &credential.key, credential.grant.as_deref());
+            let route = self.identity_for(endpoint, credential.key.expose());
+            let cooldown_route = self.cooldown_identity_for(
+                endpoint,
+                credential.key.expose(),
+                credential.grant.as_deref(),
+            );
             if let Some(until) = crate::fallback::cooldown_until(&cooldown_route) {
                 let remaining = until
                     .saturating_duration_since(Instant::now())
@@ -2609,14 +2606,14 @@ impl Provider {
             let wire = compact.as_ref().map_or(&*body, |attempt| &attempt.wire);
             let mut elapsed =
                 dialing::Attempt::begin(&self.config.base_url, &self.config.model).await?;
-            let mut request = self.post(endpoint, wire, accept, &credential.key);
+            let mut request = self.post(endpoint, wire, accept, credential.key.expose());
             if let Some(timeout) = timeout {
                 request = request.timeout(timeout);
             }
             let attempt: Result<ModelResponse> = async {
                 let response = Self::send_request(
                     request,
-                    !credential.key.trim().is_empty(),
+                    !credential.key.expose().trim().is_empty(),
                     self.config.kind,
                 )
                 .await?;
