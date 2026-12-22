@@ -38,7 +38,7 @@ impl Session {
         events: Sender<Event>,
         cancel: CancellationToken,
     ) -> Result<()> {
-        self.execute(
+        Box::pin(self.execute(
             config,
             options,
             prompt,
@@ -47,7 +47,7 @@ impl Session {
             cancel,
             true,
             TurnControls::default(),
-        )
+        ))
         .await
     }
 
@@ -83,7 +83,7 @@ impl Session {
         cancel: CancellationToken,
         controls: TurnControls,
     ) -> Result<()> {
-        self.execute(
+        Box::pin(self.execute(
             config,
             options,
             prompt,
@@ -92,7 +92,7 @@ impl Session {
             cancel,
             false,
             controls,
-        )
+        ))
         .await
     }
 

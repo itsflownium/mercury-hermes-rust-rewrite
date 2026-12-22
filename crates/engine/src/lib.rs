@@ -413,7 +413,9 @@ impl Session {
                 self.publish(&events, controls.defer_history())?;
             }
         }
-        let result = hosted_effects::drive(controls.hosted_lease_expires_at_ms, &cancel, async {
+        // Foreground children poll their own lease inside the parent's. Keep
+        // route setup out of cancellation and deadline selection frames.
+        let result = hosted_effects::drive(controls.hosted_lease_expires_at_ms, &cancel, Box::pin(async {
             hosted_effects::check()?;
             let original = config.clone();
             let routing = self.settings.provider_routing.clone().unwrap_or_default();
@@ -506,7 +508,7 @@ impl Session {
             let _turn = trace.span(mercury_operations::Phase::Turn);
             let scoped = mercury_policy::scope(&profile, &workspace, model_turn);
             trace.scope(plugin_worker::scope_route(route, scoped)).await
-        }).await;
+        })).await;
         let result = match result {
             Ok(result) => result,
             Err(error) => {
