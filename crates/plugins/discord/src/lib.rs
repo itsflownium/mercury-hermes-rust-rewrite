@@ -1,5 +1,9 @@
 //! Bundled Discord transport for the profile-owned messaging gateway.
 
+// Release builds check Send through the Discord playback future, Songbird's
+// channels and rustls. Keep the deeper trait search local to this adapter.
+#![recursion_limit = "256"]
+
 mod channels;
 mod client;
 mod delivery;
