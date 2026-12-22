@@ -87,3 +87,18 @@ fn approval_diff_does_not_write_or_expose_unobserved_rows() -> Result<()> {
     assert!(new.contains("+new row") && !dir.path().join("new").exists());
     Ok(())
 }
+
+#[test]
+fn invalid_paths_never_supply_read_evidence() {
+    for depth in 0..12 {
+        let prefix = "dir/".repeat(depth);
+        for invalid in ["../hidden", "./../hidden", "hidden\n", "file\0name"] {
+            assert!(super::super::local_path(&format!("{prefix}{invalid}")).is_err());
+        }
+        let relative = format!("{prefix}./note");
+        assert_eq!(
+            super::super::local_path(&relative).unwrap(),
+            std::path::PathBuf::from(format!("{prefix}note"))
+        );
+    }
+}

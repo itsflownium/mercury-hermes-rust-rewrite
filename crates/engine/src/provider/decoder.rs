@@ -121,6 +121,18 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_anthropic_deltas_do_not_commit_content() {
+        let data=json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"a雪b"}}).to_string();
+        for (i, _) in data.char_indices().skip(1) {
+            let mut parser = Decoder::Anthropic(AnthropicStream::default());
+            let result = parser.accept("content_block_delta", &data[..i], &mut |_| {
+                panic!("incomplete delta emitted text")
+            });
+            assert!(result.is_err() && !parser.committed());
+        }
+    }
+
+    #[test]
     fn a_bad_tool_delta_cannot_undo_output_from_the_same_frame() {
         let mut decoder = Decoder::Chat(OpenAiStream::default());
         let mut text = String::new();

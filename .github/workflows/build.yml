@@ -427,16 +427,12 @@ jobs:
           cargo install --locked cargo-auditable --version '=0.7.8'
           cargo install --locked cargo-cyclonedx --version '=0.5.10'
           mkdir -p dist
+          # One resolution covers both shipped roots. The launcher must include the desktop.
+          cargo cyclonedx --manifest-path crates/providers/cliproxyapi-launcher/Cargo.toml --format json --override-filename mercury-inventory --features embedded-herdr
           for package in providers/cliproxyapi-launcher python-host; do
-            flags=()
-            if [[ "$package" == providers/* ]]; then
-              flags+=(--features embedded-herdr)
-            fi
-            cargo cyclonedx --manifest-path "crates/$package/Cargo.toml" --format json --override-filename mercury-inventory "${flags[@]}"
-            files=("crates/$package"/mercury-inventory*.json)
-            test "${#files[@]}" -eq 1
-            test -s "${files[0]}"
-            mv "${files[0]}" "dist/Mercury-$RUNNER_OS-${package##*/}.cdx.json"
+            file="crates/$package/mercury-inventory.json"
+            test -s "$file"
+            mv "$file" "dist/Mercury-$RUNNER_OS-${package##*/}.cdx.json"
           done
           git diff --exit-code -- Cargo.lock
           echo "MERCURY_AUDITABLE=1" >> "$GITHUB_ENV"
@@ -743,6 +739,9 @@ jobs:
           assets=({Mercury,Hermes}-{windows-AMD64-setup.exe,windows-AMD64.zip,macOS.dmg,macOS.zip,linux-x86_64.tar.gz,linux-amd64.deb})
           for sbom in Mercury-{Linux,Windows,macOS}-{cliproxyapi-launcher,python-host}.cdx.json; do
             jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' "$sbom" >/dev/null
+            if [[ "$sbom" == *-cliproxyapi-launcher.cdx.json ]]; then
+              jq -e 'any(.components[]; .name == "mercury-desktop")' "$sbom" >/dev/null
+            fi
             assets+=("$sbom")
           done
           sha256sum -- "${assets[@]}" > SHA256SUMS

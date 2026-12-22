@@ -6,6 +6,18 @@ use std::{fs, net::SocketAddr, path::Path};
 use tokio::{net::TcpListener, task::JoinHandle};
 
 #[test]
+fn incomplete_rpc_messages_never_decode_as_an_inbound_request() {
+    let request = serde_json::to_vec(
+        &serde_json::json!({"jsonrpc":"2.0","method":"tasks/get","id":"test","params":{"id":"雪"}}),
+    )
+    .unwrap();
+    assert!(Json::<JsonRpcRequest>::from_bytes(&request).is_ok());
+    for end in 0..request.len() {
+        assert!(Json::<JsonRpcRequest>::from_bytes(&request[..end]).is_err());
+    }
+}
+
+#[test]
 fn only_one_well_formed_bearer_without_an_origin_can_select_a_binding() {
     let valid = "a".repeat(32);
     for (token, accept) in [
