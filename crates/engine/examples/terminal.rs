@@ -17,6 +17,7 @@ async fn main() -> Result<()> {
     });
     while let Ok(event) = inbox.recv().await {
         match event {
+            Event::ToolOutput { text, .. } => eprintln!("{text}"),
             Event::Text(text) => {
                 print!("{text}");
                 io::stdout().flush()?;

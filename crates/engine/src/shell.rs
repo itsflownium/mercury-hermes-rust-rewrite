@@ -17,6 +17,23 @@ mod single_process;
 
 const DEADLINE: Duration = Duration::from_secs(30);
 
+fn restricted(
+    cwd: &Path,
+    program: impl AsRef<Path>,
+    init: impl FnOnce(&mut tokio::process::Command),
+) -> Result<CommandWrap, Error> {
+    let policy = mercury_policy::current()
+        .map_err(|_| Error::Unsupported)?
+        .sandbox();
+    let mut command = CommandWrap::from(
+        mercury_sandbox::launch(policy, program.as_ref(), cwd, false)
+            .map_err(|_| Error::Unsupported)?,
+    );
+    init(command.command_mut());
+    mercury_sandbox::restrict(policy, &mut command).map_err(|_| Error::Unsupported)?;
+    Ok(command)
+}
+
 pub struct Command {
     script: String,
 }
@@ -81,6 +98,9 @@ impl Command {
     }
 
     fn prepare(self, cwd: &Path, _launch: bool) -> Result<Prepared, Error> {
+        mercury_policy::current()
+            .and_then(|policy| policy.command(&self.script))
+            .map_err(|_| Error::Unsupported)?;
         #[cfg(unix)]
         let shell = std::path::PathBuf::from("/bin/sh");
         #[cfg(windows)]
@@ -149,7 +169,7 @@ impl Command {
                 .map(|list| list.arguments(search))
                 .transpose()?
                 .unwrap_or_default();
-            let mut command = CommandWrap::with_new(executable, |cmd| {
+            let mut command = restricted(cwd, executable, |cmd| {
                 cmd.env_clear()
                     .envs(environment.values)
                     .current_dir(file_list.as_ref().map_or(cwd, |list| list.directory(cwd)))
@@ -158,7 +178,7 @@ impl Command {
                     .stderr(Stdio::piped())
                     .args(args);
                 cmd.creation_flags(0x0800_0000);
-            });
+            })?;
             processes::wrap_process_group(&mut command);
             return Ok(Prepared {
                 command,
@@ -175,7 +195,7 @@ impl Command {
             } else {
                 program
             };
-            let mut command = CommandWrap::with_new(program, |cmd| {
+            let mut command = restricted(cwd, program, |cmd| {
                 cmd.env_clear();
                 // Git must not inherit repository overrides or credentials.
                 cmd.envs(
@@ -233,7 +253,7 @@ impl Command {
                 cmd.args(&args[1..]);
                 #[cfg(windows)]
                 cmd.creation_flags(0x0800_0000);
-            });
+            })?;
             processes::wrap_process_group(&mut command);
             #[cfg(windows)]
             if worktree_read {
@@ -255,7 +275,7 @@ impl Command {
             input.push(b'"');
             input.extend_from_slice(trailing_spaces.as_bytes());
             input.extend_from_slice(b"\r\n");
-            let mut command = CommandWrap::with_new(&executable, |cmd| {
+            let mut command = restricted(cwd, &executable, |cmd| {
                 cmd.env_clear()
                     .envs(environment.values)
                     .current_dir(cwd)
@@ -265,7 +285,7 @@ impl Command {
                     .arg(pattern);
                 #[cfg(windows)]
                 cmd.creation_flags(0x0800_0000);
-            });
+            })?;
             processes::wrap_process_group(&mut command);
             return Ok(Prepared {
                 input: Some(input),
@@ -277,7 +297,7 @@ impl Command {
         #[cfg(not(windows))]
         let executable = &shell;
         let executable = pip.as_ref().unwrap_or(executable);
-        let mut command = CommandWrap::with_new(executable, |cmd| {
+        let mut command = restricted(cwd, executable, |cmd| {
             cmd.env_clear().envs(environment.values);
             cmd.current_dir(cwd)
                 .stdin(Stdio::null())
@@ -304,7 +324,7 @@ impl Command {
             }
             #[cfg(windows)]
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        });
+        })?;
         processes::wrap_process_group(&mut command);
         Ok(Prepared::new(command))
     }

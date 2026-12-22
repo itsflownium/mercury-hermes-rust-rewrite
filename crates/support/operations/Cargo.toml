@@ -1,0 +1,16 @@
+[package]
+name = "mercury-operations"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+uuid = { workspace=true, features=["v4"] }
+tracing = "0.1"
+serde_json.workspace = true
+tokio.workspace = true
+reqwest = { workspace=true, optional=true, features=["json","rustls-tls"] }
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+[features]
+otel=["dep:reqwest"]

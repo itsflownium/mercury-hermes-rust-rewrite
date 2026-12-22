@@ -678,6 +678,7 @@ async fn approval_streams_real_clock_returns_result_and_reopens() {
                 answer,
                 deadline: until,
                 expires_ms,
+                ..
             } => {
                 assert!(until > tokio::time::Instant::now());
                 assert!((earliest..=deadline()).contains(&expires_ms));
@@ -1271,6 +1272,49 @@ async fn provider_fallback_uses_the_same_prompt_and_ordered_tools() {
     assert_eq!(requests[0]["messages"], requests[2]["messages"]);
     assert_eq!(requests[0]["tools"], requests[2]["tools"]);
     server.abort();
+}
+
+#[tokio::test]
+async fn truncated_sse_preserves_visible_text_without_replaying_or_running_an_unfinished_call() {
+    async fn model(State(seen): State<Requests>, Json(body): Json<Value>) -> Response {
+        seen.lock().unwrap().push(body);
+        let visible = json!({"choices":[{"index":0,"delta":{"content":"visible once"},"finish_reason":null}]});
+        let partial = json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"partial","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"note\""}}]},"finish_reason":null}]});
+        (
+            [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+            format!("data: {visible}\n\ndata: {partial}\n\ndata: {{\"choices\":"),
+        )
+            .into_response()
+    }
+    let (mut config, seen) = setup_with(post(model)).await;
+    config.api_key = "synthetic-private-token".into();
+    let profile = tempdir().unwrap();
+    let mut session = Session::open(profile.path()).unwrap();
+    let (events, rx) = async_channel::unbounded();
+    session
+        .turn(
+            config,
+            "Only show the result once".into(),
+            events,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let mut visible = String::new();
+    while let Ok(event) = rx.try_recv() {
+        match event {
+            Event::Text(part) => visible.push_str(&part),
+            Event::Approval { .. } => panic!("unfinished tool call reached approval"),
+            Event::Warning(text) => assert!(!text.contains("synthetic-private-token")),
+            _ => {}
+        }
+    }
+    assert_eq!(visible, "visible once");
+    assert!(
+        matches!(&session.history().turns[0].status,Status::Failed(msg) if !msg.contains("synthetic-private-token"))
+    );
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert!(!session.workspace_root().join("note").exists());
 }
 
 #[tokio::test]

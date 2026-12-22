@@ -5,6 +5,22 @@ impl Mercury {
         let sb = &self.statusbar;
         // Right: live turn metrics, resources, approval mode, terminal, version.
         let mut right = row![].spacing(2).height(20).align_y(Alignment::Center);
+        let sandbox = mercury_policy::sandbox_status();
+        if sandbox.state != "off" {
+            let label = if sandbox.state == "blocked" {
+                crate::tr_format!("Sandbox blocked", "沙盒已阻止", "沙箱已阻止")
+            } else {
+                crate::tr_format!("Sandbox required", "需要沙盒", "需要沙箱")
+            };
+            right = right.push(bar_item(
+                "shield",
+                label,
+                sandbox.backend,
+                Message::Statusbar(statusbar::Action::Close),
+                false,
+                p,
+            ));
+        }
         if sb.shows("running-timer")
             && let Some(started) = sb.turn_started
         {

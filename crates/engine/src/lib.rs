@@ -76,6 +76,7 @@ pub use python_memory::RecallStatus;
 mod privacy;
 mod processes;
 pub mod settings;
+mod tool_output;
 pub use processes::{ProcessCompletion, ProcessControls};
 pub mod checkpoint;
 mod context;
@@ -135,11 +136,17 @@ pub use tokio_util::sync::CancellationToken;
 pub enum Event {
     Snapshot(History),
     Text(String),
+    ToolOutput {
+        id: String,
+        stderr: bool,
+        text: String,
+    },
     Warning(String),
     /// Both clocks follow the request through queues and delegated agents.
     /// The monotonic deadline controls delivery. Clients display expires_ms.
     Approval {
         call: ToolCall,
+        preview: Option<String>,
         answer: Sender<bool>,
         deadline: tokio::time::Instant,
         expires_ms: i64,
@@ -510,10 +517,15 @@ impl Session {
             self.require_clip_route(index, &provider).await?;
             let route = active_provider_route(&provider);
             // Keep the model-turn state out of the nested route and lease futures.
-            let model_turn = Box::pin(self.run_model(
+            let profile=self.profile_root.clone();
+            let workspace=self.tools.workspace_root().to_owned();
+            let model_turn = Box::pin(mercury_policy::scope(&profile,&workspace,self.run_model(
                 index, provider, fallbacks, tried, python_memory, &events, &cancel, &controls,
-            ));
-            plugin_worker::scope_route(route, model_turn).await
+            )));
+            let trace=mercury_operations::Trace::child();
+            let _active=mercury_operations::active();
+            let _turn=trace.span(mercury_operations::Phase::Turn);
+            trace.scope(plugin_worker::scope_route(route,model_turn)).await
         }).await;
         let result = match result {
             Ok(result) => result,
@@ -1372,6 +1384,10 @@ impl Session {
                 self.settings.max_turns
             );
             let mut memory_called = false;
+            let policy = mercury_policy::current()?;
+            for call in &calls {
+                policy.tool(&call.name)?;
+            }
             let mut remaining = calls.as_slice();
             while let Some((call, next)) = remaining.split_first() {
                 if plan.allow_tools
@@ -1490,8 +1506,18 @@ impl Session {
                                 }),
                             }
                     });
+                let mut elapsed = mercury_operations::Call::tool(&call.name);
                 let (approved, result) = if !available {
                     (false, unavailable_tool().to_string())
+                } else if policy.approval(&call.name)
+                    && matches!(
+                        owner.map(String::as_str),
+                        Some("delegate" | "bot-dm" | "retention")
+                    )
+                    && !request_approval(call.clone(), events, self.settings.approval_timeout)
+                        .await?
+                {
+                    (false, denial_result().to_string())
                 } else if call.name == "clarify" && plan.clarify {
                     turn_controls::clarify(&call, events, self.settings.approval_timeout).await?
                 } else if !plan.allow_tools
@@ -1764,7 +1790,7 @@ impl Session {
                         session_id,
                         skill_read: &mut skill_read,
                     };
-                    let (approved, output) = handle_tool(
+                    let pending = handle_tool(
                         &call,
                         index,
                         events,
@@ -1775,8 +1801,17 @@ impl Session {
                         &self.settings,
                         &self.profile_root,
                         contract,
-                    )
-                    .await?;
+                    );
+                    let (approved, output) = if call.name == "terminal" {
+                        let secrets = provider
+                            .config()
+                            .credential_values()
+                            .map(str::to_owned)
+                            .collect();
+                        tool_output::scope(events, &call.id, secrets, pending).await?
+                    } else {
+                        pending.await?
+                    };
                     if approved
                         && tool_media::has_media(&output)
                         && mcp.iter().any(|server| server.contains(&call.name))
@@ -1787,6 +1822,12 @@ impl Session {
                         (approved, output.to_string())
                     }
                 };
+                elapsed.finish(
+                    approved
+                        && !serde_json::from_str::<Value>(&result)
+                            .is_ok_and(|v| v.get("error").is_some()),
+                );
+                drop(elapsed);
                 self.finish_tool(
                     index,
                     call,
@@ -1911,7 +1952,14 @@ async fn handle_tool(
                 .then(|| call.clone())
         });
     if let Some(review) = review {
-        let approved = request_approval(review, events, settings.approval_timeout).await?;
+        let preview = if external.is_none() && matches!(call.name.as_str(), "patch" | "write_file")
+        {
+            tools::preview(&call.name, &args, context).ok()
+        } else {
+            None
+        };
+        let approved =
+            tool_policy::request_review(review, preview, events, settings.approval_timeout).await?;
         if !approved {
             return Ok((false, denial_result()));
         }

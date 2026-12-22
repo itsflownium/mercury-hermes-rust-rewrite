@@ -625,6 +625,7 @@ async fn forward_child_events(
         match event {
             Event::Approval {
                 call,
+                preview,
                 answer,
                 deadline,
                 expires_ms,
@@ -633,6 +634,7 @@ async fn forward_child_events(
                     let _ = events
                         .send(Event::Approval {
                             call,
+                            preview,
                             answer,
                             deadline,
                             expires_ms,
@@ -683,7 +685,8 @@ async fn forward_child_events(
                     }
                 }
             }
-            Event::Text(_)
+            Event::ToolOutput { .. }
+            | Event::Text(_)
             | Event::Warning(_)
             | Event::Subagent(_)
             | Event::MemoryRecall(_)

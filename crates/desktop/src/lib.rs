@@ -725,6 +725,7 @@ impl Mercury {
             profiles: profiles::State::default(),
             starmap: starmap::State::default(),
             subagents: Vec::new(),
+            tool_output: None,
             subagent_open: None,
             quick_entry: quick_entry::State::default(),
             overlays: overlays::State::default(),

@@ -8,6 +8,7 @@ publish = false
 path = "../src/lib.rs"
 
 [features]
+otel = ["mercury-operations/otel"]
 warlock = ["mercury-engine/warlock"]
 default = []
 test-support = ["mercury-reliquary-plugin?/test-support"]
@@ -15,6 +16,10 @@ voice-codec = ["dep:ogg", "dep:opus2"]
 reliquary = ["dep:mercury-reliquary-plugin", "mercury-reliquary-plugin/native", "dep:zeroize"]
 
 [dependencies]
+mercury-protocol = {path="../../support/protocol"}
+mercury-client = {path="../../support/client"}
+mercury-operations = {path="../../support/operations"}
+mercury-policy = {path="../../support/policy"}
 blake3.workspace = true
 reliquary-governance.workspace = true
 mercury-reliquary-plugin = { path = "../../plugins/reliquary", optional = true }

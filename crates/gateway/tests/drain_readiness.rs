@@ -386,3 +386,70 @@ async fn expired_grace_releases_lock_and_retry_keeps_the_original_receipt() {
     recovered.close();
     host.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn metrics_require_a_private_token_and_protocol_clients_can_read_capabilities() {
+    let dir = TempDir::new().unwrap();
+    let home = Library::open(dir.path().join("data"))
+        .unwrap()
+        .create_profile("metrics")
+        .unwrap()
+        .path;
+    let provider = Provider::start().await;
+    let host = GatewayHost::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .unwrap();
+    let owner = host.start_profile(config(&home, &provider)).await.unwrap();
+    let rpc = client(&owner).await;
+    let capabilities = mercury_client::capabilities(&rpc).await.unwrap();
+    assert!(capabilities.per_session_exclusive_submit);
+    let status = owner.readiness().await.unwrap();
+    assert_eq!(capabilities.sandbox.as_ref(), Some(&status["sandbox"]));
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("{}/metrics", owner.api_base_url());
+    let anonymous = http.get(&url).send().await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    assert_eq!(
+        anonymous.headers()["content-type"],
+        "application/problem+json"
+    );
+    let error = anonymous.json::<mercury_protocol::Problem>().await.unwrap();
+    assert_eq!(error.code, "unauthorized");
+    assert!(!error.retryable);
+    let token = owner.local_token().await.unwrap();
+    let browser = http
+        .get(&url)
+        .bearer_auth(&token)
+        .header("origin", "https://example.org")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(browser.status(), 403);
+    let parent = "00-1234567890abcdef1234567890abcdef-1234567890abcdef-00";
+    let response = http
+        .get(url)
+        .bearer_auth(&token)
+        .header("traceparent", parent)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        &response.headers()["traceparent"].to_str().unwrap()[..36],
+        &parent[..36]
+    );
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let body = response.text().await.unwrap();
+    assert!(body.contains("mercury_active_runs") && !body.contains(&token));
+    let health = http
+        .get(format!("{}/health", owner.api_base_url()))
+        .send()
+        .await
+        .unwrap()
+        .json::<mercury_protocol::Health>()
+        .await
+        .unwrap();
+    assert_eq!(health.implementation, "mercury");
+    drop(rpc);
+    host.shutdown().await.unwrap();
+}

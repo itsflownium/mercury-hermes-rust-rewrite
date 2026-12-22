@@ -142,9 +142,13 @@ impl Driver {
     }
 
     async fn sent(&self) -> Sent {
+        self.sent_for("reply").await
+    }
+
+    async fn sent_for(&self, stage: &str) -> Sent {
         timeout(LIMIT, self.sent.recv())
             .await
-            .expect("reply did not reach adapter")
+            .unwrap_or_else(|_| panic!("{stage} did not reach adapter within {LIMIT:?}"))
             .unwrap()
     }
 }

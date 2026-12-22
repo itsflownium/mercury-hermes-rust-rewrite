@@ -490,6 +490,13 @@ impl Default for GatewayClient {
         Self::new(ClientOptions::default())
     }
 }
+impl mercury_client::RpcTransport for GatewayClient {
+    type Error = ClientError;
+    async fn request(&self, method: &str, params: Value) -> Result<Value, ClientError> {
+        GatewayClient::request(self, method, params).await
+    }
+}
+
 impl GatewayClient {
     pub fn new(options: ClientOptions) -> Self {
         let (events, _) = broadcast::channel(2048);

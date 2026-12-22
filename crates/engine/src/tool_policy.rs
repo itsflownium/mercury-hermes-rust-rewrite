@@ -39,24 +39,35 @@ pub(super) fn refresh_pinned_search(
     live: &history::PromptSnapshot,
     credentials: &[String],
 ) -> history::PromptSnapshot {
-    const NAME: &str = "search_files";
-    if snapshot.owners.get(NAME).map(String::as_str) == Some("stock")
-        && live.owners.get(NAME).map(String::as_str) == Some("stock")
+    for name in ["search_files", "patch"] {
+        refresh_workspace_spec(&mut snapshot, live, credentials, name);
+    }
+    snapshot
+}
+
+fn refresh_workspace_spec(
+    snapshot: &mut history::PromptSnapshot,
+    live: &history::PromptSnapshot,
+    credentials: &[String],
+    name: &str,
+) {
+    if snapshot.owners.get(name).map(String::as_str) == Some("stock")
+        && live.owners.get(name).map(String::as_str) == Some("stock")
         && let Some(current) = live
             .tools
             .iter()
-            .find(|spec| spec["function"]["name"] == NAME)
+            .find(|spec| spec["function"]["name"] == name)
         && let Some(pinned) = snapshot
             .tools
             .iter_mut()
-            .find(|spec| spec["function"]["name"] == NAME)
+            .find(|spec| spec["function"]["name"] == name)
         && pinned != current
-        && tools::previous_search_definition(pinned, current)
+        && (tools::previous_search_definition(pinned, current)
+            || tools::previous_patch_definition(pinned, current))
         && prompt_snapshot::safe_tool_definition(current, credentials)
     {
         *pinned = current.clone();
     }
-    snapshot
 }
 
 pub(super) fn refresh_pinned_terminal(
@@ -104,6 +115,15 @@ pub(super) async fn request_approval(
     events: &Sender<Event>,
     timeout: u64,
 ) -> Result<bool> {
+    request_review(call, None, events, timeout).await
+}
+
+pub(super) async fn request_review(
+    call: ToolCall,
+    preview: Option<String>,
+    events: &Sender<Event>,
+    timeout: u64,
+) -> Result<bool> {
     let (answer, decision) = async_channel::bounded(1);
     let duration = Duration::from_secs(timeout);
     let deadline = tokio::time::Instant::now() + duration;
@@ -113,6 +133,7 @@ pub(super) async fn request_approval(
     events
         .send(Event::Approval {
             call,
+            preview,
             answer,
             deadline,
             expires_ms,

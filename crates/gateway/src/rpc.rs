@@ -40,7 +40,11 @@ impl RpcError {
         }
     }
     pub(super) fn value(self) -> Value {
-        json!({"code":self.code,"message":self.message,"data":self.data})
+        json!(mercury_protocol::RpcError {
+            code: self.code,
+            message: self.message,
+            data: mercury_protocol::guidance(self.data)
+        })
     }
 }
 

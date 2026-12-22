@@ -498,6 +498,7 @@ impl Mercury {
         self.stopping = false;
         self.approvals.clear();
         self.subagents.clear();
+        self.tool_output = None;
         self.session = None;
         self.history = History::default();
         self.chat.thinking.clear();
@@ -623,6 +624,7 @@ impl Mercury {
         self.draft_files = attachments::DraftFiles::default();
         self.approvals.clear();
         self.subagents.clear();
+        self.tool_output = None;
         self.rebuild_markdown();
         self.terminal.clear_context();
         self.slash.invalidate();
@@ -684,6 +686,7 @@ impl Mercury {
         self.draft_files = attachments::DraftFiles::default();
         self.approvals.clear();
         self.subagents.clear();
+        self.tool_output = None;
         self.running = false;
         self.stopping = false;
         self.rebuild_markdown();
@@ -921,6 +924,7 @@ impl Mercury {
                 self.draft_files = attachments::DraftFiles::default();
                 self.approvals.clear();
                 self.subagents.clear();
+                self.tool_output = None;
                 self.terminal.clear_context();
                 self.slash.invalidate();
                 self.running = false;
@@ -1387,6 +1391,10 @@ impl Mercury {
                     .filter_map(|p| {
                         let id = p["prompt_id"].as_str().or(p["request_id"].as_str())?;
                         Some(Approval {
+                            preview: p["edit_preview"]
+                                .as_str()
+                                .filter(|v| v.len() <= 32768 && v.lines().count() <= 300)
+                                .map(str::to_owned),
                             generation: p["execution_generation"]
                                 .as_u64()
                                 .unwrap_or(self.chat.generation),
@@ -1470,6 +1478,21 @@ impl Mercury {
                             }
                         }
                     }
+                    "tool.output" if self.running => {
+                        self.tool_output =
+                            p["text"].as_str().filter(|v| v.len() <= 4096).map(|line| {
+                                format!(
+                                    "{}  {}",
+                                    if p["stream"] == "stderr" {
+                                        "stderr"
+                                    } else {
+                                        "stdout"
+                                    },
+                                    crate::ui::short(line, 160)
+                                )
+                            });
+                    }
+                    "tool.complete" => self.tool_output = None,
                     "message.delta" => self.append_streamed_text(std::slice::from_ref(&frame)),
                     "reasoning.delta" | "reasoning.available" | "thinking.delta" => {
                         self.append_streamed_thinking(&frame)
@@ -1512,6 +1535,7 @@ impl Mercury {
                     self.chat.thinking.clear();
                     self.approvals.clear();
                     self.subagents.clear();
+                    self.tool_output = None;
                     self.sessions.clear();
                     self.chat.pending_queue.clear();
                     self.chat.pending_plugin = None;

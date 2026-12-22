@@ -1403,6 +1403,8 @@ impl Shared {
         origin: AdmissionOrigin<'_>,
         fence: Option<SubmissionFence>,
     ) -> RpcResult {
+        let waiting = mercury_operations::admission();
+        let admission_span = mercury_operations::Span::new(mercury_operations::Phase::Admission);
         let channel = matches!(origin, AdmissionOrigin::Channel);
         let telegram = matches!(origin, AdmissionOrigin::Telegram);
         let (session_is_channel, session_is_telegram) = {
@@ -1549,6 +1551,8 @@ impl Shared {
         };
         let started = {
             let _admissions = lock(&self.admissions);
+            drop((waiting, admission_span));
+            let _authority = mercury_operations::Span::new(mercury_operations::Phase::Authority);
             let settings = lock(&session.settings);
             let mut config = lock(&session.config);
             let mut view = lock(&session.view);

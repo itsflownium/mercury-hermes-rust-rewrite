@@ -792,6 +792,7 @@ mod tests {
             app.updates.update = Some(selected.clone());
             app.updates.saved = Some(path.clone());
             app.approvals.push(crate::Approval {
+                preview: None,
                 call: mercury_engine::ToolCall {
                     id: "one".into(),
                     name: "read_file".into(),

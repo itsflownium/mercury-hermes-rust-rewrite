@@ -142,7 +142,7 @@ impl Worker {
             admission.check()?;
         }
         let mut child = spec
-            .command()
+            .command()?
             .stdin(Pipe::piped())
             .stdout(Pipe::piped())
             .stderr(Pipe::null())

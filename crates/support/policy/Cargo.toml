@@ -1,0 +1,19 @@
+[package]
+name = "mercury-policy"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+regex.workspace = true
+url.workspace = true
+toml = "1"
+ring.workspace = true
+rusqlite.workspace = true
+blake3.workspace = true
+mercury-sandbox = {path="../sandbox"}
+tokio.workspace = true
+[dev-dependencies]
+tempfile.workspace = true

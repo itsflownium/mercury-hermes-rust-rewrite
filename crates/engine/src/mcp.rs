@@ -74,8 +74,16 @@ pub(crate) struct Stdio {
 impl Stdio {
     /// The process to spawn. It starts from [`crate::environment::plugin_process`], never from the
     /// app's whole environment.
-    pub(crate) fn command(&self) -> tokio::process::Command {
-        let mut command = tokio::process::Command::new(&self.command);
+    pub(crate) fn command(&self) -> Result<tokio::process::Command> {
+        let policy = mercury_policy::current()?;
+        policy.command(
+            &std::iter::once(self.command.as_str())
+                .chain(self.args.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(" "),
+        )?;
+        let mut command =
+            mercury_sandbox::launch(policy.sandbox(), self.command.as_ref(), &self.cwd, true)?;
         command
             .args(&self.args)
             .current_dir(&self.cwd)
@@ -85,7 +93,10 @@ impl Stdio {
                 &self.env,
                 self.inherit,
             ));
-        command
+        if policy.sandbox().is_some() {
+            mercury_sandbox::scrub(&mut command);
+        }
+        Ok(command)
     }
 }
 
@@ -261,7 +272,7 @@ impl Mcp {
         prefix: &str,
         admission: Option<PluginAdmission>,
     ) -> Result<Self> {
-        let mut command = spec.command();
+        let mut command = spec.command()?;
         command
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -1001,7 +1012,7 @@ mod tests {
             cwd: home.path().into(),
             inherit: crate::environment::Inherit::Listed,
         };
-        let output = spec.command().output().await.unwrap();
+        let output = spec.command().unwrap().output().await.unwrap();
         assert!(output.status.success());
         let printed: BTreeMap<String, String> = String::from_utf8(output.stdout)
             .unwrap()

@@ -278,7 +278,7 @@ pub fn tool_specs() -> Vec<Value> {
         ),
         spec(
             "patch",
-            "After approval, edit 1 to 8 existing workspace files fully read in this session. Supply ordered non-overlapping hunks against original line numbers. Use exact remove rows, insert [] for deletion, and optional adjacent before/after context ignoring trailing spaces and tabs. Omit line endings. Arguments and each resulting file are limited to 64 KiB. All targets are checked before saving, then replaced individually. Check files and failed_path for partial results.",
+            "Edit up to 8 existing UTF-8 files after approval. Supply ordered original line numbers, exact remove rows, insert rows and optional adjacent before/after context. Omit line endings. With the revision from read_file, read every affected row including context first (1 MiB file limit). Without revision read all pages (64 KiB result limit). Arguments are limited to 64 KiB. Saves are per file. Check files and failed_path for partial results.",
             patch::properties(),
             &["files"],
         ),
@@ -308,8 +308,33 @@ pub fn tool_specs() -> Vec<Value> {
 
 mod catalog;
 mod patch;
+mod preview;
+pub(crate) use preview::preview;
 mod search;
 pub use catalog::{builtin_tool_spec, builtin_tool_specs, tool_spec};
+
+pub(crate) fn previous_patch_definition(saved: &Value, current: &Value) -> bool {
+    let Some(mut original) = tool_specs()
+        .into_iter()
+        .find(|s| s["function"]["name"] == "patch")
+    else {
+        return false;
+    };
+    if original != *current {
+        return false;
+    }
+    original["function"]["description"] = Value::from(
+        "After approval, edit 1 to 8 existing workspace files fully read in this session. Supply ordered non-overlapping hunks against original line numbers. Use exact remove rows, insert [] for deletion, and optional adjacent before/after context ignoring trailing spaces and tabs. Omit line endings. Arguments and each resulting file are limited to 64 KiB. All targets are checked before saving, then replaced individually. Check files and failed_path for partial results.",
+    );
+    let Some(fields) =
+        original["function"]["parameters"]["properties"]["files"]["items"]["properties"]
+            .as_object_mut()
+    else {
+        return false;
+    };
+    fields.remove("revision");
+    *saved == original
+}
 
 pub(crate) fn previous_search_definition(saved: &Value, current: &Value) -> bool {
     let Some(mut original) = tool_specs()
@@ -342,6 +367,7 @@ fn spec(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 /// Validate structure, bounds and workspace paths before asking for approval.
 /// This reads metadata only; it never executes a tool or reads file content.
 pub fn validate(name: &str, args: &Value, context: &Context) -> Result<Approval> {
+    mercury_policy::current()?.tool(name)?;
     #[cfg(windows)]
     let scoped = if name == "get_current_time" {
         None
@@ -449,6 +475,7 @@ pub fn validate(name: &str, args: &Value, context: &Context) -> Result<Approval>
 /// approval. Errors are returned for the engine to serialize as {"error": ...}.
 /// Successful values never contain an `error` property.
 pub fn invoke(name: &str, args: &Value, context: &Context) -> Result<Value> {
+    mercury_policy::current()?.tool(name)?;
     #[cfg(windows)]
     let scoped = if name == "get_current_time" {
         None
@@ -939,13 +966,21 @@ fn observe(context: &Context, path: &Path, bytes: &[u8], start: usize, end: usiz
     Ok(())
 }
 
-fn observed_version(context: &Context, path: &Path) -> Result<Vec<u8>> {
+fn observed_version(
+    context: &Context,
+    path: &Path,
+    patch: Option<&patch::File>,
+) -> Result<Vec<u8>> {
     let cache = context
         .observations
         .lock()
         .map_err(|_| anyhow::anyhow!("Read observation cache is unavailable"))?;
     let observation = cache.iter().find(|item| item.path == path)
         .context("Existing file has not been read in this session. Use read_file, merge your changes, then retry")?;
+    if let Some(patch) = patch.filter(|file| file.revision.is_some()) {
+        patch.check_observation(&observation.bytes, &observation.covered)?;
+        return Ok(observation.bytes.clone());
+    }
     ensure!(
         observation
             .covered
@@ -1028,6 +1063,9 @@ fn read_file_inner(
         "path":display(path),"content":output,"offset":offset,"lines_returned":returned,
         "total_lines":total_lines,"next_offset":next_offset,"truncated":next_offset.is_some(),"bytes":text.len()
     });
+    if !fingerprint && (returned > 0 || text.is_empty()) {
+        result["revision"] = json!(blake3::hash(text.as_bytes()).to_hex().as_str());
+    }
     if fingerprint {
         result["_skill_revision"] = json!(crate::skill_catalog::fingerprint(text.as_bytes()));
     }
@@ -1415,7 +1453,11 @@ impl Drop for TempWrite<'_> {
 
 type ExistingFile = (Vec<u8>, cap_std::fs::Permissions);
 
-fn current_file(context: &Context, path: &Path) -> Result<Option<ExistingFile>> {
+fn current_file(
+    context: &Context,
+    path: &Path,
+    patch: Option<&patch::File>,
+) -> Result<Option<ExistingFile>> {
     check_path(context, path, true)?;
     let existing = match context.dir.symlink_metadata(path) {
         Ok(metadata) => {
@@ -1423,7 +1465,7 @@ fn current_file(context: &Context, path: &Path) -> Result<Option<ExistingFile>> 
                 metadata.is_file() && !metadata.file_type().is_symlink(),
                 "Destination is not a regular file"
             );
-            let observed = observed_version(context, path)?;
+            let observed = observed_version(context, path, patch)?;
             if context.redact_secrets
                 && crate::privacy::contains_secret(std::str::from_utf8(&observed)?)
             {
@@ -1444,7 +1486,7 @@ fn current_file(context: &Context, path: &Path) -> Result<Option<ExistingFile>> 
 }
 
 fn write_file(context: &Context, path: &Path, content: &str) -> Result<Value> {
-    let existing = current_file(context, path)?;
+    let existing = current_file(context, path, None)?;
     let checkpoint = if let Some(store) = &context.checkpoints {
         let before = existing
             .as_ref()
@@ -1504,15 +1546,23 @@ fn prepare_patch(
     );
     let mut edits = Vec::new();
     for (path, file) in targets {
-        let original = current_file(context, &path)?.context("Patch target no longer exists")?;
+        let original =
+            current_file(context, &path, Some(&file))?.context("Patch target no longer exists")?;
         let before = std::str::from_utf8(&original.0)?;
         let content = file
             .apply(before)
             .with_context(|| format!("Cannot patch {}", display(&path)))?;
-        ensure!(
-            content.len() <= MAX_WRITE_BYTES,
-            "Patched file exceeds the 64 KiB write limit"
-        );
+        if file.revision.is_some() {
+            ensure!(
+                content.len() <= MAX_READ_BYTES,
+                "Patched file exceeds the 1 MiB read limit"
+            );
+        } else {
+            ensure!(
+                content.len() <= MAX_WRITE_BYTES,
+                "Patched file exceeds the 64 KiB write limit"
+            );
+        }
         let checkpoint = context
             .checkpoints
             .as_ref()

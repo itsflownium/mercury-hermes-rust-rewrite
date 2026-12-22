@@ -103,6 +103,24 @@ mod tests {
     }
 
     #[test]
+    fn every_truncated_json_prefix_of_a_chat_frame_fails_without_committing_output() {
+        let data = json!({"choices":[{"index":0,"delta":{"content":"a雪b"},"finish_reason":null}]})
+            .to_string();
+        for (i, _) in data.char_indices() {
+            let mut parser = Decoder::Chat(OpenAiStream::default());
+            let mut emitted = false;
+            let result = parser.accept("message", &data[..i], &mut |_| {
+                emitted = true;
+                Ok(())
+            });
+            assert!(!emitted && !parser.committed());
+            if i > 0 {
+                assert!(result.is_err(), "accepted incomplete prefix at {i}");
+            }
+        }
+    }
+
+    #[test]
     fn a_bad_tool_delta_cannot_undo_output_from_the_same_frame() {
         let mut decoder = Decoder::Chat(OpenAiStream::default());
         let mut text = String::new();

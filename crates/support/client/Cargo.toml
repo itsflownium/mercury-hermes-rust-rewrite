@@ -1,0 +1,13 @@
+[package]
+name = "mercury-client"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+mercury-protocol = {path="../protocol"}
+reqwest = {workspace=true, features=["json","rustls-tls"]}
+serde_json.workspace = true
+anyhow.workspace = true
+[dev-dependencies]
+tokio.workspace = true

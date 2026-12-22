@@ -182,6 +182,7 @@ impl Config {
             settings.validate(&self.api_key)?;
         }
         let url = self.validated_base_url()?;
+        mercury_policy::current()?.provider(url.as_str())?;
         ensure!(!self.model.trim().is_empty(), "Enter a model ID");
         ensure!(
             HeaderValue::from_str(self.api_key.trim()).is_ok(),
@@ -2606,10 +2607,12 @@ impl Provider {
             // Routine renewal can change the credential after the caller assembled its transcript.
             self.revalidate_replay(body, &mut compact, replay, &scope, &credential)?;
             let wire = compact.as_ref().map_or(&*body, |attempt| &attempt.wire);
+            mercury_policy::reserve(&self.config.base_url, self.config.model.trim()).await?;
             let mut request = self.post(endpoint, wire, accept, &credential.key);
             if let Some(timeout) = timeout {
                 request = request.timeout(timeout);
             }
+            let mut elapsed = mercury_operations::Call::provider();
             let attempt: Result<ModelResponse> = async {
                 let response = Self::send_request(
                     request,
@@ -2629,7 +2632,10 @@ impl Provider {
                         let mut output = self
                             .read_stream_with_items(
                                 response,
-                                &mut emit,
+                                &mut |part| {
+                                    elapsed.text(part);
+                                    emit(part)
+                                },
                                 keep_items,
                                 &scope,
                                 cache_refresh,
@@ -2646,6 +2652,8 @@ impl Provider {
                 }
             }
             .await;
+            elapsed.finish(attempt.is_ok());
+            drop(elapsed);
             let error = match attempt {
                 Ok(output) => return Ok((output, scope)),
                 Err(error) => error,

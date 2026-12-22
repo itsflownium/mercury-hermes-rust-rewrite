@@ -918,6 +918,62 @@ fn local_host(host: &Authority, address: SocketAddr) -> bool {
         && host.port_u16() == Some(address.port())
 }
 
+pub(super) async fn metrics(
+    State(shared): State<Arc<Shared>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    fn problem(status: StatusCode, code: &str) -> Response {
+        let body = mercury_protocol::Problem {
+            kind: "about:blank".into(),
+            title: status.canonical_reason().unwrap_or("Error").into(),
+            status: status.as_u16(),
+            code: code.into(),
+            retryable: mercury_protocol::Reason::parse(code).retryable(),
+            retry_after_ms: None,
+        };
+        (
+            status,
+            [
+                (header::CONTENT_TYPE, "application/problem+json"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            Json(body),
+        )
+            .into_response()
+    }
+    if !matches!(
+        shared.auth.audience(shared.address, &headers, peer),
+        Ok(Audience::Local)
+    ) || headers.contains_key(header::ORIGIN)
+    {
+        return problem(StatusCode::FORBIDDEN, "unauthorized");
+    }
+    if let Err(response) = shared
+        .auth
+        .authorize(&shared.token, shared.address, &headers, peer)
+    {
+        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            return problem(response.status(), "rate_limited");
+        }
+        return problem(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    if !private_owner(&shared, &headers) {
+        return problem(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/plain; version=0.0.4; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        mercury_operations::render(),
+    )
+        .into_response()
+}
+
 fn private_owner(shared: &Shared, headers: &HeaderMap) -> bool {
     credential_count(headers) == 1
         && header_token(headers).is_some_and(|token| same_secret(token, &shared.token))
@@ -1057,6 +1113,7 @@ pub(super) async fn status(
         }
     }
     if audience == Audience::Local && private_owner(&shared, &headers) {
+        status["sandbox"] = json!(mercury_policy::sandbox_status());
         status["oauth_owner_enrolled"] = json!(auth.oauth.enrolled());
     }
     protected(status)

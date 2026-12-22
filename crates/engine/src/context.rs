@@ -649,6 +649,7 @@ impl Summarizer<'_> {
         budget: usize,
         session: &Path,
     ) -> Result<bool> {
+        let _span = mercury_operations::Span::new(mercury_operations::Phase::Compaction);
         let previous = history.active_summary();
         let already = previous.map_or(0, |summary| summary.through);
         let compressions = previous.map_or(0, |summary| summary.compressions.max(1)) + 1;

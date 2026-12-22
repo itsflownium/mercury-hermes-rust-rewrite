@@ -444,6 +444,7 @@ fn install_python_dependencies(target: &Path, requirements: &[String]) -> Result
     let host = python_host().context(
         "This plugin needs Python packages, and this build of Mercury has no Python runtime",
     )?;
+    mercury_policy::current()?.restricted_host()?;
     let output = Command::new(host)
         .arg("install")
         .arg(target)

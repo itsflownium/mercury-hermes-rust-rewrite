@@ -693,6 +693,7 @@ async fn serve_listener(
 fn profile_router(shared: Arc<Shared>) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/metrics", get(auth::metrics))
         .route("/", get(auth::landing))
         .route("/api/status", get(auth::status))
         .route(
@@ -779,7 +780,25 @@ async fn restore_authority_host(
     {
         request.headers_mut().insert(header::HOST, value);
     }
-    next.run(request).await
+    use mercury_operations::{Phase, Trace};
+    let trace = Trace::incoming(
+        request
+            .headers()
+            .get("traceparent")
+            .and_then(|h| h.to_str().ok()),
+    );
+    let mut span = trace.span(if request.headers().contains_key(header::UPGRADE) {
+        Phase::WebSocket
+    } else {
+        Phase::Http
+    });
+    let header = trace.header();
+    let mut response = trace.scope(next.run(request)).await;
+    if let Ok(value) = header.parse() {
+        response.headers_mut().insert("traceparent", value);
+    }
+    span.outcome(!response.status().is_client_error() && !response.status().is_server_error());
+    response
 }
 
 /// Token counts under the names the stock gateway uses in `usage`. `prompt` counts every prompt token,
@@ -1038,8 +1057,10 @@ impl Peer {
 fn project_event(event: &Value, scoped: bool) -> Value {
     let payload = &event["payload"];
     if scoped
-        && event["type"] == "approval.request"
-        && (payload.get("identity_draft").is_some() || payload["tool_name"] == "ego_identity")
+        && (event["type"] == "tool.output"
+            || (event["type"] == "approval.request"
+                && (payload.get("identity_draft").is_some()
+                    || payload["tool_name"] == "ego_identity")))
     {
         let mut projected = event.clone();
         projected["type"] = json!("event.redacted");
@@ -2213,9 +2234,12 @@ impl Shared {
                 Ok(result)
             }
             "rpc.discover" => Ok(self.discover(peer)),
-            "gateway.capabilities" => Ok(json!({"per_session_exclusive_submit":true,
-                "client_mcp":client_mcp_enabled(peer),
-                "hosted_room_execution":self.can_execute_hosted_rooms(peer).await})),
+            mercury_protocol::CAPABILITIES => Ok(json!(mercury_protocol::Capabilities {
+                per_session_exclusive_submit: true,
+                client_mcp: client_mcp_enabled(peer),
+                hosted_room_execution: self.can_execute_hosted_rooms(peer).await,
+                sandbox: Some(json!(mercury_policy::sandbox_status())),
+            })),
             "client.capabilities" => Ok(
                 json!({"server_requests":[],"declines_not_shown":false,"canonical_clarify_batch":false}),
             ),
@@ -4397,6 +4421,7 @@ impl Shared {
                 Ok(())
             };
             let publish = || {
+                let _commit = mercury_operations::Span::new(mercury_operations::Phase::Commit);
                 if hosted {
                     authority.persist_checked(&session.writer, &history, &check_hosted_commit)
                 } else {
@@ -4702,7 +4727,17 @@ async fn health(
         (StatusCode::SERVICE_UNAVAILABLE, state.as_str())
     };
     let accepting_work = state != readiness::State::Draining;
-    (code, Json(json!({"state":state,"status":status,"accepting_work":accepting_work,"implementation":"mercury","version":env!("CARGO_PKG_VERSION")}))).into_response()
+    (
+        code,
+        Json(mercury_protocol::Health {
+            state: state.as_str().into(),
+            status: status.into(),
+            accepting_work,
+            implementation: "mercury".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+        }),
+    )
+        .into_response()
 }
 impl Shared {
     fn issue_ticket(&self) -> Option<String> {

@@ -25,6 +25,7 @@ pub(super) fn properties() -> Value {
         "items":{"type":"object","additionalProperties":false,"required":["path","hunks"],
             "properties":{
                 "path":{"type":"string","minLength":1},
+                "revision":{"type":"string","pattern":"^[0-9a-f]{64}$","description":"Exact file revision returned by read_file. All changed and context rows must have been read for that revision."},
                 "hunks":{"type":"array","minItems":1,"maxItems":MAX_HUNKS,"items":hunk}
             }
         }
@@ -41,6 +42,8 @@ pub(super) struct Request {
 #[serde(deny_unknown_fields)]
 pub(super) struct File {
     pub path: String,
+    #[serde(default)]
+    pub revision: Option<String>,
     hunks: Vec<Hunk>,
 }
 
@@ -63,6 +66,15 @@ impl Request {
             "Select 1 to {MAX_FILES} patch files"
         );
         for file in &self.files {
+            if let Some(revision) = &file.revision {
+                ensure!(
+                    revision.len() == 64
+                        && revision
+                            .bytes()
+                            .all(|c| matches!(c,b'0'..=b'9'|b'a'..=b'f')),
+                    "Invalid patch revision"
+                );
+            }
             ensure!(
                 (1..=MAX_HUNKS).contains(&file.hunks.len()),
                 "Select 1 to {MAX_HUNKS} hunks per file"
@@ -158,6 +170,36 @@ impl Hunk {
 }
 
 impl File {
+    /// Revisions name snapshots. Only the session's observed byte ranges authorize a hunk.
+    pub fn check_observation(&self, bytes: &[u8], covered: &[(usize, usize)]) -> Result<()> {
+        ensure!(
+            self.revision.as_deref() == Some(blake3::hash(bytes).to_hex().as_str()),
+            "Patch revision changed. Read the target again"
+        );
+        let mut offsets = vec![0];
+        for row in bytes.split_inclusive(|byte| *byte == b'\n') {
+            offsets.push(offsets.last().copied().unwrap_or_default() + row.len());
+        }
+        for hunk in &self.hunks {
+            let row = hunk.line.get() - 1;
+            let start = row
+                .checked_sub(hunk.before.len())
+                .and_then(|n| offsets.get(n));
+            let end = row
+                .checked_add(hunk.remove.len())
+                .and_then(|n| n.checked_add(hunk.after.len()))
+                .and_then(|n| offsets.get(n));
+            let (start, end) = start
+                .zip(end)
+                .context("Hunk extends outside the observed file")?;
+            ensure!(
+                covered.iter().any(|(a, b)| a <= start && b >= end),
+                "Read all affected and context rows of this revision before patching"
+            );
+        }
+        Ok(())
+    }
+
     pub fn apply(&self, source: &str) -> Result<String> {
         let rows: Vec<_> = source.split_inclusive('\n').collect();
         let mut result = String::with_capacity(source.len());

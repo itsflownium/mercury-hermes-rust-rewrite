@@ -910,7 +910,7 @@ async fn control_reply(req: &Value, home: &str, shared: &Arc<Shared>) -> (Value,
                         Ok(ticket_reply(ticket))
                     }
                     "rust.local-token" => Ok(json!({"token":shared.token})),
-                    "rust.readiness" => Ok(json!({"state":state,"accepting_work":accepting_work,"reasons":readiness.reasons,
+                    "rust.readiness" => Ok(json!({"sandbox":mercury_policy::sandbox_status(),"state":state,"accepting_work":accepting_work,"reasons":readiness.reasons,
                         "password_environment_override":crate::auth::password_overridden()})),
                     "rust.drain" => {
                         ensure!(params.as_object().is_some_and(|params| params.keys().all(|key| {

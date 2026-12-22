@@ -674,6 +674,9 @@ impl ProfileSettings {
     }
     /// Whether a tool call must wait for the user's answer under the approval mode.
     pub fn needs_approval(&self, name: &str, mutates: bool, external: bool) -> bool {
+        if !mercury_policy::current().is_ok_and(|p| !p.approval(name)) {
+            return true;
+        }
         match self.approval_mode.as_str() {
             "off" => false,
             "smart" => mutates || external || name == "memory",
@@ -681,6 +684,12 @@ impl ProfileSettings {
         }
     }
     pub fn tool_enabled(&self, name: &str) -> bool {
+        if mercury_policy::current()
+            .and_then(|p| p.tool(name))
+            .is_err()
+        {
+            return false;
+        }
         match name {
             "get_current_time" => self.clock_tools,
             "terminal" | "process_manage" => self.terminal_tools,

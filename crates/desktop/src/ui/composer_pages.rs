@@ -223,6 +223,14 @@ impl Mercury {
             band = band
                 .push(container(self.draft_files.view().map(Message::Attachment)).padding([2, 10]));
         }
+        if self.running
+            && let Some(output) = &self.tool_output
+        {
+            band = band.push(
+                container(text(output).font(Font::MONOSPACE).color(p.muted).size(11))
+                    .padding([3, 10]),
+            );
+        }
         for approval in &self.approvals {
             band = band.push(container(self.approval_view(approval)).padding([0, 10]));
         }
@@ -340,6 +348,19 @@ impl Mercury {
             .ok()
             .and_then(|v| serde_json::to_string_pretty(&v).ok())
             .unwrap_or_else(|| approval.call.arguments.clone());
+        let mut details = column![].spacing(2);
+        if let Some(preview) = &approval.preview {
+            for line in preview.lines() {
+                let color = match line.as_bytes().first() {
+                    Some(b'+') => hex(0x23965c),
+                    Some(b'-') => hex(0xd5524a),
+                    Some(b'@') => p.accent,
+                    _ => p.foreground,
+                };
+                details = details.push(text(line).size(12).font(Font::MONOSPACE).color(color));
+            }
+        }
+        details = details.push(text(args).size(11).font(Font::MONOSPACE).color(p.muted));
         container(
             column![
                 row![
@@ -349,7 +370,7 @@ impl Mercury {
                 .spacing(8)
                 .align_y(Alignment::Center),
                 text(tool_label(&approval.call.name)).size(12),
-                scrollable(text(args).size(11).font(Font::MONOSPACE)).height(130),
+                scrollable(details).height(if approval.preview.is_some() { 220 } else { 130 }),
                 row![
                     Space::new().width(Fill),
                     button(text(tr("Deny")).size(12))

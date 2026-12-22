@@ -1215,6 +1215,8 @@ impl Connection {
                                                 | "error"
                                                 | "message.error"
                                                 | "message.warning"
+                                                | "tool.output"
+                                                | "tool.complete"
                                                 | "subagent.progress"
                                                 | "memory.recall"
                                                 | "session.usage"

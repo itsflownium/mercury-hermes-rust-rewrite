@@ -1212,7 +1212,7 @@ impl Shared {
         session: &Arc<LiveSession>,
         stream: &TurnStream,
         cancel: &CancellationToken,
-        call: mercury_engine::ToolCall,
+        (call, mut preview): (mercury_engine::ToolCall, Option<String>),
         answer: async_channel::Sender<bool>,
         deadline: PromptDeadline,
     ) {
@@ -1221,17 +1221,19 @@ impl Shared {
             return;
         }
         let tool = messaging::tool_key(&call.name, &call.arguments).ok();
-        let reusable = stream
-            .approval_context
-            .as_ref()
-            .zip(tool.as_ref())
-            .is_some_and(|(context, tool)| context.authorized(tool));
+        let reusable = mercury_policy::current().is_ok_and(|p| !p.approval(&call.name))
+            && stream
+                .approval_context
+                .as_ref()
+                .zip(tool.as_ref())
+                .is_some_and(|(context, tool)| context.authorized(tool));
         let request = new_id();
         let timeout = CancellationToken::new();
         let mut command = format!("{}({})", call.name, call.arguments);
         let key = lock(&session.config).api_key.clone();
         if !key.is_empty() {
             command = command.replace(&key, "[redacted]");
+            preview = preview.map(|v| v.replace(&key, "[redacted]"));
         }
         let sid = lock(&session.summary).id.clone();
         {
@@ -1258,7 +1260,7 @@ impl Shared {
             }
             let payload = json!({"kind":"approval","prompt_id":request,"request_id":request,"execution_generation":view.generation,
                 "choices":["once","deny"],"allow_session":false,"allow_permanent":false,"tool_name":call.name,"tool_id":call.id,
-                "command":command,"description":"Approve this Rust tool call once?","timeout_s":deadline.seconds(),"expires_ms":deadline.expires_ms});
+                "command":command,"edit_preview":preview,"description":"Approve this Rust tool call once?","timeout_s":deadline.seconds(),"expires_ms":deadline.expires_ms});
             view.approvals.insert(
                 request.clone(),
                 Approval {

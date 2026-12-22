@@ -160,6 +160,23 @@ fn exists(path: &Path) -> Result<bool> {
         Err(error) => Err(error).context("Could not open the chat database"),
     }
 }
+// Keep a fifteen-second wait budget with short early retries, like SQLite's
+// default busy timeout. This callback must never re-enter a database connection.
+fn retry_busy(attempt: i32) -> bool {
+    let delay = match attempt {
+        0 => 1,
+        1 => 2,
+        2 => 5,
+        3 => 12,
+        4 => 30,
+        5..=303 => 50,
+        _ => return false,
+    };
+    mercury_operations::busy_retry();
+    std::thread::sleep(Duration::from_millis(delay));
+    true
+}
+
 /// Open an initialized database for inspection without setting up SQLite or any Mercury schema.
 pub fn open_current_read_only(root: &Path) -> Result<Option<Connection>> {
     let path = root.join(FILE);
@@ -169,8 +186,8 @@ pub fn open_current_read_only(root: &Path) -> Result<Option<Connection>> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
         .union(OpenFlags::SQLITE_OPEN_NO_MUTEX)
         .union(OpenFlags::SQLITE_OPEN_NOFOLLOW);
-    let db = Connection::open_with_flags(path.canonicalize()?, flags)?;
-    db.busy_timeout(Duration::from_secs(15))?;
+    let mut db = Connection::open_with_flags(path.canonicalize()?, flags)?;
+    db.busy_handler(Some(retry_busy))?;
     Ok(current_reader(&db)?.then_some(db))
 }
 
@@ -224,7 +241,7 @@ fn connect(path: &Path) -> Result<Connection> {
         .context("Could not open the chat database")?;
     let mut db =
         Connection::open_with_flags(&path, flags).context("Could not open the chat database")?;
-    db.busy_timeout(Duration::from_secs(15))?;
+    db.busy_handler(Some(retry_busy))?;
     db.pragma_update(None, "foreign_keys", true)?;
     // Deleted chats are overwritten, and a saved turn survives a power cut.
     db.pragma_update(None, "secure_delete", true)?;

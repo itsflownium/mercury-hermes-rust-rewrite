@@ -20,6 +20,8 @@ ui-test = ["objc2-app-kit/NSGraphicsContext"]
 video-frames = ["dep:mercury-video-plugin"]
 
 [dependencies]
+mercury-policy = {path="../support/policy"}
+mercury-eval = { path = "../engine/eval" }
 strum_macros = "0.17"
 global-hotkey = "0.10"
 notify = "8.2"

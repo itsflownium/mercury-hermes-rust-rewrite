@@ -76,6 +76,7 @@ pub(super) enum PinSlot {
 }
 
 pub(super) struct Approval {
+    pub(super) preview: Option<String>,
     pub(super) call: ToolCall,
     pub(super) generation: u64,
 }
@@ -205,6 +206,7 @@ pub(super) struct Mercury {
     pub(super) profiles: profiles::State,
     pub(super) starmap: starmap::State,
     /// Live child agents of the current chat's turn (Agents page spawn tree).
+    pub(super) tool_output: Option<String>,
     pub(super) subagents: Vec<mercury_engine::subagents::Progress>,
     pub(super) subagent_open: Option<String>,
     pub(super) quick_entry: quick_entry::State,

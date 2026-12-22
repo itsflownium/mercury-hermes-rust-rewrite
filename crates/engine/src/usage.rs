@@ -122,6 +122,10 @@ pub(crate) fn record(
     (usage, cache_ttl): (Usage, Option<crate::prompt_cache::Tier>),
     events: &async_channel::Sender<crate::Event>,
 ) -> Result<()> {
+    mercury_operations::tokens(
+        usage.cache_read,
+        usage.input.saturating_add(usage.cache_write),
+    );
     let identity = identity.context("A reply arrived before its route was chosen")?;
     let route = match &identity.group {
         Some(group) => format!("{}/{group}", identity.provider),

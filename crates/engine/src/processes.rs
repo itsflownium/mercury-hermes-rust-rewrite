@@ -328,11 +328,15 @@ async fn drain(
     mut reader: impl AsyncRead + Unpin,
     log: Arc<Mutex<Log>>,
     stderr: bool,
+    mut preview: Option<crate::tool_output::Pipe>,
 ) -> std::io::Result<()> {
     let mut block = [0; 4096];
     loop {
         let n = reader.read(&mut block).await?;
         if n == 0 {
+            if let Some(pipe) = &mut preview {
+                pipe.flush();
+            }
             let mut log = log.lock().expect("process log");
             let tail = std::mem::take(&mut log.tails[usize::from(stderr)]);
             if !tail.is_empty() {
@@ -341,6 +345,9 @@ async fn drain(
             return Ok(());
         }
         log.lock().expect("process log").push(stderr, &block[..n]);
+        if let Some(pipe) = &mut preview {
+            pipe.push(&block[..n]);
+        }
     }
 }
 
@@ -393,12 +400,14 @@ impl Job {
         let stop = CancellationToken::new();
         let signal = stop.clone();
         let receipt = receipt.clone();
+        let out = crate::tool_output::Pipe::new(background, false);
+        let err = crate::tool_output::Pipe::new(background, true);
         tokio::spawn(async move {
             // Closing the tool future may still leave the process group terminating.
             // Keep its checkpoint lease with the worker until that outcome is observed.
             let _checkpoint = checkpoint;
-            let stdout = drain(stdout, reader_log.clone(), false);
-            let stderr = drain(stderr, reader_log.clone(), true);
+            let stdout = drain(stdout, reader_log.clone(), false, out);
+            let stderr = drain(stderr, reader_log.clone(), true, err);
             let drains = async { tokio::try_join!(stdout, stderr) };
             tokio::pin!(drains);
             let mut drained = false;
@@ -724,8 +733,11 @@ impl Registry {
                 .context("Maximum running processes reached")?;
             self.jobs.remove(i);
         }
+        let policy = mercury_policy::current()?;
+        policy.command(&a.command)?;
         let shell = shell()?;
         if a.pty {
+            policy.require_unrestricted()?;
             let (core, conversation) = self
                 .pty_owner
                 .as_ref()
@@ -761,12 +773,19 @@ impl Registry {
             pending.attached();
             return Ok(job.result(false));
         }
-        let state = if a.background {
+        let state = if a.background || policy.sandbox().is_some() {
             None
         } else {
             Some(tempfile::NamedTempFile::new()?)
         };
-        let mut command = CommandWrap::with_new(&shell, |cmd| {
+        let mut command = CommandWrap::from(mercury_sandbox::launch(
+            policy.sandbox(),
+            &shell,
+            &cwd,
+            false,
+        )?);
+        {
+            let cmd = command.command_mut();
             cmd.env_clear()
                 .envs(&self.env)
                 .current_dir(&cwd)
@@ -786,7 +805,8 @@ impl Registry {
             } else {
                 cmd.arg(&a.command);
             }
-        });
+        }
+        mercury_sandbox::restrict(policy.sandbox(), &mut command)?;
         wrap_process_group(&mut command);
         let (receipt, fresh) = Receipt::claim(&self.directory, self.rewind_epoch, turn, call, &a)?;
         if !fresh {

@@ -1,0 +1,16 @@
+[package]
+name = "mercury-eval"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+async-channel.workspace = true
+axum = { workspace = true, default-features = true }
+futures-util.workspace = true
+mercury-engine = { path = ".." }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

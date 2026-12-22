@@ -9,10 +9,15 @@ warlock = ["dep:mercury-warlock-tools"]
 embedded-herdr = ["dep:herdr-core"]
 
 [dependencies]
+similar = "2"
+mercury-policy = {path="../support/policy"}
+mercury-sandbox = {path="../support/sandbox"}
+mercury-operations = {path="../support/operations"}
 sys-locale = "0.3"
 mercury-warlock-tools = { path = "../support/warlock", optional = true }
 herdr-core = { git = "https://github.com/herdrdev/herdr-core", rev = "6e2984629fcd600b0165f69b2e5b0bda5985ec1c", optional = true }
 anyhow.workspace = true
+blake3.workspace = true
 mercury-native-speech = { path = "../native-speech" }
 tokio.workspace = true
 tokio-util.workspace = true

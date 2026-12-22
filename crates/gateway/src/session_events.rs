@@ -288,6 +288,9 @@ impl Shared {
                 stream.segment += 1;
                 stream.offset = 0;
             }
+            Event::ToolOutput { id, stderr, text } => {
+                self.emit(session,"tool.output",json!({"tool_id":id,"stream":if stderr{"stderr"}else{"stdout"},"text":text,"turn_id":stream.id}));
+            }
             Event::Text(text) => self.stream_text(session, stream, text),
             Event::Snapshot(history) => {
                 if let Some(turn) = history.turns.last() {
@@ -335,6 +338,7 @@ impl Shared {
             }
             Event::Approval {
                 call,
+                preview,
                 answer,
                 deadline,
                 expires_ms,
@@ -343,7 +347,7 @@ impl Shared {
                     session,
                     stream,
                     cancel,
-                    call,
+                    (call, preview),
                     answer,
                     PromptDeadline {
                         until: deadline,
