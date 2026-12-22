@@ -130,6 +130,39 @@ pub fn status(policy: Option<&SandboxPolicy>) -> Status {
     }
 }
 
+/// The terminal may select a subdirectory but never the sandbox boundary.
+pub fn terminal(
+    policy: Option<&SandboxPolicy>,
+    executable: &Path,
+    workspace: &Path,
+    cwd: &Path,
+) -> Result<Command> {
+    let Some(policy) = policy else {
+        let mut command = Command::new(executable);
+        command.current_dir(cwd);
+        return Ok(command);
+    };
+    let directory = terminal_directory(workspace, cwd)?;
+    let mut command = launch(Some(policy), executable, workspace, false)?;
+    ensure!(
+        workspace.canonicalize()? == workspace,
+        "Sandbox workspace changed"
+    );
+    command.current_dir(directory);
+    Ok(command)
+}
+
+fn terminal_directory(workspace: &Path, cwd: &Path) -> Result<PathBuf> {
+    let directory = cwd.canonicalize()?;
+    ensure!(
+        workspace.canonicalize()? == workspace
+            && directory.starts_with(workspace)
+            && directory.is_dir(),
+        "Terminal working directory must be inside the bound sandbox workspace"
+    );
+    Ok(directory)
+}
+
 /// Build every argument before fork. The original executable and arguments never
 /// become part of a shell expression. Plugin working directories are read-only.
 pub fn launch(
@@ -211,6 +244,31 @@ mod tests {
             .is_err()
         );
     }
+    #[test]
+    fn workdir_cannot_extend_the_workspace() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let parent = temp.path().canonicalize()?;
+        let workspace = parent.join("project");
+        let nested = workspace.join("nested");
+        let other = parent.join("project-other");
+        std::fs::create_dir_all(&nested)?;
+        std::fs::create_dir(&other)?;
+        assert_eq!(terminal_directory(&workspace, &nested)?, nested);
+        assert!(terminal_directory(&workspace, &nested.join("../..")).is_err());
+        assert!(terminal_directory(&workspace, &other).is_err());
+        assert!(terminal(None, Path::new("unused"), &workspace, &other).is_ok());
+        #[cfg(unix)]
+        {
+            let link = workspace.join("outside");
+            std::os::unix::fs::symlink(&other, &link)?;
+            assert!(terminal_directory(&workspace, &link).is_err());
+            std::fs::rename(&workspace, parent.join("previous"))?;
+            std::os::unix::fs::symlink(&other, &workspace)?;
+            assert!(terminal_directory(&workspace, &workspace).is_err());
+        }
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn isolation_applies_to_descendants() -> Result<()> {
@@ -222,7 +280,8 @@ mod tests {
             network: true,
             ..Default::default()
         };
-        let mut cmd = match launch(Some(&p), Path::new("/bin/sh"), &workspace, false) {
+        let workspace = workspace.canonicalize()?;
+        let mut cmd = match terminal(Some(&p), Path::new("/bin/sh"), &workspace, &workspace) {
             Ok(cmd) => cmd,
             #[cfg(target_os = "linux")]
             Err(e) if e.to_string().contains("Landlock unavailable") => return Ok(()),

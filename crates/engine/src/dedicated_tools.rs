@@ -60,6 +60,11 @@ pub(super) async fn process(
     let Some(current) = current_tool_settings(profile, &call.name) else {
         return Ok((false, unavailable_tool()));
     };
+    if matches!(&request, processes::Request::Launch(_))
+        && mercury_policy::current()?.sandbox().is_some()
+    {
+        context.verify_workspace()?;
+    }
     let _effect = hosted_effects::enter()?;
     registry.configure_output(&current);
     let result = registry

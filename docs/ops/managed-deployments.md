@@ -66,7 +66,7 @@ network = false
 cpu_seconds = 30
 ```
 
-Inspect `mercury-gateway gateway status` or the `sandbox` member of `gateway.capabilities`. The desktop status bar marks required or blocked controls. The state `required` describes what must be applied on each launch. Kernel or permission failures at launch still stop the command. Unsupported interactive terminals and plugin installers are refused when the requested controls cannot be applied. Sandboxed shells get a minimal environment and do not carry working-directory or environment changes to later commands.
+Inspect `mercury-gateway gateway status` or the `sandbox` member of `gateway.capabilities`. The desktop status bar marks required or blocked controls. The state `required` describes what must be applied on each launch. Kernel or permission failures at launch still stop the command. Unsupported interactive terminals and plugin installers are refused when the requested controls cannot be applied. The session workspace defines the terminal sandbox. A requested working directory must resolve inside that workspace. Sandboxed shells get a minimal environment and do not carry working-directory or environment changes to later commands.
 
 | Backend | Controls and limits |
 | --- | --- |

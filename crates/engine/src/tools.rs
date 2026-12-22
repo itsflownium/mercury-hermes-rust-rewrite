@@ -146,7 +146,6 @@ impl Context {
         };
         Ok(next)
     }
-    #[cfg(feature = "warlock")]
     pub(crate) fn verify_workspace(&self) -> Result<()> {
         let current = Dir::open_ambient_dir(&self.root, ambient_authority())
             .context("Workspace is unavailable")?;

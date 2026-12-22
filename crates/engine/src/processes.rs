@@ -574,6 +574,7 @@ pub(crate) struct Registry {
     rewind_epoch: u64,
     restored_polls: VecDeque<(String, OutputTail)>,
     output_limits: OutputLimits,
+    workspace: PathBuf,
     cwd: PathBuf,
     env: BTreeMap<String, String>,
 }
@@ -620,6 +621,7 @@ impl Registry {
             rewind_epoch: 0,
             restored_polls: VecDeque::new(),
             output_limits: OutputLimits::from(&ProfileSettings::default()),
+            workspace: workspace.into(),
             cwd: workspace.into(),
             env,
         }
@@ -646,9 +648,10 @@ impl Registry {
         self.controls.clone()
     }
 
-    /// Default directory for new launches. Jobs already running keep the
-    /// directory they were launched from.
+    /// Rebind future launches when the session changes workspace. A shell's
+    /// own directory changes must never expand the sandbox boundary.
     pub(crate) fn set_cwd(&mut self, cwd: &Path) {
+        self.workspace = cwd.into();
         self.cwd = cwd.into();
     }
 
@@ -786,17 +789,16 @@ impl Registry {
             return Ok(job.result(false));
         }
         let state = foreground_state(a.background, policy)?;
-        let mut command = CommandWrap::from(mercury_sandbox::launch(
+        let mut command = CommandWrap::from(mercury_sandbox::terminal(
             policy.sandbox(),
             &shell,
+            &self.workspace,
             &cwd,
-            false,
         )?);
         {
             let cmd = command.command_mut();
             cmd.env_clear()
                 .envs(&self.env)
-                .current_dir(&cwd)
                 .stdin(if a.background {
                     Stdio::piped()
                 } else {
