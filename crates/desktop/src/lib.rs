@@ -1556,6 +1556,25 @@ impl Mercury {
         if self.commands.is_open() { self.commands.focus().map(Message::Commands) } else { Task::none() }
     }
 
+    /// Open a settings page and fire its one-time load. The Billing page belongs to the optional
+    /// account plugin: while it is off there is nothing to open, so the request is ignored.
+    fn open_settings_view(&mut self, view: settings::View) -> Task<Message> {
+        self.shortcuts.cancel_capture();
+        self.settings_navigation_open = false;
+        if view==settings::View::Billing && !self.billing.enabled() { return Task::none(); }
+        if view==settings::View::Vault { self.profile_settings.feedback=None; self.settings_view=view; self.screen=Screen::Provider; return vault::update(self,vault::Message::Refresh); }
+        if view==settings::View::Sessions && let Some(lib)=&self.library {self.profile_settings.archived(lib);}
+        self.profile_settings.feedback=None; self.settings_view = view; self.screen = Screen::Provider;
+        if view==settings::View::Accounts { return accounts::sign_in::refresh(self, None); }
+        if view==settings::View::Safety{return checkpoint_ui::update(self,checkpoint_ui::Action::Refresh);}
+        if view==settings::View::Billing{return billing::update(self,billing::Action::Refresh);}
+        if view==settings::View::About{return machine_versions::update(self,machine_versions::Action::Refresh);}
+        if view==settings::View::Memory{return profile_settings::load_memory_providers(self);}
+        if view==settings::View::Teams{return teams::update(self,teams::Action::Refresh);}
+        if view==settings::View::Models && self.models.catalog.is_empty() && !self.models.loading && self.ready() {return self.update(Message::Models(models::Action::Refresh));}
+        Task::none()
+    }
+
     fn update_message(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tab(action) => return self.tab_action(action),
@@ -2434,19 +2453,7 @@ impl Mercury {
                 let leave = self.hud.update(self.webview.window, false, hud::Action::Toggle, Message::Hud);
                 return Task::batch([leave, self.update_message(Message::SettingsView(view))]);
             }
-            Message::SettingsView(view) => {
-                self.shortcuts.cancel_capture();
-                self.settings_navigation_open = false;
-                if view==settings::View::Vault { self.profile_settings.feedback=None; self.settings_view=view; self.screen=Screen::Provider; return vault::update(self,vault::Message::Refresh); }
-                if view==settings::View::Sessions && let Some(lib)=&self.library {self.profile_settings.archived(lib);}
-                self.profile_settings.feedback=None; self.settings_view = view; self.screen = Screen::Provider;
-                if view==settings::View::Accounts { return accounts::sign_in::refresh(self, None); }
-                if view==settings::View::Safety{return checkpoint_ui::update(self,checkpoint_ui::Action::Refresh);}
-                if view==settings::View::Billing{return billing::update(self,billing::Action::Refresh);}
-                if view==settings::View::About{return machine_versions::update(self,machine_versions::Action::Refresh);}
-                if view==settings::View::Memory{return profile_settings::load_memory_providers(self);}
-                if view==settings::View::Teams{return teams::update(self,teams::Action::Refresh);}
-                if view==settings::View::Models && self.models.catalog.is_empty() && !self.models.loading && self.ready() {return self.update(Message::Models(models::Action::Refresh));} }
+            Message::SettingsView(view) => return self.open_settings_view(view),
             Message::SettingsSearch(query) => self.settings_query = query,
             Message::ToggleSettingsNavigation => {
                 self.shortcuts.cancel_capture();

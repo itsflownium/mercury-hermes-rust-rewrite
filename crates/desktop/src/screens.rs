@@ -188,6 +188,8 @@ async fn capture_screens() {
     let _ = app.update(Message::SettingsView(settings::View::Appearance));
     shoot(&app, &mut renderer, "21b-dark-make-it-yours-green").await;
     let _ = app.update(Message::PortalAccent(shell_art::Accent::Blue));
+    // The settings sweep covers the Billing page, so the optional account plugin stays on here.
+    app.billing.set_enabled(true);
     for (view, name) in [(settings::View::Models, "model"), (settings::View::Chat, "chat"), (settings::View::Appearance, "appearance"), (settings::View::About, "about"),
         (settings::View::Workspace, "workspace"), (settings::View::Safety, "safety"), (settings::View::Memory, "memory"), (settings::View::Voice, "voice"),
         (settings::View::Advanced, "advanced"), (settings::View::Vault, "vault"), (settings::View::Notifications, "notifications"), (settings::View::Billing, "billing"),

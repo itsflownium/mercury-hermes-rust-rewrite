@@ -586,6 +586,10 @@ impl Mercury {
     /// Settings and Usage under the bell, each a button and a gap).
     pub(super) fn tray_anchor() -> (f32, f32) { (RAIL, 22.0 + 2.0 * (RAIL_BUTTON + RAIL_GAP)) }
 
+    /// The free-tier sign-in square rides in the rail foot only while the optional account plugin
+    /// carries billing and promotions.
+    pub(super) fn promotion_open(&self) -> bool { self.billing.enabled() && self.free_tier.sign_in_open() }
+
     pub(super) fn portal_frame<'a>(&'a self, stage: Element<'a, Message>, chats: bool, panel: Option<Element<'a, Message>>) -> Element<'a, Message> {
         let dark = self.dark;
         let mut card = row![].height(Fill);
@@ -676,13 +680,15 @@ impl Mercury {
         // The bell opens the notifications tray (tray.rs); its dot is unseen news.
         let bell = super::tray::bell(self, chrome_button("bell", tr("Notifications"), Some(Message::Tray(super::tray::Action::Toggle)), self.tray.open, dark, RAIL_BUTTON));
         let mut foot = column![].spacing(RAIL_GAP).align_x(Alignment::Center);
-        // The free tier's standing Sign in: the rail's brand-filled account square.
-        if self.free_tier.sign_in_open() { foot = foot.push(sign_in_square()); }
-        let foot = foot.push(column![
-            bell,
-            chrome_button("graph-line", tr("Usage"), Some(Message::SettingsView(settings::View::Billing)), false, dark, RAIL_BUTTON),
-            chrome_button("settings-gear", tr("Settings"), Some(Message::Navigate(Screen::Provider)), matches!(self.screen, Screen::Provider | Screen::Import), dark, RAIL_BUTTON),
-        ].spacing(RAIL_GAP).align_x(Alignment::Center));
+        // The free tier's standing Sign in: the rail's brand-filled account square, only while the
+        // optional account plugin is on.
+        if self.promotion_open() { foot = foot.push(sign_in_square()); }
+        let mut lower = column![bell].spacing(RAIL_GAP).align_x(Alignment::Center);
+        if self.billing.enabled() {
+            lower = lower.push(chrome_button("graph-line", tr("Usage"), Some(Message::SettingsView(settings::View::Billing)), false, dark, RAIL_BUTTON));
+        }
+        let foot = foot.push(lower.push(
+            chrome_button("settings-gear", tr("Settings"), Some(Message::Navigate(Screen::Provider)), matches!(self.screen, Screen::Provider | Screen::Import), dark, RAIL_BUTTON)));
         let column = column![
             window_frame::drag_area(container(Space::new().width(Fill).height(RAIL_TOP))),
             scrollable(top).height(Fill),

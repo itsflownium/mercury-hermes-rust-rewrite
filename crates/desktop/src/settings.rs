@@ -214,6 +214,17 @@ fn import_is_visible_under_sessions_and_searchable_from_other_settings() {
     });
 }
 
+#[test]
+fn billing_is_listed_only_while_the_account_plugin_is_enabled() {
+    use crate::interaction_tests::{element_texts, isolated_ui_test};
+    isolated_ui_test(|| {
+        let (mut app, _) = Mercury::new();
+        assert!(!element_texts(navigation(&app, View::Appearance, false)).iter().any(|label| label == "Billing"));
+        app.billing.set_enabled(true);
+        assert!(element_texts(navigation(&app, View::Appearance, false)).iter().any(|label| label == "Billing"));
+    });
+}
+
 fn navigation<'a>(app: &'a Mercury, view: View, importing: bool) -> Element<'a, Message> {
     let p = ui::palette(app.dark);
     let query = app.settings_query.trim().to_lowercase();
@@ -237,7 +248,11 @@ fn navigation<'a>(app: &'a Mercury, view: View, importing: bool) -> Element<'a, 
         (View::Vault, "Credential Vault", "key", "password login credential domain"),
         (View::Notifications, "Notifications", "bell", "approval needed response ready turn failed mute sounds"),
         (View::Billing, "Billing", "card", "account credit balance spending payment method"),
-    ] { nav = push(nav, glyph, name, keywords, !importing && view == page, false, Message::SettingsView(page)); }
+    ]
+    .into_iter()
+    // The Billing entry only exists while the optional account plugin is on.
+    .filter(|(page, ..)| *page != View::Billing || app.billing.enabled())
+    { nav = push(nav, glyph, name, keywords, !importing && view == page, false, Message::SettingsView(page)); }
     let providers = matches!(view, View::Accounts | View::ApiKeys | View::CustomEndpoints);
     // While its pages are listed beneath it, the selected page carries the highlight, not the group.
     nav = push(nav, "bolt", "Providers", "accounts api keys custom endpoints", false, false, Message::SettingsView(View::Accounts));
