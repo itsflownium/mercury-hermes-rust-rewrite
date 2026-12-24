@@ -30,12 +30,26 @@ impl Provider {
         name: &str,
         schema: &Value,
     ) -> Result<Value> {
+        self.complete_json_with_usage(system, input, name, schema)
+            .await
+            .map(|(value, _)| value)
+    }
+
+    /// The structured reply plus the token usage the provider reported. `None` means the reply
+    /// carried no usage at all — distinct from a provider that reports zero tokens.
+    pub(crate) async fn complete_json_with_usage(
+        &self,
+        system: &str,
+        input: &str,
+        name: &str,
+        schema: &Value,
+    ) -> Result<(Value, Option<crate::usage::Usage>)> {
         let model = self.config.model.trim();
         let messages = vec![
             json!({"role":"system","content":system}),
             json!({"role":"user","content":input}),
         ];
-        let content = match self.protocol {
+        let (content, usage) = match self.protocol {
             Protocol::OpenAi => {
                 let mut body = json!({
                     "model":model, "messages":messages,
@@ -52,10 +66,13 @@ impl Provider {
                         .is_none_or(|reason| reason == "stop"),
                     "Provider did not complete the structured response"
                 );
-                choice["message"]["content"]
-                    .as_str()
-                    .context("Missing structured completion content")?
-                    .to_owned()
+                (
+                    choice["message"]["content"]
+                        .as_str()
+                        .context("Missing structured completion content")?
+                        .to_owned(),
+                    crate::usage::Usage::chat(&reply["usage"]),
+                )
             }
             Protocol::Anthropic => {
                 let mut body = anthropic_body(model, messages, &[])?;
@@ -67,13 +84,20 @@ impl Provider {
                     reply["stop_reason"] == "end_turn",
                     "Provider did not complete the structured response"
                 );
-                reply["content"]
-                    .as_array()
-                    .context("Missing structured completion content")?
-                    .iter()
-                    .filter(|block| block["type"] == "text")
-                    .filter_map(|block| block["text"].as_str())
-                    .collect::<String>()
+                (
+                    reply["content"]
+                        .as_array()
+                        .context("Missing structured completion content")?
+                        .iter()
+                        .filter(|block| block["type"] == "text")
+                        .filter_map(|block| block["text"].as_str())
+                        .collect::<String>(),
+                    reply.get("usage").map(|reported| {
+                        let mut usage = crate::usage::Usage::default();
+                        usage.update_anthropic(reported);
+                        usage
+                    }),
+                )
             }
             Protocol::Responses => {
                 let mut body = responses_body_aliased(model, messages, &[], self.aliases_reserved_tools());
@@ -89,10 +113,13 @@ impl Provider {
                     output.calls.is_empty(),
                     "Unexpected structured completion tool call"
                 );
-                content
+                (content, output.usage)
             }
         };
-        serde_json::from_str(&content).context("Invalid structured completion JSON")
+        Ok((
+            serde_json::from_str(&content).context("Invalid structured completion JSON")?,
+            usage,
+        ))
     }
 
     pub(crate) async fn complete_json_with_tool(

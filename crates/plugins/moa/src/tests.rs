@@ -38,7 +38,19 @@ impl Fixture {
                         "large" => json!({"answer":"x".repeat(16385)}),
                         _ => json!({"answer":format!("from {model}")}),
                     };
-                    Json(json!({"choices":[{"message":{"content":response.to_string()}}]}))
+                    // "silent" replies carry no usage at all; "zeroed" reports an explicit zero;
+                    // "metered" reports a distinct figure. Everything else reports a default.
+                    let usage = match model.as_str() {
+                        "metered" => json!({"prompt_tokens":7,"completion_tokens":3}),
+                        "zeroed" => json!({"prompt_tokens":0,"completion_tokens":0}),
+                        "silent" => Value::Null,
+                        _ => json!({"prompt_tokens":5,"completion_tokens":2}),
+                    };
+                    let mut reply = json!({"choices":[{"message":{"content":response.to_string()}}]});
+                    if !usage.is_null() {
+                        reply["usage"] = usage;
+                    }
+                    Json(reply)
                 }
             }),
         );
@@ -90,6 +102,22 @@ async fn aggregates_successful_answers_in_preset_order_without_exposing_errors_o
     );
     assert_eq!(result.aggregator, Outcome::Completed);
     assert_eq!(result.answer.as_deref(), Some("from summary"));
+    // The usage ledger preserves configured advisor order even though "slow" answered last.
+    let participants: Vec<_> = result
+        .advisor_usage
+        .iter()
+        .map(|member| (member.model.as_str(), member.outcome))
+        .collect();
+    assert_eq!(
+        participants,
+        [
+            ("slow", Outcome::Completed),
+            ("invalid", Outcome::Failed),
+            ("fast", Outcome::Completed)
+        ]
+    );
+    assert_eq!(result.aggregator_usage.model, "summary");
+    assert_eq!(result.aggregator_usage.outcome, Outcome::Completed);
     let calls = f.calls.lock().unwrap();
     assert_eq!(calls.len(), 4);
     assert!(calls.iter().all(|call| call.get("tools").is_none()));
@@ -122,6 +150,10 @@ async fn no_aggregate_request_after_all_failures_or_cancellation() {
     .unwrap();
     assert_eq!(result.advisors, [Outcome::Cancelled]);
     assert_eq!(result.aggregator, Outcome::Skipped);
+    assert_eq!(result.advisor_usage[0].outcome, Outcome::Cancelled);
+    assert_eq!(result.advisor_usage[0].usage, None);
+    assert_eq!(result.aggregator_usage.outcome, Outcome::Skipped);
+    assert_eq!(result.aggregator_usage.usage, None);
     assert!(
         preset
             .run(f.home.path(), None, "test", &f.cancel)
@@ -237,6 +269,14 @@ async fn cancellation_during_aggregation_preserves_the_advisor_outcome() {
     assert_eq!(result.advisors, [Outcome::Completed]);
     assert_eq!(result.aggregator, Outcome::Cancelled);
     assert!(result.answer.is_none());
+    // A cancellation mid-aggregate keeps the completed advisor's metered usage.
+    assert_eq!(result.advisor_usage[0].outcome, Outcome::Completed);
+    assert_eq!(
+        result.advisor_usage[0].usage,
+        Some(Usage { input: 5, output: 2, cache_read: 0, cache_write: 0 })
+    );
+    assert_eq!(result.aggregator_usage.outcome, Outcome::Cancelled);
+    assert_eq!(result.aggregator_usage.usage, None);
     assert_eq!(f.calls.lock().unwrap().len(), 2);
 }
 
@@ -251,4 +291,88 @@ async fn failed_aggregator_keeps_member_outcomes_and_returns_no_answer() {
     assert_eq!(result.advisors, [Outcome::Completed]);
     assert_eq!(result.aggregator, Outcome::Failed);
     assert!(result.answer.is_none());
+}
+
+#[tokio::test]
+async fn per_participant_usage_keeps_missing_distinct_from_zero() {
+    let f = Fixture::new().await;
+    let result = f
+        .presets(&["metered", "zeroed", "silent"], "metered")
+        .run(f.home.path(), None, "test", &f.cancel)
+        .await
+        .unwrap();
+    assert_eq!(result.advisors, [Outcome::Completed; 3]);
+    assert_eq!(
+        result.advisor_usage[0].usage,
+        Some(Usage { input: 7, output: 3, cache_read: 0, cache_write: 0 })
+    );
+    // An explicit all-zero reading is not the same as a missing one.
+    assert_eq!(
+        result.advisor_usage[1].usage,
+        Some(Usage { input: 0, output: 0, cache_read: 0, cache_write: 0 })
+    );
+    assert_eq!(result.advisor_usage[2].usage, None);
+    // The aggregator is metered exactly once, under its own participant record.
+    assert_eq!(
+        result.aggregator_usage.usage,
+        Some(Usage { input: 7, output: 3, cache_read: 0, cache_write: 0 })
+    );
+    assert_eq!(f.calls.lock().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn turn_reports_survive_reopening_the_chat() {
+    let f = Fixture::new().await;
+    let conversation = tempfile::tempdir().unwrap();
+    assert!(Report::read_turn_reports(conversation.path()).unwrap().is_empty());
+    let first = f
+        .presets(&["metered"], "cancel")
+        .run(f.home.path(), None, "test", &f.cancel)
+        .await
+        .unwrap();
+    assert_eq!(first.advisor_usage[0].outcome, Outcome::Completed);
+    assert_eq!(first.aggregator_usage.outcome, Outcome::Cancelled);
+    Report::append_turn_report(conversation.path(), 0, &first).unwrap();
+    let mut second = f
+        .presets(&["zeroed"], "metered")
+        .run(&f.home.path(), None, "test", &CancellationToken::new())
+        .await
+        .unwrap();
+    second.aggregator_usage.cost_micros = Some(1234);
+    Report::append_turn_report(conversation.path(), 1, &second).unwrap();
+    // Reopening the chat reads the ledger back with usage and cancellation state intact.
+    let reopened = Report::read_turn_reports(conversation.path()).unwrap();
+    assert_eq!(reopened, vec![(0, first), (1, second)]);
+    assert_eq!(reopened[1].1.aggregator_usage.cost_micros, Some(1234));
+    assert_eq!(
+        reopened[0].1.advisor_usage[0].usage,
+        Some(Usage { input: 7, output: 3, cache_read: 0, cache_write: 0 })
+    );
+}
+
+#[tokio::test]
+async fn a_disabled_adapter_refuses_without_touching_ordinary_presets() {
+    let f = Fixture::new().await;
+    let presets = f.presets(&["one"], "summary");
+    let adapter = MixtureAdapter::new(false, presets);
+    assert!(!adapter.enabled());
+    let error = adapter
+        .run(f.home.path(), None, "test", &f.cancel)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("disabled"));
+    // The adapter alone is gated: the same presets still run an ordinary mixture.
+    let direct = f
+        .presets(&["one"], "summary")
+        .run(f.home.path(), None, "test", &f.cancel)
+        .await
+        .unwrap();
+    assert_eq!(direct.aggregator, Outcome::Completed);
+    let adapter = MixtureAdapter::new(true, f.presets(&["one"], "summary"));
+    assert!(adapter.enabled());
+    let report = adapter
+        .run(f.home.path(), None, "test", &f.cancel)
+        .await
+        .unwrap();
+    assert_eq!(report.aggregator, Outcome::Completed);
 }

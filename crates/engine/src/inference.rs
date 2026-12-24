@@ -423,6 +423,21 @@ impl CompletionInference {
         })
     }
 
+    /// The structured reply plus the token usage the provider reported, when it reported any.
+    /// A missing figure stays `None`, distinct from a provider that reports zero tokens.
+    pub async fn complete_json_with_usage(
+        &self,
+        system: &str,
+        input: &str,
+        name: &str,
+        schema: &Value,
+    ) -> Result<(Value, Option<crate::usage::Usage>)> {
+        run_structured!(self, false, true, |provider| {
+            provider.complete_json_with_usage(system, input, name, schema).await
+        })
+        .map(|((value, usage), _route)| (value, usage))
+    }
+
     pub async fn complete_json_with_tool(
         &self,
         system: &str,
