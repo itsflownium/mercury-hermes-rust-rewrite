@@ -1,7 +1,7 @@
 //! Native model/account flows from stock0284ce17 model-picker and model settings.
 use crate::i18n::tr;
 use crate::appearance::text;
-use super::{Config, Mercury, Message, Preferences, Screen, Session, connections, remote, settings, ui};
+use super::{Config, Mercury, Message, Preferences, Screen, Session, codex_quota, connections, remote, settings, ui};
 use mercury_engine::{
     CLIPROXYAPI, OPENCODE_GO, ProviderKind,
     credentials::{EndpointProfile, EndpointStore, scope_for},
@@ -219,6 +219,8 @@ pub(super) struct State {
     pub reasoning: String,
     pub options: GenerationOptions,
     pub usage: Option<mercury_engine::models::GoUsage>,
+    /// Codex plan quota and rate-limit state for the selected account.
+    pub codex_quota: codex_quota::CodexQuotaState,
     pub usage_loading: bool,
     pub usage_error: Option<String>,
     pub disconnecting: bool,
@@ -262,6 +264,7 @@ impl Default for State {
             reasoning: String::new(),
             options: GenerationOptions::default(),
             usage: None,
+            codex_quota: Default::default(),
             usage_loading: false,
             usage_request: None,
             usage_apply: None,
@@ -495,6 +498,7 @@ impl State {
         self.error = None;
     }
     pub fn load_options(&mut self, config: &Config) {
+        self.codex_quota.select(super::codex_quota::selection_key(config));
         let endpoint = self.option_endpoint(config);
         self.options = scope_for(&config.base_url, config.kind)
             .ok()
@@ -1817,6 +1821,12 @@ pub(super) fn model_rows<'a>(app: &'a Mercury, compact: bool) -> Element<'a, Mes
                 }
             }
         }
+        content = codex_quota::selection_key(&app.config)
+            .is_some()
+            .then(|| app.models.codex_quota.lines())
+            .unwrap_or_default()
+            .into_iter()
+            .fold(content, |content, line| content.push(text(line).size(11).color(p.muted)));
         if let Some(vision) = model.supports_vision {
             content = content.push(text(if vision { tr("Image input supported") } else { tr("Image input unavailable") }).size(11).color(p.muted));
         }

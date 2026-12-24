@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
 mod cliproxyapi;
+mod codex_quota;
+pub use codex_quota::{CodexQuota, CodexQuotaWindow};
 pub use cliproxyapi::{
     ConfiguredEndpoint, ModelRoute, ProviderCatalog, catalog_storage_root, cliproxyapi_command_enabled,
     cliproxyapi_credential_variables,

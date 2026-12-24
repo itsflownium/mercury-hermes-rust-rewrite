@@ -30,6 +30,7 @@ mod terminal;
 mod artifacts;
 mod statusbar;
 mod appearance;
+mod codex_quota;
 mod color_picker;
 mod tabs;
 mod attachments;
