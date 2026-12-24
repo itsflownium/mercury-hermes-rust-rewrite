@@ -2,6 +2,7 @@
 mod acknowledgements;
 mod approval_card;
 mod approvals;
+pub mod catalog_feishu;
 mod channel_models;
 pub mod commands;
 mod effects;
