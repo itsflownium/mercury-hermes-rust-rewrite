@@ -109,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn bot_edits_compare_the_registration_and_roster_fields_too() {
+    fn bot_edits_compare_the_roster_fields_too() {
         let root = tempfile::tempdir().unwrap();
         let library = Library::open(root.path()).unwrap();
         let bot = library.create_bot("Helper", "", "Original", "").unwrap();
@@ -123,11 +123,63 @@ mod tests {
         assert_eq!(current.bot, renamed);
         assert_eq!(text, saved);
 
-        let mut stale = current.clone();
-        stale.id = "earlier-registration".into();
-        assert_eq!(save(&stale).unwrap_err().to_string(), EDIT_CONFLICT);
-        assert_eq!(library.bot_soul(&bot.name).unwrap(), saved);
         save(&current).unwrap();
+        assert_eq!(library.bot_soul(&bot.name).unwrap(), "Edited");
+    }
+
+    #[test]
+    fn a_recreated_bot_rejects_edits_from_its_previous_registration() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::open(root.path()).unwrap();
+        let create = || library.create_bot("Helper", "", "Original", "").unwrap();
+        let bot = create();
+        let (original, saved) = library.bot_edit_snapshot(&bot.name).unwrap();
+        library.delete_bot(&bot.name).unwrap();
+        let replacement = create();
+        let (current, text) = library.bot_edit_snapshot(&bot.name).unwrap();
+        assert_eq!(current.bot, replacement);
+        assert_ne!(current.id, original.id);
+        assert_eq!(text, saved);
+
+        let save = |snapshot| library.save_bot_edit(snapshot, &saved, "Renamed", "", "", "Edited");
+        assert_eq!(save(&original).unwrap_err().to_string(), EDIT_CONFLICT);
+        // Even if the creation timestamps coincide, only the new registration may save.
+        let mut same_details = current.clone();
+        same_details.id.clone_from(&original.id);
+        assert_eq!(save(&same_details).unwrap_err().to_string(), EDIT_CONFLICT);
+        assert_eq!(library.bots().unwrap(), [replacement]);
+        assert_eq!(library.bot_soul(&bot.name).unwrap(), saved);
+        assert_eq!(save(&current).unwrap().display_name, "Renamed");
+        assert_eq!(library.bot_soul(&bot.name).unwrap(), "Edited");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_instruction_write_restores_the_bot_details() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::open(root.path()).unwrap();
+        let bot = library.create_bot("Helper", "", "Original", "").unwrap();
+        let (original, saved) = library.bot_edit_snapshot(&bot.name).unwrap();
+        let save = || library.save_bot_edit(&original, &saved, "Changed", "", "", "Edited");
+        let home = library.bot_profile(&bot.name).unwrap();
+        let permissions = fs::metadata(&home).unwrap().permissions();
+        let read_only = fs::Permissions::from_mode(permissions.mode() & !0o222);
+        fs::set_permissions(&home, read_only).unwrap();
+        // Privileged runners may still write to a read-only directory.
+        let can_write = tempfile::NamedTempFile::new_in(&home).is_ok();
+        let result = save();
+        fs::set_permissions(&home, permissions).unwrap();
+        if can_write {
+            assert!(result.is_ok());
+            return;
+        }
+        let error = result.unwrap_err();
+        let cause = error.downcast_ref::<std::io::Error>().unwrap();
+        assert_eq!(cause.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(library.bots().unwrap(), [bot]);
+        assert_eq!(library.bot_soul(&bot.name).unwrap(), saved);
+        assert_eq!(save().unwrap().display_name, "Changed");
         assert_eq!(library.bot_soul(&bot.name).unwrap(), "Edited");
     }
 
