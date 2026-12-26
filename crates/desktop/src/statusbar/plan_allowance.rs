@@ -22,20 +22,6 @@ pub(crate) enum Action {
     Checked(u64, Result<Reading, String>),
 }
 
-impl crate::Mercury {
-    pub(crate) fn local_plan_account(&self) -> Option<String> {
-        (self.has_plan() && !self.chat.is_remote()).then(mercury_engine::accounts::plan_allowance::account).flatten()
-    }
-
-    pub(crate) fn accept_plan_limit(&mut self, frame: &serde_json::Value) {
-        if crate::remote::frame_generation(frame, self.chat.generation) < self.chat.generation { return; }
-        if let Ok(limit) = serde_json::from_value(frame["payload"].clone()) {
-            let account = self.local_plan_account();
-            self.statusbar.allowance.turn_limit(limit, account.as_deref());
-        }
-    }
-}
-
 impl State {
     pub fn loading(&self) -> bool { self.loading }
 
@@ -44,7 +30,7 @@ impl State {
     }
 
     /// A turn refusal supersedes any outstanding check. It does not tell us a percentage.
-    fn turn_limit(&mut self, limit: TurnLimit, account: Option<&str>) {
+    pub(crate) fn turn_limit(&mut self, limit: TurnLimit, account: Option<&str>) {
         self.follow(account);
         if !account.is_some_and(|id| limit.matches(id)) { return; }
         self.request = self.request.wrapping_add(1);

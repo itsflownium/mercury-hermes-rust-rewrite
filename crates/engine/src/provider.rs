@@ -1902,11 +1902,10 @@ impl Provider {
     /// Only an actual model response can report a limit. A local cooldown may instead
     /// have come from a temporary outage with Retry-After.
     fn plan_limit(&self, kind: FailureKind, credential: &RequestCredential) -> Option<crate::accounts::plan_allowance::TurnLimit> {
-        use crate::accounts::plan_allowance;
-        let saved = self.unresolved.as_ref()?;
-        (matches!(kind, FailureKind::RateLimit | FailureKind::Quota)
-            && plan_allowance::applies(&saved.base_url, &saved.api_key))
-            .then(|| plan_allowance::TurnLimit::new(&credential.identity()))
+        if !matches!(kind, FailureKind::RateLimit | FailureKind::Quota) {
+            return None;
+        }
+        crate::accounts::turn_limit(self.unresolved.as_ref()?, credential)
     }
 
     pub(crate) fn cooldown_identity(&self) -> [u8; 32] {
