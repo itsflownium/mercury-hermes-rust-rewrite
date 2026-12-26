@@ -175,9 +175,13 @@ fn legacy_result(result: &str, session: &Path) -> Option<Result<(String, Value)>
         return None;
     }
     let mut value: Value = serde_json::from_str(result).ok()?;
-    let raw = if value["truncated"] == true { value.get_mut("result")? } else { &mut value };
+    let truncated = value["truncated"] == true;
+    let raw = if truncated { value.get_mut("result")? } else { &mut value };
     if !has_media(raw) {
         return None;
+    }
+    if truncated {
+        raw["content"].as_array_mut()?.insert(0, json!({"type":"text","text":"The saved tool result was truncated."}));
     }
     let replay = |raw: &Value| -> Result<_> {
         let (summary, content) = ToolContent::capture(raw, session, &ProfileSettings::default())?;
@@ -336,10 +340,10 @@ mod tests {
             context: String::new(), model: "m".into(), status: Status::Complete,
             entries: vec![
                 Entry::Assistant { continuation: None, text: String::new(), calls: vec![call("a"), call("b")] },
-                result("a", json!({"content":[
+                result("a", json!({"truncated":true,"result":{"content":[
                     {"type":"text","text":"Receipt 42"},
                     {"type":"resource","resource":{"mimeType":"application/pdf","blob":blob}}
-                ],"structuredContent":{"total":17}})),
+                ],"structuredContent":{"total":17}}})),
                 result("b", json!({"truncated":true,"result":{"content":[
                     {"type":"resource","resource":{"mimeType":"application/pdf","blob":blob}},
                     {"type":"image","mimeType":"image/png","data":"clipped!"},
@@ -349,15 +353,20 @@ mod tests {
             ],
         });
         let messages = crate::provider::messages(&history, home.path()).unwrap();
+        assert_eq!(messages[3]["tool_media"]["parts"][0]["text"], "The saved tool result was truncated.");
         assert_eq!(messages[4]["tool_media"]["is_error"], true);
-        assert_eq!(messages[4]["tool_media"]["parts"][1]["text"], "Scan cut short");
+        assert_eq!(messages[4]["tool_media"]["parts"][2]["text"], "Scan cut short");
         let chat = chat_messages(messages);
         let summary = |i: usize| serde_json::from_str::<Value>(chat[i]["content"].as_str().unwrap()).unwrap();
         assert_eq!(chat[3]["tool_call_id"], "a");
-        assert_eq!(summary(3)["content"], json!(["Receipt 42", "[application/pdf attachment]", r#"{"total":17}"#]));
+        assert_eq!(summary(3)["isError"], false);
+        assert_eq!(summary(3)["content"], json!([
+            "The saved tool result was truncated.", "Receipt 42", "[application/pdf attachment]", r#"{"total":17}"#
+        ]));
         assert_eq!(chat[4]["tool_call_id"], "b");
         assert_eq!(summary(4), json!({"content":[
-            "The saved tool attachment is unavailable.", "Scan cut short", r#"{"page":2}"#
+            "The saved tool attachment is unavailable.", "The saved tool result was truncated.",
+            "Scan cut short", r#"{"page":2}"#
         ],"isError":true}));
         assert_eq!(chat.len(), 7, "only the intact result adds a media message");
         assert_eq!(chat[6]["content"], "Done", "media stays with its own tool batch");
