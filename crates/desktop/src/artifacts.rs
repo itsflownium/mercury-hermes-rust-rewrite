@@ -170,6 +170,7 @@ impl Artifacts {
             return Task::none();
         }
         let Some(library) = library else {
+            self.requested = None;
             self.error = Some(tr("Artifacts failed to load: chat library is unavailable.").to_owned());
             return Task::none();
         };
@@ -239,7 +240,10 @@ impl Artifacts {
                     return self.update(Message::Open(id), library, live);
                 }
             }
-            Err(error) => self.error = Some(crate::tr_format!("Artifacts failed to load: {error}", "无法加载产物：{error}", "無法載入成果：{error}")),
+            Err(error) => {
+                self.requested = None;
+                self.error = Some(crate::tr_format!("Artifacts failed to load: {error}", "无法加载产物：{error}", "無法載入成果：{error}"));
+            }
         }
         (Task::none(), None)
     }

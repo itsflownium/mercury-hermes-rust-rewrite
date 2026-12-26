@@ -147,6 +147,36 @@ async fn check_queued_library_snapshot(app: &mut crate::Mercury) {
         calls: vec![],
     });
     app.running = true;
+    // An unavailable library or a failed scan must not consume a completion.
+    app.history = committed.clone();
+    app.artifacts.requested = None;
+    let library = app.library.take();
+    let unavailable = on_snapshot(app, &committed, true);
+    assert!(iced_runtime::task::into_stream(unavailable).is_none());
+    assert!(app.artifacts.error.is_some());
+    app.library = library;
+    for failure in [true, false] {
+        let task = on_snapshot(app, &committed, true);
+        let mut stream = iced_runtime::task::into_stream(task).unwrap();
+        let Some(iced_runtime::Action::Output(crate::Message::Artifacts(message))) =
+            stream.next().await
+        else {
+            panic!("no retry for the same snapshot");
+        };
+        let loaded = if failure {
+            Message::Loaded(
+                app.artifacts.generation,
+                RefreshKind::Turn,
+                Err("fixture".into()),
+            )
+        } else {
+            message
+        };
+        let _ = app.artifacts.update(loaded, app.library.clone(), None);
+        assert_eq!(app.artifacts.error.is_some(), failure);
+    }
+    let unchanged = on_snapshot(app, &committed, true);
+    assert!(iced_runtime::task::into_stream(unchanged).is_none());
     for with_tail in [false, true] {
         // message.complete may already have updated the old live turn's status.
         app.history = committed.clone();
