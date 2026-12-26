@@ -1,5 +1,6 @@
 use super::{ModelResponse, Protocol, Provider, ProviderFailure, RequestFormat, Url, Value,
-    anthropic_body, json, provider_error, responses_body_aliased, retry_after, transient};
+    anthropic_body, failed_usage, json, provider_error, responses_body_aliased, retry_after, transient};
+use crate::usage::tokens::{Meter, Usage};
 use anyhow::{Context, Result, ensure};
 use reqwest::Response;
 use std::time::Duration;
@@ -23,33 +24,21 @@ impl Provider {
         self.apply_generation_options(&mut json!({}))
     }
 
+    /// Every reply is metered before its content is checked: a rejected answer was still billed.
     pub(crate) async fn complete_json(
         &self,
         system: &str,
         input: &str,
         name: &str,
         schema: &Value,
+        meter: &Meter,
     ) -> Result<Value> {
-        self.complete_json_with_usage(system, input, name, schema)
-            .await
-            .map(|(value, _)| value)
-    }
-
-    /// The structured reply plus the token usage the provider reported. `None` means the reply
-    /// carried no usage at all — distinct from a provider that reports zero tokens.
-    pub(crate) async fn complete_json_with_usage(
-        &self,
-        system: &str,
-        input: &str,
-        name: &str,
-        schema: &Value,
-    ) -> Result<(Value, Option<crate::usage::Usage>)> {
         let model = self.config.model.trim();
         let messages = vec![
             json!({"role":"system","content":system}),
             json!({"role":"user","content":input}),
         ];
-        let (content, usage) = match self.protocol {
+        let content = match self.protocol {
             Protocol::OpenAi => {
                 let mut body = json!({
                     "model":model, "messages":messages,
@@ -59,6 +48,7 @@ impl Provider {
                 });
                 self.apply_generation_options(&mut body)?;
                 let (reply, _) = self.request_json(&self.endpoint, &mut body, None, RESPONSE_BYTES).await?;
+                meter.add(Usage::chat(&reply["usage"]));
                 let choice = &reply["choices"][0];
                 ensure!(
                     choice["finish_reason"]
@@ -66,13 +56,10 @@ impl Provider {
                         .is_none_or(|reason| reason == "stop"),
                     "Provider did not complete the structured response"
                 );
-                (
-                    choice["message"]["content"]
-                        .as_str()
-                        .context("Missing structured completion content")?
-                        .to_owned(),
-                    crate::usage::Usage::chat(&reply["usage"]),
-                )
+                choice["message"]["content"]
+                    .as_str()
+                    .context("Missing structured completion content")?
+                    .to_owned()
             }
             Protocol::Anthropic => {
                 let mut body = anthropic_body(model, messages, &[])?;
@@ -80,24 +67,18 @@ impl Provider {
                 body["output_config"] = json!({"format":{"type":"json_schema","schema":schema}});
                 self.apply_generation_options(&mut body)?;
                 let (reply, _) = self.request_json(&self.endpoint, &mut body, None, RESPONSE_BYTES).await?;
+                meter.add(Usage::anthropic(&reply["usage"]));
                 ensure!(
                     reply["stop_reason"] == "end_turn",
                     "Provider did not complete the structured response"
                 );
-                (
-                    reply["content"]
-                        .as_array()
-                        .context("Missing structured completion content")?
-                        .iter()
-                        .filter(|block| block["type"] == "text")
-                        .filter_map(|block| block["text"].as_str())
-                        .collect::<String>(),
-                    reply.get("usage").map(|reported| {
-                        let mut usage = crate::usage::Usage::default();
-                        usage.update_anthropic(reported);
-                        usage
-                    }),
-                )
+                reply["content"]
+                    .as_array()
+                    .context("Missing structured completion content")?
+                    .iter()
+                    .filter(|block| block["type"] == "text")
+                    .filter_map(|block| block["text"].as_str())
+                    .collect::<String>()
             }
             Protocol::Responses => {
                 let mut body = responses_body_aliased(model, messages, &[], self.aliases_reserved_tools());
@@ -108,18 +89,16 @@ impl Provider {
                 let (output, _) = self.request_stream(&mut body, None, false, Some(INFERENCE_TIMEOUT), false, |delta| {
                     content.push_str(delta);
                     Ok(())
-                }).await?;
+                }).await.inspect_err(|error| meter.add(failed_usage(error)))?;
+                meter.add(output.usage);
                 ensure!(
                     output.calls.is_empty(),
                     "Unexpected structured completion tool call"
                 );
-                (content, output.usage)
+                content
             }
         };
-        Ok((
-            serde_json::from_str(&content).context("Invalid structured completion JSON")?,
-            usage,
-        ))
+        serde_json::from_str(&content).context("Invalid structured completion JSON")
     }
 
     pub(crate) async fn complete_json_with_tool(
