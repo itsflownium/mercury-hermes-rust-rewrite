@@ -640,21 +640,23 @@ fn interrupted() -> (tempfile::TempDir, DelegationControls, Progress) {
 }
 
 #[test]
-fn reopening_an_old_failed_continuation_clears_the_stale_recovery_flag() {
+fn reopening_an_old_ledger_only_corrects_failed_continuations() {
     let (root, ledger, mut row) = interrupted();
     drop(ledger);
-    row.status = "failed".into();
     let saved = row.recovery.as_mut().unwrap();
     saved.attempts = 1;
     saved.recovered = true;
     let path = root.path().join("delegations.json");
-    fs::write(path, json!({"child": row}).to_string()).unwrap();
-    let ledger = DelegationControls::open(root.path()).unwrap();
-    let result = outcome(&ledger.list(None)[0]);
-    assert_eq!(result["status"], "failed");
-    assert_eq!(result["recovered"], false);
-    assert_eq!(result["resume_attempts"], 1);
-    assert!(ledger.candidates().is_empty());
+    for status in ["failed", "completed", "interrupted"] {
+        row.status = status.into();
+        fs::write(&path, json!({"child": row}).to_string()).unwrap();
+        let ledger = DelegationControls::open(root.path()).unwrap();
+        let result = outcome(&ledger.list(None)[0]);
+        assert_eq!(result["status"], status);
+        assert_eq!(result["recovered"], status != "failed", "{status}");
+        assert_eq!(result["resume_attempts"], 1);
+        assert!(ledger.candidates().is_empty());
+    }
 }
 
 #[test]
@@ -665,6 +667,8 @@ fn losing_a_background_save_keeps_the_pending_recovery_warning() {
     assert_eq!(outcome(&job)["recovered"], false);
     drop(ledger);
 
+    // open synchronously rewrites the queued attempt as interrupted. Its warning
+    // names the recovery rewrite, unlike the later ordinary save error.
     let blocked = no_room(root.path());
     let ledger = DelegationControls::open(root.path()).unwrap();
     blocked.release();
@@ -678,7 +682,7 @@ fn losing_a_background_save_keeps_the_pending_recovery_warning() {
     let blocked = no_room(root.path());
     let failure = ledger.finish(retry);
     blocked.release();
-    assert!(failure.is_err());
+    assert_eq!(failure.unwrap_err().to_string(), "Could not save conversation delegations");
     let warning = ledger.take_storage_warning().unwrap();
     assert!(warning.starts_with("Could not save the recovered conversation delegations."));
     assert!(ledger.take_storage_warning().is_none());
