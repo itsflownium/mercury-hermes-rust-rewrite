@@ -509,6 +509,8 @@ async fn nous_qwen_send_approve_stream_and_reopen() {
 }
 
 mod profile_environment;
+#[cfg(feature = "moa")]
+mod mixture_tests;
 #[cfg(feature = "onboarding-guide")]
 mod onboarding_guide_tests;
 #[path = "interaction_tests/isolation_tests.rs"]

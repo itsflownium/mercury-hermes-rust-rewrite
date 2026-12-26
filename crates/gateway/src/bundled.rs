@@ -27,6 +27,10 @@ fn configure_optional_plugins(config: &mut GatewayConfig) {
     {
         config.peer_adapter = Some(mercury_a2a_plugin::load);
     }
+    #[cfg(feature = "moa")]
+    {
+        config.mixture_plugin = Some(|home, text, stop| Box::pin(mercury_moa_plugin::chat(home, text, stop)));
+    }
     #[cfg(feature = "optimization")]
     {
         config.optimization_plugin = Some(mercury_gateway_core::OptimizationPlugin {
@@ -34,7 +38,7 @@ fn configure_optional_plugins(config: &mut GatewayConfig) {
             prepare_summary: mercury_optimization_plugin::prepare_summary,
         });
     }
-    #[cfg(not(any(feature = "optimization", feature = "a2a")))]
+    #[cfg(not(any(feature = "optimization", feature = "a2a", feature = "moa")))]
     let _ = config;
 }
 
