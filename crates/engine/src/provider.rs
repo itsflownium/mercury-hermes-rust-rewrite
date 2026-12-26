@@ -1204,6 +1204,10 @@ impl std::fmt::Display for ProviderFailure {
 }
 impl std::error::Error for ProviderFailure {}
 
+pub(crate) fn is_persistent_model(model: &str) -> bool {
+    responses_reasoning::persistent_model(model)
+}
+
 pub(crate) fn messages_have_pdf(messages: &[Value]) -> bool {
     messages.iter().any(|message| message["tool_media"]["parts"].as_array().is_some_and(|parts|
         parts.iter().any(|part| part["mime"] == "application/pdf")))
@@ -2510,9 +2514,7 @@ impl Provider {
         ensure!(bytes.len() <= 65_536, "OpenCode Go usage response exceeded the maximum size");
         let value: Value = serde_json::from_slice(&bytes)
             .context("OpenCode Go returned an invalid usage response")?;
-        let usage = value.get("usage").unwrap_or(&value);
-        serde_json::from_value(usage.clone())
-            .context("OpenCode Go returned an invalid usage response")
+        crate::models::GoUsage::from_response(&value)
     }
 
     /// Send one authenticated read. A managed sign-in is renewed once if its token is rejected.
