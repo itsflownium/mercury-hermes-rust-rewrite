@@ -566,7 +566,14 @@ pub(crate) fn conversation_messages(history: &History, directory: &std::path::Pa
                         let Some(slot) = batch.slot(id) else { continue };
                         Some(slot)
                     } else { None };
-                    let message = crate::tool_media::replay_message(id, name, result, content.as_ref(), directory)?;
+                    let mut message = json!({"role":"tool","tool_call_id":id,"content":result});
+                    if let Some(content) = content {
+                        message["tool_media"] = content.parts(directory)?;
+                    } else if let Some(legacy) = crate::tool_media::legacy_parts(name, result, directory) {
+                        let (summary, parts) = legacy?;
+                        message["content"] = Value::String(summary);
+                        message["tool_media"] = parts;
+                    }
                     match slot {
                         Some(slot) => *slot = Some(message),
                         None => messages.push(message),

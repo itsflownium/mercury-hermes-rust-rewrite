@@ -152,25 +152,10 @@ impl ToolContent {
     }
 }
 
-pub(crate) fn replay_message(
-    id: &str,
-    name: &str,
-    result: &str,
-    content: Option<&ToolContent>,
-    session: &Path,
-) -> Result<Value> {
-    let mut message = json!({"role":"tool","tool_call_id":id,"content":result});
-    if let Some(content) = content {
-        message["tool_media"] = content.parts(session)?;
-    } else if name.contains("__") && let Some(legacy) = legacy_result(result, session) {
-        let (summary, parts) = legacy?;
-        message["content"] = Value::String(summary);
-        message["tool_media"] = parts;
+pub(crate) fn legacy_parts(name: &str, result: &str, session: &Path) -> Option<Result<(String, Value)>> {
+    if !name.contains("__") {
+        return None;
     }
-    Ok(message)
-}
-
-fn legacy_result(result: &str, session: &Path) -> Option<Result<(String, Value)>> {
     if !result.contains("\"mimeType\"") {
         return None;
     }
@@ -321,7 +306,7 @@ mod tests {
         let responses = provider_parts(&data, Protocol::Responses);
         assert_eq!(responses[1]["type"], "input_file");
         assert_eq!(responses[1]["file_data"], format!("data:application/pdf;base64,{}", STANDARD.encode(pdf)));
-        assert_eq!(legacy_result(&raw.to_string(), home.path()).unwrap().unwrap().1, data);
+        assert_eq!(legacy_parts("fixture__media", &raw.to_string(), home.path()).unwrap().unwrap().1, data);
     }
 
     #[test]
