@@ -816,18 +816,19 @@ async fn scheduled_topic_confirmation_survives_a_restart_and_late_retry() {
     driver.sent().await.finish(confirmed("setup-receipt"));
 
     let scheduler = &owner.shared.scheduler;
-    let now = chrono::Utc::now();
+    // Make a one-shot job due now without waiting a minute or claiming it manually.
+    let created = chrono::Utc::now() - chrono::Duration::seconds(61);
     let job = scheduler.create(Draft {
         name: "Topic report".into(),
         prompt: "scheduled report".into(),
         deliver: format!("channel:{route}"),
-        paused: true,
+        schedule: "in 1m".into(),
         ..Draft::default()
-    }, now).unwrap();
-    let claim = scheduler.claim_gateway_now(&job.id, "report-once", now).unwrap();
+    }, created).unwrap();
     owner.shared.scheduler_notify.notify_one();
-    let id = store::key("notification", &("cron", &claim.run.id)).unwrap();
     let sent = driver.sent().await;
+    let run = scheduler.runs(&job.id).unwrap().remove(0);
+    let id = store::key("notification", &("cron", &run.id)).unwrap();
     assert_eq!(sent.attempt.delivery_id, id);
     assert_eq!(sent.attempt.payload.room, room);
     assert_eq!(reply(&sent.attempt), "answer scheduled report");
@@ -849,6 +850,9 @@ async fn scheduled_topic_confirmation_survives_a_restart_and_late_retry() {
     let current = driver.ready().await;
     let retry = DeliveryResult::Retryable { after: Duration::ZERO, scope: RetryScope::Part };
     assert!(!current.reconcile_delivery(pending, retry).await.unwrap());
+    owner.shared.scheduler_notify.notify_one();
+    assert!(timeout(Duration::from_millis(250), driver.sent.recv()).await.is_err(),
+        "a stale retry sent a confirmed report again");
     assert!(current.uncertain_deliveries().await.unwrap().is_empty());
     let state = owner.messaging_status().await.unwrap();
     let part = delivery(&state, &id, 0).unwrap();
@@ -858,15 +862,15 @@ async fn scheduled_topic_confirmation_survives_a_restart_and_late_retry() {
     assert_eq!(part["route"], route);
     let runs = owner.shared.scheduler.runs(&job.id).unwrap();
     assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].id, claim.run.id);
+    assert_eq!(runs[0].id, run.id);
     assert_eq!(runs[0].status, RunStatus::Completed);
     let checkpoint = runs[0].delivery.as_ref().unwrap();
     assert_eq!(checkpoint.status, DeliveryStatus::Queued);
     assert_eq!(checkpoint.intent_id.as_deref(), Some(id.as_str()));
     assert_eq!(checkpoint.route, route);
+    owner.shutdown().await.unwrap();
     assert!(driver.sent.try_recv().is_err());
     assert_eq!(model.requests().len(), 2, "one route setup and one scheduled run");
-    owner.shutdown().await.unwrap();
 }
 
 #[tokio::test]
