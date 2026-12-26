@@ -531,16 +531,19 @@ mod tests {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-        assert_eq!(read_billing(&origin, "owner").await.unwrap(), (200, b"{\"balanceUsd\":\"1\"}".to_vec()));
-        assert_eq!(read_billing(&origin, "member").await.unwrap().0, 403);
-        assert_eq!(read_billing(&origin, "moved").await.unwrap().0, 302, "the bearer never follows a redirect");
-        assert!(read_billing(&origin, "large").await.unwrap_err().to_string().contains("size limit"));
+        let canceled = read_billing(&origin, "disabled", || false).await.unwrap_err();
+        assert_eq!(canceled.to_string(), "Portal billing request canceled.");
+        assert!(requests.try_recv().is_err());
+        assert_eq!(read_billing(&origin, "owner", || true).await.unwrap(), (200, b"{\"balanceUsd\":\"1\"}".to_vec()));
+        assert_eq!(read_billing(&origin, "member", || true).await.unwrap().0, 403);
+        assert_eq!(read_billing(&origin, "moved", || true).await.unwrap().0, 302, "the bearer never follows a redirect");
+        assert!(read_billing(&origin, "large", || true).await.unwrap_err().to_string().contains("size limit"));
         for bearer in ["owner", "member", "moved", "large"] {
             assert_eq!(requests.recv().await.unwrap(), ("GET".into(), "/api/billing/state".into(), format!("Bearer {bearer}")));
         }
         assert!(requests.try_recv().is_err(), "one request per read");
         server.abort();
-        let error = read_billing("http://127.0.0.1:1", "secret-bearer").await.unwrap_err();
+        let error = read_billing("http://127.0.0.1:1", "secret-bearer", || true).await.unwrap_err();
         assert!(!format!("{error:#}").contains("secret-bearer"));
     }
 
@@ -584,12 +587,19 @@ pub fn account_identity() -> Option<String> {
 /// The stock desktop resolves billing on the Portal origin, independently of
 /// the chosen inference provider. This only reads; the optional billing plugin interprets the reply.
 pub async fn billing_state() -> Result<BillingReply> {
+    billing_state_if(|| true).await
+}
+
+/// Credential lookup can wait on a refresh. Recheck the caller's profile choice before the GET.
+pub async fn billing_state_if(enabled: impl Fn() -> bool) -> Result<BillingReply> {
+    ensure!(enabled(), "Portal billing request canceled.");
     let token = credentials().await?;
-    let (status, body) = read_billing(PORTAL, &token.access_token).await?;
+    let (status, body) = read_billing(PORTAL, &token.access_token, enabled).await?;
     Ok(BillingReply { account: token.grant(), status, body })
 }
 
-async fn read_billing(origin: &str, bearer: &str) -> Result<(u16, Vec<u8>)> {
+async fn read_billing(origin: &str, bearer: &str, enabled: impl FnOnce() -> bool) -> Result<(u16, Vec<u8>)> {
+    ensure!(enabled(), "Portal billing request canceled.");
     let mut response = client()?.get(format!("{origin}/api/billing/state"))
         .bearer_auth(bearer).header("Accept", "application/json").send().await
         .map_err(|error| crate::privacy::redacted_request_error("Could not load Portal billing", error, &[bearer]))?;

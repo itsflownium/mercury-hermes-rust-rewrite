@@ -31,13 +31,14 @@ pub(super) enum View {
 
 impl View {
     /// Where Usage leads: account billing, or the model page with its usage meters without the plugin.
-    pub(super) fn usage() -> Self {
-        if super::billing_plugin::AVAILABLE { Self::Billing } else { Self::Models }
+    pub(super) fn usage(app: &Mercury) -> Self {
+        if app.billing.enabled() { Self::Billing } else { Self::Models }
     }
 }
 
 /// The settings button restores the selected page without a SettingsView message.
 pub(super) fn reopen(app: &mut Mercury) -> iced::Task<Message> {
+    super::billing::sync(app);
     app.portal_connected = mercury_engine::portal::is_available();
     if app.settings_view == View::Billing {
         return super::billing::update(app, super::billing::Action::Refresh);
@@ -258,7 +259,11 @@ fn navigation<'a>(app: &'a Mercury, view: View, importing: bool) -> Element<'a, 
         (View::Notifications, "Notifications", "bell", "approval needed response ready turn failed mute sounds"),
         #[cfg(feature = "portal-billing")]
         (View::Billing, "Billing", "card", "account credit balance spending payment method"),
-    ] { nav = push(nav, glyph, name, keywords, !importing && view == page, false, Message::SettingsView(page)); }
+    ] {
+        if page != View::Billing || app.billing.enabled() {
+            nav = push(nav, glyph, name, keywords, !importing && view == page, false, Message::SettingsView(page));
+        }
+    }
     let providers = matches!(view, View::Accounts | View::ApiKeys | View::CustomEndpoints);
     // While its pages are listed beneath it, the selected page carries the highlight, not the group.
     nav = push(nav, "bolt", "Providers", "accounts api keys custom endpoints", false, false, Message::SettingsView(View::Accounts));
@@ -471,6 +476,15 @@ fn accounts(app: &Mercury) -> Element<'_, Message> {
         );
     }
     content = content.push(Space::new().height(10));
+    #[cfg(feature = "portal-billing")]
+    if app.library.is_some() {
+        content = content.push(card_row(
+            tr("Show Portal billing and free-tier offers"),
+            tr("Show your balance, billing shortcuts and free-tier sign-in prompts in this profile."),
+            switch(app.billing.enabled(), |on| Message::Billing(super::billing::Action::SetEnabled(on)), app.dark),
+            app.dark,
+        ));
+    }
     content = content.push(super::accounts::view(app));
     if connected {
         content=content.push(button(text(if app.models.disconnecting {tr("Disconnecting…")} else {tr("Disconnect Nous Portal")}).size(12)).on_press_maybe((!app.running && !app.models.disconnecting).then_some(Message::Models(super::models::Action::Disconnect))).padding([7,10]).style(button::text));
