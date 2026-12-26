@@ -818,6 +818,19 @@ fn plain_assistant_text_does_not_spend_another_round_of_tool_budget() {
 }
 
 #[tokio::test]
+async fn plan_allowance_forwards_the_childs_limit_without_forwarding_its_reply() {
+    let (tx, child) = async_channel::unbounded();
+    let (updates, parent) = async_channel::unbounded();
+    tx.send(Event::PlanLimit(crate::accounts::plan_allowance::TurnLimit::new("child-account"))).await.unwrap();
+    tx.send(Event::Text("fallback reply".into())).await.unwrap();
+    drop(tx);
+    forward_child_events(child, Some(updates), Progress::default(), 0).await;
+    let Event::PlanLimit(limit) = parent.try_recv().unwrap() else { panic!("expected a limit") };
+    assert!(limit.matches("child-account") && !limit.matches("different-account"));
+    assert!(parent.is_empty());
+}
+
+#[tokio::test]
 async fn progress_adds_current_calls_to_the_prior_count_without_double_counting_snapshots() {
     let (tx, snapshots) = async_channel::unbounded();
     let (updates, rx) = async_channel::unbounded();

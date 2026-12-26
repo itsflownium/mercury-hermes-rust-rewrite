@@ -523,7 +523,9 @@ async fn forward_child_events(
                 live.updated_at = now();
                 if let Some(events) = &events { let _ = events.send(Event::Subagent(live.clone())).await; }
             },
-            Event::Text(_) | Event::Warning(_) | Event::Subagent(_) | Event::MemoryRecall(_) | Event::Usage(_) | Event::PlanLimit(_) | Event::Clarification { .. } | Event::Correction { .. } => {}
+            // A delegated request can exhaust the same plan before its fallback answers.
+            Event::PlanLimit(_) => if let Some(events) = &events { let _ = events.send(event).await; },
+            Event::Text(_) | Event::Warning(_) | Event::Subagent(_) | Event::MemoryRecall(_) | Event::Usage(_) | Event::Clarification { .. } | Event::Correction { .. } => {}
         }
     }
 }
