@@ -15,12 +15,19 @@ case "$(uname -s)-$(uname -m)" in
   *) echo "No pinned Python runtime for $(uname -s)-$(uname -m)" >&2; exit 1 ;;
 esac
 root="$PWD/target/python-runtime/$version-$triple"
+# The stamp of the installed packages: a copy of the pin file they came from.
+stamp="$root/python-packages.lock"
+# verify <file> <sha256>: stop when a download is not the pinned one.
+verify() {
+  actual=$( (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1)
+  [ "$actual" = "$2" ] || { echo "Checksum mismatch for ${1##*/}" >&2; exit 1; }
+}
 if [ ! -x "$root/python/bin/python3" ]; then
   archive="cpython-$version+$release-$triple-install_only_stripped.tar.gz"
   mkdir -p "$root"
+  rm -f "$stamp"
   curl -fsSL --retry 3 -o "$root/$archive" "https://github.com/astral-sh/python-build-standalone/releases/download/$release/$archive"
-  actual=$( (sha256sum "$root/$archive" 2>/dev/null || shasum -a 256 "$root/$archive") | cut -d' ' -f1)
-  [ "$actual" = "$sha" ] || { echo "Checksum mismatch for $archive" >&2; exit 1; }
+  verify "$root/$archive" "$sha"
   tar -xzf "$root/$archive" -C "$root"
 fi
 python="$root/python/bin/python3"
@@ -32,6 +39,30 @@ if [ "$(uname -s)" = Darwin ]; then
     install_name_tool -id "@rpath/libpython$pyver.dylib" "$library"
     codesign --force --sign - "$library"
   fi
+fi
+# The Python packages that the runtime ships, installed into its site-packages from pinned wheels.
+pins=scripts/python-runtime-packages.lock
+if ! cmp -s "$pins" "$stamp"; then
+  rm -rf "$stamp" "$root/wheels"
+  mkdir -p "$root/wheels"
+  packages=
+  # The test of $target also reads a last line that has no newline.
+  while read -r target digest url || [ -n "$target" ]; do
+    case $target in any | "$triple") ;; *) continue ;; esac
+    file=${url##*/}
+    curl -fsSL --retry 3 -o "$root/wheels/$file" "$url"
+    verify "$root/wheels/$file" "$digest"
+    rest=${file#*-}
+    packages="$packages ${file%%-*}==${rest%%-*}"
+  done < "$pins"
+  # No network from here. These packages add no .pyc (-B, --no-compile). Packages are named, not
+  # given as files, so pip records no path of this build folder in them.
+  # shellcheck disable=SC2086 # one argument for each package
+  "$python" -I -B -m pip install --isolated --quiet --disable-pip-version-check --no-cache-dir \
+    --no-index --no-deps --no-compile --force-reinstall --find-links "$root/wheels" $packages >&2
+  "$python" -I -B -m pip check --disable-pip-version-check >&2
+  rm -rf "$root/wheels"
+  cp "$pins" "$stamp"
 fi
 cat > "$root/pyo3-config.txt" <<CONFIG
 implementation=CPython

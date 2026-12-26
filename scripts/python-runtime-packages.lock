@@ -1,0 +1,12 @@
+# The Python packages that the bundled runtime ships. python-runtime.sh and python-runtime.ps1
+# read this file, check each download against its SHA-256 and install the wheels into the runtime.
+# Versions: the ones that the upstream agent locks at commit ce0bcaef. Move all of them together.
+# Wheels are built for CPython 3.14: a new Python minor needs new pydantic-core wheels.
+# Columns: target (a runtime triple, or "any"), SHA-256, URL.
+any f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0 https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl
+any 653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc https://files.pythonhosted.org/packages/8a/8c/824a686c4ba815ddb0722f9e66272088bccd4e1ae1d2f7015375e4a4fc7f/pydantic-2.14.4-py3-none-any.whl
+aarch64-apple-darwin e8fe516a4b3b06e4ff83b9adee4a786d28a617e5fb5fe90bda49fb6f52a5ac19 https://files.pythonhosted.org/packages/5b/a6/5bc38ad74a5705bcfdf1fd4e2009a62638a45dc246e3b0fc8a86e8c9ff4b/pydantic_core-2.50.5-cp314-cp314-macosx_11_0_arm64.whl
+x86_64-unknown-linux-gnu 88b543705849d0c59343f97c38296dbf59eb7b3c9565bd4fe1ed638ba38da5ed https://files.pythonhosted.org/packages/79/e3/df03dc4e10c460d37dad8921ec9c6f177bc33d4f2da808d5ae4d8f11acfe/pydantic_core-2.50.5-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+x86_64-pc-windows-msvc 887424ba7c2145e97f131bc2cc73383a8c464d7bcd56eb98bbd941afb6868b95 https://files.pythonhosted.org/packages/bd/da/feb489c6252364355d1f314a284a542cd6788cebe83f9507d4af81c95f4a/pydantic_core-2.50.5-cp314-cp314-win_amd64.whl
+any 481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl
+any bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39 https://files.pythonhosted.org/packages/de/0c/ea2544850a7c135e15033a5c7a8e7211136184b7ae63e2239d557c2b3019/typing_inspection-0.4.5-py3-none-any.whl

@@ -31,6 +31,7 @@ python=$(cd "$app/Contents/Resources/python" && pwd -P)
 test -x "$host"
 # Python plugins run in the embedded CPython; it is the only interpreter, and only the host links it.
 "$host" --version | grep -q " $python\$" || { echo "mercury-python-host does not run the bundled Python" >&2; exit 1; }
+"$host" run "$root/scripts/check-runtime-packages.py"
 bridge="$app/Contents/Resources/whatsapp-bridge"
 modules="$bridge/node_modules"
 bridge_source="$root/crates/plugins/whatsapp/bridge"

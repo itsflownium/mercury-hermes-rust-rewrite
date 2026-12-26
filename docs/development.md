@@ -8,7 +8,7 @@ Run the smallest useful check for a local change and find the checks a pull requ
 
 ## Overview
 
-The [contributor guide](../CONTRIBUTING.md) starts with a local library test. Use the [maintainer map](maintainer-map.md) to find other focused tests and [Build from source](../README.md#build-from-source) for the platform dependencies and the bundled Python runtime. The pinned runtime is CPython 3.14. After the pin changes, run the runtime script again and export its new settings: settings from an earlier run still select the older interpreter.
+The [contributor guide](../CONTRIBUTING.md) starts with a local library test. Use the [maintainer map](maintainer-map.md) to find other focused tests and [Build from source](../README.md#build-from-source) for the platform dependencies and the bundled Python runtime. The pinned runtime is CPython 3.14. After the pin changes, run the runtime script again and export its new settings: settings from an earlier run still select the older interpreter. The script also installs the packages that [`python-runtime-packages.lock`](../scripts/python-runtime-packages.lock) pins, and checks each download against its SHA-256. Run it again when that file changes, or the package step and the `bundled_packages` test fail. They also fail on a runtime with a missing, extra or changed package, for example after you remove a pin: delete `target/python-runtime` and run the script again. To move a package, change its line for every target, with the SHA-256 that PyPI shows. A new Python minor version needs new `pydantic-core` wheels.
 
 ## Publish a group of tested ports
 

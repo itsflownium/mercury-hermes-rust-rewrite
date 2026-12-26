@@ -19,7 +19,7 @@ The engine starts the packaged `mercury-python-host` executable. The host owns P
 | `mercury-python-host run <script>` | Run a script with the embedded interpreter. |
 | `mercury-python-host --version` | Print the Python version and interpreter prefix for packaging diagnostics. |
 
-The package supplies the matching CPython runtime. In a debug build the host can use the interpreter selected at build time. Readiness requires a valid `initialize` reply after plugin loading.
+The package supplies the matching CPython runtime, with `pydantic` and the packages that it needs in its `site-packages` ([pins](../../scripts/python-runtime-packages.lock); each `.dist-info` folder holds the licence). A plugin's packages folder comes before them on the import path. In a debug build the host can use the interpreter selected at build time. Readiness requires a valid `initialize` reply after plugin loading.
 
 ## Process protocol
 

@@ -45,6 +45,8 @@ try {
     Get-ChildItem $prefix -File | Where-Object { $_.Name -match '^(python3\d*|vcruntime140(_1)?)\.dll$' } | Copy-Item -Destination $root
     $reported = & (Join-Path $root "mercury-python-host.exe") --version
     if ($LASTEXITCODE -ne 0 -or $reported -notmatch '\\Mercury\\python$') { throw "mercury-python-host does not run the bundled Python: $reported" }
+    & (Join-Path $root "mercury-python-host.exe") run scripts/check-runtime-packages.py
+    if ($LASTEXITCODE -ne 0) { throw "The packaged Python runtime lacks its pinned packages" }
     Copy-Item "assets/icon.ico" "$root/Mercury.ico"
     & $env:PYO3_PYTHON "scripts/reliquary-notices.py" stage "$root/Notices" "$root/Mercury.exe"
     if ($LASTEXITCODE -ne 0) { throw "Could not stage locked upstream licenses ($LASTEXITCODE)" }
