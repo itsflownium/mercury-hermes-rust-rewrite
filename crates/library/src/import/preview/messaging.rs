@@ -68,7 +68,7 @@ fn setting<'a>(block: &'a Yaml, field: &str) -> Option<&'a Yaml> {
 // Feishu and Lark share one package. Compare source settings in memory so
 // the single review row can name disagreements without exposing their values.
 fn routing_warning(key: &str, blocks: &[&Yaml]) -> String {
-    if key != "feishu" || blocks.len() < 2 { return String::new(); }
+    if key != "feishu" { return String::new(); }
     let mut differing = vec![];
     for field in ["account_id", "app_id", "domain", "home_channel"] {
         let mut values = blocks.iter()
