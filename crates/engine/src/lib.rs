@@ -121,6 +121,8 @@ pub enum Event {
     MemoryRecall(RecallStatus),
     /// A provider request finished and reported the tokens it used.
     Usage(usage::Record),
+    /// A saved ChatGPT sign-in hit a limit on a model request.
+    PlanLimit(accounts::plan_allowance::TurnLimit),
 }
 
 #[derive(Clone, Debug)]
@@ -1214,6 +1216,7 @@ impl Session {
                     }
                     continue 'round;
                 };
+                provider::report_plan_limit(reply.as_ref().err(), events);
                 if let Some(reason) = provider::RefitRequired::pending(&reply, streamed, retried) {
                     hosted_effects::check()?;
                     if let (Some(query), Some(handoff)) = (context_query, handoff.as_ref()) {
