@@ -566,13 +566,7 @@ pub(crate) fn conversation_messages(history: &History, directory: &std::path::Pa
                         let Some(slot) = batch.slot(id) else { continue };
                         Some(slot)
                     } else { None };
-                    let mut message = json!({"role":"tool","tool_call_id":id,"content":result});
-                    if let Some(content) = content {
-                        message["tool_media"] = content.parts(directory)?;
-                    } else if name.contains("__") && let Some(parts) = crate::tool_media::legacy_parts(result,directory) {
-                        message["content"] = json!("See the attached tool result.");
-                        message["tool_media"] = parts;
-                    }
+                    let message = crate::tool_media::replay_message(id, name, result, content.as_ref(), directory)?;
                     match slot {
                         Some(slot) => *slot = Some(message),
                         None => messages.push(message),

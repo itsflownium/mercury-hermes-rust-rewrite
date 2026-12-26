@@ -70,7 +70,6 @@
     "crates/engine/src/processes/pty.rs#approved_agent_pty_is_reattachable_only_by_its_owner": 29,
     "crates/engine/src/provider.rs#accept": 35,
     "crates/engine/src/provider.rs#apply_generation_options": 26,
-    "crates/engine/src/provider.rs#conversation_messages": 27,
     "crates/engine/src/provider.rs#model_request": 36,
     "crates/engine/src/provider.rs#stream_with_replay": 27,
     "crates/engine/src/shell/policy.rs#allowed_command": 34,
