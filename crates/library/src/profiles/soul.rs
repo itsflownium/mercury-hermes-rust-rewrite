@@ -153,60 +153,50 @@ mod tests {
         assert_eq!(library.bot_soul(&bot.name).unwrap(), "Edited");
     }
 
-    #[cfg(unix)]
+    #[cfg(any(windows, unix))]
     #[test]
-    fn a_failed_instruction_write_restores_the_bot_details() {
-        use std::os::unix::fs::PermissionsExt;
+    fn a_failed_instruction_replacement_restores_the_bot_details() {
         let root = tempfile::tempdir().unwrap();
         let library = Library::open(root.path()).unwrap();
         let bot = library.create_bot("Helper", "", "Original", "").unwrap();
         let (original, saved) = library.bot_edit_snapshot(&bot.name).unwrap();
         let save = || library.save_bot_edit(&original, &saved, "Changed", "", "", "Edited");
         let home = library.bot_profile(&bot.name).unwrap();
-        let permissions = fs::metadata(&home).unwrap().permissions();
-        let read_only = fs::Permissions::from_mode(permissions.mode() & !0o222);
-        fs::set_permissions(&home, read_only).unwrap();
-        // Privileged runners may still write to a read-only directory.
-        let can_write = tempfile::NamedTempFile::new_in(&home).is_ok();
-        let result = save();
-        fs::set_permissions(&home, permissions).unwrap();
-        if can_write {
-            assert!(result.is_ok());
-            return;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Allow the comparison read, but deny replacement until the handle closes.
+            let _held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(home.join("SOUL.md"))
+                .unwrap();
+            assert_eq!(library.bot_soul(&bot.name).unwrap(), saved);
+            let error = save().unwrap_err();
+            assert!(
+                error.downcast_ref::<tempfile::PersistError>().is_some(),
+                "{error:#}"
+            );
         }
-        let error = result.unwrap_err();
-        let cause = error.downcast_ref::<std::io::Error>().unwrap();
-        assert_eq!(cause.kind(), std::io::ErrorKind::PermissionDenied);
-        assert_eq!(library.bots().unwrap(), [bot]);
-        assert_eq!(library.bot_soul(&bot.name).unwrap(), saved);
-        assert_eq!(save().unwrap().display_name, "Changed");
-        assert_eq!(library.bot_soul(&bot.name).unwrap(), "Edited");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_failed_instruction_replacement_restores_the_bot_details() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let root = tempfile::tempdir().unwrap();
-        let library = Library::open(root.path()).unwrap();
-        let bot = library.create_bot("Helper", "", "Original", "").unwrap();
-        let (original, saved) = library.bot_edit_snapshot(&bot.name).unwrap();
-        // Allow the comparison read, but deny replacement until the handle closes.
-        let path = library.bot_profile(&bot.name).unwrap().join("SOUL.md");
-        let held = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(1)
-            .open(path)
-            .unwrap();
-        assert_eq!(library.bot_soul(&bot.name).unwrap(), saved);
-        let save = || library.save_bot_edit(&original, &saved, "Changed", "", "", "Edited");
-        let error = save().unwrap_err();
-        assert!(
-            error.downcast_ref::<tempfile::PersistError>().is_some(),
-            "{error:#}"
-        );
-        drop(held);
-        assert_eq!(library.bots().unwrap(), [bot.clone()]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let permissions = fs::metadata(&home).unwrap().permissions();
+            let read_only = fs::Permissions::from_mode(permissions.mode() & !0o222);
+            fs::set_permissions(&home, read_only).unwrap();
+            // Privileged runners may still write to a read-only directory.
+            let can_write = tempfile::NamedTempFile::new_in(&home).is_ok();
+            let result = save();
+            fs::set_permissions(&home, permissions).unwrap();
+            if can_write {
+                assert!(result.is_ok());
+                return;
+            }
+            let error = result.unwrap_err();
+            let cause = error.downcast_ref::<std::io::Error>().unwrap();
+            assert_eq!(cause.kind(), std::io::ErrorKind::PermissionDenied);
+        }
+        assert_eq!(library.bots().unwrap(), std::slice::from_ref(&bot));
         assert_eq!(library.bot_soul(&bot.name).unwrap(), saved);
         assert_eq!(save().unwrap().display_name, "Changed");
         assert_eq!(library.bot_soul(&bot.name).unwrap(), "Edited");
