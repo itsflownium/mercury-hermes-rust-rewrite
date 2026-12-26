@@ -9,6 +9,7 @@ name = "mercury"
 path = "src/main.rs"
 
 [features]
+moa = ["mercury-gateway/moa"]
 warlock = ["mercury-gateway/warlock", "mercury-engine/warlock"]
 default = ["reliquary", "onboarding-guide"]
 onboarding-guide = ["dep:mercury-onboarding-plugin"]

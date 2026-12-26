@@ -5794,6 +5794,7 @@ dependencies = [
  "mercury-gateway-core",
  "mercury-kanban-plugin",
  "mercury-library",
+ "mercury-moa-plugin",
  "mercury-openai-plugin",
  "mercury-optimization-plugin",
  "mercury-pdf-plugin",

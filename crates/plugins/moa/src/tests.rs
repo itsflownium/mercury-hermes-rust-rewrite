@@ -55,9 +55,11 @@ impl Fixture {
                         "large" => json!({"answer":"x".repeat(16385)}),
                         _ => json!({"answer":format!("from {model}")}),
                     };
-                    let mut reply = json!({"choices":[{"message":{"content":response.to_string()}}]});
+                    let mut reply =
+                        json!({"choices":[{"message":{"content":response.to_string()}}]});
                     if let Some(tokens) = reported(&model) {
-                        reply["usage"] = json!({"prompt_tokens":tokens.input,"completion_tokens":tokens.output});
+                        reply["usage"] =
+                            json!({"prompt_tokens":tokens.input,"completion_tokens":tokens.output});
                     }
                     Json(reply)
                 }
@@ -422,4 +424,55 @@ async fn a_member_cut_short_keeps_its_reported_usage_and_price() {
         assert_eq!(result.advisor_spend[0].tokens, tokens);
         assert_eq!(result.advisor_spend[0].cost_micros, cost);
     }
+}
+
+#[tokio::test]
+async fn chat_uses_the_default_only_when_no_preset_was_requested() {
+    let f = Fixture::new().await;
+    let slot = |model: &str| json!({"provider": f.route, "model": model});
+    let preset = json!({"reference_models": [slot("one")], "aggregator": slot("summary")});
+    let file = f.home.path().join("moa.json");
+    std::fs::write(
+        &file,
+        json!({"default_preset":"normal","presets":{"normal":preset}}).to_string(),
+    )
+    .unwrap();
+    for invalid in [
+        "/moa",
+        "/other hello",
+        "/moa --preset",
+        "/moa --preset=wrong prompt",
+        "/moa --preset normal",
+        "/moa --preset unknown hello",
+    ] {
+        assert!(chat(f.home.path(), invalid, &f.cancel).await.is_err());
+    }
+    assert!(f.calls.lock().unwrap().is_empty());
+    let turn = chat(f.home.path(), "/moa compare", &f.cancel)
+        .await
+        .unwrap();
+    assert_eq!(turn.prompt, "/moa compare");
+    assert_eq!(turn.model, "moa/normal");
+    assert_eq!(turn.status, mercury_engine::Status::Complete);
+    let [mercury_engine::Entry::Assistant { text, .. }] = turn.entries.as_slice() else {
+        panic!()
+    };
+    assert!(text.starts_with("from summary"));
+    assert_eq!(text.matches("aggregator_spend").count(), 1);
+    let calls = f.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["messages"][1]["content"], "compare");
+}
+
+#[test]
+fn preset_file_size_is_bounded_before_deserialization() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("moa.json");
+    let mut data = br#"{"default_preset":"normal","presets":{}}"#.to_vec();
+    data.resize(65536, b' ');
+    std::fs::write(&path, &data).unwrap();
+    assert!(Presets::load(home.path()).is_ok());
+    data.push(b' ');
+    std::fs::write(path, data).unwrap();
+    assert!(Presets::load(home.path()).is_err());
 }
