@@ -155,7 +155,7 @@ fn imported_ownership_survives_cross_client_edit_and_reviewed_rollback() {
     assert!(conflict.reviews.is_empty());
     let kept = conflict.pending.iter().find(|item| item.label == "ops/deploy-check").unwrap();
     assert_eq!(kept.origin, "upstream:skill:skills/ops/deploy-check");
-    assert!(kept.reason.contains("already has") && kept.reason.contains("origin profile import"));
+    assert!(kept.reason.contains("already has") && kept.reason.contains("origin profile_import"));
     assert!(kept.reason.contains(&format!("revision {}", read().skill.revision)));
     assert_eq!(read().files["SKILL.md"], edited);
 
@@ -168,7 +168,7 @@ fn imported_ownership_survives_cross_client_edit_and_reviewed_rollback() {
     let matched = import(&library, &fixture.root);
     assert!(matched.reviews.is_empty());
     let same = matched.copied.iter().find(|item| item.label == "ops/deploy-check").unwrap();
-    assert!(same.reason.contains("files match") && same.reason.contains("origin profile import"));
+    assert!(same.reason.contains("files match") && same.reason.contains("origin profile_import"));
     assert!(same.reason.contains(&format!("revision {}", restored.skill.revision)));
     assert_eq!(fs::read_to_string(path).unwrap(), SKILL);
 
@@ -217,6 +217,20 @@ fn a_matching_source_does_not_claim_an_operator_skill_or_stage_a_conflicting_rev
         assert_eq!(saved.skill.revision, original.skill.revision);
         assert_eq!(saved.files, original.files);
     }
+
+    let copy = fixture.root.join("skills/ops/deploy-extra/SKILL.md");
+    let renamed = fs::read_to_string(&source).unwrap().replace("deploy-check", "deploy-extra");
+    write(&copy, &renamed);
+    let report = import(&library, &fixture.root);
+    assert_eq!(report.reviews.len(), 1);
+    let (_, review) = &report.reviews[0];
+    assert_eq!(review.skills, ["deploy-extra"]);
+    assert!(store.read_snapshot("deploy-extra").is_err());
+    store.resolve(&review.id, &review.revision, true).unwrap();
+    assert_eq!(store.read_snapshot("deploy-extra").unwrap().files["SKILL.md"], renamed);
+    let kept = store.read_snapshot("deploy-check").unwrap();
+    assert_eq!(kept.skill.revision, original.skill.revision);
+    assert_eq!(kept.files, original.files);
 }
 
 #[test]

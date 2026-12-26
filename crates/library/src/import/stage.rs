@@ -65,7 +65,7 @@ impl Library {
         let store = Store::new(self.root());
         if let Ok(existing) = store.read_snapshot(&name) {
             let revision = existing.skill.revision;
-            let origin = existing.skill.origin.replace('_', " ");
+            let origin = existing.skill.origin;
             let current = format!("managed skill {name} (revision {revision}, origin {origin})");
             return if existing.files == files {
                 Ok(Staged::Copied(PreviewItem {
