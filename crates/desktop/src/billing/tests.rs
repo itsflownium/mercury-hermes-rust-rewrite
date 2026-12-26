@@ -340,11 +340,15 @@ mod plugin {
             assert!(element_texts(view(&app)).contains(&"12.50".into()));
             let _ = app.update(Message::Billing(Action::Refresh));
             let old = app.billing.request;
+            let superseded = app.billing.active.clone().unwrap();
+            assert!(!superseded.is_aborted());
             let _ = app.update(Message::Navigate(Screen::Chat));
 
             let b = sign_in("fixture-b");
             let opened = app.update(Message::Navigate(Screen::Provider));
             let new = app.billing.request;
+            assert!(superseded.is_aborted(), "switching accounts cancels the first read");
+            assert!(!app.billing.active.as_ref().unwrap().is_aborted());
             assert!(opened.units() > 0 && app.billing.loading);
             assert_eq!(app.billing.account.as_ref(), Some(&b));
             assert_ne!(new, old);
