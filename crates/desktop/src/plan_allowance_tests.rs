@@ -46,6 +46,50 @@ fn the_popup_shows_a_limit_and_its_recovery_without_changing_the_provider() {
 }
 
 #[test]
+fn a_turn_limit_supersedes_an_older_check_until_the_same_sign_in_recovers() {
+    use mercury_engine::accounts::plan_allowance::{TurnLimit, account};
+    use serde_json::json;
+    isolated_ui_test(|| {
+        let (mut app, _boot) = Mercury::new();
+        app.config.base_url = "https://chatgpt.com/backend-api/codex".into();
+        app.config.api_key.clear();
+        let auth = mercury_engine::accounts::upstream_home().unwrap().join("auth.json");
+        std::fs::create_dir_all(auth.parent().unwrap()).unwrap();
+        let expires = chrono::Utc::now().timestamp() + 3600;
+        std::fs::write(auth, json!({"providers":{"openai-codex":{"access_token":"fixture","expires_at":expires}}}).to_string()).unwrap();
+        let id = account().unwrap();
+        let event = |account, generation| super::remote::Update::Event(json!({
+            "type":"session.plan_limit", "execution_generation":generation, "payload":TurnLimit::new(account)
+        }));
+        let checked = |request, answer| Message::Statusbar(statusbar::Action::Allowance(Action::Checked(request, answer)));
+        let begin = |app: &mut Mercury| app.statusbar.allowance.begin(Some(&id)).unwrap();
+        let first = begin(&mut app);
+        let _ = app.update(checked(first, Ok(reading(&id, 26.0, false))));
+        let pending = begin(&mut app);
+        app.chat.generation = 7;
+        let _ = app.gateway_update(event("another-account", 7));
+        let _ = app.gateway_update(event(&id, 6));
+        assert!(app.statusbar.allowance.loading() && !app.statusbar.allowance.limited());
+
+        assert_eq!(app.gateway_update(event(&id, 7)).units(), 0);
+        let _ = app.update(checked(pending, Ok(reading(&id, 30.0, false))));
+        assert!(!app.statusbar.allowance.loading());
+        let failed = begin(&mut app);
+        let _ = app.update(checked(failed, Err("offline".into())));
+        let shown = popup(&app);
+        assert!(shown.iter().any(|s| s.starts_with("ChatGPT limited this turn")), "{shown:?}");
+        assert!(shown.contains(&"Review fallback models".into()) && shown.contains(&"offline".into()));
+        assert!(!shown.iter().any(|s| s.contains("% used")));
+
+        let recovery = begin(&mut app);
+        let _ = app.update(checked(recovery, Ok(reading(&id, 2.0, false))));
+        let shown = popup(&app);
+        assert!(shown.iter().any(|s| s.contains("2% used")), "{shown:?}");
+        assert!(!shown.contains(&"Review fallback models".into()) && !app.statusbar.allowance.limited());
+    });
+}
+
+#[test]
 fn opening_the_popup_asks_only_for_a_signed_in_plan() {
     isolated_ui_test(|| {
         let (mut app, _boot) = Mercury::new();

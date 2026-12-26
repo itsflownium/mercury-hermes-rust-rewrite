@@ -1643,9 +1643,9 @@ impl Mercury {
     }
     /// Check the plan allowance or take an answer. This never changes the provider or buys anything.
     fn allowance_action(&mut self, action: statusbar::plan_allowance::Action) -> Task<Message> {
-        use mercury_engine::accounts::plan_allowance::{account, read};
+        use mercury_engine::accounts::plan_allowance::read;
         use statusbar::plan_allowance;
-        let account = (self.has_plan() && !self.chat.is_remote()).then(account).flatten();
+        let account = self.local_plan_account();
         let state = &mut self.statusbar.allowance;
         let request = match action {
             plan_allowance::Action::Check => state.begin(account.as_deref()),

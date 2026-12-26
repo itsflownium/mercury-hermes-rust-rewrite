@@ -3,12 +3,13 @@
 //! a failed check never reads as recovery and never as nothing left.
 use crate::i18n::tr;
 use chrono::{DateTime, Local, Utc};
-use mercury_engine::accounts::plan_allowance::{Reading, Window};
+use mercury_engine::accounts::plan_allowance::{Reading, TurnLimit, Window};
 
 #[derive(Default)]
 pub(crate) struct State {
     request: u64,
     loading: bool,
+    turn_limited: bool,
     /// The sign-in everything here belongs to. `None` without a plan on this computer.
     account: Option<String>,
     reading: Option<Reading>,
@@ -21,10 +22,37 @@ pub(crate) enum Action {
     Checked(u64, Result<Reading, String>),
 }
 
+impl crate::Mercury {
+    pub(crate) fn local_plan_account(&self) -> Option<String> {
+        (self.has_plan() && !self.chat.is_remote()).then(mercury_engine::accounts::plan_allowance::account).flatten()
+    }
+
+    pub(crate) fn accept_plan_limit(&mut self, frame: &serde_json::Value) {
+        if crate::remote::frame_generation(frame, self.chat.generation) < self.chat.generation { return; }
+        if let Ok(limit) = serde_json::from_value(frame["payload"].clone()) {
+            let account = self.local_plan_account();
+            self.statusbar.allowance.turn_limit(limit, account.as_deref());
+        }
+    }
+}
+
 impl State {
     pub fn loading(&self) -> bool { self.loading }
 
-    pub fn limited(&self) -> bool { self.reading.as_ref().is_some_and(|reading| reading.allowance.limited) }
+    pub fn limited(&self) -> bool {
+        self.turn_limited || self.reading.as_ref().is_some_and(|reading| reading.allowance.limited)
+    }
+
+    /// A turn refusal supersedes any outstanding check. It does not tell us a percentage.
+    fn turn_limit(&mut self, limit: TurnLimit, account: Option<&str>) {
+        self.follow(account);
+        if !account.is_some_and(|id| limit.matches(id)) { return; }
+        self.request = self.request.wrapping_add(1);
+        self.loading = false;
+        self.error = None;
+        self.reading.take_if(|reading| !reading.allowance.limited);
+        self.turn_limited = true;
+    }
 
     pub fn plan(&self) -> &str {
         self.reading.as_ref().and_then(|reading| reading.allowance.plan.as_deref()).unwrap_or_default()
@@ -48,7 +76,10 @@ impl State {
         if request != self.request { return; }
         self.loading = false;
         match answer {
-            Ok(reading) if Some(reading.account.as_str()) == account => self.reading = Some(reading),
+            Ok(reading) if Some(reading.account.as_str()) == account => {
+                self.turn_limited = false;
+                self.reading = Some(reading);
+            }
             Ok(_) => {}
             Err(error) => {
                 self.reading.take_if(|reading| !reading.allowance.limited);
@@ -75,6 +106,7 @@ pub(crate) fn lines(state: &State, local: bool, now: DateTime<Utc>) -> Vec<Strin
             lines.extend(allowance.windows.iter().map(window_line));
             if allowance.limited { lines.push(limit_line(allowance.resets_at(), now)); }
         }
+        None if state.turn_limited => lines.push(tr("ChatGPT limited this turn. Refresh to check the plan allowance.").into()),
         None if state.loading => {}
         None => lines.push(tr("Unavailable. The remaining allowance is unknown.").into()),
     }
