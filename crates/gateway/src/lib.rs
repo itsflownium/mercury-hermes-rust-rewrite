@@ -268,6 +268,7 @@ pub struct GatewayConfig {
     pub teams_plugin: Option<stock_plugins::TeamsPlugin>,
     pub inbound_adapter: Option<rest::inbound::Adapter>,
     pub worker_plugin: Option<stock_plugins::WorkerPlugin>,
+    pub prompt_history: Option<stock_plugins::PromptHistoryPlugin>,
     pub document_plugin: Option<stock_plugins::DocumentPlugin>,
     pub optimization_plugin: Option<OptimizationPlugin>,
     pub mixture_plugin: Option<MixturePlugin>,
@@ -302,6 +303,7 @@ impl GatewayConfig {
             teams_plugin: None,
             inbound_adapter: None,
             worker_plugin: None,
+            prompt_history: None,
             document_plugin: None,
             optimization_plugin: None,
             mixture_plugin: None,
@@ -662,6 +664,7 @@ impl Gateway {
             mixture_plugin: config.mixture_plugin,
             worker_plugin: config.worker_plugin,
             forward: adapter.forward,
+            prompt_history: config.prompt_history,
             document_plugin: config.document_plugin,
             token: config.token,
             address,
@@ -898,6 +901,7 @@ struct Shared {
     optimization_plugin: Option<OptimizationPlugin>,
     mixture_plugin: Option<MixturePlugin>,
     worker_plugin: Option<stock_plugins::WorkerPlugin>,
+    prompt_history: Option<stock_plugins::PromptHistoryPlugin>,
     document_plugin: Option<stock_plugins::DocumentPlugin>,
     authority_epoch: u64,
     hosted_rooms: bool,
@@ -2138,6 +2142,7 @@ impl Shared {
             .map(str::to_owned)
             .chain(self.messaging.stock_methods().into_iter().filter(|_| peer.member.is_none()))
             .chain(self.worker_methods(peer).iter().copied().map(str::to_owned))
+            .chain(self.history_methods(peer).iter().copied().map(str::to_owned))
             .filter(|method| peer.advertises(method)).filter(|method| self.allows_method(peer, method)).collect();
         let mut result = json!({"implementation":"mercury","version":env!("CARGO_PKG_VERSION"),"protocols":protocols,
             "methods":methods,"limitations":["one running turn per session","event replay is bounded to the current process"]});
@@ -2160,6 +2165,9 @@ impl Shared {
         params: &Value,
         peer: &Peer,
     ) -> RpcResult {
+        if matches!(method, "prompt.history.list" | "prompt.history.add") {
+            return self.history_method(method, params, peer).await;
+        }
         match self.worker_plugin.filter(|p| p.methods.contains(&method)) {
             Some(plugin) => self.worker_plugin_method(plugin, method, params, peer).await,
             None => self.profile_method(method, params, peer).await,

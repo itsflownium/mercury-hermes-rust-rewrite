@@ -47,6 +47,8 @@ If Mercury confirms the selected local model accepts only text, an image stays i
 
 Open **Context usage** in the status bar to see the estimated size of the conversation. **Your messages** includes expanded file references and attached text or images. Once earlier turns are summarized, their files count toward the summary only through the summary text.
 
+A chat that runs on your saved ChatGPT sign-in also shows a **Plan allowance** there. It is the plan's own limit and is separate from the size of the conversation. Mercury checks it when you open the panel. If a check fails, the allowance is shown as unavailable, because it is unknown and not used up. A limit stays on screen until a later check of the same account confirms it has lifted. **Review fallback models** opens the model settings and changes nothing by itself. A chat on another gateway uses that gateway's sign-in, so its allowance is not shown.
+
 In the Chats sidebar, expand **Cron jobs** and choose a routine to see its five most recent runs. Each routine shows its own history.
 
 From the floating HUD, opening **Keyboard Shortcuts** or another settings page brings the main window forward. The chat model picker opens inside the HUD.
@@ -94,6 +96,16 @@ The sidebar keeps pinned chats in their own **Pinned** section above your agents
 When a remote machine is connected, choose **All connected machines** in the sidebar. This shows active chats on this device and up to 1,000 recent chats per connected gateway. Search by title, machine or profile. Each row shows its machine and profile, even if both machines call their profile `default`. Select a row to switch to its machine and open the chat.
 
 **Refresh** updates the combined list. If a machine is unavailable, use **Retry** beside it while the other chats remain usable. **Stop** appears beside the running chat on its own machine. Choose **Back to this machine** to leave the combined view.
+
+## Reuse a prompt in another local chat
+
+In builds with the [optional prompt history plugin](../crates/gateway/README.md#owner-prompt-history), open **Settings → Chat** and turn on **Suggest sent prompts**. This is off by default, including after a named profile import. **Personality** is still available independently.
+
+If the gateway cannot load suggestions, **Retry** in **Settings → Chat** checks the same connection again. It reads history without resending any prompt.
+
+Type the start of a prompt you sent from the composer. **Use suggestion** fills in the draft. Review it and press **Send** when ready. **Dismiss** hides that suggestion until you edit the draft. These controls leave normal typing and input method shortcuts alone.
+
+This setting stores eligible prompts in a **plaintext** history file inside the current local profile. Other clients using that same file can read them. Mercury skips credential-shaped text, but a filter cannot recognize every sensitive message. Turn the setting off to clear suggestions and stop reads and writes. Existing history remains on disk. To erase it, turn the setting off, close other clients sharing the file and remove `.hermes_history` in that profile. This leaves the chat transcripts intact.
 
 ## Branch into a different project
 
