@@ -1261,8 +1261,12 @@ impl Mercury {
         let keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), modifiers, .. } = event else { return None };
         if self.tray.open { return Some(self.update(Message::Tray(tray::Action::Close))); }
         if self.usage_stats.dialog { return Some(self.update(Message::UsageStats(usage_stats::Action::Close))); }
-        if self.webview.window == Some(window) && modifiers.is_empty() && self.settings_uncovered() {
-            if self.connections.is_renaming() {
+        if matches!(self.screen, Screen::Provider | Screen::Import) {
+            // Keep ignored events out of the global stop/chat fallback as well.
+            if self.webview.window != Some(window) || !modifiers.is_empty() || !self.settings_uncovered() {
+                return None;
+            }
+            if self.screen == Screen::Provider && self.settings_view == settings::View::Gateways && self.connections.is_renaming() {
                 return Some(self.update(Message::Connection(connections::Action::RenameCancel)));
             }
             self.settings_navigation_open = false;

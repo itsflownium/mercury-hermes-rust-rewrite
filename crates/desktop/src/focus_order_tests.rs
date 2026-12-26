@@ -259,6 +259,27 @@ fn escape(modifiers: Modifiers) -> keyboard::Event {
 }
 
 #[test]
+fn ignored_escape_stays_with_its_window_and_does_not_bypass_a_settings_overlay() {
+    isolated_ui_test(|| {
+        let (mut app, _) = Mercury::new();
+        open_provider_settings(&mut app);
+        let main = app.webview.window.unwrap();
+        let other = iced::window::Id::unique();
+        let _ = app.dispatch_keyboard(escape(Modifiers::empty()), Status::Ignored, other);
+        assert_eq!(app.screen, Screen::Provider, "Escape came from another window");
+        let _ = app.dispatch_keyboard(escape(Modifiers::SHIFT), Status::Ignored, main);
+        assert_eq!(app.screen, Screen::Provider, "modified Escape");
+        app.quick_entry.window = Some(other);
+        let _ = app.dispatch_keyboard(escape(Modifiers::empty()), Status::Ignored, main);
+        assert_eq!(app.screen, Screen::Provider, "Quick Entry owns the input");
+        app.quick_entry.window = None;
+        app.screen = Screen::Import;
+        let _ = app.dispatch_keyboard(escape(Modifiers::empty()), Status::Ignored, main);
+        assert_eq!(app.screen, Screen::Chat);
+    });
+}
+
+#[test]
 fn escape_leaves_settings_even_when_a_settings_text_input_captured_it() {
     isolated_ui_test(|| {
         let (mut app, _boot) = Mercury::new();
@@ -291,5 +312,14 @@ fn escape_leaves_settings_even_when_a_settings_text_input_captured_it() {
         assert_eq!(app.screen, Screen::Provider, "and stays on Settings");
         let _ = app.dispatch_keyboard(escape(Modifiers::empty()), Status::Captured, main);
         assert_eq!(app.screen, Screen::Chat, "second Escape returns to Chat");
+
+        // An unfinished rename on a different settings page does not own Escape.
+        let _ = app.update(Message::SettingsView(settings::View::Gateways));
+        let id = app.connections.config.registry.gateways.first().unwrap().id.clone();
+        let _ = app.update(Message::Connection(crate::connections::Action::RenameStart(id)));
+        app.settings_view = settings::View::ApiKeys;
+        let _ = app.dispatch_keyboard(escape(Modifiers::empty()), Status::Captured, main);
+        assert_eq!(app.screen, Screen::Chat, "a hidden rename did not consume Escape");
+        assert!(app.connections.is_renaming());
     });
 }
