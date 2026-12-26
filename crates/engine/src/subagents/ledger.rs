@@ -65,7 +65,7 @@ impl DelegationControls {
         let mut recovered = false;
         for progress in records.values_mut() {
             // Older ledgers could save a failed continuation as recovered on a sibling's write.
-            if progress.status != "completed" && let Some(saved) = &mut progress.recovery {
+            if progress.status == "failed" && let Some(saved) = &mut progress.recovery {
                 saved.recovered = false;
             }
             if !unfinished(&progress.status) {

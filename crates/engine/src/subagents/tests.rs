@@ -657,6 +657,33 @@ fn reopening_an_old_failed_continuation_clears_the_stale_recovery_flag() {
     assert!(ledger.candidates().is_empty());
 }
 
+#[test]
+fn losing_a_background_save_keeps_the_pending_recovery_warning() {
+    let (root, ledger, mut job) = interrupted();
+    let cancel = CancellationToken::new();
+    ledger.resume(&mut job, true, &cancel).unwrap();
+    assert_eq!(outcome(&job)["recovered"], false);
+    drop(ledger);
+
+    let blocked = no_room(root.path());
+    let ledger = DelegationControls::open(root.path()).unwrap();
+    blocked.release();
+    let mut retry = ledger.list(None).pop().unwrap();
+    assert_eq!(retry.status, "interrupted");
+    assert_eq!(outcome(&retry)["recovered"], false);
+    assert!(ledger.candidates().is_empty());
+
+    ledger.resume(&mut retry, false, &cancel).unwrap();
+    retry.status = "completed".into();
+    let blocked = no_room(root.path());
+    let failure = ledger.finish(retry);
+    blocked.release();
+    assert!(failure.is_err());
+    let warning = ledger.take_storage_warning().unwrap();
+    assert!(warning.starts_with("Could not save the recovered conversation delegations."));
+    assert!(ledger.take_storage_warning().is_none());
+}
+
 #[tokio::test]
 async fn a_failed_continuation_checkpoint_stays_failed_when_its_sibling_settles() {
     let root = tempfile::tempdir().unwrap();
