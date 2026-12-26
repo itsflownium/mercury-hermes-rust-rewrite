@@ -188,6 +188,12 @@ async fn only_the_current_parent_generation_can_stop_pending_automatic_recovery(
     gateway.shutdown().await.unwrap();
 }
 
+async fn assert_stale_listing(client: &super::client::GatewayClient, params: serde_json::Value) {
+    let error = client.request("session.list", params).await.unwrap_err();
+    assert_eq!(error.reason(), Some("invalid_params"));
+    assert_eq!(error.to_string(), "Session list changed. Restart the listing");
+}
+
 #[tokio::test]
 async fn stored_session_pages_follow_the_last_visible_chat_across_restart() {
     use super::client::{ClientOptions, GatewayClient};
@@ -225,15 +231,17 @@ async fn stored_session_pages_follow_the_last_visible_chat_across_restart() {
     let page = client.request("session.list", first.clone()).await.unwrap();
     assert_eq!(page["sessions"], json!([all["sessions"][0]]));
     let cursor = page["next_cursor"].as_str().expect("more visible chats");
-    let more = json!({"scope":"stored","query":"Report","cursor":cursor,"limit":2});
+    // Explicit defaults keep the same listing as omitted filters.
+    let more = json!({"scope":"stored","query":"Report","cursor":cursor,"limit":2,
+                      "archive":"active","include_hidden":false});
     // The anchor is still visible under each of these filters.
     for (key, value) in [("archive", json!("all")), ("include_hidden", json!(true)),
                          ("title", page["sessions"][0]["title"].clone())] {
         let mut changed = more.clone();
         changed[key] = value;
-        assert!(client.request("session.list", changed).await.is_err(), "{key}");
+        assert_stale_listing(&client, changed).await;
     }
-    assert!(client.request("session.list", json!({"scope":"stored","cursor":cursor})).await.is_err());
+    assert_stale_listing(&client, json!({"scope":"stored","cursor":cursor})).await;
     assert!(client.request("session.list", json!({"scope":"live","cursor":cursor})).await.is_err());
     assert!(client.request("session.active_list", json!({"cursor":cursor})).await.is_err());
     assert!(client.request("session.active_list", json!({"cursor":false})).await.is_ok());
@@ -254,7 +262,7 @@ async fn stored_session_pages_follow_the_last_visible_chat_across_restart() {
     assert!(tail["next_cursor"].is_null());
     assert_eq!(client.request("session.list", more.clone()).await.unwrap(), tail);
     library.set_hidden(page["sessions"][0]["id"].as_str().unwrap(), true).unwrap();
-    assert!(client.request("session.list", more).await.is_err());
+    assert_stale_listing(&client, more).await;
     client.close();
     restarted.shutdown().await.unwrap();
 }
@@ -289,8 +297,10 @@ async fn stored_session_pages_belong_to_one_home_and_listing_grant() {
     let original = dir.path().join("original");
     let moved = dir.path().join("moved");
     let library = super::Library::open(&original).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let project = library.create_project(&workspace.path().canonicalize().unwrap(), Some("Shared"), false).unwrap();
     let ids = ["First", "Skipped", "Third"].map(|title| {
-        library.create_session(None, Some(title)).unwrap().id
+        library.create_session(Some(&project.id), Some(title)).unwrap().id
     });
     library.set_pinned(&ids[0], true).unwrap();
     drop(library);
@@ -311,22 +321,45 @@ async fn stored_session_pages_belong_to_one_home_and_listing_grant() {
         let mut more = first.clone();
         if let Some(other) = previous.take() {
             more["cursor"] = other;
-            assert!(native.request("session.list", more.clone()).await.is_err());
+            assert_stale_listing(&native, more.clone()).await;
         }
         previous = Some(owner["next_cursor"].clone());
 
-        let ticket = gateway.shared.issue_scoped_ticket(SessionGrant {
+        // The same chats are visible, but the workspace filter changes the listing.
+        let mut folder = json!({"scope":"stored","workspace":project.path,"limit":1});
+        let filtered = native.request("session.list", folder.clone()).await.unwrap();
+        assert_eq!(filtered["sessions"], owner["sessions"]);
+        folder["cursor"] = owner["next_cursor"].clone();
+        assert_stale_listing(&native, folder.clone()).await;
+        folder["cursor"] = filtered["next_cursor"].clone();
+        folder["limit"] = json!(2);
+        let rest = native.request("session.list", folder).await.unwrap();
+        let rows = rest["sessions"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(ids[1..].iter().all(|id| rows.iter().any(|row| row["id"] == *id)));
+        assert!(rest["next_cursor"].is_null());
+
+        let reader = SessionGrant {
             actor: "reader".into(),
             sessions: [ids[0].clone(), ids[2].clone()].into(),
             operations: [SessionOperation::Discover, SessionOperation::Read].into(),
-        }).unwrap();
+        };
+        let ticket = gateway.shared.issue_scoped_ticket(reader.clone()).unwrap();
         let scoped = GatewayClient::new(ClientOptions::default());
         scoped.connect_scoped_grant(&gateway.http_url(), &ticket).await.unwrap();
         more["cursor"] = owner["next_cursor"].clone();
-        assert!(scoped.request("session.list", more.clone()).await.is_err());
+        assert_stale_listing(&scoped, more.clone()).await;
         let page = scoped.request("session.list", first).await.unwrap();
         assert_eq!(page["sessions"][0]["id"], ids[0]);
         more["cursor"] = page["next_cursor"].clone();
+        let ticket = gateway.shared.issue_scoped_ticket(SessionGrant {
+            actor: "other-reader".into(), ..reader
+        }).unwrap();
+        let other = GatewayClient::new(ClientOptions::default());
+        other.connect_scoped_grant(&gateway.http_url(), &ticket).await.unwrap();
+        assert_stale_listing(&other, more.clone()).await;
+        other.close();
+
         // A different chat moves ahead of this reader's first pin but is
         // outside their grant. Their visible list has not changed.
         library.set_pinned(&ids[1], true).unwrap();
@@ -339,7 +372,7 @@ async fn stored_session_pages_belong_to_one_home_and_listing_grant() {
         assert!(tail["next_cursor"].is_null());
         library.set_pinned(&ids[2], true).unwrap();
         library.move_pinned(&ids[2], Some(&ids[0])).unwrap();
-        assert!(scoped.request("session.list", more).await.is_err());
+        assert_stale_listing(&scoped, more).await;
         library.set_pinned(&ids[2], false).unwrap();
         scoped.close();
         native.close();
