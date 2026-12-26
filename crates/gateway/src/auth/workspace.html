@@ -28,7 +28,7 @@ button { color:inherit; background:Canvas; border:1px solid var(--line); border-
 button:hover, [aria-current=true] { background:var(--active) }
 textarea { display:block; box-sizing:border-box; width:100%; padding:.75rem; font:inherit; margin:.45rem 0; border:1px solid var(--line); border-radius:.5rem; resize:vertical }
 #live { white-space:pre-wrap; overflow-wrap:anywhere }
-button:disabled { opacity:.6; cursor:wait }
+button:disabled, button[aria-disabled=true] { opacity:.6; cursor:wait }
 #chats button { display:block; text-align:left; width:100%; margin-bottom:.35rem; border-color:transparent }
 button,h2,article { overflow-wrap:anywhere }
 article { border-bottom:1px solid var(--line); padding-block:1rem }
@@ -135,6 +135,7 @@ function resetList() {
   el('controls').replaceChildren();
   el('controls').dataset.signature = '';
   el('more').hidden = el('earlier').hidden = true;
+  el('more').removeAttribute('aria-disabled');
   el('chats').replaceChildren();
   el('messages').replaceChildren();
   el('title').textContent = 'Select a conversation';
@@ -708,24 +709,34 @@ function addChat(chat, first = false) {
   return button;
 }
 async function list() {
+  const more = el('more');
+  if (more.hasAttribute('aria-disabled')) return;
   const generation = revision;
   const profile = activeProfile;
   if (offset === 0 && el('inbox').open && !inboxPending) refreshInbox();
-  el('more').disabled = true;
+  more.setAttribute('aria-disabled', 'true');
   el('notice').textContent = 'Loading conversations…';
   try {
     const data = await read(withProfile('?order=recent&limit=25&offset=' + offset, profile), () => revision === generation);
     if (revision !== generation) return;
+    const last = el('chats').lastElementChild;
     for (const chat of data.sessions) addChat(chat);
     offset += data.sessions.length;
-    el('more').hidden = !data.sessions.length || offset >= data.total;
+    const end = !data.sessions.length || offset >= data.total;
+    if (document.activeElement === more) {
+      // Overlapping pages can start with a conversation already in the list.
+      const firstNew = last?.nextElementSibling;
+      if (firstNew) firstNew.focus();
+      else if (end) (last || el('refresh')).focus();
+    }
+    more.hidden = end;
     el('notice').textContent = known.size ? '' : 'No conversations yet.';
   } catch (error) {
     if (generation === revision) el('notice').textContent = error.status === 403 && activeProfile
       ? 'This profile is unavailable. Choose another profile.'
       : 'Could not load conversations. Try Refresh.';
   } finally {
-    if (generation === revision) el('more').disabled = false;
+    if (generation === revision) more.removeAttribute('aria-disabled');
   }
 }
 async function historyPage() {
