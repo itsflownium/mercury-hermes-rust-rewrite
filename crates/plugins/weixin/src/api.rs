@@ -406,3 +406,47 @@ async fn cdn_redirect_is_not_followed() {
     task.abort();
     assert!(matches!(result, Err(ApiError::Rejected { code: 307, .. })));
 }
+
+#[tokio::test]
+async fn account_and_upload_requests_keep_metadata_and_reject_empty_params() {
+    use axum::{Json, Router, routing::post};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let app = Router::new()
+        .route(
+            "/ilink/bot/getconfig",
+            post(|Json(body): Json<Value>| async move {
+                assert_eq!(
+                    body["base_info"],
+                    json!({"channel_version":"3.0.1/mercury", "bot_agent":"Mercury"})
+                );
+                assert_eq!(body["ilink_user_id"], "account");
+                Json(json!({"ret":0, "typing_ticket":"test"}))
+            }),
+        )
+        .route(
+            "/ilink/bot/getuploadurl",
+            post(|Json(body): Json<Value>| async move {
+                Json(json!({"ret":0,"upload_param":body["filekey"]}))
+            }),
+        );
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let api = Api::new(origin.clone(), origin, "account".into(), "token".into()).unwrap();
+    let cancel = CancellationToken::new();
+    api.get_config(&cancel).await.unwrap();
+    assert_eq!(api.typing_ticket.lock().unwrap().as_deref(), Some("test"));
+    let upload = |key| api.get_upload_url(key, 1, "peer", 10, "hash", 16, "key", &cancel);
+    assert!(matches!(upload("").await, Err(ApiError::Uncertain)));
+    assert_eq!(
+        upload("ticket").await.unwrap().upload_param.as_deref(),
+        Some("ticket")
+    );
+    task.abort();
+    assert!(matches!(
+        code_failure(-14, &Value::Null, None),
+        ApiError::Credentials
+    ));
+    assert!(
+        matches!(code_failure(-2,&Value::Null,None), ApiError::RateLimited{retry_after} if retry_after == Duration::from_secs(1))
+    );
+}

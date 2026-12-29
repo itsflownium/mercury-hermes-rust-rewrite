@@ -87,8 +87,7 @@ pub(super) async fn serve(
                 if !report_ready(&connection, &ingress, true) {
                     return ConnectionFailure::Stopped;
                 }
-                let next_cursor = (!updates.cursor.is_empty() && updates.cursor != cursor)
-                    .then(|| updates.cursor.clone());
+                let next_cursor = changed_cursor(&cursor, updates.cursor);
                 let events =
                     match collect_events(&connection, &ingress, &updates.messages, &cancel).await {
                         Ok(events) => events,
@@ -96,10 +95,10 @@ pub(super) async fn serve(
                     };
                 let Some(events) = events else {
                     set_ready(&connection, false);
-                    if !sleep_or_cancel(&cancel, delay).await {
-                        return ConnectionFailure::Stopped;
-                    }
-                    delay = (delay * 2).min(Duration::from_secs(5));
+                    delay = match retry_delay(ApiError::Retryable, delay, &cancel).await {
+                        Ok(next) => next,
+                        Err(failure) => return failure,
+                    };
                     continue;
                 };
                 let advance = next_cursor.clone().map(|next| Advance {
@@ -107,7 +106,7 @@ pub(super) async fn serve(
                     previous: (!cursor.is_empty()).then(|| cursor.clone()),
                     checkpoint: next,
                 });
-                if !events.is_empty() || advance.is_some() {
+                if needs_submit(events.len(), advance.is_some()) {
                     match ingress.submit(events, advance).await {
                         Ok(_) => {
                             if let Some(next) = next_cursor {
@@ -128,10 +127,10 @@ pub(super) async fn serve(
                         }
                         Err(_) => {
                             set_ready(&connection, false);
-                            if !sleep_or_cancel(&cancel, delay).await {
-                                return ConnectionFailure::Stopped;
-                            }
-                            delay = (delay * 2).min(Duration::from_secs(5));
+                            delay = match retry_delay(ApiError::Retryable, delay, &cancel).await {
+                                Ok(next) => next,
+                                Err(failure) => return failure,
+                            };
                             continue;
                         }
                     }
@@ -193,9 +192,7 @@ async fn retry_delay(
             return Err(ConnectionFailure::Configuration);
         }
         ApiError::RateLimited { retry_after } => (retry_after, delay),
-        ApiError::Retryable | ApiError::Network | ApiError::Uncertain => {
-            (delay, (delay * 2).min(Duration::from_secs(5)))
-        }
+        ApiError::Retryable | ApiError::Network | ApiError::Uncertain => (delay, backoff(delay)),
     };
     if sleep_or_cancel(cancel, wait).await {
         Ok(next)
@@ -387,6 +384,11 @@ fn inbound_identity_and_direct_text_are_required() {
     let message = parse_message(&value).unwrap();
     assert_eq!(message.event_id, "wx-one");
     assert_eq!(message.text, "a\nb");
+    let mut spoken = value.clone();
+    spoken["item_list"][1] = json!({"type":3,"voice_item":{"text":"transcript","media":{"full_url":"voice","aes_key":"test"}}});
+    assert_eq!(parse_message(&spoken).unwrap().text, "a\ntranscript");
+    spoken["item_list"][1]["voice_item"]["text"] = json!("");
+    assert_eq!(parse_message(&spoken).unwrap().text, "a");
     value["message_id"] = Value::from(" ");
     assert_eq!(parse_message(&value).unwrap().event_id, "wx-fallback");
     value["group_id"] = Value::from("room");
@@ -401,4 +403,28 @@ fn inbound_identity_and_direct_text_are_required() {
     assert_eq!(parse_message(&value).unwrap().event_id, "wx-seq-3");
     value["item_list"] = Value::from(Vec::<Value>::new());
     assert!(parse_message(&value).is_none());
+}
+
+fn backoff(delay: Duration) -> Duration {
+    (delay * 2).min(Duration::from_secs(5))
+}
+
+fn changed_cursor(current: &str, next: String) -> Option<String> {
+    (!next.is_empty() && next != current).then_some(next)
+}
+
+fn needs_submit(events: usize, checkpoint: bool) -> bool {
+    events != 0 || checkpoint
+}
+
+#[test]
+fn polling_advances_on_empty_pages_and_accepts_events_without_a_new_cursor() {
+    assert!(changed_cursor("a", String::new()).is_none());
+    assert!(changed_cursor("a", "a".into()).is_none());
+    assert_eq!(changed_cursor("a", "b".into()).as_deref(), Some("b"));
+    assert!(needs_submit(0, true));
+    assert!(needs_submit(1, false));
+    assert!(!needs_submit(0, false));
+    assert_eq!(backoff(Duration::from_secs(1)), Duration::from_secs(2));
+    assert_eq!(backoff(Duration::from_secs(4)), Duration::from_secs(5));
 }

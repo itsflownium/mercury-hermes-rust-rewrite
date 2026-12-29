@@ -140,10 +140,15 @@ pub fn decrypt(ciphertext: &[u8], key: &str) -> Option<Vec<u8>> {
         cipher.decrypt_block(&mut block);
         chunk.copy_from_slice(&block);
     }
-    let pad = *data.last()? as usize;
-    if (1..=16).contains(&pad) && data.ends_with(&vec![pad as u8; pad]) {
-        data.truncate(data.len() - pad);
+    strip_padding(data)
+}
+
+fn strip_padding(mut data: Vec<u8>) -> Option<Vec<u8>> {
+    let pad = *data.last()?;
+    if !(1..=16).contains(&pad) || !data.ends_with(&vec![pad; usize::from(pad)]) {
+        return None;
     }
+    data.truncate(data.len() - usize::from(pad));
     Some(data)
 }
 
@@ -289,4 +294,54 @@ fn media_transfers_are_bound_to_the_configured_cdn() {
     let fixture = Url::parse("http://127.0.0.1:1234/c2c").unwrap();
     assert!(cdn_url(&fixture, "http://127.0.0.1:1234/download").is_some());
     assert!(cdn_url(&fixture, "http://127.0.0.1:1235/download").is_none());
+}
+
+#[test]
+fn media_round_trips_distinct_types_names_lengths_and_keys() {
+    let key = [5; 16];
+    for (name, ty, expected, fallback) in [
+        ("note.JPG", 1, 2, "image-7.png"),
+        ("short.mp4", 2, 5, "video-7.mp4"),
+        ("voice.silk", 4, 3, "voice-7.silk"),
+        ("doc.pdf", 3, 4, "doc.pdf"),
+    ] {
+        assert_eq!(media_type_for_name(name), ty);
+        let item = media_item(ty, name, 12, 16, "query", &key);
+        assert_eq!(item["type"], expected);
+        let parsed = parse_item(&item, 7).unwrap();
+        assert_eq!(parsed.name, fallback);
+        assert_eq!(parsed.plaintext_size, (ty == 3).then_some(12));
+        assert_eq!(decode_key(parsed.key.as_deref().unwrap()), Some(key));
+    }
+    let mut image = media_item(1, "i.png", 12, 16, "q", &key);
+    image["image_item"]["aeskey"] = json!("preferred");
+    assert_eq!(
+        parse_item(&image, 1).unwrap().key.as_deref(),
+        Some("preferred")
+    );
+    image["image_item"]["aeskey"] = json!("");
+    assert_eq!(
+        parse_item(&image, 1).unwrap().key.as_deref(),
+        Some(encode_key(&key).as_str())
+    );
+    let voice = json!({"type":3,"voice_item":{"media":{"full_url":"x"}}});
+    assert!(parse_item(&voice, 0).is_none());
+    let plain = json!({"type":2,"image_item":{"media":{"full_url":"x"}}});
+    assert!(parse_item(&plain, 0).unwrap().key.is_none());
+}
+
+#[test]
+fn hex_keys_are_accepted_but_incomplete_blocks_are_rejected() {
+    assert_eq!(md5_hex(b"abc"), "900150983cd24fb0d6963f7d28e17f72");
+    assert!(strip_padding(vec![0; 16]).is_none());
+    assert!(strip_padding(vec![17; 32]).is_none());
+    assert!(strip_padding(vec![1, 2]).is_none());
+    assert_eq!(strip_padding(vec![16; 16]), Some(Vec::new()));
+    let key = [23u8; 16];
+    let encoded = hex::encode(key);
+    assert_eq!(decode_key(&encoded), Some(key));
+    let bytes = encrypt(b"note", &key);
+    assert_eq!(decrypt(&bytes, &encoded).unwrap(), b"note");
+    assert!(decrypt(&bytes[..15], &encoded).is_none());
+    assert!(decrypt(&[], &encoded).is_none());
 }

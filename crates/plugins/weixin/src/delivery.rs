@@ -65,8 +65,10 @@ pub(super) async fn send(
         return DeliveryResult::Rejected;
     }
     let context_token = match poll::read_context(ingress, &peer) {
-        Ok(Some(token)) if !token.is_empty() => token,
-        Ok(_) => return DeliveryResult::Rejected,
+        Ok(context) => match context.and_then(usable_context) {
+            Some(token) => token,
+            None => return DeliveryResult::Rejected,
+        },
         Err(_) => return DeliveryResult::Uncertain,
     };
     let client_id = format!("wx-{}-{}", attempt.delivery_id, attempt.part);
@@ -282,4 +284,15 @@ fn replies_allow_exactly_128_parts_but_reject_empty_and_oversized_messages() {
     assert!(reply(" ".into()).is_err());
     assert_eq!(reply("x".repeat(MAX_TEXT * 128)).unwrap().len(), 128);
     assert!(reply("x".repeat(MAX_TEXT * 128 + 1)).is_err());
+}
+
+fn usable_context(token: String) -> Option<String> {
+    (!token.trim().is_empty()).then_some(token)
+}
+
+#[test]
+fn delivery_requires_a_nonblank_context_token() {
+    assert!(usable_context(String::new()).is_none());
+    assert!(usable_context("  ".into()).is_none());
+    assert_eq!(usable_context("token".into()).as_deref(), Some("token"));
 }
