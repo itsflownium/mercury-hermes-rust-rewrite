@@ -135,7 +135,11 @@ async fn create_post(
 ) -> (StatusCode, Json<Value>) {
     check_auth(&headers);
     let mut service = service.lock().unwrap();
+    let ambiguous = body["message"] == "ambiguous";
     service.posts.push(body);
+    if ambiguous {
+        return (StatusCode::BAD_GATEWAY, Json(json!({})));
+    }
     service.serial += 1;
     (
         StatusCode::CREATED,
@@ -388,4 +392,14 @@ async fn mattermost_dm_thread_reconnect_and_replay() {
     assert_eq!(fixture.posts().len(), 0);
     assert_eq!(model.requests().len(), 4);
     resumed.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_ambiguous_post_does_not_allow_automatic_retry() {
+    let fixture = Fixture::start().await;
+    let api = crate::api::Api::new(fixture.origin.parse().unwrap(), TOKEN.into());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let result = api.create_post("dm-1", None, "ambiguous", &cancel).await;
+    assert!(matches!(result, Err(crate::api::ApiError::Uncertain)));
+    assert_eq!(fixture.take_posts().len(), 1);
 }
