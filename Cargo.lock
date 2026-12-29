@@ -5875,6 +5875,7 @@ dependencies = [
  "mercury-image-plugin",
  "mercury-kanban-plugin",
  "mercury-library",
+ "mercury-line-plugin",
  "mercury-local-prompt-history-plugin",
  "mercury-management-plugin",
  "mercury-openai-plugin",
@@ -6004,6 +6005,29 @@ dependencies = [
  "tempfile",
  "url",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mercury-line-plugin"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "flate2",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "regex",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "unicode-segmentation",
 ]
 
 [[package]]
