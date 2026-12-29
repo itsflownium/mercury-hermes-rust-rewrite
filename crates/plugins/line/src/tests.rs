@@ -57,6 +57,8 @@ struct Service {
     accept_then_fail_reply: bool,
     accept_then_fail_push: bool,
     duplicate_push: bool,
+    conflict_without_evidence: bool,
+    malformed_reply_success: bool,
 }
 
 struct Fixture {
@@ -139,6 +141,14 @@ impl Fixture {
     fn set_duplicate_push(&self, value: bool) {
         self.service.lock().unwrap().duplicate_push = value;
     }
+
+    fn set_conflict_without_evidence(&self, value: bool) {
+        self.service.lock().unwrap().conflict_without_evidence = value;
+    }
+
+    fn set_malformed_reply_success(&self, value: bool) {
+        self.service.lock().unwrap().malformed_reply_success = value;
+    }
 }
 
 fn sign_with(secret: &str, body: &[u8]) -> String {
@@ -208,6 +218,14 @@ async fn reply(
     if service.accept_then_fail_reply {
         return error_response(500, "fixture lost response");
     }
+    if service.malformed_reply_success {
+        return (
+            StatusCode::OK,
+            [("x-line-request-id", request_id)],
+            "{not json",
+        )
+            .into_response();
+    }
     (
         StatusCode::OK,
         [("x-line-request-id", request_id)],
@@ -261,6 +279,9 @@ async fn push(
             })),
         )
             .into_response();
+    }
+    if service.conflict_without_evidence {
+        return StatusCode::CONFLICT.into_response();
     }
     if let Some(id) = service.push_keys.get(retry_key).cloned() {
         return (
@@ -1168,6 +1189,83 @@ async fn line_duplicate_push_acknowledgement_confirms() {
     model.release_waiting_turn();
     wait_pushes(&fixture, 1).await;
     wait_delivery(&gateway, |row| row["part_state"] == "sent").await;
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn line_ambiguous_push_conflict_is_not_confirmed() {
+    let root = tempfile::tempdir().unwrap();
+    install_line_package(root.path());
+    let fixture = Fixture::start().await;
+    fixture.set_conflict_without_evidence(true);
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let settings = with_extra(
+        base_settings(&fixture),
+        json!({"reply_token_ttl_ms": 150, "push_fallback": true}),
+    );
+    let status = configure_and_enroll(&gateway, "line-one", settings).await;
+    let url = receiver_url(&status, "line-one");
+    let batch = json!({
+        "destination": BOT_ID,
+        "events": [event_message(
+            "evt-hold",
+            "msg-hold",
+            json!({"type": "user", "userId": ALICE}),
+            "steer wait",
+            "token-hold",
+            now_ms()
+        )]
+    });
+    let response = post_signed(&fixture, &url, &batch).await;
+    assert_eq!(response.status().as_u16(), 200);
+    wait_requests(&model, 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    model.release_waiting_turn();
+    wait_pushes(&fixture, 1).await;
+    let status = wait_delivery(&gateway, |row| {
+        row["part_state"] == "pending" && row["error"] == "rate_limited"
+    })
+    .await;
+    let deliveries = status["deliveries"].as_array().unwrap();
+    assert!(
+        deliveries
+            .iter()
+            .all(|row| row["part_state"] != "sent" && row["part_state"] != "rejected")
+    );
+    assert!(fixture.replies().is_empty());
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn line_malformed_success_reply_is_uncertain() {
+    let root = tempfile::tempdir().unwrap();
+    install_line_package(root.path());
+    let fixture = Fixture::start().await;
+    fixture.set_malformed_reply_success(true);
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let settings = with_extra(base_settings(&fixture), json!({"reply_token_ttl_ms": 5000}));
+    let status = configure_and_enroll(&gateway, "line-one", settings).await;
+    let url = receiver_url(&status, "line-one");
+    let batch = json!({
+        "destination": BOT_ID,
+        "events": [event_message(
+            "evt-malformed",
+            "msg-malformed",
+            json!({"type": "user", "userId": ALICE}),
+            "hello",
+            "token-malformed",
+            now_ms()
+        )]
+    });
+    let response = post_signed(&fixture, &url, &batch).await;
+    assert_eq!(response.status().as_u16(), 200);
+    wait_replies(&fixture, 1).await;
+    let status = wait_delivery(&gateway, |row| row["part_state"] == "uncertain").await;
+    let deliveries = status["deliveries"].as_array().unwrap();
+    assert!(deliveries.iter().all(|row| row["part_state"] != "rejected"));
+    assert!(fixture.pushes().is_empty());
     gateway.shutdown().await.unwrap();
 }
 
