@@ -35,6 +35,7 @@ optimization = ["dep:mercury-optimization-plugin"]
 reliquary = ["mercury-gateway-core/reliquary", "dep:mercury-reliquary-plugin"]
 timeline = ["dep:mercury-timeline-plugin", "dep:mercury-engine"]
 management = ["dep:mercury-management-plugin"]
+google-chat = ["dep:mercury-google-chat-plugin"]
 
 [dependencies]
 mercury-claude-api-plugin = { path = "../providers/claude-api" }
@@ -66,6 +67,7 @@ mercury-timeline-plugin = { path = "../plugins/timeline", optional = true }
 mercury-engine = { path = "../engine", optional = true }
 serde_json = "1"
 mercury-reliquary-plugin = { path = "../plugins/reliquary", optional = true }
+mercury-google-chat-plugin = { path = "../plugins/google-chat", optional = true }
 tokio.workspace = true
 
 [dev-dependencies]
