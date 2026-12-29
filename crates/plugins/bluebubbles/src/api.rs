@@ -118,6 +118,9 @@ impl Api {
             response = self.client.post(url).json(&body).send() => response.map_err(|_| ApiError::Uncertain)?,
         };
         let status = response.status();
+        if status.is_server_error() {
+            return Err(ApiError::Uncertain);
+        }
         let retry_after = retry_after(&response);
         let text = tokio::select! {
             _ = cancel.cancelled() => return Err(ApiError::Cancelled),
