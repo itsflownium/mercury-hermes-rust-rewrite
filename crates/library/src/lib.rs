@@ -259,6 +259,8 @@ pub struct Library {
     /// profile. A save hands it back so a window opened before a delete or rename cannot write into
     /// the folder that took the name afterwards.
     identity: Option<String>,
+    /// Shared count of full catalog reads across clones and blocking worker threads.
+    catalog_reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Library {
@@ -321,7 +323,7 @@ impl Library {
         let root = fs::canonicalize(&root).context("Could not resolve the native library directory")?;
         Self::refuse_incomplete_deletion(&root)?;
         let identity = profiles::named_home_identity(&root)?;
-        let library = Self { root, identity };
+        let library = Self { root, identity, catalog_reads: Default::default() };
         let sessions = library.root.join("sessions");
         if sessions.exists() {
             ensure!(
@@ -399,7 +401,7 @@ impl Library {
         let mut catalog = Catalog::from_document(&document)?;
         migrate_project_folders(&mut catalog);
         validate_catalog(&catalog)?;
-        let library = Self { root: root.to_owned(), identity: Some(identity) };
+        let library = Self { root: root.to_owned(), identity: Some(identity), catalog_reads: Default::default() };
         if !catalog.activity_migrated || !catalog.pending_deletion.is_empty()
             || library.repair_pending(profiles::registry_root(root)?)
         {
@@ -977,9 +979,13 @@ impl Library {
     }
 
     /// Validate an offline profile copy before publishing a native root move.
+    pub fn catalog_reads(&self) -> usize {
+        self.catalog_reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn validate_staged_catalog(root: &Path) -> Result<()> {
         if root.join(db::FILE).try_exists()? || root.join("library.json").try_exists()? {
-            let library = Self { root: root.to_owned(), identity: None };
+            let library = Self { root: root.to_owned(), identity: None, catalog_reads: Default::default() };
             library.with_catalog(false, |_| Ok(()))?;
         }
         Ok(())
@@ -991,6 +997,7 @@ impl Library {
 
     /// Caller holds `library.lock` through `holding_catalog`.
     fn locked_catalog<T>(&self, save: bool, f: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
+        self.catalog_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         #[cfg(test)]
         catalog_snapshot::CATALOG_READS.set(catalog_snapshot::CATALOG_READS.get() + 1);
         let mut db = db::open(&self.root)?;

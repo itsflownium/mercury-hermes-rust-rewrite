@@ -206,6 +206,15 @@ impl Library {
         self.with_catalog(false, |catalog| Ok(catalog.pending_memory_deletions.clone()))
     }
 
+    /// Read pending memory deletions and authority session summaries in one validated catalog pass.
+    pub fn memory_capture_inventory(&self) -> Result<(Vec<String>, Vec<SessionSummary>)> {
+        self.with_catalog(false, |catalog| {
+            let pending = catalog.pending_memory_deletions.clone();
+            let sessions = catalog.sessions.iter().map(|record| self.summary(record)).collect();
+            Ok((pending, sessions))
+        })
+    }
+
     pub fn memory_deletion_source(&self, id: &str) -> Result<MemoryDeletionSource> {
         self.with_catalog(false, |catalog| Ok(catalog.memory_deletion_sources.get(id).cloned().unwrap_or_default()))
     }

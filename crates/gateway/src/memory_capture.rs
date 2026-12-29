@@ -586,6 +586,144 @@ impl Shared {
         Some(capture)
     }
 
+    fn collect_memory_capture_candidates(&self) -> Result<Vec<SessionSummary>> {
+        let governed = self.requires_governed_memory()?;
+        if governed {
+            if self.memory.any_active() { self.memory.shutdown(); }
+        } else {
+            self.memory.refresh_projects(false)?;
+        }
+        let (pending, summaries) = self.library.memory_capture_inventory()?;
+        for id in &pending {
+            if self.terminal_memory_source(id).unwrap_or(false) {
+                self.library.acknowledge_memory_deletion(id)?;
+            }
+        }
+        if !governed {
+            // Chats deleted before deletions were journaled have only their fence.
+            let unfinished = self.memory.with_selected(|memory| memory.unfinished_removals());
+            for id in unfinished.transpose()?.unwrap_or_default() {
+                if !pending.contains(&id)
+                    && !summaries.iter().any(|summary| summary.id == id)
+                    && self.library.session(&id).is_err()
+                {
+                    let _ = self
+                        .memory
+                        .with_selected(|memory| memory.terminal_source(&id, &self.provider()));
+                }
+            }
+        }
+        // Select only chats with an active memory binding before loading history or
+        // re-verifying per-session ownership, so idle unbound chats never rescan the catalog.
+        Ok(summaries
+            .into_iter()
+            .filter(|summary| has_memory_binding(&summary.directory).unwrap_or(false))
+            .collect())
+    }
+
+    pub(super) async fn run_memory_capture_pass(self: &Arc<Self>) -> Result<()> {
+        let owner = self.clone();
+        let summaries = tokio::task::spawn_blocking(move || owner.collect_memory_capture_candidates())
+            .await
+            .context("memory capture enumeration failed")??;
+        for summary in summaries {
+            if self.shutdown.is_cancelled() {
+                break;
+            }
+            let config = self
+                .sessions
+                .lock()
+                .await
+                .get(&summary.id)
+                .map(|session| lock(&session.config).clone())
+                .unwrap_or_else(|| self.provider());
+            let owner = self.clone();
+            let library = self.library.clone();
+            let id = summary.id.clone();
+            let expected_directory = summary.directory.clone();
+            let staged = tokio::task::spawn_blocking(move || -> Result<_> {
+                let current = library.session(&id)?;
+                if current.directory != expected_directory {
+                    return Ok(None);
+                }
+                let Some(record) = read_committed(&current)? else {
+                    return Ok(None);
+                };
+                let Some(authority) = record.authority.as_ref() else {
+                    return Ok(None);
+                };
+                #[cfg(feature = "reliquary")]
+                if owner.governed_memory_selected()? {
+                    return owner.stage_protected_next(&current, &record.history, authority);
+                }
+                let Some(slot) = owner.native_slot_for(&current)? else { return Ok(None) };
+                Ok(slot
+                    .with_selected(|memory| {
+                        stage_next(
+                            memory.as_ref(),
+                            &current,
+                            &record.history,
+                            authority,
+                            &config,
+                            library.root(),
+                        )
+                    })
+                    .transpose()?
+                    .flatten())
+            })
+            .await;
+            let Ok(Ok(Some(outcome))) = staged else {
+                #[cfg(test)]
+                if let Ok(Err(error)) = staged {
+                    eprintln!("Could not advance test memory capture: {error:#}");
+                }
+                continue;
+            };
+
+            // Serialize receipt installation with catalog moves, including
+            // the short-lived writer for a closed session.
+            let _order = self.catalog_edits.lock().await;
+            if memory_move::pending(&summary.directory).unwrap_or(true) {
+                continue;
+            }
+            // Re-read the owner after staging. If it is live, the receipt
+            // merges into the latest authority under the same mutex as admission.
+            let sessions = self.sessions.lock().await;
+            let persisted = if let Some(session) = sessions.get(&summary.id).cloned() {
+                drop(sessions);
+                tokio::task::spawn_blocking(move || -> Result<()> {
+                    let mut view = lock(&session.view);
+                    let mut next = view.authority.clone();
+                    install_source_update(&mut next, outcome)?;
+                    next.persist(&session.writer, None)?;
+                    view.authority = next;
+                    Ok(())
+                })
+                .await
+            } else {
+                // Briefly acquire the native writer while the session map
+                // fences a concurrent open. Root staging has already finished.
+                let Ok((writer, _)) = ConversationWriter::open(&summary.directory) else {
+                    continue;
+                };
+                drop(sessions);
+                tokio::task::spawn_blocking(move || -> Result<()> {
+                    let value = writer.authority().context("Committed memory authority was removed")?;
+                    let mut authority: Authority = serde_json::from_value(value)?;
+                    install_source_update(&mut authority, outcome)?;
+                    authority.persist(&writer, None)
+                })
+                .await
+            };
+            if matches!(persisted, Ok(Ok(()))) {
+                // A saved update can unblock the next transition or receipt.
+                // Failed attempts still wait for an external wake or the retry poll.
+                self.memory.wake.notify_one();
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn run_memory_capture(self: Arc<Self>) {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -596,144 +734,20 @@ impl Shared {
                 _ = self.memory.wake.notified() => {},
                 _ = interval.tick() => {},
             }
-            let owner = self.clone();
-            let summaries = match tokio::task::spawn_blocking(move || -> Result<_> {
-                if owner.requires_governed_memory()? {
-                    if owner.memory.any_active() { owner.memory.shutdown(); }
-                    let pending = owner.library.pending_memory_deletions()?;
-                    for id in &pending {
-                        if owner.terminal_memory_source(id).unwrap_or(false) {
-                            owner.library.acknowledge_memory_deletion(id)?;
-                        }
-                    }
-                    return owner.library.authority_sessions();
-                }
-                owner.memory.refresh_projects(false)?;
-                let pending = owner.library.pending_memory_deletions()?;
-                for id in &pending {
-                    if owner.terminal_memory_source(id).unwrap_or(false) {
-                        owner.library.acknowledge_memory_deletion(id)?;
-                    }
-                }
-                let summaries = owner.library.authority_sessions()?;
-                // Chats deleted before deletions were journaled have only their fence.
-                let unfinished = owner.memory.with_selected(|memory| memory.unfinished_removals());
-                for id in unfinished.transpose()?.unwrap_or_default() {
-                    if !pending.contains(&id)
-                        && !summaries.iter().any(|summary| summary.id == id)
-                        && owner.library.session(&id).is_err()
-                    {
-                        let _ = owner
-                            .memory
-                            .with_selected(|memory| memory.terminal_source(&id, &owner.provider()));
-                    }
-                }
-                Ok(summaries)
-            })
-            .await
-            {
-                Ok(Ok(summaries)) => summaries,
-                _ => continue,
-            };
-            for summary in summaries {
-                if self.shutdown.is_cancelled() {
-                    break;
-                }
-                let config = self
-                    .sessions
-                    .lock()
-                    .await
-                    .get(&summary.id)
-                    .map(|session| lock(&session.config).clone())
-                    .unwrap_or_else(|| self.provider());
-                let owner = self.clone();
-                let library = self.library.clone();
-                let id = summary.id.clone();
-                let staged = tokio::task::spawn_blocking(move || -> Result<_> {
-                    let summary = library.session(&id)?;
-                    let Some(record) = read_committed(&summary)? else {
-                        return Ok(None);
-                    };
-                    let Some(authority) = record.authority.as_ref() else {
-                        return Ok(None);
-                    };
-                    #[cfg(feature = "reliquary")]
-                    if owner.governed_memory_selected()? {
-                        return owner.stage_protected_next(&summary, &record.history, authority);
-                    }
-                    let Some(slot) = owner.native_slot_for(&summary)? else { return Ok(None) };
-                    Ok(slot.with_selected(|memory| {
-                            stage_next(
-                                memory.as_ref(),
-                                &summary,
-                                &record.history,
-                                authority,
-                                &config,
-                                library.root(),
-                            )
-                        })
-                        .transpose()?
-                        .flatten())
-                })
-                .await;
-                let Ok(Ok(Some(outcome))) = staged else {
-                    #[cfg(test)]
-                    if let Ok(Err(error)) = staged {
-                        eprintln!("Could not advance test memory capture: {error:#}");
-                    }
-                    continue;
-                };
-
-                // Serialize receipt installation with catalog moves, including
-                // the short-lived writer for a closed session.
-                let _order = self.catalog_edits.lock().await;
-                if memory_move::pending(&summary.directory).unwrap_or(true) {
-                    continue;
-                }
-                // Re-read the owner after staging. If it is live, the receipt
-                // merges into the latest authority under the same mutex as admission.
-                let sessions = self.sessions.lock().await;
-                let persisted = if let Some(session) = sessions.get(&summary.id).cloned() {
-                    drop(sessions);
-                    tokio::task::spawn_blocking(move || -> Result<()> {
-                        let mut view = lock(&session.view);
-                        let mut next = view.authority.clone();
-                        install_source_update(&mut next, outcome)?;
-                        next.persist(&session.writer, None)?;
-                        view.authority = next;
-                        Ok(())
-                    })
-                    .await
-                } else {
-                    // Briefly acquire the native writer while the session map
-                    // fences a concurrent open. Root staging has already finished.
-                    let Ok((writer, _)) = ConversationWriter::open(&summary.directory) else {
-                        continue;
-                    };
-                    drop(sessions);
-                    tokio::task::spawn_blocking(move || -> Result<()> {
-                        let value = writer.authority().context("Committed memory authority was removed")?;
-                        let mut authority: Authority = serde_json::from_value(value)?;
-                        install_source_update(&mut authority, outcome)?;
-                        authority.persist(&writer, None)
-                    })
-                    .await
-                };
-                if matches!(persisted, Ok(Ok(()))) {
-                    // A saved update can unblock the next transition or receipt.
-                    // Failed attempts still wait for an external wake or the retry poll.
-                    self.memory.wake.notify_one();
-                }
-            }
+            let _ = self.run_memory_capture_pass().await;
         }
         let slot = self.memory.clone();
         let _ = tokio::task::spawn_blocking(move || slot.shutdown()).await;
     }
 }
 
+fn has_memory_binding(directory: &Path) -> Result<bool> {
+    let settings = Settings::read(directory)?;
+    Ok(settings.memory_binding.is_some() || settings.governed_memory.is_some())
+}
+
 pub(super) fn read_committed(summary: &SessionSummary) -> Result<Option<CommittedRecord>> {
-    let settings = Settings::read(&summary.directory)?;
-    if settings.memory_binding.is_none() && settings.governed_memory.is_none() {
+    if !has_memory_binding(&summary.directory)? {
         return Ok(None);
     }
     CommittedRecord::read(&summary.directory)
@@ -1696,6 +1710,103 @@ mod tests {
         assert_eq!(read(&format!("?order=latest&limit=2&before_cursor={cursor}")).await.status(), StatusCode::BAD_REQUEST);
         gateway.shutdown().await.unwrap();
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn settled_idle_pass_catalog_reads_stay_constant_at_1_100_and_500_unbound_sessions() {
+        let mut deltas = Vec::new();
+        for target in [1usize, 100, 500] {
+            let directory = tempfile::tempdir().unwrap();
+            let library = mercury_library::Library::open(directory.path()).unwrap();
+            for i in 0..target {
+                library.create_session(None, Some(&format!("chat-{i}"))).unwrap();
+            }
+            drop(library);
+            let gateway = Gateway::start(GatewayConfig::new(directory.path(), Config {
+                kind: Default::default(),
+                commandcode_env_zdr: None,
+                cliproxyapi: None,
+                base_url: "http://127.0.0.1:1/v1".into(),
+                model: "fixture".into(),
+                api_key: String::new(),
+            })).await.unwrap();
+            // Let the worker's immediate t=0 tick settle before measuring a single pass.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let shared = &gateway.shared;
+            let before = shared.library.catalog_reads();
+            shared.run_memory_capture_pass().await.unwrap();
+            let delta = shared.library.catalog_reads() - before;
+            deltas.push((target, delta));
+            gateway.shutdown().await.unwrap();
+        }
+        assert_eq!(
+            deltas,
+            vec![(1, 1), (100, 1), (500, 1)],
+            "idle unbound sessions must not trigger per-session catalog rescans across worker threads"
+        );
+    }
+
+    #[tokio::test]
+    async fn newly_eligible_chat_and_removed_chat_stay_bounded_and_safe() {
+        let directory = tempfile::tempdir().unwrap();
+        let library = mercury_library::Library::open(directory.path()).unwrap();
+        for i in 0..20 {
+            library.create_session(None, Some(&format!("unbound-{i}"))).unwrap();
+        }
+        let eligible = library.create_session(None, Some("bound")).unwrap();
+        let mut settings = Settings::read(&eligible.directory).unwrap();
+        settings.memory_binding = Some(CaptureBinding {
+            profile_id: "profile".into(),
+            principal_id: "principal".into(),
+            project_id: None,
+            rel_id: "rel".into(),
+            phy_id: "phy".into(),
+        });
+        settings.save(&eligible.directory).unwrap();
+        drop(library);
+
+        let gateway = Gateway::start(GatewayConfig::new(directory.path(), Config {
+            kind: Default::default(),
+            commandcode_env_zdr: None,
+            cliproxyapi: None,
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model: "fixture".into(),
+            api_key: String::new(),
+        })).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let shared = &gateway.shared;
+
+        let candidates = shared.collect_memory_capture_candidates().unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].id, eligible.id);
+
+        let before = shared.library.catalog_reads();
+        shared.run_memory_capture_pass().await.unwrap();
+        assert_eq!(
+            shared.library.catalog_reads() - before,
+            2,
+            "one inventory scan plus one ownership recheck for the single eligible chat"
+        );
+
+        // Removing the eligible session preserves its pending deletion without rescanning the 20 unbound siblings.
+        shared.library.set_archived(&eligible.id, true).unwrap();
+        shared.library.delete_archived(&eligible.id).unwrap();
+        let before = shared.library.catalog_reads();
+        shared.run_memory_capture_pass().await.unwrap();
+        assert_eq!(
+            shared.library.catalog_reads() - before,
+            2,
+            "one inventory scan plus one deletion-source lookup, independent of the 20 unbound siblings"
+        );
+        shared.library.acknowledge_memory_deletion(&eligible.id).unwrap();
+        let before = shared.library.catalog_reads();
+        shared.run_memory_capture_pass().await.unwrap();
+        assert_eq!(
+            shared.library.catalog_reads() - before,
+            1,
+            "settled pass after deletion acknowledgement returns to a single catalog read"
+        );
+        gateway.shutdown().await.unwrap();
     }
 }
 
