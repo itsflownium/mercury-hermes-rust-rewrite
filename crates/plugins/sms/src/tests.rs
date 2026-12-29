@@ -127,6 +127,9 @@ async fn send_message(
         body: form.get("Body").cloned().unwrap_or_default(),
         status_callback: form.get("StatusCallback").cloned().unwrap_or_default(),
     });
+    if form.get("Body").is_some_and(|body| body == "answer ambiguous") {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
     if service.uncertain_next {
         service.uncertain_next = false;
         let stream = futures_util::stream::once(async {
@@ -471,4 +474,62 @@ async fn sms_uncertain_send_is_not_retried_after_restart() {
     assert_eq!(fixture.sends().len(), 1);
     assert_eq!(model.requests().len(), 1);
     resumed.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn consent_replays_and_ambiguous_creates_survive_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let (_, webhook, _) = configure_and_enroll(&gateway, &fixture, "sms-consent").await;
+    let inbound = |sid: &str, body: &str| {
+        p(&[
+            ("AccountSid", ACCOUNT),
+            ("From", TO),
+            ("To", FROM),
+            ("Body", body),
+            ("MessageSid", sid),
+        ])
+    };
+    assert_eq!(
+        post_form(&webhook, &inbound("SM1", "ambiguous"), AUTH_TOKEN).await,
+        reqwest::StatusCode::OK
+    );
+    wait_sends(&fixture, 1).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(fixture.sends().len(), 1);
+    assert_eq!(fixture.sends()[0].body, "answer ambiguous");
+    for (sid, text) in [("SM2", "START"), ("SM3", "STOP")] {
+        assert_eq!(
+            post_form(&webhook, &inbound(sid, text), AUTH_TOKEN).await,
+            reqwest::StatusCode::OK
+        );
+    }
+    gateway.shutdown().await.unwrap();
+    let resumed = model.gateway(root.path(), vec![]).await;
+    let status = wait_status(&resumed, |s| s["verification"]["sms-consent"]["ready"] == true).await;
+    let port = status["verification"]["sms-consent"]["webhook_port"].as_u64().unwrap();
+    let webhook = format!("http://127.0.0.1:{port}{}", crate::intake::WEBHOOK_PATH);
+    for (sid, text) in [("SM2", "START"), ("SM4", "hello")] {
+        assert_eq!(
+            post_form(&webhook, &inbound(sid, text), AUTH_TOKEN).await,
+            reqwest::StatusCode::OK
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(model.requests().len(), 1);
+    assert_eq!(fixture.sends().len(), 1);
+    resumed.shutdown().await.unwrap();
+}
+
+#[test]
+fn sender_number_must_have_a_country_code_and_at_most_fifteen_digits() {
+    for number in ["+", "+01234", "+1234567890123456"] {
+        let settings: crate::Settings = serde_json::from_value(json!({
+            "account_sid": ACCOUNT,
+            "from_number": number,
+        })).unwrap();
+        assert!(settings.validate().is_err());
+    }
 }

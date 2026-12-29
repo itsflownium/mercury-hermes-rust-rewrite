@@ -192,6 +192,18 @@ fn gsm7_len(c: char) -> Option<usize> {
     }
 }
 
+#[test]
+fn incomplete_commands_offer_only_denial() {
+    let text = render_prompt(&Prompt::Approval {
+        text: "Command shortened".into(),
+        allow_session: false,
+        allow_persistent: false,
+        deny_only: true,
+    });
+    assert!(text.ends_with("Reply with /deny"));
+    assert!(!text.contains("/approve"));
+}
+
 fn render_prompt(prompt: &Prompt) -> String {
     match prompt {
         Prompt::Approval {
@@ -202,6 +214,10 @@ fn render_prompt(prompt: &Prompt) -> String {
         } => {
             let mut reply = String::from("Approval required:\n");
             reply.push_str(text);
+            if *deny_only {
+                reply.push_str("\nReply with /deny");
+                return reply;
+            }
             reply.push_str("\nReply with /approve");
             if *allow_session {
                 reply.push_str(", /approve-session");
@@ -209,11 +225,7 @@ fn render_prompt(prompt: &Prompt) -> String {
             if *allow_persistent {
                 reply.push_str(", /approve-always");
             }
-            if *deny_only {
-                reply.push_str(" or /deny");
-            } else {
-                reply.push_str(" or /deny");
-            }
+            reply.push_str(" or /deny");
             reply
         }
         Prompt::Clarification { question, choices } => {

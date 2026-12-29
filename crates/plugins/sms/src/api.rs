@@ -106,6 +106,9 @@ impl Api {
             _ = cancel.cancelled() => return Err(ApiError::Cancelled),
             text = response.text() => text.map_err(|_| ApiError::Uncertain)?,
         };
+        if status.is_server_error() {
+            return Err(ApiError::Uncertain);
+        }
         if !status.is_success() {
             return Err(http_failure(status, retry_after));
         }

@@ -148,14 +148,8 @@ async fn inbound(
         || matches!(upper.as_str(), "START" | "YES" | "UNSTOP");
     let help = matches!(opt_out_type.as_str(), "HELP" | "INFO")
         || matches!(upper.as_str(), "HELP" | "INFO");
-    if opt_out {
-        if store::write_opted_out(&state.ingress, from, true).is_err() {
-            return unavailable();
-        }
-        return twiml_ok();
-    }
-    if opt_in {
-        if store::write_opted_out(&state.ingress, from, false).is_err() {
+    if opt_out || opt_in {
+        if store::write_opted_out(&state.ingress, from, sid, opt_out).is_err() {
             return unavailable();
         }
         return twiml_ok();
@@ -163,7 +157,10 @@ async fn inbound(
     if help {
         return twiml_ok();
     }
-    if store::read_opted_out(&state.ingress, from).unwrap_or(true) || text.is_empty() {
+    let Ok(opted_out) = store::read_opted_out(&state.ingress, from) else {
+        return unavailable();
+    };
+    if opted_out || text.is_empty() {
         return twiml_ok();
     }
     let event_id = format!("sms-{sid}");

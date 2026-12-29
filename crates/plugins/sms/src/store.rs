@@ -2,6 +2,11 @@ use mercury_gateway_core::messaging::Ingress;
 use rusqlite::{OptionalExtension, params};
 
 pub(super) const TABLE: &str = "
+CREATE TABLE IF NOT EXISTS messaging_sms_consent_events (
+    connection TEXT NOT NULL,
+    sid TEXT NOT NULL,
+    PRIMARY KEY (connection, sid)
+);
 CREATE TABLE IF NOT EXISTS messaging_sms_consent (
     connection TEXT NOT NULL,
     peer TEXT NOT NULL,
@@ -40,9 +45,17 @@ pub(super) fn read_opted_out(ingress: &Ingress, peer: &str) -> anyhow::Result<bo
 pub(super) fn write_opted_out(
     ingress: &Ingress,
     peer: &str,
+    sid: &str,
     opted_out: bool,
 ) -> anyhow::Result<()> {
     ingress.storage().write(|tx| {
+        if tx.execute(
+            "INSERT INTO messaging_sms_consent_events (connection, sid) VALUES (?1,?2)
+             ON CONFLICT(connection, sid) DO NOTHING",
+            params![ingress.connection_name(), sid],
+        )? == 0 {
+            return Ok(());
+        }
         tx.execute(
             "INSERT INTO messaging_sms_consent (connection, peer, opted_out) VALUES (?1,?2,?3)
              ON CONFLICT(connection, peer) DO UPDATE SET opted_out = excluded.opted_out",

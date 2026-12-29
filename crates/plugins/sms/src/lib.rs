@@ -85,7 +85,8 @@ impl Settings {
         );
         anyhow::ensure!(
             self.from_number.starts_with('+')
-                && self.from_number.len() <= 32
+                && (2..=16).contains(&self.from_number.len())
+                && !self.from_number.starts_with("+0")
                 && self.from_number[1..].chars().all(|c| c.is_ascii_digit()),
             "Twilio sender number must be E.164"
         );
