@@ -100,6 +100,45 @@ pub(super) async fn serve(
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum Consent {
+    Update(bool),
+    Help,
+    Message,
+}
+
+fn consent(provider: Option<&str>, text: &str) -> Consent {
+    let provider = provider.unwrap_or_default().trim().to_ascii_uppercase();
+    let body = text.to_ascii_uppercase();
+    // A STOP always wins. A provider-handled HELP must never opt someone back in.
+    let stop = |value: &str| {
+        matches!(
+            value,
+            "STOP" | "STOPALL" | "UNSUBSCRIBE" | "CANCEL" | "END" | "QUIT"
+        )
+    };
+    if stop(&provider) || stop(&body) {
+        return Consent::Update(true);
+    }
+    let command = if provider.is_empty() { body } else { provider };
+    match command.as_str() {
+        "START" | "YES" | "UNSTOP" => Consent::Update(false),
+        "HELP" | "INFO" => Consent::Help,
+        _ => Consent::Message,
+    }
+}
+
+#[test]
+fn provider_consent_controls_do_not_reenable_blocked_contacts() {
+    assert_eq!(consent(Some(" help "), "yes"), Consent::Help);
+    assert_eq!(consent(None, "INFO"), Consent::Help);
+    assert_eq!(consent(Some("STOP"), "yes"), Consent::Update(true));
+    assert_eq!(consent(Some("START"), "stop"), Consent::Update(true));
+    assert_eq!(consent(Some("START"), "rejoin"), Consent::Update(false));
+    assert_eq!(consent(None, "start"), Consent::Update(false));
+    assert_eq!(consent(None, "chat"), Consent::Message);
+}
+
 async fn inbound(
     State(state): State<Arc<WebhookState>>,
     headers: HeaderMap,
@@ -134,30 +173,18 @@ async fn inbound(
         .map(String::as_str)
         .unwrap_or_default()
         .trim();
-    let opt_out_type = form
-        .get("OptOutType")
-        .map(|value| value.trim().to_ascii_uppercase())
-        .unwrap_or_default();
-    let upper = text.to_ascii_uppercase();
-    let opt_out = matches!(
-        opt_out_type.as_str(),
-        "STOP" | "STOPALL" | "UNSUBSCRIBE" | "CANCEL" | "END" | "QUIT"
-    ) || matches!(
-        upper.as_str(),
-        "STOP" | "STOPALL" | "UNSUBSCRIBE" | "CANCEL" | "END" | "QUIT"
-    );
-    let opt_in = matches!(opt_out_type.as_str(), "START" | "YES" | "UNSTOP")
-        || matches!(upper.as_str(), "START" | "YES" | "UNSTOP");
-    let help = matches!(opt_out_type.as_str(), "HELP" | "INFO")
-        || matches!(upper.as_str(), "HELP" | "INFO");
-    if opt_out || opt_in {
-        if store::write_opted_out(&state.ingress, from, sid, opt_out).is_err() {
-            return unavailable();
-        }
+    if from == &state.settings.from_number {
         return twiml_ok();
     }
-    if help {
-        return twiml_ok();
+    match consent(form.get("OptOutType").map(String::as_str), text) {
+        Consent::Update(opt_out) => {
+            if store::write_opted_out(&state.ingress, from, sid, opt_out).is_err() {
+                return unavailable();
+            }
+            return twiml_ok();
+        }
+        Consent::Help => return twiml_ok(),
+        Consent::Message => {}
     }
     let Ok(opted_out) = store::read_opted_out(&state.ingress, from) else {
         return unavailable();
@@ -304,4 +331,28 @@ fn unauthorized(message: &'static str) -> Response {
 
 fn unavailable() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, "gateway unavailable").into_response()
+}
+
+#[tokio::test]
+async fn successful_webhook_returns_empty_twiml() {
+    let response = twiml_ok();
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "text/xml");
+    let body = axum::body::to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap();
+    assert_eq!(
+        &body[..],
+        br#"<?xml version="1.0" encoding="UTF-8"?><Response></Response>"#
+    );
+}
+
+#[test]
+fn duplicate_fields_must_agree() {
+    assert_eq!(unavailable().status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(parse_form(b"Body=a&Body=a").unwrap()["Body"], "a");
+    assert!(parse_form(b"Body=a&Body=b").is_err());
+    assert_eq!(
+        bad_request("invalid form").status(),
+        StatusCode::BAD_REQUEST
+    );
 }

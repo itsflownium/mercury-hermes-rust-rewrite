@@ -30,17 +30,18 @@ pub struct Api {
 }
 
 impl Api {
-    pub fn new(origin: Url, account_sid: String, auth_token: String) -> Self {
+    pub fn new(origin: Url, account_sid: String, auth_token: String) -> Result<Self, ApiError> {
         let client = Client::builder()
             .timeout(REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
-            .unwrap_or_else(|_| Client::new());
-        Self {
+            .map_err(|_| ApiError::Configuration)?;
+        Ok(Self {
             origin,
             account_sid,
             auth_token,
             client,
-        }
+        })
     }
 
     fn url(&self, path: &str) -> Result<Url, ApiError> {
@@ -68,7 +69,7 @@ impl Api {
             return Err(http_failure(status, retry_after));
         }
         let value: Value = serde_json::from_str(&text).map_err(|_| ApiError::Uncertain)?;
-        if value["sid"].as_str() != Some(self.account_sid.as_str()) {
+        if value["sid"].as_str() != Some(self.account_sid.as_str()) || value["status"] != "active" {
             return Err(ApiError::Credentials);
         }
         Ok(())
@@ -115,7 +116,7 @@ impl Api {
         let value: Value = serde_json::from_str(&text).map_err(|_| ApiError::Uncertain)?;
         let sid = value["sid"]
             .as_str()
-            .filter(|sid| !sid.is_empty())
+            .filter(|sid| !sid.trim().is_empty())
             .ok_or(ApiError::Uncertain)?
             .to_owned();
         let status = value["status"]
@@ -148,4 +149,86 @@ fn http_failure(status: StatusCode, retry_after: Option<Duration>) -> ApiError {
             message: status.to_string(),
         },
     }
+}
+
+#[test]
+fn throttling_honors_the_providers_retry_after_header() {
+    for (header_value, expected) in [(" 19 ", Some(Duration::from_secs(19))), ("later", None)] {
+        let response = axum::http::Response::builder()
+            .header(header::RETRY_AFTER, header_value)
+            .body("")
+            .unwrap()
+            .into();
+        assert_eq!(retry_after(&response), expected);
+    }
+}
+
+#[tokio::test]
+async fn enrollment_requires_the_active_account_without_redirects() {
+    use axum::{Json, Router, response::Redirect, routing::get};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let app = Router::new()
+        .route(
+            "/2010-04-01/Accounts/one.json",
+            get(|| async { Json(serde_json::json!({"sid":"other","status":"active"})) }),
+        )
+        .route(
+            "/2010-04-01/Accounts/two.json",
+            get(|| async { Json(serde_json::json!({"sid":"two","status":"suspended"})) }),
+        )
+        .route(
+            "/2010-04-01/Accounts/three.json",
+            get(|| async { Redirect::temporary("/unexpected") }),
+        )
+        .route(
+            "/unexpected",
+            get(|| async { Json(serde_json::json!({"sid":"three","status":"active"})) }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let cancel = CancellationToken::new();
+    for sid in ["one", "two", "three"] {
+        let api = Api::new(url.clone(), sid.into(), "fixture".into()).unwrap();
+        assert!(api.account(&cancel).await.is_err());
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn accepted_send_preserves_provider_status_and_needs_a_real_sid() {
+    use axum::{Json, Router, routing::post};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let app = Router::new().route(
+        "/2010-04-01/Accounts/test/Messages.json",
+        post(|form: String| async move {
+            let sid = if form.contains("Body=missing") {
+                " "
+            } else {
+                "SM1"
+            };
+            Json(serde_json::json!({"sid": sid, "status": "sent"}))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let api = Api::new(url, "test".into(), "fixture".into()).unwrap();
+    let cancel = CancellationToken::new();
+    let send = |body| api.send_message("from", "to", body, "callback", &cancel);
+    let sent = send("hello").await.unwrap();
+    assert_eq!(sent.sid, "SM1");
+    assert_eq!(sent.status, "sent");
+    assert!(matches!(send("missing").await, Err(ApiError::Uncertain)));
+    server.abort();
+}
+
+#[test]
+fn verification_distinguishes_temporary_failures_from_rejected_requests() {
+    assert!(matches!(
+        http_failure(StatusCode::BAD_GATEWAY, None),
+        ApiError::Retryable
+    ));
+    assert!(matches!(
+        http_failure(StatusCode::BAD_REQUEST, None),
+        ApiError::Rejected { code: 400, .. }
+    ));
 }

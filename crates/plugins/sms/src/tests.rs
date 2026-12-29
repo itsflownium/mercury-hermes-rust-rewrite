@@ -273,6 +273,20 @@ async fn sms_signed_inbound_opt_out_segmented_delivery_and_status_callbacks() {
     let model = model().await;
     let gateway = model.gateway(root.path(), vec![]).await;
     let (_, webhook, status_url) = configure_and_enroll(&gateway, &fixture, "sms-one").await;
+    for url in [&webhook, &status_url] {
+        for (size, expected) in [
+            (65536, reqwest::StatusCode::UNAUTHORIZED),
+            (65537, reqwest::StatusCode::PAYLOAD_TOO_LARGE),
+        ] {
+            let response = reqwest::Client::new()
+                .post(url.as_str())
+                .body("a".repeat(size))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected);
+        }
+    }
 
     let inbound = |sid: &str, body: &str| {
         p(&[
@@ -302,6 +316,19 @@ async fn sms_signed_inbound_opt_out_segmented_delivery_and_status_callbacks() {
         .await,
         reqwest::StatusCode::UNAUTHORIZED
     );
+    for (sid, body, event) in [
+        ("SM-help", "HELP", None),
+        ("SM-info", "support", Some("HELP")),
+    ] {
+        let mut form = inbound(sid, body);
+        if let Some(kind) = event {
+            form.push(("OptOutType".into(), kind.into()));
+        }
+        assert_eq!(
+            post_form(&webhook, &form, AUTH_TOKEN).await,
+            reqwest::StatusCode::OK
+        );
+    }
     assert!(model.requests().is_empty());
 
     assert_eq!(
@@ -318,6 +345,12 @@ async fn sms_signed_inbound_opt_out_segmented_delivery_and_status_callbacks() {
 
     assert_eq!(
         post_form(&webhook, &inbound("SM2", "STOP"), AUTH_TOKEN).await,
+        reqwest::StatusCode::OK
+    );
+    let mut help = inbound("SM-provider-help", "START");
+    help.push(("OptOutType".into(), "HELP".into()));
+    assert_eq!(
+        post_form(&webhook, &help, AUTH_TOKEN).await,
         reqwest::StatusCode::OK
     );
     assert_eq!(
@@ -367,6 +400,14 @@ async fn sms_signed_inbound_opt_out_segmented_delivery_and_status_callbacks() {
             ("MessageStatus", status),
         ])
     };
+    for field in ["AccountSid", "From"] {
+        let mut callback = status_callback(&sids[2], "delivered");
+        callback.iter_mut().find(|(key, _)| key == field).unwrap().1 = "wrong".into();
+        assert_eq!(
+            post_form(&status_url, &callback, AUTH_TOKEN).await,
+            reqwest::StatusCode::UNAUTHORIZED
+        );
+    }
     assert_eq!(
         post_form(
             &status_url,
@@ -587,7 +628,8 @@ fn callback_configuration_and_installation_track_the_provider_account() {
             settings.origin().unwrap(),
             ACCOUNT.into(),
             AUTH_TOKEN.into(),
-        ),
+        )
+        .unwrap(),
         settings: settings.clone(),
         auth_token: AUTH_TOKEN.into(),
         status,
