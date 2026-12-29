@@ -10,7 +10,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use mercury_gateway_core::{
     RunningGateway,
     messaging::{
-        EnrollmentCredential,
+        DeliveryBody, DeliveryIntent, EnrollmentCredential, Prompt, Room, RoomKind,
         test_support::{Model, dispatch},
     },
 };
@@ -25,6 +25,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{net::TcpListener, task::JoinHandle};
+use tokio_util::sync::CancellationToken;
 
 const ALICE: &str = "user-alice";
 const BOB: &str = "user-bob";
@@ -82,6 +83,7 @@ struct Service {
     serial: u64,
     sends: Vec<Sent>,
     token_requests: u64,
+    fail_next_send: bool,
 }
 
 struct Fixture {
@@ -106,6 +108,7 @@ impl Fixture {
             serial: 0,
             sends: Vec::new(),
             token_requests: 0,
+            fail_next_send: false,
         }));
         let app = Router::new()
             .route("/keys", get(keys))
@@ -148,6 +151,10 @@ impl Fixture {
 
     fn token_requests(&self) -> u64 {
         self.service.lock().unwrap().token_requests
+    }
+
+    fn fail_next_send(&self) {
+        self.service.lock().unwrap().fail_next_send = true;
     }
 }
 
@@ -211,6 +218,9 @@ fn record(
         activity,
         body,
     });
+    if std::mem::take(&mut service.fail_next_send) {
+        return axum::http::StatusCode::BAD_GATEWAY.into_response();
+    }
     Json(json!({"id": id})).into_response()
 }
 
@@ -503,4 +513,117 @@ async fn teams_dm_group_channel_card_redelivery_restart_and_revocation() {
     assert_eq!(fixture.sends().len(), 0);
     assert_eq!(model.requests().len(), 5);
     resumed.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn deny_only_approval_prompt_sends_no_approval_command() {
+    let key = Arc::new(TestKey::load());
+    let fixture = Fixture::start(key).await;
+    let api = crate::Api::new(
+        format!("{}/token", fixture.origin),
+        "https://api.botframework.com/.default".into(),
+        APP_ID.into(),
+        SECRET.into(),
+    );
+    let approval = |deny_only| DeliveryIntent {
+        id: "approval".into(),
+        room: Room {
+            kind: RoomKind::Direct,
+            chat: "conv-dm".into(),
+            thread: None,
+        },
+        reply_anchor: Some("teams-activity-1".into()),
+        edit_target: None,
+        body: DeliveryBody::Prompt {
+            action_id: "action-1".into(),
+            prompt: Prompt::Approval {
+                text: "Preview shortened (4001 characters) and the full command could not be shown here, so only Deny is offered. Review it in the CLI or Desktop app."
+                    .into(),
+                allow_session: true,
+                allow_persistent: true,
+                deny_only,
+            },
+        },
+    };
+    let parts = crate::delivery::prepare(&approval(true)).unwrap();
+    let DeliveryBody::Reply(message) = &parts[0].body else {
+        panic!("expected a text prompt");
+    };
+    assert!(message.text.ends_with("Reply with /deny"));
+    assert!(!message.text.contains("/approve"));
+    let receipt = api
+        .send_activity(
+            &fixture.origin,
+            "conv-dm",
+            Some("activity-1"),
+            &message.text,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(receipt, "sent-1");
+    let sent = fixture.take_sends().remove(0);
+    assert_eq!(sent.conversation, "conv-dm");
+    assert_eq!(sent.activity.as_deref(), Some("activity-1"));
+    let text = sent.body["text"].as_str().unwrap();
+    assert!(text.ends_with("Reply with /deny"));
+    assert!(!text.contains("/approve"));
+
+    let parts = crate::delivery::prepare(&approval(false)).unwrap();
+    let DeliveryBody::Reply(message) = &parts[0].body else {
+        panic!("expected a text prompt");
+    };
+    assert!(message.text.contains("Reply with /approve"));
+    assert!(message.text.ends_with("or /deny"));
+}
+
+#[tokio::test]
+async fn committed_message_with_a_502_response_stays_uncertain_without_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let key = Arc::new(TestKey::load());
+    let fixture = Fixture::start(key.clone()).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let status = configure_and_enroll(&gateway, &fixture, "teams-502").await;
+    let port = status["verification"]["teams-502"]["webhook_port"]
+        .as_u64()
+        .unwrap() as u16;
+    let client = reqwest::Client::new();
+    let token = signed_token(&key, APP_ID, &fixture.origin);
+    fixture.fail_next_send();
+    let mut dm = dm_activity("activity-502", "hello");
+    dm["serviceUrl"] = json!(fixture.origin);
+    let response = post_activity(&client, port, &token, dm).await.unwrap();
+    assert_eq!(response.status(), 200);
+    wait_sends(&fixture, 1).await;
+    let recorded = fixture.take_sends().remove(0);
+    assert_eq!(recorded.conversation, "conv-dm");
+    assert_eq!(recorded.activity.as_deref(), Some("activity-502"));
+    assert_eq!(recorded.body["text"], "answer hello");
+    let status = wait_status(&gateway, |status| {
+        status["deliveries"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["part_state"] == "uncertain"))
+    })
+    .await;
+    let delivery = status["deliveries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["part_state"] == "uncertain")
+        .unwrap();
+    assert_eq!(delivery["error"], "send_outcome_unknown");
+    assert_eq!(model.requests().len(), 1);
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(fixture.sends().len(), 0);
+    assert_eq!(model.requests().len(), 1);
+    let status = gateway.messaging_status().await.unwrap();
+    assert!(
+        status["deliveries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["part_state"] == "uncertain")
+    );
+    gateway.shutdown().await.unwrap();
 }
