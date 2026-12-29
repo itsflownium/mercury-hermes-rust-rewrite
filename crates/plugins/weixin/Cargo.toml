@@ -1,0 +1,27 @@
+[package]
+name = "mercury-weixin-plugin"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+aes = "0.8"
+anyhow.workspace = true
+base64 = "0.22"
+hex = "0.4"
+md-5 = "0.10"
+mercury-engine = { path = "../../engine" }
+mercury-gateway-core = { path = "../../gateway/core" }
+mercury-library = { path = "../../library" }
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { workspace = true, features = ["net", "time", "sync"] }
+tokio-util.workspace = true
+
+[dev-dependencies]
+axum = "0.8"
+mercury-gateway-core = { path = "../../gateway/core", features = ["test-support"] }
+tempfile = "3"
