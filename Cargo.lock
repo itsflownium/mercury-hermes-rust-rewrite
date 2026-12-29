@@ -5880,6 +5880,7 @@ dependencies = [
  "mercury-openai-plugin",
  "mercury-optimization-plugin",
  "mercury-pdf-plugin",
+ "mercury-photon-plugin",
  "mercury-qqbot-plugin",
  "mercury-relay-plugin",
  "mercury-reliquary-plugin",
@@ -6093,6 +6094,27 @@ version = "0.6.0"
 [[package]]
 name = "mercury-pdf-plugin"
 version = "0.6.0"
+
+[[package]]
+name = "mercury-photon-plugin"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "flate2",
+ "futures-util",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
 
 [[package]]
 name = "mercury-portal-billing-plugin"
