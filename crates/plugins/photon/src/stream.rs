@@ -129,6 +129,25 @@ async fn connect_and_stream(
     }
 }
 
+fn event_matches(value: &Value, project: &str, line: &str) -> bool {
+    if value["type"] == "ready" {
+        return value["projectId"] == project && value["line"] == line;
+    }
+    value.get("projectId").is_none_or(|id| id == project)
+        && value.get("line").is_none_or(|id| id == line)
+}
+
+#[test]
+fn stream_identity_must_match_the_verified_enrollment() {
+    let valid = |event: Value| event_matches(&event, "p", "l");
+    assert!(valid(json!({"type":"ready","projectId":"p","line":"l"})));
+    assert!(!valid(json!({"type":"ready","line":"l"})));
+    assert!(!valid(json!({"type":"ready","projectId":"p"})));
+    assert!(!valid(json!({"type":"message","projectId":"other"})));
+    assert!(!valid(json!({"type":"poll_option","line":"other"})));
+    assert!(valid(json!({"type":"heartbeat"})));
+}
+
 async fn handle_event(
     connection: &Connection,
     ingress: &Ingress,
@@ -136,6 +155,9 @@ async fn handle_event(
     value: Value,
     cancel: &CancellationToken,
 ) -> Result<(), ConnectionFailure> {
+    if !event_matches(&value, &connection.project_id, &connection.line) {
+        return Err(ConnectionFailure::Credentials);
+    }
     let event_type = value["type"].as_str().unwrap_or_default().to_owned();
     let cursor = value["cursor"].as_str().map(str::to_owned).or_else(|| {
         value["sequence"]
@@ -145,15 +167,6 @@ async fn handle_event(
     let advance = next_advance(committed, cursor.as_deref());
     match event_type.as_str() {
         "ready" => {
-            if value["projectId"]
-                .as_str()
-                .is_some_and(|id| id != connection.project_id)
-                || value["line"]
-                    .as_str()
-                    .is_some_and(|line| line != connection.line)
-            {
-                return Err(ConnectionFailure::Credentials);
-            }
             if !report_ready(connection, ingress, true) {
                 return Err(ConnectionFailure::Stopped);
             }
@@ -205,18 +218,11 @@ async fn handle_event(
             Ok(())
         }
         "poll_option" => {
-            match normalize_poll_vote(ingress, &value)? {
-                Some(event) => commit(connection, ingress, committed, vec![event], advance).await?,
-                None => commit(connection, ingress, committed, Vec::new(), advance).await?,
-            }
-            Ok(())
+            let events = normalize_poll_vote(ingress, &value)?.into_iter().collect();
+            commit(connection, ingress, committed, events, advance).await
         }
         "receipt" => {
             observe_receipt(ingress, &value).await?;
-            commit(connection, ingress, committed, Vec::new(), advance).await?;
-            Ok(())
-        }
-        "reaction" | "typing" | "heartbeat" => {
             commit(connection, ingress, committed, Vec::new(), advance).await?;
             Ok(())
         }
@@ -362,6 +368,136 @@ fn decoded_size(data: &str) -> Option<usize> {
     Some((data.len() / 4) * 3 - padding.min(2))
 }
 
+async fn stage_media(
+    ingress: &Ingress,
+    source: MediaSource,
+    raw_attachments: Vec<RawAttachment>,
+    text: &mut String,
+    attachments: &mut Vec<mercury_gateway_core::messaging::AttachmentRef>,
+) -> Result<(), ConnectionFailure> {
+    let mut budget = MAX_INLINE_BUDGET;
+    for raw in raw_attachments {
+        let Some(data) = raw.data.as_deref() else {
+            append_line(
+                text,
+                &format!("Photon attachment unavailable: {}", raw.name),
+            );
+            continue;
+        };
+        let Some(size) = raw.size.or_else(|| decoded_size(data)) else {
+            append_line(
+                text,
+                &format!("Photon attachment unavailable: {}", raw.name),
+            );
+            continue;
+        };
+        if size == 0 || size > MAX_INLINE_BYTES || size > budget {
+            append_line(
+                text,
+                &format!("Photon attachment unavailable: {}", raw.name),
+            );
+            continue;
+        }
+        let voice = raw.kind == "voice";
+        let purpose = if voice {
+            MediaPurpose::VoiceNote
+        } else {
+            MediaPurpose::Attachment
+        };
+        let manifest = AttachmentManifest {
+            name: raw.name.clone(),
+            size: Some(size),
+            sha256: None,
+        };
+        let grant = match ingress
+            .authorize_adapter_media(
+                source.clone(),
+                manifest,
+                purpose,
+                MEDIA_GRANT,
+                MAX_INLINE_BYTES,
+            )
+            .await
+        {
+            Ok(grant) => grant,
+            Err(GatewayError::Forbidden) => {
+                append_line(
+                    text,
+                    &format!("Photon attachment unavailable: {}", raw.name),
+                );
+                continue;
+            }
+            Err(GatewayError::Invalid | GatewayError::Unsupported) => {
+                append_line(
+                    text,
+                    &format!("Photon attachment unavailable: {}", raw.name),
+                );
+                continue;
+            }
+            Err(error) => return Err(intake_failure(error)),
+        };
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) else {
+            append_line(
+                text,
+                &format!("Photon attachment unavailable: {}", raw.name),
+            );
+            continue;
+        };
+        if bytes.len() != size {
+            append_line(
+                text,
+                &format!("Photon attachment unavailable: {}", raw.name),
+            );
+            continue;
+        }
+        budget = budget.saturating_sub(size);
+        if voice {
+            match ingress
+                .prepare_adapter_audio(
+                    grant,
+                    None,
+                    || async { Ok(&bytes[..]) },
+                    voice_codec::decode_voice_note,
+                )
+                .await
+            {
+                Ok(mercury_gateway_core::messaging::media::PreparedAudio::Transcript(
+                    transcript,
+                )) => {
+                    append_line(text, &format!("Photon voice note: {transcript}"));
+                }
+                Ok(mercury_gateway_core::messaging::media::PreparedAudio::Attachment(file)) => {
+                    attachments.push(file);
+                }
+                Err(GatewayError::Invalid | GatewayError::Unsupported) => {
+                    append_line(
+                        text,
+                        &format!("Photon attachment unavailable: {}", raw.name),
+                    );
+                }
+                Err(error) => return Err(intake_failure(error)),
+            }
+        } else {
+            match ingress
+                .stage_attachment(grant, || async { Ok(&bytes[..]) })
+                .await
+            {
+                Ok(file) => attachments.push(file),
+                Err(
+                    GatewayError::Invalid | GatewayError::Unsupported | GatewayError::Forbidden,
+                ) => {
+                    append_line(
+                        text,
+                        &format!("Photon attachment unavailable: {}", raw.name),
+                    );
+                }
+                Err(error) => return Err(intake_failure(error)),
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn normalize_message(
     ingress: &Ingress,
     value: &Value,
@@ -413,130 +549,14 @@ async fn normalize_message(
                 sender: sender.clone(),
                 mentioned,
             };
-            let mut budget = MAX_INLINE_BUDGET;
-            for raw in raw_attachments {
-                let Some(data) = raw.data.as_deref() else {
-                    append_line(
-                        &mut text,
-                        &format!("Photon attachment unavailable: {}", raw.name),
-                    );
-                    continue;
-                };
-                let Some(size) = raw.size.or_else(|| decoded_size(data)) else {
-                    append_line(
-                        &mut text,
-                        &format!("Photon attachment unavailable: {}", raw.name),
-                    );
-                    continue;
-                };
-                if size == 0 || size > MAX_INLINE_BYTES || size > budget {
-                    append_line(
-                        &mut text,
-                        &format!("Photon attachment unavailable: {}", raw.name),
-                    );
-                    continue;
-                }
-                let voice = raw.kind == "voice";
-                let purpose = if voice {
-                    MediaPurpose::VoiceNote
-                } else {
-                    MediaPurpose::Attachment
-                };
-                let manifest = AttachmentManifest {
-                    name: raw.name.clone(),
-                    size: Some(size),
-                    sha256: None,
-                };
-                let grant = match ingress
-                    .authorize_adapter_media(
-                        source.clone(),
-                        manifest,
-                        purpose,
-                        MEDIA_GRANT,
-                        MAX_INLINE_BYTES,
-                    )
-                    .await
-                {
-                    Ok(grant) => grant,
-                    Err(GatewayError::Forbidden) => {
-                        append_line(
-                            &mut text,
-                            &format!("Photon attachment unavailable: {}", raw.name),
-                        );
-                        continue;
-                    }
-                    Err(GatewayError::Invalid | GatewayError::Unsupported) => {
-                        append_line(
-                            &mut text,
-                            &format!("Photon attachment unavailable: {}", raw.name),
-                        );
-                        continue;
-                    }
-                    Err(error) => return Err(intake_failure(error)),
-                };
-                let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) else {
-                    append_line(
-                        &mut text,
-                        &format!("Photon attachment unavailable: {}", raw.name),
-                    );
-                    continue;
-                };
-                if bytes.len() != size {
-                    append_line(
-                        &mut text,
-                        &format!("Photon attachment unavailable: {}", raw.name),
-                    );
-                    continue;
-                }
-                budget = budget.saturating_sub(size);
-                if voice {
-                    match ingress
-                        .prepare_adapter_audio(
-                            grant,
-                            None,
-                            || async { Ok(&bytes[..]) },
-                            voice_codec::decode_voice_note,
-                        )
-                        .await
-                    {
-                        Ok(mercury_gateway_core::messaging::media::PreparedAudio::Transcript(
-                            transcript,
-                        )) => {
-                            append_line(&mut text, &format!("Photon voice note: {transcript}"));
-                        }
-                        Ok(mercury_gateway_core::messaging::media::PreparedAudio::Attachment(
-                            file,
-                        )) => {
-                            attachments.push(file);
-                        }
-                        Err(GatewayError::Invalid | GatewayError::Unsupported) => {
-                            append_line(
-                                &mut text,
-                                &format!("Photon attachment unavailable: {}", raw.name),
-                            );
-                        }
-                        Err(error) => return Err(intake_failure(error)),
-                    }
-                } else {
-                    match ingress
-                        .stage_attachment(grant, || async { Ok(&bytes[..]) })
-                        .await
-                    {
-                        Ok(file) => attachments.push(file),
-                        Err(
-                            GatewayError::Invalid
-                            | GatewayError::Unsupported
-                            | GatewayError::Forbidden,
-                        ) => {
-                            append_line(
-                                &mut text,
-                                &format!("Photon attachment unavailable: {}", raw.name),
-                            );
-                        }
-                        Err(error) => return Err(intake_failure(error)),
-                    }
-                }
-            }
+            stage_media(
+                ingress,
+                source,
+                raw_attachments,
+                &mut text,
+                &mut attachments,
+            )
+            .await?;
         } else {
             for raw in &raw_attachments {
                 append_line(
@@ -705,6 +725,11 @@ async fn recover(
             else {
                 continue;
             };
+            if reservation.account != connection.account
+                || reservation.space_id != attempt.room.chat
+            {
+                continue;
+            }
             if matches!(reservation.state.as_str(), "accepted" | "confirmed") {
                 if let Some(receipt) = reservation.receipt {
                     let evidence = DeliveryResult::Confirmed {
@@ -713,11 +738,6 @@ async fn recover(
                     };
                     let _ = ingress.reconcile_delivery(attempt, evidence).await;
                 }
-                continue;
-            }
-            if reservation.account != connection.account
-                || reservation.space_id != attempt.room.chat
-            {
                 continue;
             }
             let history = match connection
@@ -739,8 +759,23 @@ async fn recover(
                         && message.operation_key == reservation.operation_key
                 })
                 .collect();
-            if exact.len() == 1 {
+            let not_accepted = history.rejected.iter().any(|rejected| {
+                rejected.project_id == connection.project_id
+                    && rejected.line == connection.line
+                    && rejected.space_id == attempt.room.chat
+                    && rejected.operation_key == reservation.operation_key
+                    && rejected.reason == "not_accepted"
+            });
+            if exact.len() == 1 && !not_accepted {
                 let receipt = exact[0].message_id.clone();
+                storage::record_outbound(
+                    ingress,
+                    &receipt,
+                    &attempt.room,
+                    &reservation.operation_key,
+                    &reservation.kind,
+                )
+                .map_err(intake_failure)?;
                 let evidence = DeliveryResult::Confirmed {
                     receipt: receipt.clone(),
                     editable_message: None,
@@ -757,23 +792,9 @@ async fn recover(
                         attempt.attempt,
                         &receipt,
                     );
-                    let _ = storage::record_outbound(
-                        ingress,
-                        &receipt,
-                        &attempt.room,
-                        &reservation.operation_key,
-                        &reservation.kind,
-                    );
                 }
                 continue;
             }
-            let not_accepted = history.rejected.iter().any(|rejected| {
-                rejected.project_id == connection.project_id
-                    && rejected.line == connection.line
-                    && rejected.space_id == attempt.room.chat
-                    && rejected.operation_key == reservation.operation_key
-                    && rejected.reason == "not_accepted"
-            });
             if exact.is_empty() && not_accepted {
                 let evidence = DeliveryResult::Retryable {
                     after: Duration::from_secs(1),

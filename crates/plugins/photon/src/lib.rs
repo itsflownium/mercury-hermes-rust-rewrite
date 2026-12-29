@@ -9,7 +9,6 @@ mod tests;
 
 use api::Api;
 pub use api::ApiError;
-use mercury_engine::plugins::{self, PluginSource, ProvenanceState};
 use mercury_gateway_core::messaging::{
     AccessPolicy, Adapter, AdapterFactory, AdapterFuture, CONTRACT_VERSION, Capabilities,
     ConnectionFailure, DeliveryIntent, DeliveryPart, DeliveryResult, Descriptor,
@@ -146,48 +145,9 @@ fn configure(root: &Path, settings: Value) -> anyhow::Result<StockConfiguration>
 }
 
 fn package_version(root: &Path) -> anyhow::Result<String> {
-    let catalog = plugins::updates::catalog_for_review(root)?;
-    let mut rows = catalog
-        .iter()
-        .filter(|row| row.name == "photon" && row.category == "platform");
-    let row = rows
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("Photon catalog package is unavailable in this profile"))?;
-    anyhow::ensure!(
-        rows.next().is_none(),
-        "Multiple Photon catalog packages are available in this profile"
-    );
-    let source = PluginSource::from_catalog(&row.entry)?;
-    let installed = plugins::installed(root)?;
-    let mut packages = installed.iter().filter(|package| package.name == "photon");
-    let package = packages.next().ok_or_else(|| {
-        anyhow::anyhow!("Photon catalog package is not installed in this profile")
-    })?;
-    anyhow::ensure!(
-        packages.next().is_none(),
-        "Multiple Photon catalog packages are installed in this profile"
-    );
-    anyhow::ensure!(
-        package.enabled,
-        "Photon catalog package is installed but disabled"
-    );
-    anyhow::ensure!(
-        package
-            .provenance
-            .as_ref()
-            .map(|provenance| &provenance.source)
-            == Some(&source),
-        "Photon catalog package source does not match its catalog pin"
-    );
-    anyhow::ensure!(
-        plugins::provenance_status(root, package).state == ProvenanceState::Trusted,
-        "Photon catalog package is unverified"
-    );
-    anyhow::ensure!(
-        !package.version.trim().is_empty(),
-        "Photon catalog package version is unavailable"
-    );
-    Ok(package.version.clone())
+    mercury_gateway_core::stock_plugins::verified_platform_version(root, "photon")?
+        .filter(|version| !version.trim().is_empty())
+        .ok_or_else(|| anyhow::anyhow!("Photon catalog package or version is unavailable"))
 }
 
 fn replace_credential(previous: &Value, next: &Value) -> bool {
@@ -263,7 +223,8 @@ impl AdapterFactory for Factory {
                 .sidecar_origin()
                 .map_err(|_| ConnectionFailure::Configuration)?;
             let token = api::sidecar_token(&self.settings.project_id, credential.secret());
-            let api = Api::new(origin, self.settings.project_id.clone(), token);
+            let api = Api::new(origin, self.settings.project_id.clone(), token)
+                .map_err(connection_failure)?;
             let verified = api.verify(&cancel).await.map_err(connection_failure)?;
             if verified.project_id != self.settings.project_id || verified.line.trim().is_empty() {
                 return Err(ConnectionFailure::Credentials);

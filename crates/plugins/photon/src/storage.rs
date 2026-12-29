@@ -223,6 +223,14 @@ pub(super) fn record_outbound(
                     kind
                 ],
             )?;
+            // Only authenticated acceptance can make a staged poll actionable.
+            if kind == "poll" {
+                tx.execute(
+                    "UPDATE messaging_photon_prompts SET message_id=?3,kind='prompt'
+                     WHERE connection=?1 AND message_id=?2 AND kind='pending' AND room=?4",
+                    params![ingress.connection_name(), format!("pending:{operation_key}"), message_id, room],
+                )?;
+            }
             Ok(())
         }))
     })
@@ -318,9 +326,9 @@ pub(super) fn retry(
     })
 }
 
-pub(super) fn bind_prompt(
+pub(super) fn stage_prompt(
     ingress: &Ingress,
-    message_id: &str,
+    operation_key: &str,
     action_id: &str,
     space_id: &str,
     room: &Room,
@@ -339,13 +347,13 @@ pub(super) fn bind_prompt(
             tx.execute(
                 "INSERT INTO messaging_photon_prompts
                     (connection,message_id,action_id,space_id,room,kind,options,expires_ms)
-                 VALUES(?1,?2,?3,?4,?5,'prompt',?6,?7)
+                 VALUES(?1,?2,?3,?4,?5,'pending',?6,?7)
                  ON CONFLICT(connection,message_id) DO UPDATE SET
                     action_id=excluded.action_id,space_id=excluded.space_id,room=excluded.room,
                     kind=excluded.kind,options=excluded.options,expires_ms=excluded.expires_ms",
                 params![
                     ingress.connection_name(),
-                    message_id,
+                    format!("pending:{operation_key}"),
                     action_id,
                     space_id,
                     room,
@@ -367,7 +375,7 @@ pub(super) fn prompt(
             let row: Option<(String, String, String, String, i64)> = db
                 .query_row(
                     "SELECT action_id,space_id,room,options,expires_ms FROM messaging_photon_prompts
-                     WHERE connection=?1 AND message_id=?2",
+                     WHERE connection=?1 AND message_id=?2 AND kind='prompt'",
                     params![ingress.connection_name(), message_id],
                     |row| {
                         Ok((

@@ -73,22 +73,28 @@ pub(crate) fn sidecar_token(project_id: &str, secret: &str) -> String {
 }
 
 impl Api {
-    pub fn new(origin: Url, project_id: String, token: String) -> Self {
-        let client = Client::builder()
+    pub fn new(origin: Url, project_id: String, token: String) -> Result<Self, ApiError> {
+        // Both clients carry private sidecar headers. Keep them on the enrolled origin.
+        let local = || {
+            Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+        };
+        let client = local()
             .timeout(REQUEST_TIMEOUT)
             .build()
-            .unwrap_or_else(|_| Client::new());
-        let stream_client = Client::builder()
+            .map_err(|_| ApiError::Configuration)?;
+        let stream_client = local()
             .connect_timeout(REQUEST_TIMEOUT)
             .build()
-            .unwrap_or_else(|_| Client::new());
-        Self {
+            .map_err(|_| ApiError::Configuration)?;
+        Ok(Self {
             origin,
             project_id,
             token,
             client,
             stream_client,
-        }
+        })
     }
 
     fn url(&self, path: &str) -> Result<Url, ApiError> {
@@ -311,7 +317,7 @@ impl Api {
         }
         value["messageId"]
             .as_str()
-            .filter(|id| !id.is_empty())
+            .filter(|id| !id.trim().is_empty())
             .map(str::to_owned)
             .ok_or(ApiError::Uncertain)
     }
@@ -332,10 +338,13 @@ impl Api {
         if !status.is_success() {
             return Err(Self::read_failure(status, &value, None));
         }
+        if value["ok"] != true {
+            return Err(ApiError::Uncertain);
+        }
         let text = |item: &Value, key: &str| {
             item[key]
                 .as_str()
-                .filter(|value| !value.is_empty())
+                .filter(|value| !value.trim().is_empty())
                 .map(str::to_owned)
         };
         let messages = value["messages"]
@@ -468,15 +477,13 @@ fn send_body_failure(value: &Value) -> ApiError {
     {
         return ApiError::Rejected { code: 403, message };
     }
-    if value["retryable"].as_bool() == Some(true) {
-        return ApiError::Retryable;
-    }
     match value["errorClass"].as_str() {
         Some("rate_limited") => ApiError::RateLimited {
             retry_after: retry_after_body(value),
         },
         Some("unauthorized" | "forbidden" | "line_revoked") => ApiError::Credentials,
         Some("uncertain") => ApiError::Uncertain,
+        _ if value["retryable"] == true => ApiError::Retryable,
         _ => ApiError::Rejected { code: 400, message },
     }
 }
@@ -496,6 +503,53 @@ fn retry_after_body(value: &Value) -> Duration {
         .filter(|seconds| *seconds > 0)
         .map(Duration::from_secs)
         .unwrap_or(Duration::from_secs(1))
+}
+
+#[tokio::test]
+async fn sidecar_clients_refuse_redirects_and_blank_receipts() {
+    use axum::{
+        Router,
+        response::Redirect,
+        routing::{any, post},
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let app = Router::new()
+        .route(
+            "/verify",
+            post(|| async { Redirect::temporary("/unexpected") }),
+        )
+        .route(
+            "/inbound",
+            any(|| async { Redirect::temporary("/unexpected") }),
+        )
+        .route("/unexpected", any(|| async { "unexpected" }))
+        .route(
+            "/blank",
+            post(|| async { r#"{"ok":true,"messageId":" "}"# }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let api = Api::new(origin, "project".into(), "test".into()).unwrap();
+    let cancel = CancellationToken::new();
+    assert!(matches!(
+        api.verify(&cancel).await,
+        Err(ApiError::Rejected { code: 307, .. })
+    ));
+    assert!(matches!(
+        api.inbound(None, &cancel).await,
+        Err(ApiError::Rejected { code: 307, .. })
+    ));
+    assert!(matches!(
+        api.send("/blank", Value::Null, &cancel).await,
+        Err(ApiError::Uncertain)
+    ));
+    server.abort();
+}
+
+#[test]
+fn uncertain_sends_are_not_safe_to_retry() {
+    let response = json!({"retryable":true,"errorClass":"uncertain"});
+    assert!(matches!(send_body_failure(&response), ApiError::Uncertain));
 }
 
 #[test]

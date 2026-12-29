@@ -1132,6 +1132,14 @@ async fn photon_enrollment_routes_direct_and_group_with_native_poll_and_revocati
     let status = gateway.messaging_status().await.unwrap();
     assert!(input_row(&status, "photon-in-no-type").is_none());
 
+    fixture.interrupt(
+        PROJECT_A,
+        InterruptMode::AfterAccept,
+        Some("/send-poll"),
+        Some(dm_space),
+        None,
+        1,
+    );
     fixture.push_message(
         PROJECT_A,
         "dm",
@@ -1139,6 +1147,23 @@ async fn photon_enrollment_routes_direct_and_group_with_native_poll_and_revocati
         message("photon-in-3", ALICE, "clarify"),
     );
     let poll = wait_sends_where(&fixture, PROJECT_A, |send| send.path == "/send-poll").await;
+    wait_status(&gateway, |status| {
+        status["deliveries"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["part_state"] == "uncertain"))
+    })
+    .await;
+    let streams = fixture.streams(PROJECT_A).len();
+    fixture.disconnect(PROJECT_A);
+    wait_streams(&fixture, PROJECT_A, streams + 1).await;
+    assert_eq!(
+        fixture
+            .sends(PROJECT_A)
+            .iter()
+            .filter(|send| send.path == "/send-poll")
+            .count(),
+        1
+    );
     assert_eq!(poll.body["projectId"], PROJECT_A);
     assert_eq!(poll.body["spaceId"], dm_space);
     assert_eq!(poll.body["title"], "Choose a release branch");
@@ -1648,7 +1673,7 @@ async fn photon_multipart_send_reconciles_receipts_and_isolates_enrollments() {
         space_a,
         message("photon-in-retry", ALICE, "retry me"),
     );
-    wait_status(&gateway, |status| {
+    let status = wait_status(&gateway, |status| {
         input_row(status, "photon-in-retry").is_some_and(|row| row["state"] == "done")
             && status["deliveries"].as_array().is_some_and(|rows| {
                 rows.iter().any(|row| {
@@ -1659,45 +1684,37 @@ async fn photon_multipart_send_reconciles_receipts_and_isolates_enrollments() {
             })
     })
     .await;
-    let streams = fixture.streams(PROJECT_A).len();
-    fixture.disconnect(PROJECT_A);
-    wait_streams(&fixture, PROJECT_A, streams + 1).await;
-    let status = wait_status(&gateway, |status| {
-        input_row(status, "photon-in-retry").is_some_and(|row| row["state"] == "done")
-            && status["deliveries"].as_array().is_some_and(|rows| {
-                rows.iter()
-                    .filter(|row| {
-                        row["connection"]
-                            .as_str()
-                            .is_some_and(|connection| !connection.is_empty())
-                    })
-                    .filter(|row| row["part_state"] == "sent")
-                    .count()
-                    == 4
-            })
-            && fixture
-                .sends(PROJECT_A)
-                .iter()
-                .filter(|send| send.path == "/send" && send.body["text"] == "answer retry me")
-                .count()
-                == 2
-    })
-    .await;
     let retry_delivery = status["deliveries"]
         .as_array()
         .unwrap()
         .iter()
         .find(|row| {
-            row["connection"]
-                .as_str()
-                .is_some_and(|connection| !connection.is_empty())
-                && row["part_state"] == "sent"
-                && row["id"] != delivery_id
+            row["id"] != delivery_id.as_str()
+                && row["part"] == 0
+                && row["part_state"] == "uncertain"
         })
         .unwrap()["id"]
         .as_str()
         .unwrap()
         .to_owned();
+    let streams = fixture.streams(PROJECT_A).len();
+    fixture.disconnect(PROJECT_A);
+    wait_streams(&fixture, PROJECT_A, streams + 1).await;
+    // Slow runs also publish progress rows. Check the interrupted reply itself.
+    wait_status(&gateway, |status| {
+        delivery_rows(status, &retry_delivery)
+            .iter()
+            .any(|row| row["part_state"] == "sent" && row["attempt"] == 2)
+    })
+    .await;
+    assert_eq!(
+        fixture
+            .sends(PROJECT_A)
+            .iter()
+            .filter(|send| send.path == "/send" && send.body["text"] == "answer retry me")
+            .count(),
+        2
+    );
     assert_eq!(
         fixture
             .history(PROJECT_A)
@@ -1711,7 +1728,6 @@ async fn photon_multipart_send_reconciles_receipts_and_isolates_enrollments() {
             .count(),
         2
     );
-    let _ = retry_delivery;
 
     fixture.push_message(
         PROJECT_B,

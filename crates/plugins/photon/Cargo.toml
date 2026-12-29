@@ -8,7 +8,6 @@ publish = false
 anyhow.workspace = true
 base64 = "0.22"
 futures-util = "0.3"
-mercury-engine = { path = "../../engine" }
 mercury-gateway-core = { path = "../../gateway/core", features = ["voice-codec"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 ring = "0.17"
@@ -19,6 +18,7 @@ tokio = { workspace = true, features = ["net", "time", "sync"] }
 tokio-util.workspace = true
 
 [dev-dependencies]
+mercury-engine = { path = "../../engine" }
 axum = "0.8"
 flate2 = "1"
 mercury-gateway-core = { path = "../../gateway/core", features = ["test-support"] }

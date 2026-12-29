@@ -199,6 +199,11 @@ pub(super) async fn send(
         Ok(reservation) => reservation,
         Err(error) => return gateway_failure(error),
     };
+    if reservation.account != connection.account
+        || reservation.space_id != attempt.payload.room.chat
+    {
+        return DeliveryResult::Uncertain;
+    }
     match reservation.state.as_str() {
         "reserved" => {}
         "accepted" | "confirmed" => {
@@ -211,6 +216,21 @@ pub(super) async fn send(
             };
         }
         _ => return DeliveryResult::Uncertain,
+    }
+    if let Operation::Poll { options, .. } = &operation
+        && let DeliveryBody::Prompt { action_id, .. } = &attempt.payload.body
+        && let Err(error) = storage::stage_prompt(
+            ingress,
+            &operation_key,
+            action_id,
+            &attempt.payload.room.chat,
+            &attempt.payload.room,
+            options,
+            PROMPT_LIFETIME,
+        )
+    {
+        let _ = storage::record_result(ingress, &attempt, "retryable", None);
+        return gateway_failure(error);
     }
     if cancel.is_cancelled() {
         let _ = storage::record_result(ingress, &attempt, "uncertain", None);
@@ -269,25 +289,15 @@ pub(super) async fn send(
         .await;
     match result {
         Ok(receipt) => {
-            let _ = storage::record_result(ingress, &attempt, "accepted", Some(&receipt));
-            let _ = storage::record_outbound(
+            if storage::record_outbound(
                 ingress,
                 &receipt,
                 &attempt.payload.room,
                 &operation_key,
                 operation.kind(),
-            );
-            if let Operation::Poll { options, .. } = &operation
-                && let DeliveryBody::Prompt { action_id, .. } = &attempt.payload.body
-                && let Err(_) = storage::bind_prompt(
-                    ingress,
-                    &receipt,
-                    action_id,
-                    &attempt.payload.room.chat,
-                    &attempt.payload.room,
-                    options,
-                    PROMPT_LIFETIME,
-                )
+            )
+            .is_err()
+                || storage::record_result(ingress, &attempt, "accepted", Some(&receipt)).is_err()
             {
                 return DeliveryResult::Uncertain;
             }
