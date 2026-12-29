@@ -124,6 +124,12 @@ fn http_failure(status: StatusCode, retry_after: Option<Duration>) -> ApiError {
 
 #[test]
 fn a_failed_gateway_response_does_not_prove_the_message_was_rejected() {
-    assert!(matches!(http_failure(StatusCode::BAD_GATEWAY, None), ApiError::Uncertain));
-    assert!(matches!(http_failure(StatusCode::TOO_MANY_REQUESTS, None), ApiError::RateLimited { .. }));
+    assert!(matches!(
+        http_failure(StatusCode::BAD_GATEWAY, None),
+        ApiError::Uncertain
+    ));
+    assert!(matches!(
+        http_failure(StatusCode::TOO_MANY_REQUESTS, None),
+        ApiError::RateLimited { .. }
+    ));
 }

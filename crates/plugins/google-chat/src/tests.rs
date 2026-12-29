@@ -10,7 +10,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use mercury_gateway_core::{
     RunningGateway,
     messaging::{
-        EnrollmentCredential,
+        DeliveryBody, DeliveryIntent, EnrollmentCredential, Prompt, Room, RoomKind,
         test_support::{Model, dispatch},
     },
 };
@@ -119,6 +119,7 @@ struct Service {
     serial: u64,
     sends: Vec<Sent>,
     token_requests: u64,
+    fail_next_create: Option<StatusCode>,
 }
 
 struct Fixture {
@@ -144,6 +145,7 @@ impl Fixture {
             serial: 0,
             sends: Vec::new(),
             token_requests: 0,
+            fail_next_create: None,
         }));
         let app = Router::new()
             .route("/keys", get(keys))
@@ -179,6 +181,10 @@ impl Fixture {
 
     fn token_requests(&self) -> u64 {
         self.service.lock().unwrap().token_requests
+    }
+
+    fn fail_next_create(&self, status: StatusCode) {
+        self.service.lock().unwrap().fail_next_create = Some(status);
     }
 }
 
@@ -232,6 +238,9 @@ async fn create_message(
     service.serial += 1;
     let name = format!("spaces/{space}/messages/sent-{}", service.serial);
     service.sends.push(Sent { space, query, body });
+    if let Some(status) = service.fail_next_create.take() {
+        return (status, "message recorded before gateway failure").into_response();
+    }
     Json(json!({"name": name})).into_response()
 }
 
@@ -552,5 +561,114 @@ async fn google_chat_dm_thread_redelivery_and_revocation() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(fixture.sends().len(), 0);
     assert_eq!(model.requests().len(), 4);
+    resumed.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn deny_only_prompt_fixture_omits_approval_commands() {
+    let key = Arc::new(TestKey::load());
+    let fixture = Fixture::start(key.clone()).await;
+    let origin = reqwest::Url::parse(&format!("{}/", fixture.origin)).unwrap();
+    let api = crate::api::Api::new(
+        origin,
+        format!("{}/token", fixture.origin),
+        SERVICE_ACCOUNT.into(),
+        &key.pem(),
+    )
+    .unwrap();
+    let intent = DeliveryIntent {
+        id: "deny-only-prompt".into(),
+        room: Room {
+            kind: RoomKind::Direct,
+            chat: "spaces/DM1".into(),
+            thread: Some("spaces/DM1/threads/t1".into()),
+        },
+        reply_anchor: Some("spaces/DM1/messages/m1".into()),
+        edit_target: None,
+        body: DeliveryBody::Prompt {
+            action_id: "approval-1".into(),
+            prompt: Prompt::Approval {
+                text: "Preview shortened and the full command could not be shown here, so only Deny is offered.".into(),
+                allow_session: true,
+                allow_persistent: true,
+                deny_only: true,
+            },
+        },
+    };
+    let parts = crate::delivery::prepare(&intent).unwrap();
+    assert_eq!(parts.len(), 1);
+    let DeliveryBody::Reply(message) = &parts[0].body else {
+        panic!("deny-only prompt must render as text");
+    };
+    let cancel = tokio_util::sync::CancellationToken::new();
+    api.create_message(
+        &parts[0].room.chat,
+        parts[0].room.thread.as_deref(),
+        &message.text,
+        &cancel,
+    )
+    .await
+    .unwrap();
+    let sent = fixture.take_sends().remove(0);
+    let text = sent.body["text"].as_str().unwrap();
+    assert!(text.ends_with("Reply with /deny"));
+    assert!(!text.contains("/approve"));
+    assert!(!text.contains("approve-session"));
+    assert!(!text.contains("approve-always"));
+}
+
+#[tokio::test]
+async fn recorded_message_with_gateway_failure_remains_uncertain_without_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let key = Arc::new(TestKey::load());
+    let fixture = Fixture::start(key.clone()).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let status = configure_and_enroll(&gateway, &fixture, &key, "google-chat-uncertain").await;
+    let port = status["verification"]["google-chat-uncertain"]["webhook_port"]
+        .as_u64()
+        .unwrap() as u16;
+    let client = reqwest::Client::new();
+    let token = signed_token(&key, ISSUER, PROJECT, 300);
+    fixture.fail_next_create(StatusCode::BAD_GATEWAY);
+
+    let response = post_event(
+        &client,
+        port,
+        &token,
+        dm_event("spaces/DM1/messages/lost", "hello"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 200);
+    wait_status(&gateway, |status| {
+        status["deliveries"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["part_state"] == "uncertain"))
+    })
+    .await;
+    assert_eq!(fixture.sends().len(), 1);
+    assert_eq!(fixture.sends()[0].body["text"], "answer hello");
+    assert_eq!(model.requests().len(), 1);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fixture.sends().len(), 1);
+    assert_eq!(model.requests().len(), 1);
+    gateway.shutdown().await.unwrap();
+
+    let resumed = model.gateway(root.path(), vec![]).await;
+    let status = wait_status(&resumed, |status| {
+        status["verification"]["google-chat-uncertain"]["ready"] == true
+    })
+    .await;
+    assert!(
+        status["deliveries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["part_state"] == "uncertain")
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fixture.sends().len(), 1);
+    assert_eq!(model.requests().len(), 1);
     resumed.shutdown().await.unwrap();
 }
