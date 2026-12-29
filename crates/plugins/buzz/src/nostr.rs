@@ -25,6 +25,29 @@ pub struct Event {
     pub sig: String,
 }
 
+fn parse_tags(tags_value: &[Value]) -> Option<Vec<Vec<String>>> {
+    if tags_value.len() > MAX_TAGS {
+        return None;
+    }
+    let mut tags = Vec::with_capacity(tags_value.len());
+    for tag in tags_value {
+        let fields = tag.as_array()?;
+        if fields.len() > MAX_TAG_FIELDS {
+            return None;
+        }
+        let mut parsed = Vec::with_capacity(fields.len());
+        for field in fields {
+            let text = field.as_str()?;
+            if text.len() > MAX_TAG_FIELD || text.chars().any(char::is_control) {
+                return None;
+            }
+            parsed.push(text.to_owned());
+        }
+        tags.push(parsed);
+    }
+    Some(tags)
+}
+
 impl Event {
     pub fn parse(value: &Value) -> Option<Self> {
         let object = value.as_object()?;
@@ -42,26 +65,7 @@ impl Event {
         {
             return None;
         }
-        let tags_value = object.get("tags")?.as_array()?;
-        if tags_value.len() > MAX_TAGS {
-            return None;
-        }
-        let mut tags = Vec::with_capacity(tags_value.len());
-        for tag in tags_value {
-            let fields = tag.as_array()?;
-            if fields.len() > MAX_TAG_FIELDS {
-                return None;
-            }
-            let mut parsed = Vec::with_capacity(fields.len());
-            for field in fields {
-                let text = field.as_str()?;
-                if text.len() > MAX_TAG_FIELD || text.chars().any(char::is_control) {
-                    return None;
-                }
-                parsed.push(text.to_owned());
-            }
-            tags.push(parsed);
-        }
+        let tags = parse_tags(object.get("tags")?.as_array()?)?;
         Some(Self {
             id: id.to_ascii_lowercase(),
             pubkey: pubkey.to_ascii_lowercase(),

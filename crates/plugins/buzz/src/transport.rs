@@ -110,6 +110,36 @@ fn serialize_cursor(cursor: &Cursor) -> Result<String, ConnectionFailure> {
     Ok(raw)
 }
 
+impl Cursor {
+    fn contains(&self, event: &Event) -> bool {
+        event.created_at < self.ts || (event.created_at == self.ts && self.ids.contains(&event.id))
+    }
+}
+
+#[test]
+fn cursor_accepts_unseen_ids_in_the_same_second() {
+    let cursor = Cursor {
+        ts: 9,
+        ids: vec!["a".repeat(64)],
+    };
+    let event = |id: &str, created_at| Event {
+        id: id.repeat(64),
+        created_at,
+        pubkey: String::new(),
+        kind: nostr::CHAT_KIND,
+        tags: Vec::new(),
+        content: String::new(),
+        sig: String::new(),
+    };
+    assert!(cursor.contains(&event("c", 8)));
+    assert!(cursor.contains(&event("a", 9)));
+    assert!(!cursor.contains(&event("b", 9)));
+    assert!(!cursor.contains(&event("d", 10)));
+    let (updated, raw) = advance_cursor(&cursor, &event("b", 9));
+    assert!(updated.contains(&event("a", 9)));
+    assert!(parse_cursor(&raw).unwrap().contains(&event("b", 9)));
+}
+
 fn advance_cursor(previous: &Cursor, event: &Event) -> (Cursor, String) {
     let mut next = previous.clone();
     if event.created_at > next.ts {
@@ -266,6 +296,15 @@ async fn refresh(
     Ok(conversations)
 }
 
+// Filter before computing the high-water mark, including on initial attachment.
+pub(crate) fn verified_events(values: Vec<Value>, conversation: &str) -> Vec<Event> {
+    values
+        .iter()
+        .filter_map(Event::parse)
+        .filter(|event| event.tag("h") == Some(conversation) && event.verify().is_ok())
+        .collect()
+}
+
 async fn ensure_cursor(
     connection: &Connection,
     ingress: &Ingress,
@@ -290,14 +329,7 @@ async fn ensure_cursor(
         )
         .await
         .map_err(connection_failure)?;
-    let mut events = Vec::new();
-    for value in values {
-        if let Some(event) = Event::parse(&value)
-            && event.verify().is_ok()
-        {
-            events.push(event);
-        }
-    }
+    let events = verified_events(values, &conversation.id);
     for event in &events {
         let _ = remember_event_row(
             ingress,
@@ -640,6 +672,30 @@ async fn advance_without(
     }
 }
 
+fn mentions_bot(
+    connection: &Connection,
+    ingress: &Ingress,
+    conversation: &Conversation,
+    event: &Event,
+    topology: &Topology,
+) -> bool {
+    conversation.kind == RoomKind::Direct
+        || !connection.settings.require_mention
+        || connection
+            .settings
+            .access
+            .rooms
+            .get(&conversation.id)
+            .is_some_and(|policy| !policy.mention_required)
+        || addressed(
+            connection,
+            ingress,
+            event,
+            topology.parent.as_deref(),
+            topology.root.as_deref(),
+        )
+}
+
 async fn process_events(
     connection: &Connection,
     ingress: &Ingress,
@@ -648,18 +704,8 @@ async fn process_events(
     cancel: &CancellationToken,
 ) -> Result<(), ConnectionFailure> {
     let stream = stream_name(&conversation.id);
-    let mut current_raw = ingress
-        .checkpoint(stream.clone())
-        .await
-        .map_err(gateway_failure)?;
-    let mut cursor = match &current_raw {
-        Some(raw) => parse_cursor(raw)?,
-        None => {
-            let (cursor, raw) = ensure_cursor(connection, ingress, conversation, cancel).await?;
-            current_raw = Some(raw);
-            cursor
-        }
-    };
+    let (mut cursor, raw) = ensure_cursor(connection, ingress, conversation, cancel).await?;
+    let mut current_raw = Some(raw);
     let allowed = connection
         .settings
         .attachment_origins()
@@ -669,53 +715,23 @@ async fn process_events(
         .relay_origin()
         .map_err(|_| ConnectionFailure::Configuration)?;
     let loopback_fixture = relay.scheme == "http" && relay.loopback();
-    let mut events = Vec::new();
-    for value in values {
-        if let Some(event) = Event::parse(&value)
-            && event.verify().is_ok()
-        {
-            events.push(event);
-        }
-    }
+    let mut events = verified_events(values, &conversation.id);
     events.sort_by(|left, right| (left.created_at, &left.id).cmp(&(right.created_at, &right.id)));
     for event in events {
+        if cursor.contains(&event) {
+            continue;
+        }
         let dispatch_kind = matches!(
             event.kind,
             nostr::CHAT_KIND | nostr::FORUM_POST_KIND | nostr::FORUM_COMMENT_KIND
         );
-        if !dispatch_kind {
-            advance_without(ingress, &stream, &mut cursor, &mut current_raw, &event).await?;
-            continue;
-        }
-        if event.tag("h") != Some(conversation.id.as_str()) {
-            continue;
-        }
-        if event.created_at < cursor.ts
-            || (event.created_at == cursor.ts && cursor.ids.contains(&event.id))
-        {
-            continue;
-        }
-        if event.pubkey == connection.pubkey {
+        if !dispatch_kind || event.pubkey == connection.pubkey {
             advance_without(ingress, &stream, &mut cursor, &mut current_raw, &event).await?;
             continue;
         }
         let topology = extract_topology(&event);
         let (room, thread) = build_room(conversation, &event, &topology);
-        let mentioned = conversation.kind == RoomKind::Direct
-            || !connection.settings.require_mention
-            || connection
-                .settings
-                .access
-                .rooms
-                .get(&conversation.id)
-                .is_some_and(|policy| !policy.mention_required)
-            || addressed(
-                connection,
-                ingress,
-                &event,
-                topology.parent.as_deref(),
-                topology.root.as_deref(),
-            );
+        let mentioned = mentions_bot(connection, ingress, conversation, &event, &topology);
         if conversation.kind == RoomKind::Group && !mentioned {
             advance_without(ingress, &stream, &mut cursor, &mut current_raw, &event).await?;
             continue;
@@ -968,6 +984,47 @@ async fn refresh_and_resubscribe(
     Ok(())
 }
 
+fn subscription_closed(
+    connection: &Connection,
+    subscriptions: &mut HashMap<String, String>,
+    membership_sub: &str,
+    array: &[Value],
+) -> Result<(), ConnectionFailure> {
+    let Some(sub_id) = array.get(1).and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let detail = array
+        .get(2)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if let Some(channel_id) = subscriptions.remove(sub_id) {
+        if [
+            "restricted",
+            "not a channel member",
+            "not channel member",
+            "auth-required",
+            "revoked",
+        ]
+        .iter()
+        .any(|needle| detail.contains(needle))
+        {
+            revoke(connection, &channel_id);
+        } else {
+            return Err(ConnectionFailure::Retryable);
+        }
+    } else if sub_id == membership_sub {
+        return Err(
+            if detail.contains("restricted") || detail.contains("auth-required") {
+                ConnectionFailure::Credentials
+            } else {
+                ConnectionFailure::Retryable
+            },
+        );
+    }
+    Ok(())
+}
+
 async fn drive_session(
     connection: &Connection,
     ingress: &Ingress,
@@ -1071,33 +1128,13 @@ async fn drive_session(
                         }
                     }
                     "CLOSED" => {
-                        let Some(sub_id) = array.get(1).and_then(Value::as_str) else {
-                            continue;
-                        };
-                        let detail = array
-                            .get(2)
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_ascii_lowercase();
-                        if let Some(channel_id) = subscriptions.remove(sub_id) {
-                            if [
-                                "restricted",
-                                "not a channel member",
-                                "not channel member",
-                                "auth-required",
-                                "revoked",
-                            ]
-                            .iter()
-                            .any(|needle| detail.contains(needle))
-                            {
-                                revoke(connection, &channel_id);
-                            } else {
-                                return ConnectionFailure::Retryable;
-                            }
-                        } else if sub_id == membership_sub
-                            && (detail.contains("restricted") || detail.contains("auth-required"))
-                        {
-                            return ConnectionFailure::Credentials;
+                        if let Err(error) = subscription_closed(
+                            connection,
+                            &mut subscriptions,
+                            &membership_sub,
+                            array,
+                        ) {
+                            return error;
                         }
                     }
                     _ => {}

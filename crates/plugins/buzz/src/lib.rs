@@ -347,7 +347,7 @@ fn package_version(root: &Path) -> anyhow::Result<String> {
 }
 
 fn replace_credential(previous: &Value, next: &Value) -> bool {
-    ["relay_url", "pubkey", "auth_tag"]
+    ["relay_url", "pubkey", "auth_tag", "cli_path"]
         .into_iter()
         .any(|key| previous.get(key) != next.get(key))
 }

@@ -71,6 +71,15 @@ fn channel_event(secret: &str, channel: &str, content: &str, created_at: i64) ->
     )
 }
 
+#[test]
+fn foreign_channel_events_cannot_move_the_checkpoint() {
+    let event = channel_event(ALICE_SECRET, "one", "in scope", 1);
+    let other = channel_event(ALICE_SECRET, "two", "out of scope", 100);
+    let results = crate::transport::verified_events(vec![other, event.clone()], "one");
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].id, event_id(&event));
+}
+
 fn dm_event(secret: &str, dm: &str, content: &str, created_at: i64) -> Value {
     signed_event(
         secret,
@@ -258,6 +267,9 @@ fn settings_require_enabled_package_and_valid_origins() {
     let mut changed = base.clone();
     changed["relay_url"] = json!("https://other.example.test");
     assert!(crate::replace_credential(&base, &changed));
+    let mut executable = base.clone();
+    executable["cli_path"] = json!("another-buzz-cli");
+    assert!(crate::replace_credential(&base, &executable));
     let mut unchanged = base.clone();
     unchanged["poll_interval_ms"] = json!(100);
     assert!(!crate::replace_credential(&base, &unchanged));

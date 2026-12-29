@@ -136,6 +136,44 @@ pub struct Cli {
     timeout: Duration,
 }
 
+async fn read_output(pipe: impl tokio::io::AsyncRead + Unpin) -> Result<String, CliError> {
+    let mut bytes = Vec::new();
+    pipe.take((MAX_OUTPUT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| CliError::InvalidReceipt)?;
+    if bytes.len() > MAX_OUTPUT {
+        return Err(CliError::OutputTooLarge);
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tokio::test]
+async fn output_is_bounded_and_pre_cancelled_calls_do_not_spawn() {
+    let bytes = vec![b'x'; MAX_OUTPUT + 1];
+    assert!(matches!(
+        read_output(&bytes[..]).await,
+        Err(CliError::OutputTooLarge)
+    ));
+    assert_eq!(
+        read_output(&bytes[..MAX_OUTPUT]).await.unwrap().len(),
+        MAX_OUTPUT
+    );
+    let cli = Cli::new(
+        String::new(),
+        String::new(),
+        String::new(),
+        None,
+        Duration::from_secs(1),
+    );
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    assert!(matches!(
+        cli.run(&[], None, &cancel).await,
+        Err(CliError::Cancelled)
+    ));
+}
+
 impl Cli {
     pub fn new(
         path: String,
@@ -159,6 +197,9 @@ impl Cli {
         input: Option<&str>,
         cancel: &CancellationToken,
     ) -> Result<CliOutput, CliError> {
+        if cancel.is_cancelled() {
+            return Err(CliError::Cancelled);
+        }
         if input.is_some_and(|input| input.len() > MAX_INPUT) {
             return Err(CliError::OutputTooLarge);
         }
@@ -197,55 +238,34 @@ impl Cli {
             }
         }
         let mut child = command.spawn().map_err(|_| CliError::Unavailable)?;
-        let mut stdin = child.stdin.take();
-        let mut stdout = child.stdout.take().ok_or(CliError::Unavailable)?;
-        let mut stderr = child.stderr.take().ok_or(CliError::Unavailable)?;
-        let input = input.map(str::to_owned);
-        let deadline = self.timeout;
-        let mut task = tokio::spawn(async move {
-            if let (Some(mut pipe), Some(input)) = (stdin.take(), input) {
-                if pipe.write_all(input.as_bytes()).await.is_err() {
-                    return Err(CliError::Unavailable);
+        // Once spawned, losing any pipe or the exit status leaves acceptance unknown.
+        // Keep the child in this future so dropping the request also kills the CLI.
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().ok_or(CliError::InvalidReceipt)?;
+        let stderr = child.stderr.take().ok_or(CliError::InvalidReceipt)?;
+        let exchange = async move {
+            let write = async {
+                if let (Some(mut pipe), Some(input)) = (stdin, input) {
+                    pipe.write_all(input.as_bytes())
+                        .await
+                        .map_err(|_| CliError::InvalidReceipt)?;
                 }
-                let _ = pipe.shutdown().await;
-            }
-            let mut out = Vec::new();
-            let mut err = Vec::new();
-            let mut out_pipe = (&mut stdout).take((MAX_OUTPUT + 1) as u64);
-            let mut err_pipe = (&mut stderr).take((MAX_OUTPUT + 1) as u64);
-            let (read_out, read_err, status) = tokio::join!(
-                out_pipe.read_to_end(&mut out),
-                err_pipe.read_to_end(&mut err),
-                child.wait(),
-            );
-            read_out.map_err(|_| CliError::Unavailable)?;
-            read_err.map_err(|_| CliError::Unavailable)?;
-            let status = status.map_err(|_| CliError::Unavailable)?;
-            if out.len() > MAX_OUTPUT || err.len() > MAX_OUTPUT {
-                return Err(CliError::OutputTooLarge);
-            }
+                Ok(())
+            };
+            let (_, stdout, stderr, status) =
+                tokio::try_join!(write, read_output(stdout), read_output(stderr), async {
+                    child.wait().await.map_err(|_| CliError::InvalidReceipt)
+                })?;
             Ok(CliOutput {
                 code: status.code(),
-                stdout: String::from_utf8_lossy(&out).into_owned(),
-                stderr: String::from_utf8_lossy(&err).into_owned(),
+                stdout,
+                stderr,
             })
-        });
+        };
         tokio::select! {
             biased;
-            _ = cancel.cancelled() => {
-                task.abort();
-                let _ = task.await;
-                Err(CliError::Cancelled)
-            }
-            result = tokio::time::timeout(deadline, &mut task) => match result {
-                Ok(Ok(output)) => output,
-                Ok(Err(_)) => Err(CliError::Unavailable),
-                Err(_) => {
-                    task.abort();
-                    let _ = task.await;
-                    Err(CliError::Timeout)
-                }
-            },
+            _ = cancel.cancelled() => Err(CliError::Cancelled),
+            result = tokio::time::timeout(self.timeout, exchange) => result.unwrap_or(Err(CliError::Timeout)),
         }
     }
 
