@@ -7,7 +7,6 @@ mod intake;
 mod tests;
 
 use api::{Api, ApiError, Credential};
-use mercury_engine::plugins::{self, PluginSource, ProvenanceState};
 use mercury_gateway_core::messaging::{
     AccessPolicy, Adapter, AdapterFactory, AdapterFuture, CONTRACT_VERSION, Capabilities,
     ConnectionFailure, DeliveryIntent, DeliveryPart, DeliveryResult, Descriptor,
@@ -203,42 +202,8 @@ fn configure(root: &Path, settings: Value) -> anyhow::Result<StockConfiguration>
 }
 
 fn package_version(root: &Path) -> anyhow::Result<String> {
-    let catalog = plugins::updates::catalog_for_review(root)
-        .map_err(|_| anyhow::anyhow!("LINE catalog package catalog is unavailable"))?;
-    let mut rows = catalog.into_iter().filter(|row| row.name == "line");
-    let row = rows
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("LINE catalog package is unavailable"))?;
-    anyhow::ensure!(
-        rows.next().is_none(),
-        "Multiple LINE catalog entries are present"
-    );
-    anyhow::ensure!(
-        row.category == "platform",
-        "LINE catalog package is not a platform package"
-    );
-    let source = PluginSource::from_catalog(&row.entry)
-        .map_err(|_| anyhow::anyhow!("LINE catalog package pin is invalid"))?;
-    let installed = plugins::installed(root)
-        .map_err(|_| anyhow::anyhow!("LINE package index is unavailable"))?;
-    let mut matching = installed.into_iter().filter(|plugin| plugin.name == "line");
-    let package = matching
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("LINE catalog package is not installed in this profile"))?;
-    anyhow::ensure!(
-        matching.next().is_none(),
-        "Multiple LINE installations are present"
-    );
-    anyhow::ensure!(
-        package.provenance.as_ref().map(|proof| &proof.source) == Some(&source)
-            && plugins::provenance_status(root, &package).state == ProvenanceState::Trusted,
-        "LINE catalog package is not trusted"
-    );
-    anyhow::ensure!(
-        package.enabled,
-        "LINE catalog package is installed but disabled"
-    );
-    Ok(package.version)
+    mercury_gateway_core::stock_plugins::verified_platform_version(root, "line")?
+        .ok_or_else(|| anyhow::anyhow!("line catalog package is unavailable"))
 }
 
 fn replace_credential(previous: &Value, next: &Value) -> bool {

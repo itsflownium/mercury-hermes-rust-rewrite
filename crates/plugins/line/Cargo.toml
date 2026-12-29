@@ -8,7 +8,6 @@ publish = false
 anyhow.workspace = true
 axum = "0.8"
 base64 = "0.22"
-mercury-engine = { path = "../../engine" }
 mercury-gateway-core = { path = "../../gateway/core" }
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -22,6 +21,7 @@ tokio-util.workspace = true
 unicode-segmentation = "1"
 
 [dev-dependencies]
+mercury-engine = { path = "../../engine" }
 flate2 = "1"
 mercury-gateway-core = { path = "../../gateway/core", features = ["test-support"] }
 tempfile = "3"

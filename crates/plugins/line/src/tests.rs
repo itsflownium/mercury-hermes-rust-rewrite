@@ -315,7 +315,7 @@ fn install_line_package(root: &Path) {
         "platform",
         "https://example.test/line",
         "LINE",
-        "https://github.com/NousResearch/hermes-official-plugins",
+        "https://example.test/fixtures/plugins",
         sha,
         "line",
         [],

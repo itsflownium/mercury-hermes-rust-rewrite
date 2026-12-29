@@ -173,11 +173,7 @@ impl Api {
                 .unwrap_or_else(|| "accepted".into()));
         }
         if status == StatusCode::CONFLICT {
-            return Err(ApiError::DuplicateRetryKey {
-                receipt: accepted_id
-                    .or_else(|| sent_message_id(&value))
-                    .unwrap_or_else(|| "duplicate-retry-key".into()),
-            });
+            return Err(duplicate_result(accepted_id, &value));
         }
         Err(http_failure(status, retry_after))
     }
@@ -291,7 +287,13 @@ fn parse_json(
     if text.trim().is_empty() {
         return Ok(Value::Null);
     }
-    serde_json::from_str(text).map_err(|_| http_failure(status, retry_after))
+    serde_json::from_str(text).map_err(|_| {
+        if status.is_success() || status == StatusCode::CONFLICT {
+            ApiError::Uncertain
+        } else {
+            http_failure(status, retry_after)
+        }
+    })
 }
 
 fn header_string(response: &reqwest::Response, name: &str) -> Option<String> {
@@ -303,12 +305,32 @@ fn header_string(response: &reqwest::Response, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn duplicate_result(accepted_id: Option<String>, value: &Value) -> ApiError {
+    match accepted_id.filter(|id| !id.trim().is_empty()).or_else(|| sent_message_id(value)) {
+        Some(receipt) => ApiError::DuplicateRetryKey { receipt },
+        None => ApiError::Uncertain,
+    }
+}
+
+#[test]
+fn an_unverified_conflict_or_malformed_success_is_uncertain() {
+    assert!(matches!(duplicate_result(None, &Value::Null), ApiError::Uncertain));
+    assert!(matches!(
+        parse_json("invalid", StatusCode::OK, None),
+        Err(ApiError::Uncertain)
+    ));
+    assert!(matches!(
+        duplicate_result(Some("accepted-id".into()), &Value::Null),
+        ApiError::DuplicateRetryKey { receipt } if receipt == "accepted-id"
+    ));
+}
+
 fn sent_message_id(value: &Value) -> Option<String> {
     value["sentMessages"]
         .as_array()
         .and_then(|messages| messages.first())
         .and_then(|message| message["id"].as_str())
-        .filter(|id| !id.is_empty())
+        .filter(|id| !id.trim().is_empty())
         .map(str::to_owned)
 }
 
