@@ -69,6 +69,8 @@ mercury-gateway gateway drain --data-dir /existing/first-home --grace-seconds 15
 
 Status reports private readiness and any storage, configuration, disk or messaging conditions that need attention. The profile's `/health` reports `ready`, `draining` or `degraded`. A ready profile returns HTTP 200. Draining and degraded profiles return HTTP 503.
 
+The periodic local check verifies lock-file access, the catalog revision and the `sessions` directory stamp in constant work. It loads and validates the full catalog, including session directories, at startup and again only when that mark changes. A failed check clears the mark, so a repaired store revalidates before `/health` returns 200; a missing or damaged catalog database or document reports storage unavailable. Free-space, provider, messaging, Telegram, stale-sample, timeout and draining behavior stay as described below. [Library storage probe](../library/README.md#storage-and-concurrency)
+
 When a streamed reply fails to commit, the affected owner reports `degraded` even if the profile database is still readable. The private status groups unsaved replies by storage cause. It omits chat identifiers, prompts, reply text and database errors. Other chats can keep running. Inspect pending work in the affected chat before retrying because a tool may already have run.
 
 The warning clears after the last affected chat for that cause is durably resolved or deleted. A replacement owner starts with fresh health observations and still reconciles interrupted work from the saved receipts. A delayed catalog update alone leaves the reply saved.

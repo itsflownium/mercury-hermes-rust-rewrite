@@ -91,6 +91,20 @@ async fn ready(owner: &OwnerConnection) -> Value {
     .expect("readiness was not sampled")
 }
 
+async fn wait_for_readiness(owner: &OwnerConnection, matches: impl Fn(&Value) -> bool) -> Value {
+    timeout(Duration::from_secs(25), async {
+        loop {
+            let state = owner.readiness().await.unwrap();
+            if matches(&state) {
+                return state;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("readiness did not reach the expected state")
+}
+
 async fn wait_event(events: &mut tokio::sync::broadcast::Receiver<ClientMessage>, kind: &str) -> Value {
     timeout(Duration::from_secs(10), async {
         loop {
@@ -243,6 +257,54 @@ async fn degraded_readiness_is_private_and_does_not_contact_provider() {
     assert_eq!(public["state"], "degraded");
     assert!(public.get("reasons").is_none());
     assert!(!public.to_string().contains("secret"));
+    host.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn readiness_rechecks_external_store_changes_and_recovers_after_repair() {
+    let sandbox = TempDir::new().unwrap();
+    let profiles = Library::open(sandbox.path().join("data")).unwrap();
+    let home = profiles.create_profile("readiness-store").unwrap().path;
+    let provider = Provider::start().await;
+    let host = GatewayHost::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await.unwrap();
+    let owner = host.start_profile(config(&home, &provider)).await.unwrap();
+    assert_eq!(ready(&owner).await["state"], "ready");
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let health_url = format!("{}/health", owner.api_base_url());
+    assert_eq!(http.get(&health_url).send().await.unwrap().status(), reqwest::StatusCode::OK);
+
+    let external = Library::open(&home).unwrap();
+    let added = external.create_session(None, Some("External chat")).unwrap();
+    let client = client(&owner).await;
+    let listed = client.request("session.list", json!({"scope": "stored"})).await.unwrap();
+    assert!(listed.to_string().contains(&added.id), "{listed}");
+
+    let sessions = home.join("sessions");
+    let parked = home.join("sessions-parked");
+    std::fs::rename(&sessions, &parked).unwrap();
+    let degraded = wait_for_readiness(&owner, |value| {
+        value["state"] == "degraded"
+            && value["reasons"].as_array().unwrap().iter().any(|reason| {
+                reason["component"] == "storage" && reason["code"] == "unavailable"
+            })
+    })
+    .await;
+    assert_eq!(degraded["accepting_work"], true, "{degraded}");
+    let health = http.get(&health_url).send().await.unwrap();
+    assert_eq!(health.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    let body: Value = health.json().await.unwrap();
+    assert_eq!(body["state"], "degraded");
+    assert!(body.get("reasons").is_none());
+
+    std::fs::rename(&parked, &sessions).unwrap();
+    let recovered = wait_for_readiness(&owner, |value| value["state"] == "ready").await;
+    assert!(recovered["reasons"].as_array().unwrap().is_empty(), "{recovered}");
+    let health = http.get(&health_url).send().await.unwrap();
+    assert_eq!(health.status(), reqwest::StatusCode::OK);
+    let body: Value = health.json().await.unwrap();
+    assert_eq!(body["state"], "ready");
+
+    client.close();
     host.shutdown().await.unwrap();
 }
 

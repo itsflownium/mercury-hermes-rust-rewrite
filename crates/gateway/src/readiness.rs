@@ -1,5 +1,6 @@
 //! Local, bounded observations used by both discovery and health reporting.
 use crate::Shared;
+use mercury_library::StorageProbe;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -74,6 +75,7 @@ pub(super) struct Readiness {
     unsaved: Mutex<BTreeMap<&'static str, FailedWrites>>,
     admissions: Mutex<BTreeMap<&'static str, FailedWrites>>,
     local_running: Arc<AtomicBool>,
+    storage_probe: Mutex<StorageProbe>,
 }
 impl Readiness {
     pub(super) fn new() -> Self {
@@ -242,6 +244,7 @@ impl Readiness {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()?;
         let library = shared.library.clone();
+        let mut probe = std::mem::take(&mut *crate::lock(&shared.readiness.storage_probe));
         // A timed-out local read can finish after shutdown. The clone has no owner lock.
         let task = tokio::task::spawn_blocking(move || {
             struct Clear(Arc<AtomicBool>);
@@ -251,12 +254,12 @@ impl Readiness {
                 }
             }
             let _clear = Clear(running);
-            (
-                library.projects().is_ok(),
-                fs2::available_space(library.root()),
-            )
+            let store_ok = probe.check(&library).is_ok();
+            (probe, store_ok, fs2::available_space(library.root()))
         });
-        timeout(DEADLINE, task).await.ok()?.ok()
+        let (probe, store_ok, disk) = timeout(DEADLINE, task).await.ok()?.ok()?;
+        *crate::lock(&shared.readiness.storage_probe) = probe;
+        Some((store_ok, disk))
     }
 
     pub(super) fn snapshot(&self, draining: bool) -> Snapshot {

@@ -121,6 +121,22 @@ for ordered results and `session` for a specific ID. A new refresh takes a new
 snapshot so another window's changes become visible. Writes and recovery still
 go through the live library.
 
+`StorageProbe::check` supports recurring readiness samples. It verifies
+`library.lock` access, the catalog revision (or legacy `library.json` file
+stamp) and the `sessions` directory metadata in constant work. Only the first
+check and a check whose mark changed load and validate the full catalog and its
+session directories; unchanged healthy profiles do no full catalog read,
+directory check or catalog lock. Any failure clears the mark so recovery revalidates
+before reporting ready, and a missing or damaged catalog database or document
+reports an error instead of an empty library. Directory changes rely on the
+filesystem advancing the `sessions` directory timestamp; direct SQL edits that
+do not advance the catalog revision are not seen until the next catalog write.
+Run `cargo test --locked -p mercury-library --lib storage_probe::tests` for
+change, repair, fallback and damaged-session coverage, and
+`cargo test --locked -p mercury-library --lib storage_probe::tests::compare_readiness_store_probe -- --ignored --nocapture`
+for catalog reads, directory checks, lock time and latency at 1, 100 and 500
+chats.
+
 Run `cargo test --locked -p mercury-library --lib catalog_snapshot::tests`
 for selection, filter and missing-folder checks. To compare six separate
 reads with one snapshot over 1,000 local conversation folders, run

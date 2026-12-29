@@ -16,6 +16,7 @@ mod import;
 mod lifecycle;
 mod native_backup;
 mod storage;
+mod storage_probe;
 
 pub use import::{
     MessagingPackageStatus,
@@ -28,6 +29,7 @@ pub use bots::{Bot, BotDeletion, Group, RegisteredBot, RosterAudience, BOT_CHAT_
 pub use lifecycle::{ArchiveFilter, DeletionArchive, DeletionGuard, GuardedDeletion, HistorySearchHit, HistorySearchPage, MemoryDeletionSource, SessionQuery, UnknownSearchProject};
 pub use native_backup::{NativeBackupPlan, NativeBackupSummary, NativeRestoreReport, NativeRestoreRequest, NativeRestoreTarget, inspect_native_backup};
 pub use storage::{ProfileStorage, StorageTally, expired_web_upload};
+pub use storage_probe::StorageProbe;
 pub use projects::{path_depth, path_within};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -933,6 +935,8 @@ impl Library {
     }
 
     fn checked_directory(&self, id: &str) -> Result<PathBuf> {
+        #[cfg(test)]
+        DIRECTORY_CHECKS.set(DIRECTORY_CHECKS.get() + 1);
         ensure!(safe_id(id), "Invalid native conversation identifier");
         let directory = self.root.join("sessions").join(id);
         ensure!(
@@ -971,8 +975,12 @@ impl Library {
 
     /// Run `f` while no one can change this library's catalog.
     pub(crate) fn holding_catalog<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        #[cfg(test)]
+        let started = std::time::Instant::now();
         let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(self.root.join("library.lock"))?;
         lock.lock_exclusive().context("Could not lock the native conversation catalog")?;
+        #[cfg(test)]
+        CATALOG_LOCK_NANOS.set(CATALOG_LOCK_NANOS.get() + started.elapsed().as_nanos());
         f()
     }
 
@@ -1043,6 +1051,10 @@ impl Library {
     /// Changes whenever the catalog does, in this process or another.
     pub fn catalog_revision(&self) -> Option<i64> {
         db::document_revision(&self.root, CATALOG).ok().flatten()
+    }
+
+    pub(crate) fn probe_catalog_revision(&self) -> Result<Option<i64>> {
+        db::document_revision(&self.root, CATALOG)
     }
 }
 
@@ -1321,6 +1333,12 @@ pub(crate) fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     #[cfg(unix)]
     File::open(parent)?.sync_all()?;
     Ok(())
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static DIRECTORY_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static CATALOG_LOCK_NANOS: std::cell::Cell<u128> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
