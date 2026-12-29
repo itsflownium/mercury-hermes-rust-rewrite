@@ -451,6 +451,7 @@ fn map_daemon_error(error: DaemonError) -> ConnectError {
 
 async fn open_socket(
     settings: &crate::Settings,
+    credential: Option<&str>,
     cancel: &CancellationToken,
 ) -> Result<Socket, ConnectError> {
     let url = validate_url(settings).map_err(|_| ConnectError::Configuration)?;
@@ -458,7 +459,13 @@ async fn open_socket(
         .as_str()
         .into_client_request()
         .map_err(|_| ConnectError::Configuration)?;
-    if let Some(token) = &settings.auth_token {
+    if url.scheme() == "wss" && credential.is_none() {
+        return Err(ConnectError::Credentials);
+    }
+    if let Some(token) = credential {
+        if token.trim().is_empty() || token.len() > 4_096 || token.chars().any(char::is_control) {
+            return Err(ConnectError::Credentials);
+        }
         let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
             .map_err(|_| ConnectError::Configuration)?;
         value.set_sensitive(true);
@@ -563,9 +570,10 @@ fn parse_groups(value: &Value) -> Option<Vec<DirectoryEntry>> {
 
 pub(crate) async fn connect(
     settings: &crate::Settings,
+    credential: Option<&str>,
     cancel: &CancellationToken,
 ) -> Result<Connected, ConnectError> {
-    let socket = open_socket(settings, cancel).await?;
+    let socket = open_socket(settings, credential, cancel).await?;
     let (client, events) = DaemonClient::new(socket);
     let active = handshake_request(&client, &Command::User, cancel).await?;
     if response_type(&active) != "activeUser" {
@@ -629,6 +637,28 @@ pub(crate) async fn connect(
         contacts,
         groups,
     })
+}
+
+#[tokio::test]
+async fn private_daemon_requires_an_enrolled_token() {
+    let files = tempfile::tempdir().unwrap();
+    let settings: crate::Settings = serde_json::from_value(serde_json::json!({
+        "ws_url": "wss://daemon.example/",
+        "files_folder": files.path()
+    }))
+    .unwrap();
+    let cancel = CancellationToken::new();
+    for credential in [
+        None,
+        Some("  "),
+        Some("bad\ntoken"),
+        Some(&"x".repeat(4097)),
+    ] {
+        assert!(matches!(
+            open_socket(&settings, credential, &cancel).await,
+            Err(ConnectError::Credentials)
+        ));
+    }
 }
 
 #[cfg(test)]

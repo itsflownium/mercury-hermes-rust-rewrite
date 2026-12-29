@@ -89,7 +89,9 @@ async fn query(
         .request(command, cancel)
         .await
         .map_err(|_| QueryError::Transport)?;
-    if daemon::command_error(&response).is_some() {
+    if daemon::command_error(&response).is_some()
+        || !daemon::event_user_matches(&response, &connection.binding)
+    {
         return Err(QueryError::Command);
     }
     Ok(response)
@@ -133,9 +135,7 @@ fn file_label(object: &Value, profile_key: &str) -> String {
         .collect()
 }
 
-fn parse_item(ac: &Value, binding: &Binding) -> Option<ParsedItem> {
-    let chat_info = ac.get("chatInfo")?;
-    let chat_item = ac.get("chatItem")?;
+fn incoming_route(chat_info: &Value, chat_item: &Value) -> Option<(Room, String, bool)> {
     let chat_dir = chat_item.get("chatDir")?;
     let direction = chat_dir.get("type")?.as_str()?;
     let (room, sender_id, mentioned) = match chat_info.get("type")?.as_str()? {
@@ -187,6 +187,45 @@ fn parse_item(ac: &Value, binding: &Binding) -> Option<ParsedItem> {
         }
         _ => return None,
     };
+    Some((room, sender_id, mentioned))
+}
+
+fn parse_quote(chat_item: &Value, room: &Room) -> Option<QuoteInfo> {
+    chat_item
+        .get("quotedItem")
+        .filter(|quote| quote.is_object())
+        .and_then(|quote| {
+            let item_id = quote.get("itemId")?.as_i64().filter(|id| *id > 0)?;
+            let content = quote.get("content")?;
+            let text = content
+                .pointer("/msgContent/text")
+                .and_then(Value::as_str)
+                .or_else(|| content.get("text").and_then(Value::as_str))
+                .map(str::to_owned);
+            let author = match quote.pointer("/chatDir/type").and_then(Value::as_str) {
+                Some("directSnd" | "groupSnd") => QuoteAuthor::Connection,
+                Some("directRcv") if room.kind == RoomKind::Direct => {
+                    QuoteAuthor::Sender(room.chat.clone())
+                }
+                Some("groupRcv") => quote
+                    .pointer("/chatDir/groupMember/memberId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .map(|id| QuoteAuthor::Sender(id.to_owned()))
+                    .unwrap_or(QuoteAuthor::Unknown),
+                _ => QuoteAuthor::Unknown,
+            };
+            Some(QuoteInfo {
+                item_id,
+                text,
+                author,
+            })
+        })
+}
+
+fn parse_item(ac: &Value, binding: &Binding) -> Option<ParsedItem> {
+    let chat_item = ac.get("chatItem")?;
+    let (room, sender_id, mentioned) = incoming_route(ac.get("chatInfo")?, chat_item)?;
     let content = chat_item.get("content")?;
     if content.get("type").and_then(Value::as_str) != Some("rcvMsgContent") {
         return None;
@@ -250,36 +289,7 @@ fn parse_item(ac: &Value, binding: &Binding) -> Option<ParsedItem> {
         }
         None => None,
     };
-    let quote = chat_item
-        .get("quotedItem")
-        .filter(|quote| quote.is_object())
-        .and_then(|quote| {
-            let item_id = quote.get("itemId")?.as_i64().filter(|id| *id > 0)?;
-            let content = quote.get("content")?;
-            let text = content
-                .pointer("/msgContent/text")
-                .and_then(Value::as_str)
-                .or_else(|| content.get("text").and_then(Value::as_str))
-                .map(str::to_owned);
-            let author = match quote.pointer("/chatDir/type").and_then(Value::as_str) {
-                Some("directSnd" | "groupSnd") => QuoteAuthor::Connection,
-                Some("directRcv") if room.kind == RoomKind::Direct => {
-                    QuoteAuthor::Sender(room.chat.clone())
-                }
-                Some("groupRcv") => quote
-                    .pointer("/chatDir/groupMember/memberId")
-                    .and_then(Value::as_str)
-                    .filter(|id| !id.is_empty())
-                    .map(|id| QuoteAuthor::Sender(id.to_owned()))
-                    .unwrap_or(QuoteAuthor::Unknown),
-                _ => QuoteAuthor::Unknown,
-            };
-            Some(QuoteInfo {
-                item_id,
-                text,
-                author,
-            })
-        });
+    let quote = parse_quote(chat_item, &room);
     let event_id = format!(
         "simplex-{}-{}-{}-{}",
         binding.tag,
@@ -1171,6 +1181,62 @@ async fn repair_chat(
     Ok(())
 }
 
+async fn resume_transfer(
+    connection: &Connection,
+    ingress: &Ingress,
+    cancel: &CancellationToken,
+    recovered: &mut i64,
+    transfer: state::Transfer,
+    response: Value,
+) -> Result<(), GatewayError> {
+    let binding = &connection.binding;
+    let chat_info = response
+        .pointer("/chat/chatInfo")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let items = response
+        .pointer("/chat/chatItems")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(item) = items.into_iter().find(|item| {
+        item.pointer("/meta/itemId").and_then(Value::as_i64) == Some(transfer.item_id)
+    }) else {
+        fail_transfer(connection, ingress, &transfer, "item_missing", cancel).await?;
+        return Ok(());
+    };
+    let wrapped = json!({"chatInfo": chat_info, "chatItem": item});
+    let Some(parsed) = parse_item(&wrapped, binding) else {
+        fail_transfer(connection, ingress, &transfer, "item_unproven", cancel).await?;
+        return Ok(());
+    };
+    if parsed.room != transfer.room || parsed.sender.id != transfer.actor {
+        fail_transfer(connection, ingress, &transfer, "item_unproven", cancel).await?;
+        return Ok(());
+    }
+    let Some(file) = parsed
+        .file
+        .as_ref()
+        .filter(|file| file.file_id == transfer.file_id)
+    else {
+        fail_transfer(connection, ingress, &transfer, "file_missing", cancel).await?;
+        return Ok(());
+    };
+    if file.status == "rcvComplete" {
+        let Some(path) = file.file_path.as_deref() else {
+            fail_transfer(connection, ingress, &transfer, "path_missing", cancel).await?;
+            return Ok(());
+        };
+        complete_transfer(connection, ingress, &transfer, path, cancel).await?;
+        *recovered += 1;
+    } else if terminal_failed(&file.status) || file.prohibited {
+        fail_transfer(connection, ingress, &transfer, "transfer_failed", cancel).await?;
+    } else if transfer.state == "pending" {
+        request_receive(connection, ingress, &transfer).await;
+    }
+    Ok(())
+}
+
 async fn resume_transfers(
     connection: &Connection,
     ingress: &Ingress,
@@ -1217,52 +1283,57 @@ async fn resume_transfers(
             fail_transfer(connection, ingress, &transfer, "chat_unavailable", cancel).await?;
             continue;
         }
-        let chat_info = response
-            .pointer("/chat/chatInfo")
-            .cloned()
-            .unwrap_or(Value::Null);
-        let items = response
-            .pointer("/chat/chatItems")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let Some(item) = items.into_iter().find(|item| {
-            item.pointer("/meta/itemId").and_then(Value::as_i64) == Some(transfer.item_id)
-        }) else {
-            fail_transfer(connection, ingress, &transfer, "item_missing", cancel).await?;
-            continue;
-        };
-        let wrapped = json!({"chatInfo": chat_info, "chatItem": item});
-        let Some(parsed) = parse_item(&wrapped, binding) else {
-            fail_transfer(connection, ingress, &transfer, "item_unproven", cancel).await?;
-            continue;
-        };
-        if parsed.room != transfer.room || parsed.sender.id != transfer.actor {
-            fail_transfer(connection, ingress, &transfer, "item_unproven", cancel).await?;
-            continue;
-        }
-        let Some(file) = parsed
-            .file
-            .as_ref()
-            .filter(|file| file.file_id == transfer.file_id)
-        else {
-            fail_transfer(connection, ingress, &transfer, "file_missing", cancel).await?;
-            continue;
-        };
-        if file.status == "rcvComplete" {
-            let Some(path) = file.file_path.as_deref() else {
-                fail_transfer(connection, ingress, &transfer, "path_missing", cancel).await?;
-                continue;
-            };
-            complete_transfer(connection, ingress, &transfer, path, cancel).await?;
-            *recovered += 1;
-        } else if terminal_failed(&file.status) || file.prohibited {
-            fail_transfer(connection, ingress, &transfer, "transfer_failed", cancel).await?;
-        } else if transfer.state == "pending" {
-            request_receive(connection, ingress, &transfer).await;
-        }
+        resume_transfer(connection, ingress, cancel, recovered, transfer, response).await?;
     }
     Ok(())
+}
+
+fn receipt_candidates(response: &Value, effect: &state::EffectRow) -> Vec<i64> {
+    let chat_info = response
+        .pointer("/chat/chatInfo")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let items = response
+        .pointer("/chat/chatItems")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut matches = Vec::new();
+    for item in items {
+        let id = item
+            .pointer("/meta/itemId")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if id <= effect.anchor {
+            continue;
+        }
+        let wrapped = json!({"chatInfo": chat_info.clone(), "chatItem": item});
+        let Some(super::delivery::SentItem {
+            destination,
+            item_id,
+            msg_type,
+            text: item_text,
+            file_name: item_file,
+        }) = super::delivery::parse_sent_item(&wrapped)
+        else {
+            continue;
+        };
+        if destination != effect.room {
+            continue;
+        }
+        let content_matches = if effect.kind == "text" {
+            msg_type == "text" && item_text.as_deref() == Some(effect.text.as_str())
+        } else {
+            msg_type != "text"
+                && effect.file_name.is_some()
+                && item_file.as_deref() == effect.file_name.as_deref()
+                && item_text.as_deref() == Some(effect.text.as_str())
+        };
+        if content_matches {
+            matches.push(item_id);
+        }
+    }
+    matches
 }
 
 async fn reconcile_uncertain(
@@ -1314,50 +1385,7 @@ async fn reconcile_uncertain(
         if daemon::response_type(&response) != "apiChat" {
             continue;
         }
-        let chat_info = response
-            .pointer("/chat/chatInfo")
-            .cloned()
-            .unwrap_or(Value::Null);
-        let items = response
-            .pointer("/chat/chatItems")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let mut matches = Vec::new();
-        for item in items {
-            let id = item
-                .pointer("/meta/itemId")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            if id <= effect.anchor {
-                continue;
-            }
-            let wrapped = json!({"chatInfo": chat_info.clone(), "chatItem": item});
-            let Some(super::delivery::SentItem {
-                destination,
-                item_id,
-                msg_type,
-                text: item_text,
-                file_name: item_file,
-            }) = super::delivery::parse_sent_item(&wrapped)
-            else {
-                continue;
-            };
-            if destination != effect.room {
-                continue;
-            }
-            let content_matches = if effect.kind == "text" {
-                msg_type == "text" && item_text.as_deref() == Some(effect.text.as_str())
-            } else {
-                msg_type != "text"
-                    && effect.file_name.is_some()
-                    && item_file.as_deref() == effect.file_name.as_deref()
-                    && item_text.as_deref() == Some(effect.text.as_str())
-            };
-            if content_matches {
-                matches.push(item_id);
-            }
-        }
+        let matches = receipt_candidates(&response, &effect);
         if matches.len() == 1 {
             let receipt = matches[0].to_string();
             if ingress

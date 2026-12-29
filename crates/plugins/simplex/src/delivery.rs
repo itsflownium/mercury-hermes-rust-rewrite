@@ -92,8 +92,15 @@ pub(crate) async fn send(
     if ingress.recheck_send(&attempt).await.is_err() {
         return DeliveryResult::Rejected;
     }
-    if let Ok(Some(false)) = state::chat_joined(ingress, &connection.binding.tag, room) {
-        return DeliveryResult::Rejected;
+    match state::chat_joined(ingress, &connection.binding.tag, room) {
+        Ok(Some(false)) => return DeliveryResult::Rejected,
+        Err(_) => {
+            return DeliveryResult::Retryable {
+                after: Duration::from_secs(1),
+                scope: RetryScope::Destination,
+            };
+        }
+        _ => {}
     }
     if cancel.is_cancelled() {
         return DeliveryResult::Uncertain;
@@ -107,39 +114,12 @@ pub(crate) async fn send(
         DeliveryBody::Progress { text, .. } => (text.clone(), None),
         DeliveryBody::Retire { .. } => unreachable!(),
     };
-    let max_file = connection.settings.max_file();
     let (kind, file_name, file_size, file_path, msg_content) = if let Some(artifact) = attachment {
-        if artifact.name().trim().is_empty() {
-            return DeliveryResult::AttachmentNotPublished;
-        }
-        let bytes = match ingress.reply_artifact(&attempt, &artifact).await {
-            Ok(bytes) => bytes,
-            Err(GatewayError::Forbidden | GatewayError::Invalid) => {
-                return DeliveryResult::AttachmentNotPublished;
-            }
-            Err(GatewayError::StaleConnection) => return DeliveryResult::Rejected,
-            Err(_) => {
-                return DeliveryResult::Retryable {
-                    after: Duration::from_secs(1),
-                    scope: RetryScope::Part,
-                };
-            }
+        let (path, size) = match stage_artifact(connection, ingress, &attempt, &artifact).await {
+            Ok(staged) => staged,
+            Err(result) => return result,
         };
-        if bytes.is_empty() || bytes.len() > max_file {
-            return DeliveryResult::AttachmentNotPublished;
-        }
-        let path =
-            match stage_exchange(connection, ingress, &attempt, artifact.name(), &bytes).await {
-                Ok(path) => path,
-                Err(()) => {
-                    return DeliveryResult::Retryable {
-                        after: Duration::from_secs(1),
-                        scope: RetryScope::Part,
-                    };
-                }
-            };
-        let name = artifact.name().to_owned();
-        let size = bytes.len() as i64;
+        let name = safe_file_name(artifact.name());
         let content = match media_kind(&name) {
             "image" => json!({"type": "image", "text": text, "image": ""}),
             "voice" => json!({"type": "voice", "text": text, "duration": 0}),
@@ -213,12 +193,36 @@ pub(crate) async fn send(
         chat,
         messages: vec![Value::Object(composed)],
     };
-    match connection.client.request(&command, cancel).await {
-        Err(error) => send_error(ingress, &attempt, error),
+    let response = connection.client.request(&command, cancel).await;
+    finish_send(
+        connection,
+        ingress,
+        &attempt,
+        response,
+        kind,
+        &text,
+        file_name.as_deref(),
+    )
+}
+
+fn finish_send(
+    connection: &Connection,
+    ingress: &Ingress,
+    attempt: &SendAttempt,
+    response: Result<Value, DaemonError>,
+    kind: &str,
+    text: &str,
+    file_name: Option<&str>,
+) -> DeliveryResult {
+    let room = &attempt.payload.room;
+    match response {
+        Err(error) => send_error(ingress, attempt, error),
         Ok(response) => {
             if let Some(error) = daemon::command_error(&response) {
-                let transient = error.to_ascii_lowercase().contains("timeout")
-                    || error.to_ascii_lowercase().contains("temporar")
+                if error.to_ascii_lowercase().contains("timeout") {
+                    return send_error(ingress, attempt, DaemonError::Timeout);
+                }
+                let transient = error.to_ascii_lowercase().contains("temporar")
                     || error.to_ascii_lowercase().contains("not connected");
                 let _ = state::set_effect_state(
                     ingress,
@@ -239,7 +243,7 @@ pub(crate) async fn send(
                 };
             }
             let matched = if daemon::event_user_matches(&response, &connection.binding) {
-                matching_sent_item(&response, room, kind, &text, file_name.as_deref())
+                matching_sent_item(&response, room, kind, text, file_name)
             } else {
                 Match::None
             };
@@ -309,55 +313,86 @@ fn send_error(ingress: &Ingress, attempt: &SendAttempt, error: DaemonError) -> D
     }
 }
 
-async fn stage_exchange(
+async fn stage_artifact(
     connection: &Connection,
     ingress: &Ingress,
     attempt: &SendAttempt,
+    artifact: &mercury_gateway_core::messaging::AttachmentRef,
+) -> Result<(std::path::PathBuf, i64), DeliveryResult> {
+    if artifact.name().trim().is_empty() {
+        return Err(DeliveryResult::AttachmentNotPublished);
+    }
+    let retry = || DeliveryResult::Retryable {
+        after: Duration::from_secs(1),
+        scope: RetryScope::Part,
+    };
+    let bytes = ingress
+        .reply_artifact(attempt, artifact)
+        .await
+        .map_err(|error| match error {
+            GatewayError::Forbidden | GatewayError::Invalid => {
+                DeliveryResult::AttachmentNotPublished
+            }
+            GatewayError::StaleConnection => DeliveryResult::Rejected,
+            _ => retry(),
+        })?;
+    if bytes.is_empty() || bytes.len() > connection.settings.max_file() {
+        return Err(DeliveryResult::AttachmentNotPublished);
+    }
+    let path = stage_exchange(connection, ingress, artifact.name(), &bytes)
+        .await
+        .map_err(|_| retry())?;
+    Ok((path, bytes.len() as i64))
+}
+
+async fn stage_exchange(
+    connection: &Connection,
+    ingress: &Ingress,
     name: &str,
     bytes: &[u8],
 ) -> Result<std::path::PathBuf, ()> {
-    let stage = stage_name(&attempt.delivery_id, attempt.part, attempt.attempt);
-    let directory = ingress
-        .root()
-        .join("simplex-exchange")
-        .join(&connection.binding.tag)
-        .join(stage);
-    tokio::fs::create_dir_all(&directory)
+    let mut directory = ingress.root().to_owned();
+    for part in ["simplex-exchange", &connection.binding.tag] {
+        directory.push(part);
+        match tokio::fs::create_dir(&directory).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let meta = tokio::fs::symlink_metadata(&directory)
+                    .await
+                    .map_err(|_| ())?;
+                if !meta.file_type().is_dir() {
+                    return Err(());
+                }
+            }
+            Err(_) => return Err(()),
+        }
+    }
+    write_exchange_file(directory, name, bytes)
         .await
-        .map_err(|_| ())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
-            .await
-            .map_err(|_| ())?;
-    }
-    let filename = safe_file_name(name);
-    let path = directory.join(filename);
-    tokio::fs::write(&path, bytes).await.map_err(|_| ())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-            .await
-            .map_err(|_| ())?;
-    }
-    Ok(path)
+        .map_err(|_| ())
 }
 
-fn stage_name(delivery: &str, part: u32, attempt: u32) -> String {
-    let delivery: String = delivery
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(64)
-        .collect();
-    format!("{delivery}-{part}-{attempt}")
+async fn write_exchange_file(
+    mut directory: std::path::PathBuf,
+    name: &str,
+    bytes: &[u8],
+) -> std::io::Result<std::path::PathBuf> {
+    use tokio::io::AsyncWriteExt;
+    // Distinct deliveries can share a long ID prefix and the same attachment name.
+    directory.push(crate::new_nonce());
+    let mut folder = tokio::fs::DirBuilder::new();
+    let mut file = tokio::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        folder.mode(0o700);
+        file.mode(0o600);
+    }
+    folder.recursive(false).create(&directory).await?;
+    let path = directory.join(safe_file_name(name));
+    let mut output = file.write(true).create_new(true).open(&path).await?;
+    output.write_all(bytes).await?;
+    output.flush().await?;
+    Ok(path)
 }
 
 fn safe_file_name(name: &str) -> String {
@@ -457,8 +492,7 @@ pub(crate) struct SentItem {
     pub file_name: Option<String>,
 }
 
-pub(crate) fn parse_sent_item(item: &Value) -> Option<SentItem> {
-    let chat_info = item.get("chatInfo")?;
+fn sent_destination(chat_info: &Value) -> Option<Room> {
     let destination = match chat_info.get("type")?.as_str()? {
         "direct" => {
             let id = chat_info.pointer("/contact/contactId")?.as_i64()?;
@@ -484,6 +518,12 @@ pub(crate) fn parse_sent_item(item: &Value) -> Option<SentItem> {
         }
         _ => return None,
     };
+    Some(destination)
+}
+
+pub(crate) fn parse_sent_item(item: &Value) -> Option<SentItem> {
+    let chat_info = item.get("chatInfo")?;
+    let destination = sent_destination(chat_info)?;
     let chat_item = item.get("chatItem")?;
     let direction = chat_item.pointer("/chatDir/type")?.as_str()?;
     match direction {
@@ -589,11 +629,20 @@ mod tests {
         assert!(!text.contains("/approve"));
     }
 
+    #[tokio::test]
+    async fn duplicate_attachment_names_keep_distinct_contents() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |bytes| write_exchange_file(root.path().to_owned(), "note.txt", bytes);
+        let first = write(b"first").await.unwrap();
+        let second = write(b"second").await.unwrap();
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(first).unwrap(), b"first");
+        assert_eq!(std::fs::read(second).unwrap(), b"second");
+    }
+
     #[test]
     fn attachment_names_stay_inside_the_exchange_file() {
-        assert_eq!(stage_name("delivery", 0, 1), "delivery-0-1");
         assert_eq!(safe_file_name("note.txt"), "note.txt");
-        assert!(!stage_name("a/b", 0, 1).contains('/'));
         assert!(!safe_file_name("../x").contains('/'));
     }
 

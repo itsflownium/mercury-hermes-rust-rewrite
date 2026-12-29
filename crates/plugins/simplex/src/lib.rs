@@ -62,8 +62,6 @@ pub struct Settings {
     #[serde(default = "default_ws_url")]
     pub ws_url: String,
     #[serde(default)]
-    pub auth_token: Option<String>,
-    #[serde(default)]
     pub files_folder: Option<String>,
     #[serde(default)]
     pub access: AccessPolicy,
@@ -84,20 +82,6 @@ impl Settings {
 
     fn validate(&self) -> anyhow::Result<()> {
         let url = daemon::validate_url(self)?;
-        if let Some(token) = &self.auth_token {
-            anyhow::ensure!(
-                !token.trim().is_empty()
-                    && token.len() <= 4_096
-                    && !token.chars().any(char::is_control),
-                "SimpleX daemon authentication token is invalid"
-            );
-        }
-        if url.scheme() == "wss" {
-            anyhow::ensure!(
-                self.auth_token.is_some(),
-                "An authenticated private SimpleX deployment requires auth_token"
-            );
-        }
         if let Some(folder) = &self.files_folder {
             anyhow::ensure!(
                 !folder.is_empty() && !folder.contains('\0') && Path::new(folder).is_absolute(),
@@ -166,40 +150,11 @@ fn configure(root: &Path, settings: Value) -> anyhow::Result<StockConfiguration>
 /// The bundled catalog has no SimpleX package, so the stock plugin remains
 /// usable without one; an offered package must be installed, trusted and enabled.
 fn package_version(root: &Path) -> anyhow::Result<Option<String>> {
-    use mercury_engine::plugins::{self, PluginSource, ProvenanceState};
-
-    let catalog = plugins::updates::catalog_for_review(root)?;
-    let mut rows = catalog.into_iter().filter(|row| row.name == PLATFORM);
-    let Some(row) = rows.next() else {
-        return Ok(None);
-    };
-    anyhow::ensure!(rows.next().is_none(), "Multiple simplex catalog entries");
-    anyhow::ensure!(
-        row.category == "platform",
-        "SimpleX catalog entry is not a platform package"
-    );
-    let source = PluginSource::from_catalog(&row.entry)?;
-    let mut packages = plugins::installed(root)?
-        .into_iter()
-        .filter(|package| package.name == PLATFORM);
-    let package = packages.next().ok_or_else(|| {
-        anyhow::anyhow!("SimpleX catalog package is not installed in this profile")
-    })?;
-    anyhow::ensure!(packages.next().is_none(), "Multiple simplex installations");
-    anyhow::ensure!(
-        package.provenance.as_ref().map(|proof| &proof.source) == Some(&source)
-            && plugins::provenance_status(root, &package).state == ProvenanceState::Trusted,
-        "SimpleX catalog package is not trusted"
-    );
-    anyhow::ensure!(
-        package.enabled,
-        "SimpleX catalog package is installed but disabled"
-    );
-    Ok(Some(package.version))
+    mercury_gateway_core::stock_plugins::verified_platform_version(root, "simplex")
 }
 
 fn replace_credential(previous: &Value, next: &Value) -> bool {
-    ["ws_url", "auth_token", "files_folder"]
+    ["ws_url", "files_folder"]
         .into_iter()
         .any(|key| previous.get(key) != next.get(key))
 }
@@ -237,17 +192,13 @@ impl Factory {
         credential: Option<String>,
         cancel: CancellationToken,
     ) -> Result<VerifiedAdapter, ConnectionFailure> {
-        let mut settings = self.settings.clone();
-        if let Some(credential) = credential {
-            settings.auth_token = Some(credential);
-        }
         let Connected {
             client,
             events,
             binding,
             contacts,
             groups,
-        } = match daemon::connect(&settings, &cancel).await {
+        } = match daemon::connect(&self.settings, credential.as_deref(), &cancel).await {
             Ok(connected) => connected,
             Err(error) => {
                 let (failure, reason) = match error {
@@ -280,7 +231,7 @@ impl Factory {
             }
         }
         let connection = Connection {
-            settings,
+            settings: self.settings.clone(),
             status: self.status.clone(),
             client,
             events: Mutex::new(Some(events)),

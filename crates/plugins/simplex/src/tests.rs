@@ -825,9 +825,7 @@ fn settings_validate_private_endpoints_files_and_policy() {
         json!({"ws_url": "ws://127.0.0.1:5225/path"}),
         json!({"ws_url": "ws://127.0.0.1:5225/?x=1"}),
         json!({"ws_url": "wss://daemon.example/"}),
-        json!({"ws_url": "wss://daemon.example/", "auth_token": "token"}),
-        json!({"ws_url": "wss://daemon.example/", "auth_token": "token", "files_folder": "relative"}),
-        json!({"auth_token": "bad\ntoken"}),
+        json!({"ws_url": "wss://daemon.example/", "files_folder": "relative"}),
         json!({"files_folder": "relative"}),
         json!({"home": {"kind": "direct", "chat": "alice", "thread": null}}),
         json!({"access": {"rooms": {"team": {"mention_required": false}}}}),
@@ -839,7 +837,6 @@ fn settings_validate_private_endpoints_files_and_policy() {
     }
     let private: Settings = serde_json::from_value(json!({
         "ws_url": "wss://daemon.example/",
-        "auth_token": "token",
         "files_folder": files.to_string_lossy(),
         "home": {"kind": "group", "chat": "2", "thread": null},
         "access": {"rooms": {"2": {"mention_required": false}}},
@@ -852,7 +849,8 @@ fn settings_validate_private_endpoints_files_and_policy() {
         &base,
         &json!({"ws_url": "ws://127.0.0.1:5226"})
     ));
-    assert!(replace_credential(&base, &json!({"auth_token": "other"})));
+    assert!(serde_json::from_value::<Settings>(json!({"auth_token":"token"})).is_err());
+    assert!(next.get("auth_token").is_none());
     assert!(replace_credential(
         &base,
         &json!({"files_folder": files.to_string_lossy()})
@@ -861,7 +859,6 @@ fn settings_validate_private_endpoints_files_and_policy() {
         &next,
         &json!({
             "ws_url": "wss://daemon.example/",
-            "auth_token": "token",
             "files_folder": files.to_string_lossy(),
             "max_file_bytes": 2048
         })

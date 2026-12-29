@@ -242,6 +242,20 @@ pub(super) async fn request_receive(
     }
 }
 
+fn valid_offer(connection: &Connection, file: &ParsedFile) -> bool {
+    let max_file = connection.settings.max_file();
+    file.file_id > 0
+        && file.file_size > 0
+        && usize::try_from(file.file_size).is_ok_and(|size| size <= max_file)
+        && valid_name(&file.file_name)
+        && connection
+            .settings
+            .files_folder
+            .as_deref()
+            .is_some_and(|folder| Path::new(folder).is_dir())
+        && matches!(file.protocol.as_deref(), None | Some("xftp"))
+}
+
 pub(super) async fn defer_file(
     connection: &Connection,
     ingress: &Ingress,
@@ -251,18 +265,7 @@ pub(super) async fn defer_file(
     cancel: &CancellationToken,
 ) -> Result<bool, GatewayError> {
     let binding = &connection.binding;
-    let max_file = connection.settings.max_file();
-    let valid = file.file_id > 0
-        && file.file_size > 0
-        && usize::try_from(file.file_size).is_ok_and(|size| size <= max_file)
-        && valid_name(&file.file_name)
-        && connection
-            .settings
-            .files_folder
-            .as_deref()
-            .is_some_and(|folder| Path::new(folder).is_dir())
-        && matches!(file.protocol.as_deref(), None | Some("xftp"));
-    if !valid {
+    if !valid_offer(connection, file) {
         return reject_file(connection, ingress, item, "transfer_forbidden", cancel).await;
     }
     let voice = is_voice(&item.msg_type, &file.file_name);
@@ -277,7 +280,13 @@ pub(super) async fn defer_file(
         MediaPurpose::Attachment
     };
     match ingress
-        .authorize_adapter_media(media_source(item), manifest, purpose, MEDIA_GRANT, max_file)
+        .authorize_adapter_media(
+            media_source(item),
+            manifest,
+            purpose,
+            MEDIA_GRANT,
+            connection.settings.max_file(),
+        )
         .await
     {
         Ok(_) => {}
