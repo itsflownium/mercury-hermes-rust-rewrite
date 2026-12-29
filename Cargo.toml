@@ -32,6 +32,8 @@ members = [
     "crates/plugins/management",
     "crates/plugins/feishu",
     "crates/plugins/qqbot",
+    "crates/plugins/matrix/protocol",
+    "crates/plugins/matrix",
 ]
 default-members = ["crates/desktop"]
 exclude = ["vendor"]

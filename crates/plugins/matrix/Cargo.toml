@@ -1,0 +1,26 @@
+[package]
+name = "mercury-matrix-plugin"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+mercury-gateway-core = { path = "../../gateway/core" }
+mercury-matrix-protocol = { path = "protocol" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ring = "0.17"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { workspace = true, features = ["time", "sync"] }
+tokio-util.workspace = true
+
+[dev-dependencies]
+axum = "0.8"
+flate2 = "1"
+futures-util = "0.3"
+mercury-engine = { path = "../../engine" }
+mercury-gateway-core = { path = "../../gateway/core", features = ["test-support"] }
+tempfile = "3"

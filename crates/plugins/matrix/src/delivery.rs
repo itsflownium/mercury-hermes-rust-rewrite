@@ -1,0 +1,468 @@
+use crate::{Connection, MAX_PARTS, MAX_TEXT_BYTES, api::ApiError, crypto, set_refusal, state};
+use mercury_gateway_core::messaging::{
+    DeliveryBody, DeliveryIntent, DeliveryPart, DeliveryResult, Effect, GatewayError, Ingress,
+    Message, PreparationFailure, RetryScope, Room, SendAttempt,
+};
+use mercury_matrix_protocol::ids::{valid_event_id, valid_room_id};
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+pub(crate) fn prepare(
+    _connection: &Connection,
+    intent: &DeliveryIntent,
+) -> Result<Vec<DeliveryPart>, PreparationFailure> {
+    if !valid_room_id(&intent.room.chat)
+        || intent
+            .room
+            .thread
+            .as_deref()
+            .is_some_and(|thread| !valid_event_id(thread))
+        || intent
+            .reply_anchor
+            .as_deref()
+            .is_some_and(|anchor| !valid_event_id(anchor))
+    {
+        return Err(PreparationFailure::Rejected);
+    }
+    let DeliveryBody::Reply(message) = &intent.body else {
+        return Err(PreparationFailure::Unsupported);
+    };
+    let mut parts = Vec::new();
+    if !message.text.trim().is_empty() {
+        for text in split_text_bytes(&message.text, MAX_TEXT_BYTES) {
+            parts.push(part(intent, Message::text(text), parts.is_empty()));
+        }
+    }
+    for attachment in &message.attachments {
+        parts.push(part(
+            intent,
+            Message {
+                text: String::new(),
+                attachments: vec![attachment.clone()],
+            },
+            parts.is_empty(),
+        ));
+    }
+    if parts.is_empty() || parts.len() > MAX_PARTS {
+        return Err(PreparationFailure::Rejected);
+    }
+    Ok(parts)
+}
+
+fn part(intent: &DeliveryIntent, message: Message, first: bool) -> DeliveryPart {
+    DeliveryPart {
+        room: intent.room.clone(),
+        body: DeliveryBody::Reply(message),
+        effect: Effect::default(),
+        edit_target: if first {
+            intent.edit_target.clone()
+        } else {
+            None
+        },
+    }
+}
+
+pub(crate) fn split_text_bytes(text: &str, limit: usize) -> Vec<String> {
+    if text.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        if !current.is_empty() && current.len() + ch.len_utf8() > limit {
+            parts.push(std::mem::take(&mut current));
+        }
+        current.push(ch);
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    parts
+}
+
+fn stable_txn_id(delivery_id: &str, part: u32) -> String {
+    let key = format!("{delivery_id}-{part}");
+    if key.len() <= 255 && !key.contains('\0') {
+        return key;
+    }
+    mercury_matrix_protocol::crypto::hex(&mercury_matrix_protocol::crypto::sha256(key.as_bytes()))
+}
+
+fn media_kind(name: &str) -> (&'static str, &'static str) {
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "png" => ("m.image", "image/png"),
+        "jpg" | "jpeg" => ("m.image", "image/jpeg"),
+        "gif" => ("m.image", "image/gif"),
+        "webp" => ("m.image", "image/webp"),
+        "wav" => ("m.audio", "audio/wav"),
+        "mp3" => ("m.audio", "audio/mpeg"),
+        "ogg" | "oga" => ("m.audio", "audio/ogg"),
+        "m4a" => ("m.audio", "audio/mp4"),
+        "mp4" => ("m.video", "video/mp4"),
+        "mov" => ("m.video", "video/quicktime"),
+        "webm" => ("m.video", "video/webm"),
+        "pdf" => ("m.file", "application/pdf"),
+        "txt" | "md" => ("m.file", "text/plain"),
+        _ => ("m.file", "application/octet-stream"),
+    }
+}
+
+fn add_relation(content: &mut Value, room: &Room, anchor: Option<&str>) {
+    if let Some(root) = &room.thread {
+        let mut relates = json!({
+            "rel_type": "m.thread",
+            "event_id": root,
+            "is_falling_back": true,
+        });
+        if let Some(anchor) = anchor.filter(|anchor| !anchor.is_empty()) {
+            relates["m.in_reply_to"] = json!({"event_id": anchor});
+        }
+        content["m.relates_to"] = relates;
+    } else if let Some(anchor) = anchor.filter(|anchor| !anchor.is_empty()) {
+        content["m.relates_to"] = json!({"m.in_reply_to": {"event_id": anchor}});
+    }
+}
+
+fn text_content(room: &Room, anchor: Option<&str>, text: &str) -> Value {
+    let mut content = json!({"msgtype": "m.text", "body": text});
+    add_relation(&mut content, room, anchor);
+    content
+}
+
+async fn upload_attachment(
+    connection: &Connection,
+    attempt: &SendAttempt,
+    ingress: &Ingress,
+    room: &Room,
+    file: &mercury_gateway_core::messaging::AttachmentRef,
+    encrypted: bool,
+    cancel: &CancellationToken,
+) -> Result<Value, DeliveryResult> {
+    let anchor = attempt.reply_anchor.as_deref();
+    let bytes = ingress
+        .reply_artifact(attempt, file)
+        .await
+        .map_err(|error| match error {
+            GatewayError::Forbidden | GatewayError::StaleConnection => DeliveryResult::Rejected,
+            _ => DeliveryResult::Retryable {
+                after: Duration::from_millis(500),
+                scope: RetryScope::Part,
+            },
+        })?;
+    if bytes.is_empty() {
+        return Err(DeliveryResult::Rejected);
+    }
+    let filename = crypto::sanitize_name(file.name());
+    let (msgtype, mimetype) = media_kind(&filename);
+    let content = if encrypted {
+        let key = crypto::attachment_key(connection, &attempt.delivery_id, attempt.part);
+        let nonce = crypto::attachment_nonce(&attempt.delivery_id, attempt.part, 0);
+        let (ciphertext, descriptor) = crypto::encrypt_attachment(&key, nonce, &bytes)
+            .map_err(|_| DeliveryResult::Rejected)?;
+        let url = connection
+            .api
+            .upload(&filename, "application/octet-stream", ciphertext, cancel)
+            .await
+            .map_err(upload_failure)?;
+        let mut content = json!({
+            "msgtype": msgtype,
+            "body": filename,
+            "filename": filename,
+            "file": {
+                "url": url,
+                "key": descriptor.key,
+                "iv": descriptor.iv,
+                "hashes": {"sha256": descriptor.sha256},
+                "v": "v2",
+            },
+            "info": {"mimetype": mimetype, "size": bytes.len()},
+        });
+        add_relation(&mut content, room, anchor);
+        content
+    } else {
+        let url = connection
+            .api
+            .upload(&filename, mimetype, bytes.clone(), cancel)
+            .await
+            .map_err(upload_failure)?;
+        let mut content = json!({
+            "msgtype": msgtype,
+            "body": filename,
+            "filename": filename,
+            "url": url,
+            "info": {"mimetype": mimetype, "size": bytes.len()},
+        });
+        add_relation(&mut content, room, anchor);
+        content
+    };
+    Ok(content)
+}
+
+fn upload_failure(error: ApiError) -> DeliveryResult {
+    match error {
+        ApiError::RateLimited { retry_after } => DeliveryResult::Retryable {
+            after: retry_after,
+            scope: RetryScope::Account,
+        },
+        ApiError::Retryable => DeliveryResult::Retryable {
+            after: Duration::from_secs(1),
+            scope: RetryScope::Part,
+        },
+        ApiError::Uncertain | ApiError::Cancelled => DeliveryResult::Uncertain,
+        _ => DeliveryResult::Rejected,
+    }
+}
+
+fn send_failure(error: ApiError) -> DeliveryResult {
+    match error {
+        ApiError::RateLimited { retry_after } => DeliveryResult::Retryable {
+            after: retry_after,
+            scope: RetryScope::Account,
+        },
+        ApiError::Retryable => DeliveryResult::Retryable {
+            after: Duration::from_secs(1),
+            scope: RetryScope::Part,
+        },
+        ApiError::Uncertain | ApiError::Cancelled => DeliveryResult::Uncertain,
+        _ => DeliveryResult::Rejected,
+    }
+}
+
+pub(crate) async fn send(
+    connection: &Connection,
+    attempt: SendAttempt,
+    ingress: &Ingress,
+    cancel: &CancellationToken,
+) -> DeliveryResult {
+    let room = attempt.payload.room.clone();
+    if !valid_room_id(&room.chat)
+        || room
+            .thread
+            .as_deref()
+            .is_some_and(|thread| !valid_event_id(thread))
+    {
+        return DeliveryResult::Rejected;
+    }
+    let DeliveryBody::Reply(message) = &attempt.payload.body else {
+        return DeliveryResult::Rejected;
+    };
+    if message.attachments.len() > 1 {
+        return DeliveryResult::Rejected;
+    }
+    let encrypted = state::room(ingress, &room.chat)
+        .ok()
+        .flatten()
+        .is_some_and(|row| row.encrypted);
+    if encrypted && !connection.crypto_ready {
+        set_refusal(connection, Some("crypto_unavailable"));
+        return DeliveryResult::Rejected;
+    }
+    match connection
+        .api
+        .member(&room.chat, &connection.settings.user_id, cancel)
+        .await
+    {
+        Ok(Some(membership)) if membership == "join" => {}
+        Ok(_) => {
+            set_refusal(connection, Some("bot_not_joined"));
+            return DeliveryResult::Rejected;
+        }
+        Err(ApiError::RateLimited { retry_after }) => {
+            return DeliveryResult::Retryable {
+                after: retry_after,
+                scope: RetryScope::Destination,
+            };
+        }
+        Err(ApiError::Retryable | ApiError::Uncertain | ApiError::Cancelled) => {
+            return DeliveryResult::Retryable {
+                after: Duration::from_millis(500),
+                scope: RetryScope::Part,
+            };
+        }
+        Err(_) => {
+            set_refusal(connection, Some("membership_recheck_failed"));
+            return DeliveryResult::Rejected;
+        }
+    }
+    let anchor = attempt.reply_anchor.as_deref();
+    let inner = if let Some(file) = message.attachments.first() {
+        match upload_attachment(
+            connection, &attempt, ingress, &room, file, encrypted, cancel,
+        )
+        .await
+        {
+            Ok(content) => content,
+            Err(result) => return result,
+        }
+    } else {
+        text_content(&room, anchor, &message.text)
+    };
+    let (event_type, content) = if encrypted {
+        let Some(sender_key) = connection.device_curve25519.as_deref() else {
+            return DeliveryResult::Rejected;
+        };
+        let (key, session_id) = match state::latest_room_key(ingress, &room.chat)
+            .ok()
+            .flatten()
+            .and_then(|(session_id, key_b64)| {
+                crypto::key_bytes(&key_b64).map(|key| (key, session_id))
+            }) {
+            Some((key, session_id)) => (key, session_id),
+            None => crypto::derived_key(connection, &room.chat),
+        };
+        match crypto::encrypt_content(
+            &key,
+            &session_id,
+            sender_key,
+            &connection.settings.device_id,
+            &inner,
+        ) {
+            Ok(sealed) => ("m.room.encrypted", sealed),
+            Err(_) => return DeliveryResult::Rejected,
+        }
+    } else {
+        ("m.room.message", inner)
+    };
+    let txn_id = stable_txn_id(&attempt.delivery_id, attempt.part);
+    let request_hash = crypto::request_hash(&room.chat, event_type, &content);
+    match state::transaction(ingress, &txn_id) {
+        Ok(Some((stored_room, stored_hash, stored_event_id))) => {
+            if stored_room != room.chat || stored_hash != request_hash {
+                return DeliveryResult::Uncertain;
+            }
+            if let Some(event_id) = stored_event_id {
+                return DeliveryResult::Confirmed {
+                    receipt: event_id,
+                    editable_message: None,
+                };
+            }
+        }
+        Ok(None) => {
+            if state::record_transaction(
+                ingress,
+                &txn_id,
+                &room.chat,
+                event_type,
+                &request_hash,
+                None,
+            )
+            .is_err()
+            {
+                return DeliveryResult::Retryable {
+                    after: Duration::from_millis(500),
+                    scope: RetryScope::Part,
+                };
+            }
+        }
+        Err(_) => {
+            return DeliveryResult::Retryable {
+                after: Duration::from_millis(500),
+                scope: RetryScope::Part,
+            };
+        }
+    }
+    match connection
+        .api
+        .send_event(&room.chat, event_type, &txn_id, &content, cancel)
+        .await
+    {
+        Ok(event_id) => {
+            let _ = state::record_transaction(
+                ingress,
+                &txn_id,
+                &room.chat,
+                event_type,
+                &request_hash,
+                Some(&event_id),
+            );
+            if let Some(root) = &room.thread {
+                let _ = state::record_thread(ingress, &room.chat, root);
+            }
+            DeliveryResult::Confirmed {
+                receipt: event_id,
+                editable_message: None,
+            }
+        }
+        Err(error) => {
+            if matches!(error, ApiError::Forbidden | ApiError::NotFound) {
+                set_refusal(connection, Some("send_forbidden"));
+            }
+            send_failure(error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splitting_never_cuts_a_utf8_character_and_stays_within_the_budget() {
+        let text = "界".repeat(6_000);
+        let parts = split_text_bytes(&text, MAX_TEXT_BYTES);
+        assert!(parts.len() >= 2);
+        for part in &parts {
+            assert!(part.len() <= MAX_TEXT_BYTES);
+            assert!(part.is_char_boundary(part.len()));
+        }
+        assert_eq!(parts.concat(), text);
+        assert!(split_text_bytes("", 10).is_empty());
+        assert_eq!(split_text_bytes("abc", 3), vec!["abc"]);
+        assert_eq!(split_text_bytes("abcd", 3), vec!["abc", "d"]);
+    }
+
+    #[test]
+    fn stable_transaction_ids_distinguish_parts_and_long_prefixes() {
+        assert_eq!(stable_txn_id("delivery", 0), "delivery-0");
+        let long = "a".repeat(300);
+        let first = stable_txn_id(&long, 0);
+        assert_eq!(first.len(), 64);
+        assert_eq!(first, stable_txn_id(&long, 0));
+        assert_ne!(first, stable_txn_id(&long, 1));
+    }
+
+    #[test]
+    fn relations_preserve_thread_root_and_reply_anchor() {
+        let room = Room {
+            kind: mercury_gateway_core::messaging::RoomKind::Group,
+            chat: "!room:example.org".into(),
+            thread: Some("$root".into()),
+        };
+        let content = text_content(&room, Some("$reply"), "hello");
+        assert_eq!(
+            content["m.relates_to"],
+            json!({
+                "rel_type": "m.thread",
+                "event_id": "$root",
+                "is_falling_back": true,
+                "m.in_reply_to": {"event_id": "$reply"}
+            })
+        );
+        let unthreaded = Room {
+            kind: mercury_gateway_core::messaging::RoomKind::Direct,
+            chat: "!dm:example.org".into(),
+            thread: None,
+        };
+        let content = text_content(&unthreaded, Some("$reply"), "hello");
+        assert_eq!(
+            content["m.relates_to"],
+            json!({"m.in_reply_to": {"event_id": "$reply"}})
+        );
+    }
+
+    #[test]
+    fn media_kinds_follow_file_extensions() {
+        assert_eq!(media_kind("photo.PNG"), ("m.image", "image/png"));
+        assert_eq!(media_kind("report.pdf"), ("m.file", "application/pdf"));
+        assert_eq!(media_kind("clip.mp4"), ("m.video", "video/mp4"));
+        assert_eq!(
+            media_kind("unknown"),
+            ("m.file", "application/octet-stream")
+        );
+    }
+}
