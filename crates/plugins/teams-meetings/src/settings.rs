@@ -256,8 +256,11 @@ impl Settings {
                     .as_deref()
                     .ok_or("Incoming webhook delivery requires incoming_webhook_url")?;
                 let parsed = webhook_url(url)?;
-                let host = parsed.host_str().unwrap_or_default().to_owned();
-                (host, None, None, None)
+                let destination = format!(
+                    "incoming-webhook:{}",
+                    sha256_hex(parsed.as_str().as_bytes())
+                );
+                (destination, None, None, None)
             }
             _ => {
                 return Err(
@@ -315,6 +318,29 @@ fn constant_time_eq(left: &str, right: &str) -> bool {
     left.as_bytes().ct_eq(right.as_bytes()).into()
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
+    digest
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn sanitize_raw(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => Value::Object(
+            object
+                .iter()
+                .filter(|(key, _)| !key.eq_ignore_ascii_case("clientState"))
+                .map(|(key, value)| (key.clone(), sanitize_raw(value)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(sanitize_raw).collect()),
+        other => other.clone(),
+    }
+}
+
 pub(super) fn authorize(
     settings_value: &Value,
     raw: &Value,
@@ -361,6 +387,7 @@ pub(super) fn authorize(
         })
         .unwrap_or("graph.notification")
         .to_owned();
+    let sanitized = sanitize_raw(raw);
     let notification_id = match object.get("id").and_then(Value::as_str) {
         Some(id)
             if !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control) =>
@@ -369,15 +396,9 @@ pub(super) fn authorize(
         }
         Some(_) => return Err(MeetingRejection::invalid("invalid notification id")),
         None => {
-            let canonical = serde_json::to_vec(raw)
+            let canonical = serde_json::to_vec(&sanitized)
                 .map_err(|_| MeetingRejection::invalid("malformed notification"))?;
-            let digest = ring::digest::digest(&ring::digest::SHA256, &canonical);
-            let hex: String = digest
-                .as_ref()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            format!("sha256:{hex}")
+            format!("sha256:{}", sha256_hex(&canonical))
         }
     };
     Ok(MeetingNotification {
@@ -386,6 +407,6 @@ pub(super) fn authorize(
         tenant_id,
         resource,
         change_type,
-        raw: raw.clone(),
+        raw: sanitized,
     })
 }

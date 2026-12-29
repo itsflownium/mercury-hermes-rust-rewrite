@@ -236,20 +236,11 @@ pub(super) async fn deliver(
     }
 }
 
-fn classify_graph_result(result: Result<Value, GraphError>) -> MeetingDeliveryOutcome {
+fn classify_graph_result(result: Result<Option<String>, GraphError>) -> MeetingDeliveryOutcome {
     match result {
-        Ok(payload) => match payload
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-        {
-            Some(id) => MeetingDeliveryOutcome::Confirmed {
-                message_id: id.to_owned(),
-            },
-            None => MeetingDeliveryOutcome::Unknown {
-                message: "Microsoft Graph accepted the message without returning an id".into(),
-            },
+        Ok(Some(message_id)) => MeetingDeliveryOutcome::Confirmed { message_id },
+        Ok(None) => MeetingDeliveryOutcome::Unknown {
+            message: "Microsoft Graph accepted the message without a usable receipt".into(),
         },
         Err(GraphError::Permission(message))
         | Err(GraphError::Rejected(message))

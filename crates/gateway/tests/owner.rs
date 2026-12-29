@@ -313,6 +313,46 @@ async fn bundled_gateway_registers_discord_for_the_profile_owner() {
     owner.stop().await.unwrap();
 }
 
+#[cfg(not(feature = "teams-meetings"))]
+#[tokio::test]
+async fn default_gateway_has_no_meeting_route_storage_or_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let _gateway = launch(dir.path());
+    let owner = ready(dir.path()).await;
+    let url = format!(
+        "{}/msgraph/webhook?validationToken=token",
+        owner.api_base_url().trim_end_matches('/')
+    );
+    let response = reqwest::Client::new().get(&url).send().await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
+
+    let client = GatewayClient::new(ClientOptions::default());
+    owner.connect(&client).await.unwrap();
+    let discovery = client.request("rpc.discover", json!({})).await.unwrap();
+    let methods = discovery["methods"].as_array().unwrap();
+    for method in [
+        "meetings.status",
+        "meetings.configure",
+        "meetings.register_subscription",
+        "meetings.revoke_subscription",
+        "meetings.jobs",
+    ] {
+        assert!(!methods.contains(&json!(method)));
+    }
+    client.close();
+
+    let db = mercury_engine::db::open(dir.path()).unwrap();
+    let tables: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name LIKE 'meeting_%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 0);
+    owner.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn native_command_manifest_resolution_completion_and_execution_are_consistent() {
     let dir = tempfile::tempdir().unwrap();

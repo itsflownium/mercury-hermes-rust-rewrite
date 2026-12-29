@@ -4,11 +4,12 @@ use crate::owner;
 use anyhow::{Context, Result, ensure};
 use mercury_library::{Library, memory_plugin::MemoryPlugin};
 use reliquary_governance::{PolicyCatalog, ProfileId, ScopeId, VerifiedIdentity};
+#[cfg(feature = "teams-meetings")]
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "teams-meetings")]
+use std::{future::Future, pin::Pin};
 use std::{
-    future::Future,
     path::{Path, PathBuf},
-    pin::Pin,
     time::Duration,
 };
 
@@ -100,10 +101,12 @@ pub struct DocumentPlugin {
         fn(&Path, &Path, u32, u32, Duration) -> Result<Vec<RenderedPage>, DocumentRenderError>,
 }
 
+#[cfg(feature = "teams-meetings")]
 pub type MeetingFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Read-only evidence about the separately installed Teams meeting catalog package.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg(feature = "teams-meetings")]
 pub struct MeetingPackageStatus {
     pub active: bool,
     pub installed: bool,
@@ -117,6 +120,7 @@ pub struct MeetingPackageStatus {
 
 /// One Graph change notification after the plugin validated its shared secret and resource shape.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg(feature = "teams-meetings")]
 pub struct MeetingNotification {
     pub notification_id: String,
     pub subscription_id: String,
@@ -129,6 +133,7 @@ pub struct MeetingNotification {
 
 /// The normalized destination the profile authorized for meeting summaries.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg(feature = "teams-meetings")]
 pub struct MeetingTarget {
     pub tenant_id: String,
     pub mode: String,
@@ -143,6 +148,7 @@ pub struct MeetingTarget {
 
 /// Tenant and destination derived from the current saved settings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg(feature = "teams-meetings")]
 pub struct MeetingPolicy {
     pub tenant_id: String,
     pub target: MeetingTarget,
@@ -150,6 +156,7 @@ pub struct MeetingPolicy {
 
 /// Protocol work for one durably admitted meeting job.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg(feature = "teams-meetings")]
 pub struct MeetingJobInput {
     pub profile_root: PathBuf,
     pub settings: serde_json::Value,
@@ -160,6 +167,7 @@ pub struct MeetingJobInput {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg(feature = "teams-meetings")]
 pub struct MeetingProcessOutcome {
     pub meeting_id: String,
     #[serde(default)]
@@ -176,6 +184,7 @@ pub struct MeetingProcessOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg(feature = "teams-meetings")]
 pub enum MeetingFailureKind {
     ArtifactsUnavailable,
     PermissionDenied,
@@ -184,6 +193,7 @@ pub enum MeetingFailureKind {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg(feature = "teams-meetings")]
 pub struct MeetingFailure {
     pub kind: MeetingFailureKind,
     pub message: String,
@@ -191,6 +201,7 @@ pub struct MeetingFailure {
 
 /// Protocol work for one committed summary delivery.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg(feature = "teams-meetings")]
 pub struct MeetingDeliveryInput {
     pub profile_root: PathBuf,
     pub settings: serde_json::Value,
@@ -202,6 +213,7 @@ pub struct MeetingDeliveryInput {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
+#[cfg(feature = "teams-meetings")]
 pub enum MeetingDeliveryOutcome {
     Confirmed { message_id: String },
     DefiniteFailure { message: String },
@@ -210,17 +222,20 @@ pub enum MeetingDeliveryOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg(feature = "teams-meetings")]
 pub enum MeetingRejectionKind {
     Forbidden,
     Invalid,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg(feature = "teams-meetings")]
 pub struct MeetingRejection {
     pub kind: MeetingRejectionKind,
     pub message: String,
 }
 
+#[cfg(feature = "teams-meetings")]
 impl MeetingRejection {
     pub fn forbidden(message: impl Into<String>) -> Self {
         Self {
@@ -241,6 +256,7 @@ impl MeetingRejection {
 /// durable jobs, delivery receipts and revocation; the plugin translates Graph
 /// notifications, meeting artifacts and Teams delivery.
 #[derive(Clone, Copy)]
+#[cfg(feature = "teams-meetings")]
 pub struct TeamsMeetingsPlugin {
     pub package: fn(&Path) -> MeetingPackageStatus,
     pub validate: fn(&Path, &serde_json::Value) -> Result<serde_json::Value, String>,

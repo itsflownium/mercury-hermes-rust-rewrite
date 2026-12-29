@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
@@ -52,6 +52,8 @@ struct Service {
     sends: Vec<SentMessage>,
     block_send: bool,
     send_gate: Option<Arc<Notify>>,
+    drop_send: bool,
+    missing_receipt: bool,
 }
 
 struct Fixture {
@@ -98,6 +100,7 @@ impl Fixture {
                 "/v1.0/teams/{team}/channels/{channel}/messages",
                 post(send_channel),
             )
+            .route("/hooks/{channel}", post(incoming_webhook))
             .with_state(service.clone());
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
@@ -132,6 +135,14 @@ impl Fixture {
         if let Some(gate) = gate {
             gate.notify_waiters();
         }
+    }
+
+    fn set_drop_send(&self, drop: bool) {
+        self.service.lock().unwrap().drop_send = drop;
+    }
+
+    fn set_missing_receipt(&self, missing: bool) {
+        self.service.lock().unwrap().missing_receipt = missing;
     }
 }
 
@@ -339,6 +350,15 @@ async fn send_channel(
     .await
 }
 
+async fn incoming_webhook(
+    State(service): State<Arc<Mutex<Service>>>,
+    Path(channel): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    send_inner(&service, format!("/hooks/{channel}"), headers, body, false).await
+}
+
 async fn send(
     service: &Arc<Mutex<Service>>,
     path: String,
@@ -348,7 +368,17 @@ async fn send(
     if !authorized(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let (id, block, gate) = {
+    send_inner(service, path, headers, body, true).await
+}
+
+async fn send_inner(
+    service: &Arc<Mutex<Service>>,
+    path: String,
+    headers: HeaderMap,
+    body: Value,
+    authorized: bool,
+) -> Response {
+    let (id, block, gate, drop, missing) = {
         let mut service = service.lock().unwrap();
         service.serial += 1;
         let id = format!("msg-{}", service.serial);
@@ -365,12 +395,35 @@ async fn send(
             method: "POST".into(),
             path,
         });
-        (id, service.block_send, service.send_gate.clone())
+        (
+            id,
+            service.block_send,
+            service.send_gate.clone(),
+            service.drop_send,
+            service.missing_receipt,
+        )
     };
     if block && let Some(gate) = gate {
         gate.notified().await;
     }
-    Json(json!({"id": id})).into_response()
+    if drop {
+        let stream = futures_util::stream::once(async {
+            Err::<Bytes, std::io::Error>(std::io::Error::other("fixture dropped connection"))
+        });
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from_stream(stream))
+            .unwrap();
+    }
+    if missing {
+        return Json(json!({})).into_response();
+    }
+    if authorized {
+        Json(json!({"id": id})).into_response()
+    } else {
+        Json(json!({"id": format!("hook-{}", id)})).into_response()
+    }
 }
 
 fn wav_fixture() -> Vec<u8> {
@@ -465,23 +518,40 @@ async fn start_gateway(root: &FsPath) -> RunningGateway {
     Gateway::start(gateway_config(root)).await.unwrap()
 }
 
-fn settings(fixture: &Fixture, chat: &str) -> Value {
+fn base_settings(fixture: &Fixture, client_state: &str) -> Value {
     json!({
         "tenant_id": TENANT,
         "client_id": CLIENT_ID,
         "client_secret": CLIENT_SECRET,
-        "webhook_client_state": CLIENT_STATE,
+        "webhook_client_state": client_state,
         "graph_origin": fixture.origin(),
-        "authority_origin": fixture.origin(),
-        "delivery": {"mode": "graph_chat", "chat_id": chat}
+        "authority_origin": fixture.origin()
     })
 }
 
-async fn configure(gateway: &RunningGateway, fixture: &Fixture) {
+fn settings(fixture: &Fixture, chat: &str) -> Value {
+    let mut settings = base_settings(fixture, CLIENT_STATE);
+    settings["delivery"] = json!({"mode": "graph_chat", "chat_id": chat});
+    settings
+}
+
+fn settings_with_state(fixture: &Fixture, chat: &str, client_state: &str) -> Value {
+    let mut settings = base_settings(fixture, client_state);
+    settings["delivery"] = json!({"mode": "graph_chat", "chat_id": chat});
+    settings
+}
+
+fn incoming_webhook_settings(fixture: &Fixture, url: &str) -> Value {
+    let mut settings = base_settings(fixture, CLIENT_STATE);
+    settings["delivery"] = json!({"mode": "incoming_webhook", "incoming_webhook_url": url});
+    settings
+}
+
+async fn configure_with(gateway: &RunningGateway, settings: &Value) {
     dispatch(
         gateway,
         "meetings.configure",
-        &json!({"settings": settings(fixture, CHAT_ID)}),
+        &json!({"settings": settings}),
         true,
     )
     .await
@@ -499,18 +569,37 @@ async fn configure(gateway: &RunningGateway, fixture: &Fixture) {
     .unwrap();
 }
 
+async fn configure(gateway: &RunningGateway, fixture: &Fixture) {
+    configure_with(gateway, &settings(fixture, CHAT_ID)).await;
+}
+
 fn notification(id: &str, meeting: &str, tenant: &str, subscription: &str) -> Value {
-    json!({
-        "value": [{
-            "id": id,
-            "subscriptionId": subscription,
-            "changeType": "updated",
-            "resource": format!("communications/onlineMeetings/{meeting}"),
-            "clientState": CLIENT_STATE,
-            "tenantId": tenant,
-            "resourceData": {"id": meeting}
-        }]
-    })
+    notification_with_state(Some(id), meeting, tenant, subscription, CLIENT_STATE)
+}
+
+fn notification_without_id(meeting: &str, tenant: &str, subscription: &str, state: &str) -> Value {
+    notification_with_state(None, meeting, tenant, subscription, state)
+}
+
+fn notification_with_state(
+    id: Option<&str>,
+    meeting: &str,
+    tenant: &str,
+    subscription: &str,
+    state: &str,
+) -> Value {
+    let mut item = json!({
+        "subscriptionId": subscription,
+        "changeType": "updated",
+        "resource": format!("communications/onlineMeetings/{meeting}"),
+        "clientState": state,
+        "tenantId": tenant,
+        "resourceData": {"id": meeting}
+    });
+    if let Some(id) = id {
+        item["id"] = json!(id);
+    }
+    json!({"value": [item]})
 }
 
 async fn post_notification(gateway: &RunningGateway, body: &Value) -> reqwest::StatusCode {
@@ -537,14 +626,27 @@ async fn wait_job(
     notification_id: &str,
     predicate: impl Fn(&Value) -> bool,
 ) -> Value {
+    wait_job_where(
+        gateway,
+        |job| job["notification_id"] == notification_id && predicate(job),
+        "meeting job condition",
+    )
+    .await
+}
+
+async fn wait_any_job(gateway: &RunningGateway, predicate: impl Fn(&Value) -> bool) -> Value {
+    wait_job_where(gateway, predicate, "meeting job condition").await
+}
+
+async fn wait_job_where(
+    gateway: &RunningGateway,
+    predicate: impl Fn(&Value) -> bool,
+    label: &str,
+) -> Value {
     let result = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             let list = jobs(gateway).await;
-            if let Some(job) = list
-                .iter()
-                .find(|job| job["notification_id"] == notification_id)
-                && predicate(job)
-            {
+            if let Some(job) = list.iter().find(|job| predicate(job)) {
                 return job.clone();
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -553,7 +655,7 @@ async fn wait_job(
     .await;
     match result {
         Ok(job) => job,
-        Err(_) => panic!("meeting job condition: {:?}", jobs(gateway).await),
+        Err(_) => panic!("{label}: {:?}", jobs(gateway).await),
     }
 }
 
@@ -1010,5 +1112,173 @@ async fn interrupted_summary_delivery_confirms_once_or_reconciles_unknown() {
     assert_eq!(blocked["error"]["kind"], "subscription_revoked");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(fixture.sends().len(), 2);
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn ambiguous_graph_send_outcomes_are_not_retried() {
+    let _serial = TEST_LOCK.lock().await;
+    let _transcriber = install_recording_transcriber();
+    let root = tempfile::tempdir().unwrap();
+    install_package(root.path(), true, "0.2.2");
+    let fixture = Fixture::start().await;
+    let gateway = start_gateway(root.path()).await;
+    configure(&gateway, &fixture).await;
+
+    fixture.set_drop_send(true);
+    assert_eq!(
+        post_notification(
+            &gateway,
+            &notification("notif-dropped", MEETING_TRANSCRIPT, TENANT, "sub-1")
+        )
+        .await,
+        StatusCode::ACCEPTED
+    );
+    let dropped = wait_job(&gateway, "notif-dropped", |job| {
+        job["status"] == "delivery_unknown"
+    })
+    .await;
+    assert_eq!(dropped["delivery"]["state"], "unknown");
+    assert_eq!(dropped["delivery"]["attempt"], 1);
+    assert_eq!(fixture.sends().len(), 1);
+
+    fixture.set_drop_send(false);
+    fixture.set_missing_receipt(true);
+    assert_eq!(
+        post_notification(
+            &gateway,
+            &notification("notif-no-receipt", MEETING_RECORDING, TENANT, "sub-1")
+        )
+        .await,
+        StatusCode::ACCEPTED
+    );
+    let no_receipt = wait_job(&gateway, "notif-no-receipt", |job| {
+        job["status"] == "delivery_unknown"
+    })
+    .await;
+    assert_eq!(no_receipt["delivery"]["state"], "unknown");
+    assert_eq!(no_receipt["delivery"]["attempt"], 1);
+    assert!(
+        no_receipt["delivery"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("usable receipt")
+    );
+    assert_eq!(fixture.sends().len(), 2);
+
+    fixture.set_missing_receipt(false);
+    gateway.shutdown().await.unwrap();
+    let gateway = start_gateway(root.path()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fixture.sends().len(), 2);
+    let list = jobs(&gateway).await;
+    assert_eq!(list.len(), 2);
+    assert!(list.iter().all(|job| job["status"] == "delivery_unknown"));
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn incoming_webhook_destination_change_blocks_pending_delivery() {
+    let _serial = TEST_LOCK.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    install_package(root.path(), true, "0.2.2");
+    let fixture = Fixture::start().await;
+    let gateway = start_gateway(root.path()).await;
+    let first_url = format!("{}hooks/channel-a", fixture.origin());
+    let second_url = format!("{}hooks/channel-b", fixture.origin());
+    configure_with(&gateway, &incoming_webhook_settings(&fixture, &first_url)).await;
+    gateway.hold_meeting_delivery(true);
+    assert_eq!(
+        post_notification(
+            &gateway,
+            &notification("notif-webhook", MEETING_TRANSCRIPT, TENANT, "sub-1")
+        )
+        .await,
+        StatusCode::ACCEPTED
+    );
+    wait_job(&gateway, "notif-webhook", |job| {
+        job["status"] == "summary_committed" && job["delivery"]["state"] == "pending"
+    })
+    .await;
+    let status = dispatch(&gateway, "meetings.status", &json!({}), true)
+        .await
+        .unwrap();
+    let destination = status["target"]["conversation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(destination.starts_with("incoming-webhook:"));
+    assert!(!destination.contains("127.0.0.1"));
+    assert_eq!(fixture.sends().len(), 0);
+
+    configure_with(&gateway, &incoming_webhook_settings(&fixture, &second_url)).await;
+    let changed = dispatch(&gateway, "meetings.status", &json!({}), true)
+        .await
+        .unwrap();
+    assert_ne!(changed["target"]["conversation"], destination);
+    gateway.shutdown().await.unwrap();
+
+    let gateway = start_gateway(root.path()).await;
+    let blocked = wait_job(&gateway, "notif-webhook", |job| {
+        job["status"] == "delivery_blocked"
+    })
+    .await;
+    assert_eq!(blocked["delivery"]["state"], "blocked");
+    assert_eq!(blocked["error"]["kind"], "target_changed");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(fixture.sends().len(), 0);
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn notification_credentials_are_stripped_and_client_state_rotation_dedupes() {
+    let _serial = TEST_LOCK.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    install_package(root.path(), true, "0.2.2");
+    let fixture = Fixture::start().await;
+    let gateway = start_gateway(root.path()).await;
+    configure_with(
+        &gateway,
+        &settings_with_state(&fixture, CHAT_ID, "client-state-old"),
+    )
+    .await;
+    assert_eq!(
+        post_notification(
+            &gateway,
+            &notification_without_id(MEETING_TRANSCRIPT, TENANT, "sub-1", "client-state-old")
+        )
+        .await,
+        StatusCode::ACCEPTED
+    );
+    let delivered = wait_any_job(&gateway, |job| job["status"] == "delivered").await;
+    assert_eq!(delivered["delivery"]["state"], "confirmed");
+    let db = mercury_engine::db::open(root.path()).unwrap();
+    let stored: String = db
+        .query_row("SELECT notification FROM meeting_jobs LIMIT 1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(!stored.contains("clientState"));
+    assert!(!stored.contains("client-state-old"));
+    drop(db);
+
+    configure_with(
+        &gateway,
+        &settings_with_state(&fixture, CHAT_ID, "client-state-new"),
+    )
+    .await;
+    assert_eq!(
+        post_notification(
+            &gateway,
+            &notification_without_id(MEETING_TRANSCRIPT, TENANT, "sub-1", "client-state-new")
+        )
+        .await,
+        StatusCode::ACCEPTED
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let list = jobs(&gateway).await;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["job_id"], delivered["job_id"]);
+    assert_eq!(fixture.sends().len(), 1);
     gateway.shutdown().await.unwrap();
 }

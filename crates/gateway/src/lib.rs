@@ -20,6 +20,7 @@ mod native_command_runner;
 mod cpa_status;
 mod ego_commands;
 mod methods;
+#[cfg(feature = "teams-meetings")]
 mod meetings;
 mod permissions;
 mod peer_routes;
@@ -275,6 +276,7 @@ pub struct GatewayConfig {
     pub adapters: Vec<messaging::AdapterConfig>,
     pub stock_adapters: Vec<messaging::StockAdapter>,
     pub teams_plugin: Option<stock_plugins::TeamsPlugin>,
+    #[cfg(feature = "teams-meetings")]
     pub teams_meetings: Option<stock_plugins::TeamsMeetingsPlugin>,
     pub inbound_adapter: Option<rest::inbound::Adapter>,
     pub worker_plugin: Option<stock_plugins::WorkerPlugin>,
@@ -313,6 +315,7 @@ impl GatewayConfig {
             adapters: Vec::new(),
             stock_adapters: Vec::new(),
             teams_plugin: None,
+            #[cfg(feature = "teams-meetings")]
             teams_meetings: None,
             inbound_adapter: None,
             worker_plugin: None,
@@ -369,7 +372,7 @@ impl RunningGateway {
     pub async fn stop_adapter(&self, name: &str) -> bool {
         self.shared.messaging.stop(name).await
     }
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(all(feature = "teams-meetings", any(test, feature = "test-support")))]
     pub fn hold_meeting_delivery(&self, hold: bool) {
         self.shared.meetings.hold_delivery(hold);
     }
@@ -712,6 +715,7 @@ impl Gateway {
             terminal: terminal::Host::new(),
             telegram,
             messaging,
+            #[cfg(feature = "teams-meetings")]
             meetings: meetings::Meetings::new(config.teams_meetings),
             creates: Mutex::new(HashMap::new()),
             catalog_edits: Mutex::new(()),
@@ -760,7 +764,10 @@ impl Gateway {
             };
         }
         let scheduler_task = scheduler::start(shared.clone(), scheduler_store);
-        meetings::start(shared.clone());
+        #[cfg(feature = "teams-meetings")]
+        {
+            meetings::start(shared.clone());
+        }
         shared.skill_curator.note_activity();
         shared.gateway_tasks.spawn(skill_curator::run(shared.clone()));
         plugin_updates::start(shared.clone());
@@ -819,7 +826,7 @@ async fn serve_listener(listener: TcpListener, router: Router, stop: Cancellatio
 }
 
 fn profile_router(shared: Arc<Shared>, adapter: Option<rest::inbound::Adapter>) -> Router {
-    Router::new()
+    let router = Router::new()
             .route("/health", get(health))
             .route("/", get(auth::landing))
             .route("/api/status", get(auth::status))
@@ -853,8 +860,13 @@ fn profile_router(shared: Arc<Shared>, adapter: Option<rest::inbound::Adapter>) 
             .route("/api/webapp/socket-ticket", post(terminal::ticket))
             .route("/api/host-terminal", get(terminal::upgrade))
             .route("/webhooks/{name}", post(webhooks::receive))
-            .route("/api/messaging/webhooks/{key}", get(messaging::webhook_receiver::challenge).post(messaging::webhook_receiver::receive))
-            .route("/msgraph/webhook", get(meetings::webhook_validation).post(meetings::webhook_notification))
+            .route("/api/messaging/webhooks/{key}", get(messaging::webhook_receiver::challenge).post(messaging::webhook_receiver::receive));
+    #[cfg(feature = "teams-meetings")]
+    let router = router.route(
+        "/msgraph/webhook",
+        get(meetings::webhook_validation).post(meetings::webhook_notification),
+    );
+    router
             .layer(axum::middleware::from_fn(restore_authority_host))
             .with_state(shared)
 }
@@ -974,6 +986,7 @@ struct Shared {
     terminal: terminal::Host,
     telegram: Arc<telegram_host::Host>,
     messaging: messaging::Host,
+    #[cfg(feature = "teams-meetings")]
     meetings: meetings::Meetings,
     creates: Mutex<HashMap<String, catalog::CreationReceipt>>,
     catalog_edits: Mutex<()>,
@@ -2182,8 +2195,11 @@ impl Shared {
             return peer.canonical && peer.local_native && !peer.scoped()
                 && (method != "room.handoff" || self.hosted_rooms);
         }
-        if meetings::METHODS.contains(&method) {
-            return peer.canonical && peer.local_native && !peer.scoped() && peer.member.is_none();
+        #[cfg(feature = "teams-meetings")]
+        {
+            if meetings::METHODS.contains(&method) {
+                return peer.canonical && peer.local_native && !peer.scoped() && peer.member.is_none();
+            }
         }
         (self.mount.is_empty() || method != "profiles.create")
             && peer.grant().is_none_or(|grant| {
@@ -2193,11 +2209,13 @@ impl Shared {
     }
 
     fn meetings_methods(&self) -> &'static [&'static str] {
-        if self.meetings.plugin.is_some() {
-            meetings::METHODS
-        } else {
-            &[]
+        #[cfg(feature = "teams-meetings")]
+        {
+            if self.meetings.plugin.is_some() {
+                return meetings::METHODS;
+            }
         }
+        &[]
     }
 
     fn discover(&self, peer: &Peer) -> Value {
@@ -2258,8 +2276,11 @@ impl Shared {
         if teams::METHODS.contains(&method) {
             return self.teams_method(method, params, peer).await;
         }
-        if meetings::METHODS.contains(&method) {
-            return meetings::method(self, method, params, peer).await;
+        #[cfg(feature = "teams-meetings")]
+        {
+            if meetings::METHODS.contains(&method) {
+                return meetings::method(self, method, params, peer).await;
+            }
         }
         let roster = roster_sessions::METHODS.contains(&method);
         if let Some(actor) = peer.member && !roster {

@@ -489,7 +489,10 @@ async fn restart_command(command: &str, root: &Path, session: &str) -> Result<()
 fn install_host_plugins(config: &mut GatewayConfig, plugins: &GatewayConfig) {
     config.stock_adapters.clone_from(&plugins.stock_adapters);
     config.teams_plugin = plugins.teams_plugin.clone();
-    config.teams_meetings = plugins.teams_meetings;
+    #[cfg(feature = "teams-meetings")]
+    {
+        config.teams_meetings = plugins.teams_meetings;
+    }
     config.optimization_plugin = plugins.optimization_plugin;
     config.plugin_tools.clone_from(&plugins.plugin_tools);
     config.peer_adapter = plugins.peer_adapter;

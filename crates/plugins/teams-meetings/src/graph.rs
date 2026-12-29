@@ -1,5 +1,6 @@
 use super::settings::Settings;
 use base64::Engine as _;
+use futures_util::StreamExt;
 use reqwest::{Client, Method, StatusCode, Url, redirect::Policy};
 use serde_json::Value;
 use std::{
@@ -216,12 +217,10 @@ impl GraphClient {
 
     async fn request(
         &self,
-        method: Method,
         url: &str,
-        body: Option<&Value>,
         accept: &str,
         max_bytes: usize,
-    ) -> Result<(StatusCode, Vec<u8>), GraphError> {
+    ) -> Result<Vec<u8>, GraphError> {
         let mut force_refresh = false;
         let mut last_error = None;
         for attempt in 0..=MAX_ATTEMPTS {
@@ -235,18 +234,14 @@ impl GraphClient {
                 Err(error) => return Err(error),
             };
             force_refresh = false;
-            let mut request = self
+            let response = match self
                 .http
-                .request(method.clone(), url)
+                .get(url)
                 .header("authorization", format!("Bearer {token}"))
-                .header("accept", accept);
-            if let Some(body) = body {
-                request = request.header("content-type", "application/json").body(
-                    serde_json::to_vec(body)
-                        .map_err(|error| GraphError::Invalid(error.to_string()))?,
-                );
-            }
-            let response = match request.send().await {
+                .header("accept", accept)
+                .send()
+                .await
+            {
                 Ok(response) => response,
                 Err(error) => {
                     let failure =
@@ -265,26 +260,17 @@ impl GraphClient {
                 .get("retry-after")
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.trim().parse::<u64>().ok());
-            let bytes = match response.bytes().await {
+            let bytes = match read_limited(response, max_bytes).await {
                 Ok(bytes) => bytes,
-                Err(error) => {
-                    let failure =
-                        GraphError::Transport(format!("Microsoft Graph response failed: {error}"));
-                    if attempt < MAX_ATTEMPTS {
-                        last_error = Some(failure);
-                        tokio::time::sleep(backoff(attempt, retry_after)).await;
-                        continue;
-                    }
-                    return Err(failure);
+                Err(error) if error.is_retryable() && attempt < MAX_ATTEMPTS => {
+                    last_error = Some(error);
+                    tokio::time::sleep(backoff(attempt, retry_after)).await;
+                    continue;
                 }
+                Err(error) => return Err(error),
             };
             if status.is_success() {
-                if bytes.len() > max_bytes {
-                    return Err(GraphError::Invalid(
-                        "Microsoft Graph response exceeded the size limit".into(),
-                    ));
-                }
-                return Ok((status, bytes.to_vec()));
+                return Ok(bytes);
             }
             if status == StatusCode::UNAUTHORIZED && attempt < MAX_ATTEMPTS {
                 self.clear_token();
@@ -318,13 +304,99 @@ impl GraphClient {
             .unwrap_or_else(|| GraphError::Transport("Microsoft Graph request failed".into())))
     }
 
+    async fn token_with_retry(&self) -> Result<String, GraphError> {
+        let mut last_error = None;
+        for attempt in 0..=MAX_ATTEMPTS {
+            match self.token(false).await {
+                Ok(token) => return Ok(token),
+                Err(error) if error.is_retryable() && attempt < MAX_ATTEMPTS => {
+                    last_error = Some(error);
+                    tokio::time::sleep(backoff(attempt, None)).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| {
+            GraphError::Transport("Microsoft Graph token request failed".into())
+        }))
+    }
+
+    async fn post_message_once(
+        &self,
+        path: &str,
+        body: &Value,
+    ) -> Result<Option<String>, GraphError> {
+        let url = self.graph_url(path);
+        let encoded =
+            serde_json::to_vec(body).map_err(|error| GraphError::Invalid(error.to_string()))?;
+        let mut token = self.token_with_retry().await?;
+        let mut refreshed = false;
+        loop {
+            let response = self
+                .http
+                .request(Method::POST, &url)
+                .header("authorization", format!("Bearer {token}"))
+                .header("accept", "application/json")
+                .header("content-type", "application/json")
+                .body(encoded.clone())
+                .send()
+                .await
+                .map_err(|error| {
+                    GraphError::Transport(format!(
+                        "Microsoft Graph message request failed: {error}"
+                    ))
+                })?;
+            let status = response.status();
+            if status == StatusCode::UNAUTHORIZED && !refreshed {
+                self.clear_token();
+                token = self.token(true).await?;
+                refreshed = true;
+                continue;
+            }
+            if status.is_success() {
+                let bytes = match read_limited(response, MAX_JSON_BYTES).await {
+                    Ok(bytes) => bytes,
+                    Err(GraphError::Invalid(_)) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                let id = serde_json::from_slice::<Value>(&bytes)
+                    .ok()
+                    .and_then(|payload| {
+                        payload
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_owned)
+                    });
+                return Ok(id);
+            }
+            let bytes = read_limited(response, MAX_JSON_BYTES)
+                .await
+                .unwrap_or_default();
+            let detail = String::from_utf8_lossy(&bytes);
+            let message = format!(
+                "Microsoft Graph message request failed with HTTP {}: {}",
+                status.as_u16(),
+                detail.trim().chars().take(300).collect::<String>()
+            );
+            return Err(match status {
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => GraphError::Permission(message),
+                StatusCode::NOT_FOUND => GraphError::NotFound(message),
+                StatusCode::TOO_MANY_REQUESTS => GraphError::RateLimited(message),
+                status if status.is_server_error() => GraphError::Server(message),
+                _ => GraphError::Rejected(message),
+            });
+        }
+    }
+
     pub(super) async fn get_json(&self, path: &str) -> Result<Value, GraphError> {
         self.get_json_url(&self.graph_url(path)).await
     }
 
     async fn get_json_url(&self, url: &str) -> Result<Value, GraphError> {
-        let (_, bytes) = self
-            .request(Method::GET, url, None, "application/json", MAX_JSON_BYTES)
+        let bytes = self
+            .request(url, "application/json", MAX_JSON_BYTES)
             .await?;
         if bytes.is_empty() {
             return Ok(Value::Null);
@@ -334,46 +406,15 @@ impl GraphClient {
     }
 
     pub(super) async fn get_text(&self, path: &str, accept: &str) -> Result<String, GraphError> {
-        let (_, bytes) = self
-            .request(
-                Method::GET,
-                &self.graph_url(path),
-                None,
-                accept,
-                MAX_TRANSCRIPT_BYTES,
-            )
+        let bytes = self
+            .request(&self.graph_url(path), accept, MAX_TRANSCRIPT_BYTES)
             .await?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     pub(super) async fn download(&self, path: &str) -> Result<Vec<u8>, GraphError> {
-        let (_, bytes) = self
-            .request(
-                Method::GET,
-                &self.graph_url(path),
-                None,
-                "*/*",
-                MAX_RECORDING_BYTES,
-            )
-            .await?;
-        Ok(bytes)
-    }
-
-    pub(super) async fn post_json(&self, path: &str, body: &Value) -> Result<Value, GraphError> {
-        let (_, bytes) = self
-            .request(
-                Method::POST,
-                &self.graph_url(path),
-                Some(body),
-                "application/json",
-                MAX_JSON_BYTES,
-            )
-            .await?;
-        if bytes.is_empty() {
-            return Ok(Value::Null);
-        }
-        serde_json::from_slice(&bytes)
-            .map_err(|_| GraphError::Invalid("Microsoft Graph returned invalid JSON".into()))
+        self.request(&self.graph_url(path), "*/*", MAX_RECORDING_BYTES)
+            .await
     }
 
     pub(super) async fn resolve_meeting(
@@ -531,11 +572,11 @@ impl GraphClient {
         &self,
         chat_id: &str,
         summary: &str,
-    ) -> Result<Value, GraphError> {
+    ) -> Result<Option<String>, GraphError> {
         let body = serde_json::json!({
             "body": {"contentType": "text", "content": summary}
         });
-        self.post_json(
+        self.post_message_once(
             &format!("/chats/{}/messages", encode_segment(chat_id)),
             &body,
         )
@@ -547,11 +588,11 @@ impl GraphClient {
         team_id: &str,
         channel_id: &str,
         summary: &str,
-    ) -> Result<Value, GraphError> {
+    ) -> Result<Option<String>, GraphError> {
         let body = serde_json::json!({
             "body": {"contentType": "text", "content": summary}
         });
-        self.post_json(
+        self.post_message_once(
             &format!(
                 "/teams/{}/channels/{}/messages",
                 encode_segment(team_id),
@@ -561,6 +602,34 @@ impl GraphClient {
         )
         .await
     }
+}
+
+async fn read_limited(
+    response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, GraphError> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return Err(GraphError::Invalid(
+            "Microsoft Graph response exceeded the size limit".into(),
+        ));
+    }
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| {
+            GraphError::Transport(format!("Microsoft Graph response failed: {error}"))
+        })?;
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(GraphError::Invalid(
+                "Microsoft Graph response exceeded the size limit".into(),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 fn backoff(attempt: usize, retry_after: Option<u64>) -> Duration {
