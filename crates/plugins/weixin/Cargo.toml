@@ -10,7 +10,6 @@ anyhow.workspace = true
 base64 = "0.22"
 hex = "0.4"
 md-5 = "0.10"
-mercury-engine = { path = "../../engine" }
 mercury-gateway-core = { path = "../../gateway/core" }
 mercury-library = { path = "../../library" }
 rand = "0.8"
@@ -22,6 +21,7 @@ tokio = { workspace = true, features = ["net", "time", "sync"] }
 tokio-util.workspace = true
 
 [dev-dependencies]
+mercury-engine = { path = "../../engine" }
 axum = "0.8"
 mercury-gateway-core = { path = "../../gateway/core", features = ["test-support"] }
 tempfile = "3"

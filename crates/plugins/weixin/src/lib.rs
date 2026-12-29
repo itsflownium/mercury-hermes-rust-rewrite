@@ -9,7 +9,6 @@ mod tests;
 
 use api::Api;
 pub use api::ApiError;
-use mercury_engine::plugins;
 use mercury_gateway_core::messaging::{
     AccessPolicy, Adapter, AdapterFactory, AdapterFuture, CONTRACT_VERSION, Capabilities,
     ConnectionFailure, DeliveryIntent, DeliveryPart, DeliveryResult, Descriptor,
@@ -132,7 +131,7 @@ fn configure(root: &Path, settings: Value) -> anyhow::Result<StockConfiguration>
 }
 
 fn package_version(root: &Path) -> anyhow::Result<String> {
-    let status = MessagingPackageStatus::inspect(root, "weixin")
+    let (status, version) = MessagingPackageStatus::inspect_with_version(root, "weixin")
         .ok_or_else(|| anyhow::anyhow!("Unsupported Weixin catalog package"))?;
     match status {
         MessagingPackageStatus::Enabled => {}
@@ -144,11 +143,7 @@ fn package_version(root: &Path) -> anyhow::Result<String> {
         }
         other => anyhow::bail!("Weixin catalog package is unavailable ({other:?})"),
     }
-    plugins::installed(root)?
-        .into_iter()
-        .find(|plugin| plugin.name == "weixin")
-        .map(|plugin| plugin.version)
-        .ok_or_else(|| anyhow::anyhow!("Weixin catalog package version is unavailable"))
+    version.ok_or_else(|| anyhow::anyhow!("Weixin catalog package version is unavailable"))
 }
 
 fn replace_credential(previous: &Value, next: &Value) -> bool {

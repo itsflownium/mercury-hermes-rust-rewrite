@@ -89,37 +89,19 @@ pub(super) async fn serve(
                 }
                 let next_cursor = (!updates.cursor.is_empty() && updates.cursor != cursor)
                     .then(|| updates.cursor.clone());
-                let mut events = Vec::new();
-                let mut retry = false;
-                for value in &updates.messages {
-                    let Some(parsed) = parse_message(value) else {
-                        continue;
+                let events =
+                    match collect_events(&connection, &ingress, &updates.messages, &cancel).await {
+                        Ok(events) => events,
+                        Err(failure) => return failure,
                     };
-                    if !parsed.context_token.is_empty()
-                        && write_context(&ingress, &parsed.peer, &parsed.context_token).is_err()
-                    {
-                        return ConnectionFailure::Configuration;
-                    }
-                    match build_event(&connection, &ingress, parsed, &cancel).await {
-                        Ok(event) => events.push(event),
-                        Err(GatewayError::StaleConnection) => {
-                            return ConnectionFailure::Stopped;
-                        }
-                        Err(GatewayError::TemporarilyUnavailable) => {
-                            retry = true;
-                            break;
-                        }
-                        Err(_) => {}
-                    }
-                }
-                if retry {
+                let Some(events) = events else {
                     set_ready(&connection, false);
                     if !sleep_or_cancel(&cancel, delay).await {
                         return ConnectionFailure::Stopped;
                     }
                     delay = (delay * 2).min(Duration::from_secs(5));
                     continue;
-                }
+                };
                 let advance = next_cursor.clone().map(|next| Advance {
                     stream: "inbox".into(),
                     previous: (!cursor.is_empty()).then(|| cursor.clone()),
@@ -157,32 +139,68 @@ pub(super) async fn serve(
                     return ConnectionFailure::Stopped;
                 }
             }
-            Err(ApiError::Cancelled) => {
-                set_ready(&connection, false);
-                return ConnectionFailure::Stopped;
-            }
             Err(error) => {
                 set_ready(&connection, false);
-                match error {
-                    ApiError::Credentials => return ConnectionFailure::Credentials,
-                    ApiError::Configuration | ApiError::Rejected { .. } => {
-                        return ConnectionFailure::Configuration;
-                    }
-                    ApiError::RateLimited { retry_after } => {
-                        if !sleep_or_cancel(&cancel, retry_after).await {
-                            return ConnectionFailure::Stopped;
-                        }
-                    }
-                    ApiError::Retryable | ApiError::Network | ApiError::Uncertain => {
-                        if !sleep_or_cancel(&cancel, delay).await {
-                            return ConnectionFailure::Stopped;
-                        }
-                        delay = (delay * 2).min(Duration::from_secs(5));
-                    }
-                    ApiError::Cancelled => return ConnectionFailure::Stopped,
+                match retry_delay(error, delay, &cancel).await {
+                    Ok(next) => delay = next,
+                    Err(failure) => return failure,
                 }
             }
         }
+    }
+}
+
+// A transient media error must retry the whole batch without advancing its cursor.
+async fn collect_events(
+    connection: &Connection,
+    ingress: &Ingress,
+    messages: &[Value],
+    cancel: &CancellationToken,
+) -> Result<Option<Vec<InboundEvent>>, ConnectionFailure> {
+    let mut events = Vec::new();
+    for value in messages {
+        let Some(parsed) = parse_message(value) else {
+            continue;
+        };
+        if !parsed.context_token.is_empty()
+            && write_context(ingress, &parsed.peer, &parsed.context_token).is_err()
+        {
+            return Err(ConnectionFailure::Configuration);
+        }
+        match build_event(connection, ingress, parsed, cancel).await {
+            Ok(event) => events.push(event),
+            Err(GatewayError::StaleConnection) => {
+                return Err(ConnectionFailure::Stopped);
+            }
+            Err(GatewayError::TemporarilyUnavailable) => {
+                return Ok(None);
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(Some(events))
+}
+
+async fn retry_delay(
+    error: ApiError,
+    delay: Duration,
+    cancel: &CancellationToken,
+) -> Result<Duration, ConnectionFailure> {
+    let (wait, next) = match error {
+        ApiError::Cancelled => return Err(ConnectionFailure::Stopped),
+        ApiError::Credentials => return Err(ConnectionFailure::Credentials),
+        ApiError::Configuration | ApiError::Rejected { .. } => {
+            return Err(ConnectionFailure::Configuration);
+        }
+        ApiError::RateLimited { retry_after } => (retry_after, delay),
+        ApiError::Retryable | ApiError::Network | ApiError::Uncertain => {
+            (delay, (delay * 2).min(Duration::from_secs(5)))
+        }
+    };
+    if sleep_or_cancel(cancel, wait).await {
+        Ok(next)
+    } else {
+        Err(ConnectionFailure::Stopped)
     }
 }
 
