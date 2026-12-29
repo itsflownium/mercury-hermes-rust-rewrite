@@ -33,3 +33,23 @@ Use a scripted NIP-42 relay, CLI process fixture and media endpoint through the 
 ## Scope
 
 Exclude Buzz Desktop and managed ACP integration, community administration, inherited secrets in generic tool subprocesses, and standalone senders. [Backend parity scope](../../BACKEND_PARITY_PLAN.md#scope)
+
+## Native plugin implementation
+
+The optional native plugin lives in [`crates/plugins/buzz`](../plugins/buzz) (package `mercury-buzz-plugin`) and is registered by the gateway's `buzz` Cargo feature. The default build is unchanged. A profile connection requires an installed, enabled `buzz` catalog package; the plugin reports the installed package version in verification diagnostics and refuses a missing, disabled or unverified package.
+
+Configuration uses `relay_url`, `pubkey`, optional `cli_path`, `channels`, `transport` (`auto`, `websocket` or `poll`), `poll_interval_ms`, `fetch_limit`, `cli_timeout_ms`, `watchdog_ms`, `attachment_hosts`, `require_mention`, `reply_in_thread`, optional NIP-OA `auth_tag`, `access` and optional `home`. The Buzz CLI is the only outbound transport; the relay URL and private key are passed in the child environment and message content through stdin, never in arguments. Inbound transport is a NIP-42 authenticated WebSocket subscription with durable timestamp-plus-ID checkpoints and reconnect/watchdog, or CLI polling over the same durable checkpoints; `auto` falls back to polling only when the initial WebSocket connection cannot be established.
+
+Loopback tests in [`src/tests/plugin.rs`](../plugins/buzz/src/tests/plugin.rs) run the production adapter through the gateway against a scripted NIP-42 relay, a standalone fixture CLI and a loopback media endpoint with fixture catalog package version `0.1.0-fixture`. They cover:
+
+- joined channel and DM discovery, archived exclusion and removed-channel revocation;
+- verified event IDs/signatures, actor and room policy refusal;
+- NIP-42 challenge authentication and rejected authentication;
+- reconnect after a missed event at the inclusive same-second watermark with absent `EOSE`, duplicate delivery suppression and tampered-event refusal;
+- CLI polling and `auto` fallback, with no signing material in CLI arguments;
+- DM and NIP-10 thread reply routing, including forked topology and reply-to-own addressing;
+- inbound `imeta` verification (origin, size, SHA-256, no redirects) and outbound artifact delivery to the original destination;
+- membership removal and relay send restriction during delivery exposing `sent`, `rejected` and `uncertain` delivery status;
+- missing, disabled and enabled package gating.
+
+Limitations: the plugin does not implement protected media reads through the CLI, voice transcription, interactive cards, message editing or progress retirement, community administration, Buzz Desktop or managed ACP integration. Only ordinary chat and forum post/comment kinds are normalized. No live Buzz community, relay or CLI acceptance has been recorded yet; live checks for DM discovery, mention/forum reply, media, socket-loss/restart non-duplication, polling equivalence and home notification remain required before calling the adapter live-verified.

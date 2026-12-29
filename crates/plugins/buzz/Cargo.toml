@@ -1,0 +1,27 @@
+[package]
+name = "mercury-buzz-plugin"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+futures-util = "0.3"
+k256 = { version = "0.14", default-features = false, features = ["schnorr", "std"] }
+mercury-gateway-core = { path = "../../gateway/core" }
+mercury-library = { path = "../../library" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+ring = "0.17"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { workspace = true, features = ["net", "time", "sync", "process", "io-util", "fs"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+tokio-util.workspace = true
+
+[dev-dependencies]
+axum = { version = "0.8", features = ["ws"] }
+flate2 = "1"
+mercury-engine = { path = "../../engine" }
+mercury-gateway-core = { path = "../../gateway/core", features = ["test-support"] }
