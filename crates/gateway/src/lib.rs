@@ -20,6 +20,7 @@ mod native_command_runner;
 mod cpa_status;
 mod ego_commands;
 mod methods;
+mod meetings;
 mod permissions;
 mod peer_routes;
 pub use peer_routes::peer_adapter;
@@ -274,6 +275,7 @@ pub struct GatewayConfig {
     pub adapters: Vec<messaging::AdapterConfig>,
     pub stock_adapters: Vec<messaging::StockAdapter>,
     pub teams_plugin: Option<stock_plugins::TeamsPlugin>,
+    pub teams_meetings: Option<stock_plugins::TeamsMeetingsPlugin>,
     pub inbound_adapter: Option<rest::inbound::Adapter>,
     pub worker_plugin: Option<stock_plugins::WorkerPlugin>,
     pub messaging_plugin: Option<stock_plugins::MessagingPlugin>,
@@ -311,6 +313,7 @@ impl GatewayConfig {
             adapters: Vec::new(),
             stock_adapters: Vec::new(),
             teams_plugin: None,
+            teams_meetings: None,
             inbound_adapter: None,
             worker_plugin: None,
             prompt_history: None,
@@ -365,6 +368,10 @@ impl RunningGateway {
     }
     pub async fn stop_adapter(&self, name: &str) -> bool {
         self.shared.messaging.stop(name).await
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_meeting_delivery(&self, hold: bool) {
+        self.shared.meetings.hold_delivery(hold);
     }
     pub async fn adapter_settings(&self) -> Result<Vec<messaging::ConnectionSettings>> {
         self.shared.messaging.settings().await
@@ -705,6 +712,7 @@ impl Gateway {
             terminal: terminal::Host::new(),
             telegram,
             messaging,
+            meetings: meetings::Meetings::new(config.teams_meetings),
             creates: Mutex::new(HashMap::new()),
             catalog_edits: Mutex::new(()),
             dotenv_fingerprints: Mutex::new(HashMap::new()),
@@ -752,6 +760,7 @@ impl Gateway {
             };
         }
         let scheduler_task = scheduler::start(shared.clone(), scheduler_store);
+        meetings::start(shared.clone());
         shared.skill_curator.note_activity();
         shared.gateway_tasks.spawn(skill_curator::run(shared.clone()));
         plugin_updates::start(shared.clone());
@@ -845,6 +854,7 @@ fn profile_router(shared: Arc<Shared>, adapter: Option<rest::inbound::Adapter>) 
             .route("/api/host-terminal", get(terminal::upgrade))
             .route("/webhooks/{name}", post(webhooks::receive))
             .route("/api/messaging/webhooks/{key}", get(messaging::webhook_receiver::challenge).post(messaging::webhook_receiver::receive))
+            .route("/msgraph/webhook", get(meetings::webhook_validation).post(meetings::webhook_notification))
             .layer(axum::middleware::from_fn(restore_authority_host))
             .with_state(shared)
 }
@@ -964,6 +974,7 @@ struct Shared {
     terminal: terminal::Host,
     telegram: Arc<telegram_host::Host>,
     messaging: messaging::Host,
+    meetings: meetings::Meetings,
     creates: Mutex<HashMap<String, catalog::CreationReceipt>>,
     catalog_edits: Mutex<()>,
     dotenv_fingerprints: Mutex<HashMap<String, ring::digest::Digest>>,
@@ -2171,11 +2182,22 @@ impl Shared {
             return peer.canonical && peer.local_native && !peer.scoped()
                 && (method != "room.handoff" || self.hosted_rooms);
         }
+        if meetings::METHODS.contains(&method) {
+            return peer.canonical && peer.local_native && !peer.scoped() && peer.member.is_none();
+        }
         (self.mount.is_empty() || method != "profiles.create")
             && peer.grant().is_none_or(|grant| {
                 permissions::handshake(method) || permissions::operation(method)
                     .is_some_and(|op| grant.operations.contains(&op))
             })
+    }
+
+    fn meetings_methods(&self) -> &'static [&'static str] {
+        if self.meetings.plugin.is_some() {
+            meetings::METHODS
+        } else {
+            &[]
+        }
     }
 
     fn discover(&self, peer: &Peer) -> Value {
@@ -2189,6 +2211,7 @@ impl Shared {
             .chain(self.worker_methods(peer).iter().copied().map(str::to_owned))
             .chain(self.history_methods(peer).iter().copied().map(str::to_owned))
             .chain(self.messaging_plugin_methods(peer).iter().copied().map(str::to_owned))
+            .chain(self.meetings_methods().iter().copied().map(str::to_owned))
             .filter(|method| peer.advertises(method)).filter(|method| self.allows_method(peer, method)).collect();
         let mut result = json!({"implementation":"mercury","version":env!("CARGO_PKG_VERSION"),"protocols":protocols,
             "methods":methods,"limitations":["one running turn per session","event replay is bounded to the current process"]});
@@ -2234,6 +2257,9 @@ impl Shared {
         }
         if teams::METHODS.contains(&method) {
             return self.teams_method(method, params, peer).await;
+        }
+        if meetings::METHODS.contains(&method) {
+            return meetings::method(self, method, params, peer).await;
         }
         let roster = roster_sessions::METHODS.contains(&method);
         if let Some(actor) = peer.member && !roster {

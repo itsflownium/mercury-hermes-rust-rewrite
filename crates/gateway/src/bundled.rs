@@ -131,6 +131,10 @@ fn configure_stock_plugins(config: &mut GatewayConfig) {
         });
     }
     config.stock_adapters.extend_from_slice(STOCK_MESSENGERS);
+    #[cfg(feature = "teams-meetings")]
+    {
+        config.teams_meetings = Some(mercury_teams_meetings_plugin::PLUGIN);
+    }
     config.worker_plugin = Some(mercury_kanban_plugin::PLUGIN);
     config.teams_plugin = Some(stock_plugins::TeamsPlugin {
         load: mercury_teams_plugin::load,
@@ -173,6 +177,7 @@ fn stock_gateway_installs_the_optimization_policy_only_when_bundled() {
     assert!(config.messaging_plugin.is_none());
     assert!(config.peer_adapter.is_none());
     assert!(config.teams_plugin.is_none());
+    assert!(config.teams_meetings.is_none());
     configure_stock_plugins(&mut config);
     assert_eq!(
         config.optimization_plugin.is_some(),
@@ -186,6 +191,7 @@ fn stock_gateway_installs_the_optimization_policy_only_when_bundled() {
     assert_eq!(config.messaging_plugin.is_some(), cfg!(feature = "handoff"));
     assert_eq!(config.peer_adapter.is_some(), cfg!(feature = "a2a"));
     assert!(config.teams_plugin.is_some());
+    assert_eq!(config.teams_meetings.is_some(), cfg!(feature = "teams-meetings"));
     assert_eq!(config.stock_adapters.len(), STOCK_MESSENGERS.len());
 }
 

@@ -36,6 +36,7 @@ The [original workflow tracker](https://github.com/itsflownium/mercury-hermes-ru
 - [Gateway API and headless operations](../crates/gateway/README.md)
 - [Messaging adapter contract](../crates/gateway/ADAPTER_CONTRACT.md)
 - [Teams and gateway governance](teams-governance-spec-2026-12-02.md)
+- [Teams meeting summaries](../crates/gateway/TEAMS_MEETINGS_SPEC.md)
 - [Python plugin host protocol](../crates/python-host/README.md)
 - [Session storage and migration](../crates/library/README.md)
 - [Pitlord operations](../tools/pitlord/README.md)

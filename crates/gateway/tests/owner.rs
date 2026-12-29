@@ -288,6 +288,18 @@ async fn bundled_gateway_registers_discord_for_the_profile_owner() {
             cfg!(feature = "qqbot")
         );
     }
+    for method in [
+        "meetings.status",
+        "meetings.configure",
+        "meetings.register_subscription",
+        "meetings.revoke_subscription",
+        "meetings.jobs",
+    ] {
+        assert_eq!(
+            methods.contains(&json!(method)),
+            cfg!(feature = "teams-meetings")
+        );
+    }
     let connection = client
         .request("messaging.profile.discord.create", json!({"name":"discord","settings":{}}))
         .await

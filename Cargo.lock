@@ -5886,6 +5886,7 @@ dependencies = [
  "mercury-signal-plugin",
  "mercury-slack-plugin",
  "mercury-subscription-proxy-plugin",
+ "mercury-teams-meetings-plugin",
  "mercury-teams-plugin",
  "mercury-telegram-plugin",
  "mercury-timeline-plugin",
@@ -6225,6 +6226,25 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "mercury-teams-meetings-plugin"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
