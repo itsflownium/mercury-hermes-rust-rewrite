@@ -581,6 +581,37 @@ async fn consent_replays_and_ambiguous_creates_survive_restart() {
 }
 
 #[test]
+fn deny_only_approval_prompt_never_offers_approval() {
+    use mercury_gateway_core::messaging::{DeliveryBody, DeliveryIntent, Prompt, Room, RoomKind};
+    let intent = DeliveryIntent {
+        id: "approval-deny-only".into(),
+        room: Room {
+            kind: RoomKind::Direct,
+            chat: TO.into(),
+            thread: None,
+        },
+        reply_anchor: None,
+        edit_target: None,
+        body: DeliveryBody::Prompt {
+            action_id: "action-deny-only".into(),
+            prompt: Prompt::Approval {
+                text: "Approval required:\nCommand shortened\nso only Deny is offered. Review it in the CLI or Desktop app.".into(),
+                allow_session: true,
+                allow_persistent: true,
+                deny_only: true,
+            },
+        },
+    };
+    let parts = crate::delivery::prepare(&intent).unwrap();
+    assert_eq!(parts.len(), 1);
+    let DeliveryBody::Reply(message) = &parts[0].body else {
+        panic!("expected a reply message");
+    };
+    assert!(message.text.ends_with("Reply with /deny"));
+    assert!(!message.text.contains("/approve"));
+}
+
+#[test]
 fn sender_number_must_have_a_country_code_and_at_most_fifteen_digits() {
     for number in ["+", "+01234", "+1234567890123456"] {
         let settings: crate::Settings = serde_json::from_value(json!({
