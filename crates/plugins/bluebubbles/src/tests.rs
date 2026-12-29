@@ -7,17 +7,19 @@ use axum::{
 use mercury_gateway_core::{
     RunningGateway,
     messaging::{
-        EnrollmentCredential,
+        DeliveryBody, DeliveryIntent, EnrollmentCredential, Prompt, Room, RoomKind,
         test_support::{Model, dispatch},
     },
 };
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{net::TcpListener, task::JoinHandle};
+use tokio_util::sync::CancellationToken;
 
 const ALICE: &str = "+15550002222";
 const BOB: &str = "+15550003333";
@@ -150,6 +152,58 @@ async fn send_text(
 
 fn model() -> impl std::future::Future<Output = Model> {
     async { Model::new().await.with_stock_adapter(crate::STOCK_ADAPTER) }
+}
+
+#[tokio::test]
+async fn deny_only_approval_prompt_offers_no_approval_command() {
+    let fixture = Fixture::start().await;
+    let settings = json!({
+        "server_url": fixture.origin,
+        "webhook_port": 0,
+        "webhook_secret": SECRET,
+        "bot_handle": "@mercury-bot",
+        "access": {
+            "users": [ALICE],
+            "operators": [ALICE]
+        }
+    });
+    let configuration = crate::configure(Path::new("."), settings).unwrap();
+    let verified = configuration
+        .factory
+        .connect_enrolled(
+            EnrollmentCredential::new(PASSWORD.into()).unwrap(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let intent = DeliveryIntent {
+        id: "deny-only-card".into(),
+        room: Room {
+            kind: RoomKind::Direct,
+            chat: DM_CHAT.into(),
+            thread: None,
+        },
+        reply_anchor: Some("msg-1".into()),
+        edit_target: None,
+        body: DeliveryBody::Prompt {
+            action_id: "action-1".into(),
+            prompt: Prompt::Approval {
+                text: "Preview shortened (20 characters) and the full command could not be shown here, \
+                       so only Deny is offered. Review it in the CLI or Desktop app."
+                    .into(),
+                allow_session: true,
+                allow_persistent: true,
+                deny_only: true,
+            },
+        },
+    };
+    let parts = verified.adapter.prepare(&intent).unwrap();
+    assert_eq!(parts.len(), 1);
+    let DeliveryBody::Reply(message) = &parts[0].body else {
+        panic!("expected a text reply");
+    };
+    assert!(message.text.ends_with("Reply with /deny"));
+    assert!(!message.text.contains("/approve"));
 }
 
 async fn configure_and_enroll(gateway: &RunningGateway, fixture: &Fixture, name: &str) -> Value {
