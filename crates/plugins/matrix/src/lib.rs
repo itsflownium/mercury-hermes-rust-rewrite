@@ -287,6 +287,18 @@ pub(crate) struct Connection {
 
 struct Matrix(Arc<Connection>);
 
+fn crypto_backend_supported(scope: &str) -> bool {
+    #[cfg(test)]
+    {
+        !crate::tests::crypto_unsupported(scope)
+    }
+    #[cfg(not(test))]
+    {
+        let _ = scope;
+        false
+    }
+}
+
 fn base_status(settings: &Settings, package_version: &str) -> Value {
     json!({
         "homeserver": settings.homeserver_scope(),
@@ -296,6 +308,7 @@ fn base_status(settings: &Settings, package_version: &str) -> Value {
         "ready": false,
         "crypto": {
             "mode": settings.encryption,
+            "backend": "unavailable",
             "ready": false,
             "device_verified": false,
             "fingerprint": null,
@@ -449,12 +462,17 @@ impl AdapterFactory for Factory {
                     TrustPolicy::Verified => keys.verified,
                     TrustPolicy::Any => true,
                 });
-            let crypto_ready = self.settings.encryption != EncryptionMode::Off
+            let scope = self.settings.homeserver_scope();
+            let backend_supported = crypto_backend_supported(&scope);
+            let crypto_ready = backend_supported
+                && self.settings.encryption != EncryptionMode::Off
                 && keys.is_some()
                 && trust_ok
                 && fingerprint_matches;
             if self.settings.encryption == EncryptionMode::Required && !crypto_ready {
-                let reason = if !fingerprint_matches {
+                let reason = if !backend_supported {
+                    "encryption_unavailable"
+                } else if !fingerprint_matches {
                     "device_fingerprint_mismatch"
                 } else if keys.is_none() {
                     "device_keys_unavailable"
@@ -467,16 +485,26 @@ impl AdapterFactory for Factory {
                     &self.package_version,
                     |status| {
                         status["last_refusal"] = json!(reason);
+                        status["crypto"]["backend"] = json!(if backend_supported {
+                            "fixture"
+                        } else {
+                            "unavailable"
+                        });
+                        status["crypto"]["ready"] = json!(false);
                         status["crypto"]["device_verified"] = json!(verified);
                         status["crypto"]["fingerprint"] = json!(fingerprint);
-                        status["crypto"]["recovery"] = json!("reauthorization_required");
+                        status["crypto"]["recovery"] = json!(if backend_supported {
+                            "reauthorization_required"
+                        } else {
+                            "encryption_unavailable"
+                        });
                     },
                 );
                 return Err(ConnectionFailure::Configuration);
             }
             let connection_key = crypto::connection_key(
                 credential.secret(),
-                &self.settings.homeserver_scope(),
+                &scope,
                 &self.settings.user_id,
                 &self.settings.device_id,
             );
@@ -494,6 +522,11 @@ impl AdapterFactory for Factory {
             };
             *lock(&connection.status) = base_status(&self.settings, &self.package_version);
             set_status(&connection, |status| {
+                status["crypto"]["backend"] = json!(if backend_supported {
+                    "fixture"
+                } else {
+                    "unavailable"
+                });
                 status["crypto"]["ready"] = json!(crypto_ready);
                 status["crypto"]["device_verified"] = json!(verified);
                 status["crypto"]["fingerprint"] = json!(fingerprint);
@@ -570,11 +603,21 @@ impl Adapter for Matrix {
         intent: &DeliveryIntent,
         ingress: &Ingress,
     ) -> Result<Vec<DeliveryPart>, PreparationFailure> {
-        if let Ok(Some(room)) = state::room(ingress, &intent.room.chat)
-            && room.encrypted
-            && !self.0.crypto_ready
-        {
-            return Err(PreparationFailure::Rejected);
+        match state::room(ingress, &intent.room.chat) {
+            Ok(Some(room)) => {
+                if room.encrypted && !self.0.crypto_ready {
+                    set_refusal(&self.0, Some("crypto_unavailable"));
+                    return Err(PreparationFailure::Rejected);
+                }
+            }
+            Ok(None) => {
+                set_refusal(&self.0, Some("room_state_missing"));
+                return Err(PreparationFailure::Rejected);
+            }
+            Err(_) => {
+                set_refusal(&self.0, Some("room_state_unavailable"));
+                return Err(PreparationFailure::Rejected);
+            }
         }
         delivery::prepare(&self.0, intent)
     }

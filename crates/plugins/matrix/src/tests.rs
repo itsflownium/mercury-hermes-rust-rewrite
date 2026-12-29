@@ -11,9 +11,98 @@ use mercury_gateway_core::{
     },
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::Path, sync::Mutex, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::Notify;
 
 static STAGE_ONLY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+static CRYPTO_UNSUPPORTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+static DELIVERY_ROOM_OVERRIDES: Mutex<BTreeMap<String, DeliveryRoomOverride>> =
+    Mutex::new(BTreeMap::new());
+static DELIVERY_GATES: Mutex<BTreeMap<String, Arc<DeliveryGate>>> = Mutex::new(BTreeMap::new());
+
+#[derive(Clone, Copy)]
+pub(crate) enum DeliveryRoomOverride {
+    Missing,
+    Unavailable,
+}
+
+struct DeliveryGate {
+    entered: Notify,
+    release: Notify,
+}
+
+pub(crate) fn crypto_unsupported(scope: &str) -> bool {
+    crate::lock(&CRYPTO_UNSUPPORTED).contains(scope)
+}
+
+fn set_crypto_unsupported(scope: &str, value: bool) {
+    let mut scopes = crate::lock(&CRYPTO_UNSUPPORTED);
+    if value {
+        scopes.insert(scope.to_owned());
+    } else {
+        scopes.remove(scope);
+    }
+}
+
+pub(crate) fn delivery_room_override(room_id: &str) -> Option<Result<bool, &'static str>> {
+    crate::lock(&DELIVERY_ROOM_OVERRIDES)
+        .get(room_id)
+        .map(|value| match value {
+            DeliveryRoomOverride::Missing => Err("room_state_missing"),
+            DeliveryRoomOverride::Unavailable => Err("room_state_unavailable"),
+        })
+}
+
+fn set_delivery_room_override(room_id: &str, value: Option<DeliveryRoomOverride>) {
+    let mut overrides = crate::lock(&DELIVERY_ROOM_OVERRIDES);
+    match value {
+        Some(value) => {
+            overrides.insert(room_id.to_owned(), value);
+        }
+        None => {
+            overrides.remove(room_id);
+        }
+    }
+}
+
+fn install_delivery_gate(room_id: &str) {
+    crate::lock(&DELIVERY_GATES).insert(
+        room_id.to_owned(),
+        Arc::new(DeliveryGate {
+            entered: Notify::new(),
+            release: Notify::new(),
+        }),
+    );
+}
+
+async fn wait_delivery_gate_entered(room_id: &str) -> bool {
+    let gate = crate::lock(&DELIVERY_GATES).get(room_id).cloned();
+    let Some(gate) = gate else {
+        return false;
+    };
+    gate.entered.notified().await;
+    true
+}
+
+fn release_delivery_gate(room_id: &str) {
+    let gate = crate::lock(&DELIVERY_GATES).remove(room_id);
+    if let Some(gate) = gate {
+        gate.release.notify_one();
+    }
+}
+
+pub(crate) async fn delivery_gate(room_id: &str) {
+    let gate = crate::lock(&DELIVERY_GATES).get(room_id).cloned();
+    if let Some(gate) = gate {
+        gate.entered.notify_one();
+        gate.release.notified().await;
+    }
+}
 
 pub(crate) fn stage_only(scope: &str) -> bool {
     STAGE_ONLY

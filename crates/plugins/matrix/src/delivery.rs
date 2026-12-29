@@ -233,6 +233,26 @@ fn send_failure(error: ApiError) -> DeliveryResult {
     }
 }
 
+fn load_room_encryption(ingress: &Ingress, room_id: &str) -> Result<bool, &'static str> {
+    #[cfg(test)]
+    if let Some(result) = crate::tests::delivery_room_override(room_id) {
+        return result;
+    }
+    match state::room(ingress, room_id) {
+        Ok(Some(row)) => Ok(row.encrypted),
+        Ok(None) => Err("room_state_missing"),
+        Err(_) => Err("room_state_unavailable"),
+    }
+}
+
+fn room_state_retry(connection: &Connection, reason: &'static str) -> DeliveryResult {
+    set_refusal(connection, Some(reason));
+    DeliveryResult::Retryable {
+        after: Duration::from_millis(500),
+        scope: RetryScope::Destination,
+    }
+}
+
 pub(crate) async fn send(
     connection: &Connection,
     attempt: SendAttempt,
@@ -254,10 +274,12 @@ pub(crate) async fn send(
     if message.attachments.len() > 1 {
         return DeliveryResult::Rejected;
     }
-    let encrypted = state::room(ingress, &room.chat)
-        .ok()
-        .flatten()
-        .is_some_and(|row| row.encrypted);
+    #[cfg(test)]
+    crate::tests::delivery_gate(&room.chat).await;
+    let encrypted = match load_room_encryption(ingress, &room.chat) {
+        Ok(encrypted) => encrypted,
+        Err(reason) => return room_state_retry(connection, reason),
+    };
     if encrypted && !connection.crypto_ready {
         set_refusal(connection, Some("crypto_unavailable"));
         return DeliveryResult::Rejected;
@@ -302,7 +324,22 @@ pub(crate) async fn send(
     } else {
         text_content(&room, anchor, &message.text)
     };
-    let (event_type, content) = if encrypted {
+    let current_encrypted = match load_room_encryption(ingress, &room.chat) {
+        Ok(encrypted) => encrypted,
+        Err(reason) => return room_state_retry(connection, reason),
+    };
+    if current_encrypted != encrypted {
+        set_refusal(connection, Some("room_encryption_changed"));
+        return DeliveryResult::Retryable {
+            after: Duration::from_millis(500),
+            scope: RetryScope::Part,
+        };
+    }
+    if current_encrypted && !connection.crypto_ready {
+        set_refusal(connection, Some("crypto_unavailable"));
+        return DeliveryResult::Rejected;
+    }
+    let (event_type, content) = if current_encrypted {
         let Some(sender_key) = connection.device_curve25519.as_deref() else {
             return DeliveryResult::Rejected;
         };

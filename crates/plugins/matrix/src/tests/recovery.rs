@@ -417,3 +417,306 @@ async fn revoked_access_token_stops_the_connection_until_reauthorization() {
     assert!(model.requests().is_empty());
     gateway.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn unsupported_crypto_backend_fails_required_and_never_reports_ready() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let bot = fixture.user_id.clone();
+    let alice = "@alice:example.org";
+    let enc = "!live-enc:example.org";
+    let plain = "!live-plain:example.org";
+    fixture.add_room(enc, true, true, &[(&bot, "join"), (alice, "join")]);
+    fixture.add_room(plain, false, true, &[(&bot, "join"), (alice, "join")]);
+    fixture.add_device(alice, "ALICEDEV", true);
+    set_crypto_unsupported(&fixture.scope, true);
+    install_matrix_package(root.path());
+    let model = model().await;
+    let access = json!({"users": [alice], "direct_tools": true});
+
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "matrix-live", settings(&fixture, access.clone())).await;
+    assert!(
+        enroll(&gateway, "matrix-live", &fixture.access_token)
+            .await
+            .is_err()
+    );
+    let status = gateway.messaging_status().await.unwrap();
+    assert_eq!(
+        status["verification"]["matrix-live"]["last_refusal"],
+        "encryption_unavailable"
+    );
+    assert_eq!(
+        status["verification"]["matrix-live"]["crypto"]["backend"],
+        "unavailable"
+    );
+    assert_eq!(
+        status["verification"]["matrix-live"]["crypto"]["ready"],
+        false
+    );
+    assert_eq!(
+        status["verification"]["matrix-live"]["crypto"]["recovery"],
+        "encryption_unavailable"
+    );
+    gateway.shutdown().await.unwrap();
+
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let mut optional = settings(&fixture, access);
+    optional["encryption"] = json!("optional");
+    configure(&gateway, "matrix-optional", optional).await;
+    enroll(&gateway, "matrix-optional", &fixture.access_token)
+        .await
+        .unwrap();
+    let status = wait_ready(&gateway, "matrix-optional").await;
+    assert_eq!(
+        status["verification"]["matrix-optional"]["crypto"]["backend"],
+        "unavailable"
+    );
+    assert_eq!(
+        status["verification"]["matrix-optional"]["crypto"]["ready"],
+        false
+    );
+    assert_eq!(
+        status["verification"]["matrix-optional"]["crypto"]["recovery"],
+        "crypto_unavailable"
+    );
+
+    let content = fixture.encrypt_content_from(
+        enc,
+        alice,
+        "ALICEDEV",
+        &json!({"msgtype": "m.text", "body": "live encrypted"}),
+    );
+    fixture.push_timeline(
+        enc,
+        vec![fixture.encrypted_event("$live-enc", enc, alice, "ALICEDEV", content)],
+    );
+    wait_status(&gateway, |status| {
+        status["verification"]["matrix-optional"]["last_refusal"] == "crypto_unavailable"
+    })
+    .await;
+    assert!(model.requests().is_empty());
+    assert!(fixture.sends().is_empty());
+
+    fixture.push_timeline(
+        plain,
+        vec![text_event("$live-plain", plain, alice, "plain works")],
+    );
+    wait_requests(&model, 1).await;
+    wait_sends(&fixture, 1).await;
+    assert_eq!(fixture.visible_events()[0].event_type, "m.room.message");
+    assert_eq!(
+        fixture.decrypt_sent(&fixture.visible_events()[0])["body"],
+        "answer plain works"
+    );
+    set_crypto_unsupported(&fixture.scope, false);
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn delivery_defers_missing_or_unreadable_room_state_without_upload_or_send() {
+    for (kind, reason) in [
+        (DeliveryRoomOverride::Missing, "room_state_missing"),
+        (DeliveryRoomOverride::Unavailable, "room_state_unavailable"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let fixture = Fixture::start().await;
+        let bot = fixture.user_id.clone();
+        let alice = "@alice:example.org";
+        let room = "!state:example.org";
+        fixture.add_room(room, true, true, &[(&bot, "join"), (alice, "join")]);
+        fixture.add_device(alice, "ALICEDEV", true);
+        let access = json!({
+            "users": [alice],
+            "direct_tools": true,
+            "scope": {"direct": {"turn": {"approval": "off"}}}
+        });
+        let (model, gateway, _) = start_ready(root.path(), &fixture, "matrix-state", access).await;
+        set_delivery_room_override(room, Some(kind));
+        let content = fixture.encrypt_content_from(
+            room,
+            alice,
+            "ALICEDEV",
+            &json!({"msgtype": "m.text", "body": "write artifact"}),
+        );
+        fixture.push_timeline(
+            room,
+            vec![fixture.encrypted_event("$state-artifact", room, alice, "ALICEDEV", content)],
+        );
+        wait_requests(&model, 2).await;
+        wait_status(&gateway, |status| {
+            status["verification"]["matrix-state"]["last_refusal"] == reason
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert!(fixture.uploads().is_empty());
+        assert!(fixture.sends().is_empty());
+        assert!(fixture.visible_events().is_empty());
+
+        set_delivery_room_override(room, None);
+        wait_sends(&fixture, 2).await;
+        assert_eq!(fixture.uploads().len(), 1);
+        assert_eq!(fixture.uploads()[0].1, "application/octet-stream");
+        let sends = fixture.visible_events();
+        assert_eq!(sends.len(), 2);
+        assert!(
+            sends
+                .iter()
+                .all(|event| event.event_type == "m.room.encrypted")
+        );
+        let file_event = sends
+            .iter()
+            .find_map(|event| {
+                let inner = fixture.decrypt_sent(event);
+                (inner["msgtype"] == "m.file").then_some(inner)
+            })
+            .expect("encrypted file reply");
+        assert_eq!(
+            fixture
+                .decrypt_uploaded_media(&file_event["file"])
+                .expect("encrypted upload"),
+            b"scoped artifact"
+        );
+        gateway.shutdown().await.unwrap();
+    }
+}
+
+fn encryption_state_event(room: &str, bot: &str) -> Value {
+    json!({
+        "type": "m.room.encryption",
+        "state_key": "",
+        "sender": bot,
+        "room_id": room,
+        "content": {"algorithm": "m.megolm.v1.aes-sha2"}
+    })
+}
+
+#[tokio::test]
+async fn transition_into_encrypted_room_encrypts_prepared_plaintext_reply() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let bot = fixture.user_id.clone();
+    let alice = "@alice:example.org";
+    let room = "!transition:example.org";
+    fixture.add_room(room, false, true, &[(&bot, "join"), (alice, "join")]);
+    fixture.add_device(alice, "ALICEDEV", true);
+    let access = json!({
+        "users": [alice],
+        "direct_tools": true,
+        "scope": {"direct": {"turn": {"approval": "off"}}}
+    });
+    let (model, gateway, _) = start_ready(root.path(), &fixture, "matrix-transition", access).await;
+    install_delivery_gate(room);
+    fixture.push_timeline(
+        room,
+        vec![text_event(
+            "$transition-artifact",
+            room,
+            alice,
+            "write artifact",
+        )],
+    );
+    wait_requests(&model, 2).await;
+    tokio::time::timeout(Duration::from_secs(20), wait_delivery_gate_entered(room))
+        .await
+        .expect("delivery entered gate");
+    fixture.push_room_state(
+        room,
+        vec![encryption_state_event(room, &bot)],
+        vec![text_event("$plain-after-encryption", room, alice, "plain")],
+    );
+    wait_status(&gateway, |status| {
+        status["verification"]["matrix-transition"]["last_refusal"] == "plaintext_in_encrypted_room"
+    })
+    .await;
+    release_delivery_gate(room);
+    wait_sends(&fixture, 2).await;
+    assert_eq!(fixture.uploads().len(), 1);
+    assert_eq!(fixture.uploads()[0].1, "application/octet-stream");
+    let sends = fixture.visible_events();
+    assert_eq!(sends.len(), 2);
+    assert!(
+        sends
+            .iter()
+            .all(|event| event.event_type == "m.room.encrypted")
+    );
+    assert!(
+        sends
+            .iter()
+            .all(|event| !event.content.to_string().contains("result.txt"))
+    );
+    let file_event = sends
+        .iter()
+        .find_map(|event| {
+            let inner = fixture.decrypt_sent(event);
+            (inner["msgtype"] == "m.file").then_some(inner)
+        })
+        .expect("encrypted file reply");
+    assert_eq!(
+        fixture
+            .decrypt_uploaded_media(&file_event["file"])
+            .expect("encrypted upload"),
+        b"scoped artifact"
+    );
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn transition_into_encrypted_room_without_crypto_refuses_plaintext_upload_and_send() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let bot = fixture.user_id.clone();
+    let alice = "@alice:example.org";
+    let room = "!transition:example.org";
+    fixture.add_room(room, false, true, &[(&bot, "join"), (alice, "join")]);
+    fixture.add_device(alice, "ALICEDEV", true);
+    set_crypto_unsupported(&fixture.scope, true);
+    let access = json!({
+        "users": [alice],
+        "direct_tools": true,
+        "scope": {"direct": {"turn": {"approval": "off"}}}
+    });
+    let mut config = settings(&fixture, access);
+    config["encryption"] = json!("optional");
+    install_matrix_package(root.path());
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "matrix-transition", config).await;
+    enroll(&gateway, "matrix-transition", &fixture.access_token)
+        .await
+        .unwrap();
+    wait_ready(&gateway, "matrix-transition").await;
+    install_delivery_gate(room);
+    fixture.push_timeline(
+        room,
+        vec![text_event(
+            "$transition-artifact",
+            room,
+            alice,
+            "write artifact",
+        )],
+    );
+    wait_requests(&model, 2).await;
+    tokio::time::timeout(Duration::from_secs(20), wait_delivery_gate_entered(room))
+        .await
+        .expect("delivery entered gate");
+    fixture.push_room_state(
+        room,
+        vec![encryption_state_event(room, &bot)],
+        vec![text_event("$plain-after-encryption", room, alice, "plain")],
+    );
+    wait_status(&gateway, |status| {
+        status["verification"]["matrix-transition"]["last_refusal"] == "plaintext_in_encrypted_room"
+    })
+    .await;
+    release_delivery_gate(room);
+    wait_status(&gateway, |status| {
+        status["verification"]["matrix-transition"]["last_refusal"] == "crypto_unavailable"
+    })
+    .await;
+    assert!(fixture.uploads().is_empty());
+    assert!(fixture.sends().is_empty());
+    assert!(fixture.visible_events().is_empty());
+    set_crypto_unsupported(&fixture.scope, false);
+    gateway.shutdown().await.unwrap();
+}
