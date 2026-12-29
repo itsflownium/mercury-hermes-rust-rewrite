@@ -142,6 +142,14 @@ fn incomplete_commands_offer_only_denial() {
     assert!(!text.contains("/approve"));
 }
 
+#[test]
+fn ambiguous_writes_stay_uncertain_for_delivery() {
+    assert_eq!(
+        delivery_failure(ApiError::Uncertain),
+        DeliveryResult::Uncertain
+    );
+}
+
 fn render_prompt(prompt: &Prompt) -> String {
     match prompt {
         Prompt::Approval {

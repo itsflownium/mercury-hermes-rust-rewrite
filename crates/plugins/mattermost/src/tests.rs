@@ -11,7 +11,7 @@ use axum::{
 use mercury_gateway_core::{
     RunningGateway,
     messaging::{
-        EnrollmentCredential,
+        Adapter, DeliveryBody, DeliveryIntent, EnrollmentCredential, Prompt, Room, RoomKind,
         test_support::{Model, dispatch},
     },
 };
@@ -135,7 +135,9 @@ async fn create_post(
 ) -> (StatusCode, Json<Value>) {
     check_auth(&headers);
     let mut service = service.lock().unwrap();
-    let ambiguous = body["message"] == "ambiguous";
+    let ambiguous = body["message"]
+        .as_str()
+        .is_some_and(|message| message.contains("ambiguous"));
     service.posts.push(body);
     if ambiguous {
         return (StatusCode::BAD_GATEWAY, Json(json!({})));
@@ -402,4 +404,89 @@ async fn an_ambiguous_post_does_not_allow_automatic_retry() {
     let result = api.create_post("dm-1", None, "ambiguous", &cancel).await;
     assert!(matches!(result, Err(crate::api::ApiError::Uncertain)));
     assert_eq!(fixture.take_posts().len(), 1);
+}
+
+fn connection(fixture: &Fixture) -> crate::Connection {
+    crate::Connection {
+        api: crate::api::Api::new(fixture.origin.parse().unwrap(), TOKEN.into()),
+        settings: crate::Settings {
+            server_url: fixture.origin.clone(),
+            access: Default::default(),
+            home: None,
+        },
+        auth_token: TOKEN.into(),
+        user_id: BOT.into(),
+        username: BOT_NAME.into(),
+        status: Arc::new(Mutex::new(Value::Null)),
+    }
+}
+
+#[tokio::test]
+async fn a_deny_only_approval_prompt_posts_no_approval_command() {
+    let fixture = Fixture::start().await;
+    let connection = Arc::new(connection(&fixture));
+    let adapter = crate::Mattermost(connection.clone());
+    let intent = DeliveryIntent {
+        id: "approval-1".into(),
+        room: Room {
+            kind: RoomKind::Direct,
+            chat: "dm-1".into(),
+            thread: None,
+        },
+        reply_anchor: None,
+        edit_target: None,
+        body: DeliveryBody::Prompt {
+            action_id: "action-1".into(),
+            prompt: Prompt::Approval {
+                text: "Preview shortened and the full command could not be shown here, so only Deny is offered.".into(),
+                allow_session: false,
+                allow_persistent: false,
+                deny_only: true,
+            },
+        },
+    };
+    let parts = adapter.prepare(&intent).expect("deny-only prompt");
+    assert_eq!(parts.len(), 1);
+    let DeliveryBody::Reply(message) = &parts[0].body else {
+        panic!("approval prompt must render as text");
+    };
+    assert!(message.text.ends_with("Reply with /deny"));
+    assert!(!message.text.contains("/approve"));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    connection
+        .api
+        .create_post("dm-1", None, &message.text, &cancel)
+        .await
+        .unwrap();
+    let posts = fixture.take_posts();
+    assert_eq!(posts.len(), 1);
+    let posted = posts[0]["message"].as_str().unwrap();
+    assert!(posted.ends_with("Reply with /deny"));
+    assert!(!posted.contains("/approve"));
+}
+
+#[tokio::test]
+async fn a_recorded_post_returning_502_is_held_uncertain() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure_and_enroll(&gateway, &fixture, "mattermost-uncertain").await;
+    fixture.wait_socket().await;
+
+    fixture.push_posted(1, "D", dm_post("post-1", "ambiguous"));
+    wait_posts(&fixture, 1).await;
+    wait_status(&gateway, |status| {
+        status["deliveries"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["part_state"] == "uncertain"))
+    })
+    .await;
+    assert_eq!(fixture.posts().len(), 1);
+    tokio::time::sleep(Duration::from_millis(2_000)).await;
+    assert_eq!(fixture.posts().len(), 1);
+    assert_eq!(model.requests().len(), 1);
+    let recorded = fixture.take_posts();
+    assert_eq!(recorded[0]["message"], "answer ambiguous");
+    gateway.shutdown().await.unwrap();
 }
