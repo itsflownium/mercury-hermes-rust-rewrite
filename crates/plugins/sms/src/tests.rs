@@ -127,7 +127,10 @@ async fn send_message(
         body: form.get("Body").cloned().unwrap_or_default(),
         status_callback: form.get("StatusCallback").cloned().unwrap_or_default(),
     });
-    if form.get("Body").is_some_and(|body| body == "answer ambiguous") {
+    if form
+        .get("Body")
+        .is_some_and(|body| body == "answer ambiguous")
+    {
         return StatusCode::BAD_GATEWAY.into_response();
     }
     if service.uncertain_next {
@@ -413,6 +416,14 @@ async fn sms_signed_inbound_opt_out_segmented_delivery_and_status_callbacks() {
         "delivered"
     );
     assert_eq!(status["verification"]["sms-one"]["status_callbacks"], 4);
+    for state in ["sent", "sending", "queued"] {
+        assert_eq!(
+            post_form(&status_url, &status_callback(&sids[0], state), AUTH_TOKEN).await,
+            reqwest::StatusCode::OK
+        );
+    }
+    let status = gateway.messaging_status().await.unwrap();
+    assert_eq!(status["verification"]["sms-one"]["last_status"], "sent");
     gateway.shutdown().await.unwrap();
 
     let resumed = model.gateway(root.path(), vec![]).await;
@@ -508,8 +519,13 @@ async fn consent_replays_and_ambiguous_creates_survive_restart() {
     }
     gateway.shutdown().await.unwrap();
     let resumed = model.gateway(root.path(), vec![]).await;
-    let status = wait_status(&resumed, |s| s["verification"]["sms-consent"]["ready"] == true).await;
-    let port = status["verification"]["sms-consent"]["webhook_port"].as_u64().unwrap();
+    let status = wait_status(&resumed, |s| {
+        s["verification"]["sms-consent"]["ready"] == true
+    })
+    .await;
+    let port = status["verification"]["sms-consent"]["webhook_port"]
+        .as_u64()
+        .unwrap();
     let webhook = format!("http://127.0.0.1:{port}{}", crate::intake::WEBHOOK_PATH);
     for (sid, text) in [("SM2", "START"), ("SM4", "hello")] {
         assert_eq!(
@@ -529,7 +545,81 @@ fn sender_number_must_have_a_country_code_and_at_most_fifteen_digits() {
         let settings: crate::Settings = serde_json::from_value(json!({
             "account_sid": ACCOUNT,
             "from_number": number,
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(settings.validate().is_err());
     }
+}
+
+#[test]
+fn callback_configuration_and_installation_track_the_provider_account() {
+    use super::{
+        Adapter, AdapterFactory, Api, Connection, Factory, Settings, Sms, intake,
+        replace_credential,
+    };
+    let base = json!({"account_sid":ACCOUNT,"from_number":FROM});
+    let mut settings: Settings = serde_json::from_value(base.clone()).unwrap();
+    assert_eq!(settings.webhook_port, 8766);
+    settings.validate().unwrap();
+    assert!(!replace_credential(&base, &base));
+    for key in [
+        "account_sid",
+        "from_number",
+        "api_origin",
+        "webhook_url",
+        "status_url",
+    ] {
+        let mut changed = base.clone();
+        changed[key] = Value::from("changed");
+        assert!(replace_credential(&base, &changed));
+    }
+    let status = Arc::new(Mutex::new(Value::Null));
+    let factory = Factory {
+        settings: settings.clone(),
+        status: status.clone(),
+    };
+    assert_eq!(
+        factory.descriptor().capabilities.prompt_text,
+        super::PROMPT_TEXT
+    );
+    let sms = Sms(Arc::new(Connection {
+        api: Api::new(
+            settings.origin().unwrap(),
+            ACCOUNT.into(),
+            AUTH_TOKEN.into(),
+        ),
+        settings: settings.clone(),
+        auth_token: AUTH_TOKEN.into(),
+        status,
+    }));
+    assert!(!sms.initial_transport_ready());
+    let id = sms.verified_installation().unwrap();
+    assert_eq!(id.origin.as_deref(), Some("https://api.twilio.com"));
+    assert_eq!(id.receiver, Some(format!("sms:{FROM}")));
+    settings.webhook_url = Some("https://example.com/test/sms/webhook".into());
+    settings.validate().unwrap();
+    assert_eq!(
+        intake::status_url(&settings, 8888),
+        "https://example.com/test/sms/status"
+    );
+    settings.status_url = Some("http://localhost:8000/custom".into());
+    settings.validate().unwrap();
+    assert_eq!(
+        intake::status_url(&settings, 8888),
+        "http://localhost:8000/custom"
+    );
+    for url in [
+        "http://example.com/callback",
+        "https://user@example.com/",
+        "https://:pass@example.com/",
+        "file:///tmp/callback",
+    ] {
+        settings.status_url = Some(url.into());
+        assert!(settings.validate().is_err());
+    }
+    settings.status_url = None;
+    settings.api_origin = Some("http://localhost:8888".into());
+    settings.validate().unwrap();
+    settings.api_origin = Some("http://example.com:8888".into());
+    assert!(settings.validate().is_err());
 }

@@ -305,3 +305,16 @@ fn render_model_menu(text: &str, buttons: &[ModelMenuButton]) -> String {
         .join(", ");
     format!("{text}\nModels: {labels}")
 }
+
+#[test]
+fn menu_exposes_only_button_labels() {
+    assert_eq!(render_model_menu("Pick", &[]), "Pick");
+    let buttons = ["One", "Two"].map(|label| ModelMenuButton {
+        label: label.into(),
+        args: "secret".into(),
+    });
+    assert_eq!(
+        render_model_menu("Pick", &buttons),
+        "Pick\nModels: One, Two"
+    );
+}

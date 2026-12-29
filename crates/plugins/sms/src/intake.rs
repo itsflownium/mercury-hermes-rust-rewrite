@@ -26,6 +26,7 @@ struct WebhookState {
     settings: Settings,
     auth_token: String,
     status: Arc<std::sync::Mutex<serde_json::Value>>,
+    callbacks: std::sync::Mutex<()>,
     port: u16,
 }
 
@@ -73,6 +74,7 @@ pub(super) async fn serve(
         settings: connection.settings.clone(),
         auth_token: connection.auth_token.clone(),
         status: connection.status.clone(),
+        callbacks: std::sync::Mutex::new(()),
         port,
     });
     let router = Router::new()
@@ -218,6 +220,8 @@ async fn status(
     else {
         return bad_request("missing message status");
     };
+    // Keep publication ordered with the committed transition, without holding the status lock over I/O.
+    let _callback = lock(&state.callbacks);
     let updated = match store::update_status(&state.ingress, sid, message_status) {
         Ok(updated) => updated,
         Err(_) => return unavailable(),
@@ -225,7 +229,7 @@ async fn status(
     if let Some(status) = lock(&state.status).as_object_mut() {
         let callbacks = status["status_callbacks"].as_u64().unwrap_or(0) + 1;
         status.insert("status_callbacks".into(), json!(callbacks));
-        if updated.is_some() {
+        if updated {
             status.insert("last_status".into(), json!(message_status));
         }
     }

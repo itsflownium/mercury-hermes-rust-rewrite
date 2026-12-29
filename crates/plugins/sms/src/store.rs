@@ -24,11 +24,6 @@ CREATE TABLE IF NOT EXISTS messaging_sms_messages (
     PRIMARY KEY (connection, sid)
 );";
 
-pub(super) struct MessageRecord {
-    pub peer: String,
-    pub status: String,
-}
-
 pub(super) fn read_opted_out(ingress: &Ingress, peer: &str) -> anyhow::Result<bool> {
     ingress.storage().read(|db| {
         let value = db
@@ -53,7 +48,8 @@ pub(super) fn write_opted_out(
             "INSERT INTO messaging_sms_consent_events (connection, sid) VALUES (?1,?2)
              ON CONFLICT(connection, sid) DO NOTHING",
             params![ingress.connection_name(), sid],
-        )? == 0 {
+        )? == 0
+        {
             return Ok(());
         }
         tx.execute(
@@ -79,7 +75,7 @@ pub(super) fn record_message(
             "INSERT INTO messaging_sms_messages
                 (connection, sid, peer, delivery, part, attempt, status)
              VALUES (?1,?2,?3,?4,?5,?6,?7)
-             ON CONFLICT(connection, sid) DO UPDATE SET status = excluded.status",
+             ON CONFLICT(connection, sid) DO NOTHING",
             params![
                 ingress.connection_name(),
                 sid,
@@ -94,61 +90,63 @@ pub(super) fn record_message(
     })
 }
 
-pub(super) fn read_message(ingress: &Ingress, sid: &str) -> anyhow::Result<Option<MessageRecord>> {
-    ingress.storage().read(|db| {
-        Ok(db
-            .query_row(
-                "SELECT peer, status
-                 FROM messaging_sms_messages WHERE connection = ?1 AND sid = ?2",
-                params![ingress.connection_name(), sid],
-                |row| {
-                    Ok(MessageRecord {
-                        peer: row.get(0)?,
-                        status: row.get(1)?,
-                    })
-                },
-            )
-            .optional()?)
-    })
-}
-
-pub(super) fn update_status(
-    ingress: &Ingress,
-    sid: &str,
-    status: &str,
-) -> anyhow::Result<Option<String>> {
-    let Some(record) = read_message(ingress, sid)? else {
-        return Ok(None);
-    };
-    if is_terminal(&record.status) || status_rank(status) < status_rank(&record.status) {
-        return Ok(None);
-    }
-    if record.status == status {
-        return Ok(None);
-    }
+pub(super) fn update_status(ingress: &Ingress, sid: &str, status: &str) -> anyhow::Result<bool> {
     ingress.storage().write(|tx| {
+        let current: Option<String> = tx
+            .query_row(
+                "SELECT status FROM messaging_sms_messages WHERE connection = ?1 AND sid = ?2",
+                params![ingress.connection_name(), sid],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(current) = current else {
+            return Ok(false);
+        };
+        if status_rank(status) <= status_rank(&current) {
+            return Ok(false);
+        }
         tx.execute(
             "UPDATE messaging_sms_messages SET status = ?3 WHERE connection = ?1 AND sid = ?2",
             params![ingress.connection_name(), sid, status],
         )?;
-        Ok(())
-    })?;
-    Ok(Some(record.peer))
+        Ok(true)
+    })
 }
 
-pub(super) fn status_rank(status: &str) -> u8 {
+fn status_rank(status: &str) -> u8 {
     match status {
-        "queued" | "accepted" | "scheduled" => 1,
-        "sending" | "sent" => 2,
-        "delivered" | "read" => 3,
-        "failed" | "undelivered" | "canceled" | "partially_delivered" => 3,
+        "accepted" | "scheduled" => 1,
+        "queued" => 2,
+        "sending" => 3,
+        "sent" => 4,
+        "delivered" | "read" | "failed" | "undelivered" | "canceled" | "partially_delivered" => 5,
         _ => 0,
     }
 }
 
-pub(super) fn is_terminal(status: &str) -> bool {
-    matches!(
-        status,
-        "delivered" | "read" | "failed" | "undelivered" | "canceled" | "partially_delivered"
-    )
+#[test]
+fn callbacks_progress_only_towards_a_terminal_state() {
+    for (rank, state) in [
+        "unknown",
+        "accepted",
+        "queued",
+        "sending",
+        "sent",
+        "delivered",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(usize::from(status_rank(state)), rank);
+    }
+    assert_eq!(status_rank("scheduled"), 1);
+    for terminal in [
+        "read",
+        "failed",
+        "undelivered",
+        "canceled",
+        "partially_delivered",
+    ] {
+        assert_eq!(status_rank(terminal), 5);
+    }
 }
