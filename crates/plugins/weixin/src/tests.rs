@@ -552,3 +552,74 @@ MEDIA:result.txt",
     assert_eq!(uploads[0]["to_user_id"], ALICE);
     gateway.shutdown().await.unwrap();
 }
+
+#[test]
+fn settings_and_credentials_are_bound_to_the_application_and_api_origin() {
+    use super::{Settings, replace_credential};
+    let base = json!({"account_id": ACCOUNT});
+    assert!(replace_credential(
+        &base,
+        &json!({"account_id":ACCOUNT,"cdn_origin":"http://localhost:1234"})
+    ));
+    let mut settings: Settings = serde_json::from_value(base.clone()).unwrap();
+    settings.validate().unwrap();
+    assert!(!replace_credential(
+        &base,
+        &json!({"account_id":ACCOUNT,"intents":12})
+    ));
+    assert!(replace_credential(&base, &json!({"account_id":"another"})));
+    for origin in ["http://localhost:8888", "http://127.0.0.1:1234"] {
+        settings.api_origin = Some(origin.into());
+        settings.validate().unwrap();
+        assert!(replace_credential(
+            &base,
+            &serde_json::to_value(&settings).unwrap()
+        ));
+    }
+    for origin in [
+        "http://example.com:8888",
+        "http://localhost",
+        "http://user@localhost:1234",
+        "http://localhost:1234/?query",
+    ] {
+        settings.api_origin = Some(origin.into());
+        assert!(settings.validate().is_err());
+    }
+    settings.api_origin = None;
+    for id in [" ".to_string(), "x".repeat(129), "id\n".to_string()] {
+        settings.account_id = id;
+        assert!(settings.validate().is_err());
+    }
+}
+
+#[test]
+fn verified_identity_does_not_imply_poll_readiness() {
+    use super::{Adapter, AdapterFactory, Api, Connection, Factory, Settings, Weixin};
+    for (fixture, expected) in [
+        (None, Some("https://ilinkai.weixin.qq.com")),
+        (Some("http://localhost:1234"), None),
+    ] {
+        let settings: Settings =
+            serde_json::from_value(json!({"account_id":ACCOUNT,"api_origin":fixture})).unwrap();
+        let (api, cdn) = settings.origins().unwrap();
+        let status = Arc::new(Mutex::new(Value::Null));
+        let factory = Factory {
+            settings: settings.clone(),
+            status: status.clone(),
+            package_version: "1".into(),
+        };
+        assert_eq!(
+            factory.descriptor().capabilities.prompt_text,
+            super::PROMPT_TEXT
+        );
+        let adapter = Weixin(Arc::new(Connection {
+            api: Api::new(api, cdn, ACCOUNT.into(), TOKEN.into()).unwrap(),
+            settings,
+            status,
+        }));
+        assert!(!adapter.initial_transport_ready());
+        let identity = adapter.verified_installation().unwrap();
+        assert_eq!(identity.installation, ACCOUNT);
+        assert_eq!(identity.origin.as_deref(), expected);
+    }
+}

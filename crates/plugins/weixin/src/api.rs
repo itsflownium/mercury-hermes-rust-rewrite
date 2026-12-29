@@ -42,19 +42,25 @@ pub struct Api {
 }
 
 impl Api {
-    pub fn new(api_origin: Url, cdn_origin: Url, account_id: String, token: String) -> Self {
+    pub fn new(
+        api_origin: Url,
+        cdn_origin: Url,
+        account_id: String,
+        token: String,
+    ) -> Result<Self, ApiError> {
         let client = Client::builder()
             .timeout(REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
-            .unwrap_or_else(|_| Client::new());
-        Self {
+            .map_err(|_| ApiError::Configuration)?;
+        Ok(Self {
             api_origin,
             cdn_origin,
             account_id,
             token,
             client,
             typing_ticket: Mutex::new(None),
-        }
+        })
     }
 
     pub fn cdn_origin(&self) -> &Url {
@@ -268,7 +274,7 @@ impl Api {
         cancel: &CancellationToken,
     ) -> Result<Vec<u8>, ApiError> {
         let request = self.client.get(url.clone());
-        let response = tokio::select! {
+        let mut response = tokio::select! {
             _ = cancel.cancelled() => return Err(ApiError::Cancelled),
             response = request.send() => response.map_err(|_| ApiError::Network)?,
         };
@@ -277,12 +283,24 @@ impl Api {
         if !status.is_success() {
             return Err(http_failure(status, retry_after));
         }
-        let bytes = tokio::select! {
-            _ = cancel.cancelled() => return Err(ApiError::Cancelled),
-            bytes = response.bytes() => bytes.map_err(|_| ApiError::Network)?,
-        };
-        Ok(bytes.to_vec())
+        let mut bytes = Vec::new();
+        loop {
+            let chunk = tokio::select! {
+                _ = cancel.cancelled() => return Err(ApiError::Cancelled),
+                chunk = response.chunk() => chunk.map_err(|_| ApiError::Network)?,
+            };
+            let Some(chunk) = chunk else { return Ok(bytes) };
+            append_media(&mut bytes, &chunk)?;
+        }
     }
+}
+
+fn append_media(bytes: &mut Vec<u8>, chunk: &[u8]) -> Result<(), ApiError> {
+    if chunk.len() > super::media::MAX_MEDIA.saturating_sub(bytes.len()) {
+        return Err(ApiError::Configuration);
+    }
+    bytes.extend_from_slice(chunk);
+    Ok(())
 }
 
 fn retry_after(response: &reqwest::Response) -> Option<Duration> {
@@ -321,4 +339,70 @@ fn code_failure(code: i64, value: &Value, retry_after: Option<Duration>) -> ApiE
         },
         _ => ApiError::Rejected { code, message },
     }
+}
+
+#[test]
+fn media_limit_applies_across_chunks_before_appending() {
+    let mut bytes = vec![0; super::media::MAX_MEDIA - 1];
+    append_media(&mut bytes, &[9]).unwrap();
+    assert_eq!(bytes.last(), Some(&9));
+    assert!(matches!(
+        append_media(&mut bytes, &[10]),
+        Err(ApiError::Configuration)
+    ));
+    assert_eq!(bytes.len(), 20_971_520);
+}
+
+#[tokio::test]
+async fn cdn_redirect_is_not_followed() {
+    use axum::{Router, response::Redirect, routing::get};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let app = Router::new()
+        .route(
+            "/rate",
+            axum::routing::post(|| async {
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [("retry-after", "9")],
+                    axum::Json(json!({"ret":0,"errcode":0})),
+                )
+            }),
+        )
+        .route(
+            "/error",
+            axum::routing::post(|| async { StatusCode::BAD_GATEWAY }),
+        )
+        .route(
+            "/ilink/bot/sendmessage",
+            axum::routing::post(|| async { StatusCode::BAD_GATEWAY }),
+        )
+        .route("/redirect", get(|| async { Redirect::temporary("/file") }))
+        .route("/file", get(|| async { "body" }));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let api = Api::new(origin.clone(), origin.clone(), String::new(), String::new()).unwrap();
+    let cancel = CancellationToken::new();
+    assert_eq!(
+        api.download_media(&origin.join("file").unwrap(), &cancel)
+            .await
+            .unwrap(),
+        b"body"
+    );
+    assert!(
+        matches!(api.post_json("/rate",&json!({}),&cancel).await,Err(ApiError::RateLimited{retry_after}) if retry_after==Duration::from_secs(9))
+    );
+    assert!(matches!(
+        api.post_json("/error", &json!({}), &cancel).await,
+        Err(ApiError::Retryable)
+    ));
+    assert!(matches!(
+        api.post_json("/ilink/bot/sendmessage", &json!({}), &cancel)
+            .await,
+        Err(ApiError::Uncertain)
+    ));
+    let result = api
+        .download_media(&origin.join("redirect").unwrap(), &cancel)
+        .await;
+    task.abort();
+    assert!(matches!(result, Err(ApiError::Rejected { code: 307, .. })));
 }

@@ -337,9 +337,6 @@ async fn build_event(
                     .download_media(&url, cancel)
                     .await
                     .map_err(download_failure)?;
-                if cipher.len() > media::MAX_MEDIA {
-                    return Err(GatewayError::Invalid);
-                }
                 let plain = match key.as_deref() {
                     Some(key) => media::decrypt(&cipher, key).ok_or(GatewayError::Invalid)?,
                     None => cipher,
@@ -364,4 +361,44 @@ fn download_failure(error: ApiError) -> GatewayError {
         | ApiError::Network
         | ApiError::Uncertain => GatewayError::TemporarilyUnavailable,
     }
+}
+
+#[tokio::test]
+async fn network_retries_back_off_but_credential_errors_stop() {
+    let cancel = CancellationToken::new();
+    let delay = Duration::from_millis(10);
+    assert_eq!(
+        retry_delay(ApiError::Network, delay, &cancel).await,
+        Ok(Duration::from_millis(20))
+    );
+    assert_eq!(
+        retry_delay(ApiError::Credentials, delay, &cancel).await,
+        Err(ConnectionFailure::Credentials)
+    );
+    cancel.cancel();
+    assert_eq!(
+        retry_delay(ApiError::Network, delay, &cancel).await,
+        Err(ConnectionFailure::Stopped)
+    );
+}
+#[test]
+fn inbound_identity_and_direct_text_are_required() {
+    let mut value = serde_json::json!({"from_user_id":"peer","message_id":"one","client_id":"fallback","item_list":[{"type":1,"text_item":{"text":"a"}},{"type":1,"text_item":{"text":"b"}}]});
+    let message = parse_message(&value).unwrap();
+    assert_eq!(message.event_id, "wx-one");
+    assert_eq!(message.text, "a\nb");
+    value["message_id"] = Value::from(" ");
+    assert_eq!(parse_message(&value).unwrap().event_id, "wx-fallback");
+    value["group_id"] = Value::from("room");
+    assert!(parse_message(&value).is_none());
+    value["group_id"] = Value::Null;
+    value["message_type"] = Value::from(2);
+    assert!(parse_message(&value).is_none());
+    value["message_type"] = Value::from(1);
+    value["client_id"] = Value::from("");
+    assert!(parse_message(&value).is_none());
+    value["seq"] = Value::from(3);
+    assert_eq!(parse_message(&value).unwrap().event_id, "wx-seq-3");
+    value["item_list"] = Value::from(Vec::<Value>::new());
+    assert!(parse_message(&value).is_none());
 }

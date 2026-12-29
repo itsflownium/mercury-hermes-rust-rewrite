@@ -7,7 +7,6 @@ use md5::{Digest, Md5};
 use mercury_gateway_core::messaging::media::valid_name;
 use reqwest::Url;
 use serde_json::{Value, json};
-use std::net::IpAddr;
 
 pub const MAX_MEDIA: usize = 20 * 1024 * 1024;
 
@@ -32,15 +31,14 @@ pub struct InboundMedia {
 impl InboundMedia {
     pub fn resolve_url(&self, cdn_origin: &Url) -> Option<Url> {
         if let Some(full) = &self.url {
-            let url = Url::parse(full).ok()?;
-            return safe_url(&url).then_some(url);
+            return cdn_url(cdn_origin, full);
         }
         let param = self.query_param.as_deref()?;
         let base = cdn_origin.as_str().trim_end_matches('/');
         let mut url = Url::parse(&format!("{base}/download")).ok()?;
         url.query_pairs_mut()
             .append_pair("encrypted_query_param", param);
-        safe_url(&url).then_some(url)
+        Some(url)
     }
 }
 
@@ -239,8 +237,7 @@ pub fn upload_url(
     filekey: &str,
 ) -> Option<Url> {
     if let Some(full) = full_url {
-        let url = Url::parse(full).ok()?;
-        return safe_url(&url).then_some(url);
+        return cdn_url(cdn_origin, full);
     }
     let param = param?;
     let base = cdn_origin.as_str().trim_end_matches('/');
@@ -248,22 +245,48 @@ pub fn upload_url(
     url.query_pairs_mut()
         .append_pair("encrypted_query_param", param)
         .append_pair("filekey", filekey);
-    safe_url(&url).then_some(url)
+    Some(url)
 }
 
-pub fn safe_url(url: &Url) -> bool {
-    if !url.username().is_empty() || url.password().is_some() {
-        return false;
+fn cdn_url(cdn_origin: &Url, full: &str) -> Option<Url> {
+    let url = Url::parse(full).ok()?;
+    (url.origin() == cdn_origin.origin() && url.username().is_empty() && url.password().is_none())
+        .then_some(url)
+}
+
+#[test]
+fn media_transfers_are_bound_to_the_configured_cdn() {
+    let cdn = Url::parse("https://novac2c.cdn.weixin.qq.com/c2c").unwrap();
+    let mut item = InboundMedia {
+        name: "a".into(),
+        url: None,
+        query_param: Some("a&b".into()),
+        key: None,
+        plaintext_size: None,
+        transcript: None,
+    };
+    let url = item.resolve_url(&cdn).unwrap();
+    assert_eq!(url.path(), "/c2c/download");
+    assert_eq!(url.query().unwrap(), "encrypted_query_param=a%26b");
+    assert_eq!(
+        upload_url(&cdn, None, Some("a&b"), "f")
+            .unwrap()
+            .query()
+            .unwrap(),
+        "encrypted_query_param=a%26b&filekey=f"
+    );
+    for url in [
+        "http://127.0.0.1:7878/file",
+        "https://example.com/file",
+        "https://novac2c.cdn.weixin.qq.com:8443/",
+        "https://user@novac2c.cdn.weixin.qq.com/",
+        "https://:pass@novac2c.cdn.weixin.qq.com/",
+    ] {
+        item.url = Some(url.into());
+        assert!(item.resolve_url(&cdn).is_none());
+        assert!(upload_url(&cdn, Some(url), None, "f").is_none());
     }
-    match url.scheme() {
-        "https" => true,
-        "http" => url.host_str().is_some_and(|host| {
-            host == "localhost"
-                || host
-                    .trim_matches(['[', ']'])
-                    .parse::<IpAddr>()
-                    .is_ok_and(|ip| ip.is_loopback())
-        }),
-        _ => false,
-    }
+    let fixture = Url::parse("http://127.0.0.1:1234/c2c").unwrap();
+    assert!(cdn_url(&fixture, "http://127.0.0.1:1234/download").is_some());
+    assert!(cdn_url(&fixture, "http://127.0.0.1:1235/download").is_none());
 }

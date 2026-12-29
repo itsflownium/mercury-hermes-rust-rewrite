@@ -205,7 +205,8 @@ impl AdapterFactory for Factory {
                 cdn_origin,
                 self.settings.account_id.clone(),
                 credential.secret().to_owned(),
-            );
+            )
+            .map_err(connection_failure)?;
             api.get_config(&cancel).await.map_err(connection_failure)?;
             *lock(&self.status) = json!({
                 "account_id": self.settings.account_id,
