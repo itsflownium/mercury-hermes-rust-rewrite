@@ -4,6 +4,12 @@ Register Microsoft Teams as a bundled Rust adapter with platform key `teams`. St
 
 This proposed Microsoft Teams transport is separate from Mercury’s [Teams governance plugin](README.md#teams-member-profiles), which already governs gateway access.
 
+## Optional native plugin
+
+The optional [Microsoft Teams messaging plugin](../plugins/teams-messaging/src/lib.rs) registers platform `teams` when the gateway is built with `--features teams-messaging`. It is not part of the default build and is separate from the Teams governance plugin. The plugin owns client-credential token exchange, Connector bearer verification against the configured JWKS, the loopback activity receiver, `message` and `invoke` normalization, conversation service-URL persistence and Connector activity delivery. The gateway owns admission, durable receipts, outbox retries and revocation; disabling the connection stops its receiver and later input. The app secret is supplied through the normal enrollment credential and is never written to status.
+
+Run `cargo test --locked -p mercury-teams-messaging-plugin --lib -- --test-threads=1` for the loopback fixture. It covers a personal chat, a mentioned group chat, a channel thread, an Adaptive Card action, duplicate redelivery, an invalid bearer token, an unauthorized sender, restart redelivery and disabled-connection refusal. The fixture uses a loopback Connector, token and JWKS server, not a live Microsoft Teams tenant. Record the Mercury revision, plugin version, app schema and date with any live result. Adaptive Card rendering, media, file consent, Graph delivery, proactive conversation provisioning and meeting summaries are not implemented by this plugin.
+
 ## Architecture, registration and authentication
 
 Put the factory and wire client in a separate stock plugin crate. Reuse the gateway HTTP server and Rust HTTP client for a dedicated public HTTPS activity endpoint, normally `POST /api/messages`, and authenticated Connector REST calls. The Teams module owns the manifest, wire validation, approved service endpoints, and Teams rendering. The profile owner supplies verified bindings, intake, policy, native command and session authority, attachment staging, and the shared outbox. Bind each public endpoint to a configured receiver slot. The native owner surface stays private. [Mercury adapter types](src/messaging/types.rs) · [Microsoft Connector REST reference](https://learn.microsoft.com/en-us/azure/bot-service/rest-api/bot-framework-rest-connector-api-reference?view=azure-bot-service-4.0)
