@@ -146,10 +146,17 @@ fn parse_activity(
         .filter(|url| !url.is_empty())
         .ok_or(StatusCode::BAD_REQUEST)?;
     safe_url(service_url, "Microsoft Teams service URL").map_err(|_| StatusCode::BAD_REQUEST)?;
-    if let Some(signed) = &claims.serviceurl
-        && signed != service_url
-    {
+    if claims.serviceurl.as_deref() != Some(service_url) {
         return Err(StatusCode::FORBIDDEN);
+    }
+    if let Some(expected) = settings.tenant_id.as_deref() {
+        let tenant = &value["channelData"]["tenant"]["id"];
+        let conversation_tenant = &value["conversation"]["tenantId"];
+        if (tenant.is_null() && conversation_tenant.is_null())
+            || [tenant, conversation_tenant].iter().any(|id| !id.is_null() && id.as_str() != Some(expected))
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
     }
     let conversation = &value["conversation"];
     let conversation_id = conversation["id"]

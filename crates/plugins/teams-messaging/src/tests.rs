@@ -327,7 +327,7 @@ fn dm_activity(id: &str, text: &str) -> Value {
         "channelId": "msteams",
         "from": {"id": ALICE},
         "recipient": {"id": APP_ID},
-        "conversation": {"id": "conv-dm", "conversationType": "personal"},
+        "conversation": {"id": "conv-dm", "tenantId": "fixture-tenant", "conversationType": "personal"},
         "text": text
     })
 }
@@ -340,7 +340,7 @@ fn group_activity(id: &str, text: &str) -> Value {
         "channelId": "msteams",
         "from": {"id": ALICE},
         "recipient": {"id": APP_ID},
-        "conversation": {"id": "conv-group", "conversationType": "groupChat"},
+        "conversation": {"id": "conv-group", "tenantId": "fixture-tenant", "conversationType": "groupChat"},
         "text": format!("<at>Mercury</at> {text}"),
         "entities": [{
             "type": "mention",
@@ -358,7 +358,7 @@ fn channel_activity(id: &str, root: &str, text: &str) -> Value {
         "channelId": "msteams",
         "from": {"id": ALICE},
         "recipient": {"id": APP_ID},
-        "conversation": {"id": "conv-channel", "conversationType": "channel"},
+        "conversation": {"id": "conv-channel", "tenantId": "fixture-tenant", "conversationType": "channel"},
         "replyToId": root,
         "text": format!("<at>Mercury</at> {text}"),
         "entities": [{
@@ -383,6 +383,15 @@ async fn teams_dm_group_channel_card_redelivery_restart_and_revocation() {
     let client = reqwest::Client::new();
     let token = signed_token(&key, APP_ID, &fixture.origin);
 
+    for tenant in [Value::Null, json!("other-tenant")] {
+        let mut wrong = dm_activity("wrong-tenant", "hello");
+        wrong["serviceUrl"] = json!(fixture.origin);
+        wrong["conversation"]["tenantId"] = tenant;
+        assert_eq!(post_activity(&client, port, &token, wrong).await.unwrap().status(), 403);
+    }
+    let mut wrong = dm_activity("wrong-service", "hello");
+    wrong["serviceUrl"] = json!("https://example.test/");
+    assert_eq!(post_activity(&client, port, &token, wrong).await.unwrap().status(), 403);
     let mut dm = dm_activity("activity-1", "hello");
     dm["serviceUrl"] = json!(fixture.origin);
     let response = post_activity(&client, port, &token, dm.clone())
@@ -448,7 +457,7 @@ async fn teams_dm_group_channel_card_redelivery_restart_and_revocation() {
         "channelId": "msteams",
         "from": {"id": ALICE},
         "recipient": {"id": APP_ID},
-        "conversation": {"id": "conv-dm", "conversationType": "personal"},
+        "conversation": {"id": "conv-dm", "tenantId": "fixture-tenant", "conversationType": "personal"},
         "value": {"action": {"data": {"choice": "yes"}}}
     });
     let response = post_activity(&client, port, &token, card).await.unwrap();

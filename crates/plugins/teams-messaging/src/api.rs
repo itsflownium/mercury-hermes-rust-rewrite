@@ -113,10 +113,16 @@ fn http_failure(status: StatusCode, retry_after: Option<Duration>) -> ApiError {
             retry_after: retry_after.unwrap_or(Duration::from_secs(1)),
         },
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ApiError::Credentials,
-        status if status.is_server_error() => ApiError::Retryable,
+        status if status.is_server_error() => ApiError::Uncertain,
         status => ApiError::Rejected {
             code: i64::from(status.as_u16()),
             message: status.to_string(),
         },
     }
+}
+
+#[test]
+fn a_failed_gateway_response_does_not_prove_the_message_was_rejected() {
+    assert!(matches!(http_failure(StatusCode::BAD_GATEWAY, None), ApiError::Uncertain));
+    assert!(matches!(http_failure(StatusCode::TOO_MANY_REQUESTS, None), ApiError::RateLimited { .. }));
 }
