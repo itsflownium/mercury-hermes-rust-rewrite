@@ -672,7 +672,7 @@ pub(crate) async fn serve(
         *connection.writer.lock().await = None;
         lock(&connection.pending).clear();
         connection.publish_status();
-        if failure != ConnectionFailure::Retryable {
+        if !matches!(failure, ConnectionFailure::Retryable) {
             return failure;
         }
         tokio::select! {
@@ -989,7 +989,10 @@ fn handle_whois_account(
 ) -> Result<(), LineFailure> {
     let target = line.param(1).unwrap_or("");
     let account = line.param(2).unwrap_or("");
-    if target.is_empty() || account.is_empty() {
+    if target.is_empty() {
+        return Ok(());
+    }
+    if account.is_empty() {
         return Ok(());
     }
     let folded = lock(&connection.shared).case_mapping.fold(target);
@@ -1000,7 +1003,7 @@ fn handle_whois_account(
     Ok(())
 }
 
-fn handle_whois_end(connection: &Connection, line: &IrcLine) {
+pub(crate) fn handle_whois_end(connection: &Connection, line: &IrcLine) {
     let target = line.param(1).unwrap_or("");
     if target.is_empty() {
         return;
@@ -1040,12 +1043,14 @@ fn handle_join(
         connection.publish_status();
     } else if extended {
         let account = line.param(1).unwrap_or("*");
-        if account != "*" && !account.is_empty() {
-            let folded = case.fold(nick);
-            lock(&connection.shared)
-                .nick_accounts
-                .insert(folded, account.to_owned());
-            let _ = state::record_account_nick(ingress, account, nick);
+        if account != "*" {
+            if !account.is_empty() {
+                let folded = case.fold(nick);
+                lock(&connection.shared)
+                    .nick_accounts
+                    .insert(folded, account.to_owned());
+                let _ = state::record_account_nick(ingress, account, nick);
+            }
         }
     }
     Ok(())
@@ -1572,8 +1577,10 @@ async fn parse_body(
             })));
         }
         if matches!(name.as_str(), "stop" | "steer" | "redirect") {
-            if name != "stop" && argument.is_empty() {
-                return Ok(None);
+            if name != "stop" {
+                if argument.is_empty() {
+                    return Ok(None);
+                }
             }
             let execution_generation = match ingress.active_execution(room, sender).await {
                 Ok(Some(generation)) => generation,
@@ -1698,27 +1705,20 @@ async fn repair_history(
     let window_id = format!("irc-history-{folded}");
     let stream = format!("irc-history-{folded}");
     let budget = connection.settings.history_budget();
-    let room = Room {
-        kind: RoomKind::Group,
-        chat: channel.to_owned(),
-        thread: None,
-    };
     let window = RepairWindow {
         id: window_id.clone(),
         stream: stream.clone(),
-        room: room.clone(),
+        room: Room {
+            kind: RoomKind::Group,
+            chat: channel.to_owned(),
+            thread: None,
+        },
         last_committed: cursor.to_owned(),
         expires_ms: now().saturating_add(60_000),
         limit: budget as u32,
     };
     if ingress.begin_repair(window).await.is_err() {
-        if let Ok(pending) = ingress.pending_repairs().await {
-            for repair in pending {
-                if repair.window.room == room {
-                    let _ = ingress.finish_repair(repair.window.id, None).await;
-                }
-            }
-        }
+        let _ = ingress.finish_repair(window_id, None).await;
         return Ok(false);
     }
     {

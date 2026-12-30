@@ -72,7 +72,7 @@ pub(crate) fn read_state(ingress: &Ingress) -> Result<State, GatewayError> {
                                 observation: row.get::<_, i64>(1)?.max(0) as u64,
                                 nick: row.get(2)?,
                                 account: row.get(3)?,
-                                fallback_nick: row.get::<_, i64>(4)? != 0,
+                                fallback_nick: row.get(4)?,
                             })
                         },
                     )

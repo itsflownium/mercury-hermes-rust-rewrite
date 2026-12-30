@@ -200,7 +200,6 @@ pub(crate) fn split_text(text: &str, budget: usize) -> Vec<String> {
             .rev()
             .find(|(_, ch)| ch.is_whitespace())
             .map(|(index, _)| index)
-            .filter(|index| *index > 0)
             .unwrap_or(end);
         let part = rest[..split].trim();
         if !part.is_empty() {
@@ -301,7 +300,7 @@ pub(crate) fn format_privmsg(target: &str, text: &str, label: Option<&str>) -> O
 
 pub(crate) fn content_budget(line_limit: usize, target_len: usize, labeled: bool) -> usize {
     let label_overhead = if labeled { 80 } else { 0 };
-    let overhead = "PRIVMSG ".len() + target_len.min(200) + " :".len() + 2 + label_overhead;
+    let overhead = "PRIVMSG ".len() + target_len.min(200) + " :\r\n".len() + label_overhead;
     let available = line_limit.saturating_sub(overhead);
     available.min(CONSERVATIVE_CONTENT_BUDGET)
 }
@@ -386,6 +385,8 @@ mod tests {
         let parts = split_text(&unicode, 450);
         assert!(parts.iter().all(|part| part.len() <= 450));
         assert_eq!(parts.concat(), unicode);
+
+        assert_eq!(split_text("aéaé", 3), vec!["aé", "aé"]);
     }
 
     #[test]

@@ -54,13 +54,16 @@ pub(super) struct ServerState {
     history: Vec<HistoryMessage>,
     history_mode: HistoryMode,
     whois: BTreeMap<String, String>,
-    nick_in_use: Option<String>,
+    nicks_in_use: BTreeSet<String>,
     alt_nick: Option<String>,
     sasl: Option<(String, String)>,
     nickserv: Option<(String, String)>,
     nickserv_reply: Option<String>,
     server_pass: Option<String>,
     close_on_privmsg: bool,
+    skip_join_echo: bool,
+    early_notice: Option<String>,
+    history_extra: Vec<String>,
     case_mapping: String,
     connections: usize,
     received: Vec<String>,
@@ -96,13 +99,16 @@ impl Default for ServerState {
             history: Vec::new(),
             history_mode: HistoryMode::Complete,
             whois: BTreeMap::new(),
-            nick_in_use: None,
+            nicks_in_use: BTreeSet::new(),
             alt_nick: None,
             sasl: None,
             nickserv: None,
             nickserv_reply: None,
             server_pass: None,
             close_on_privmsg: false,
+            skip_join_echo: false,
+            early_notice: None,
+            history_extra: Vec::new(),
             case_mapping: "rfc1459".into(),
             connections: 0,
             received: Vec::new(),
@@ -354,8 +360,8 @@ async fn handle_connection(stream: BoxStream, state: Arc<Mutex<ServerState>>) {
                     }
                     "NICK" => {
                         let requested = parsed.param(0).unwrap_or("").to_owned();
-                        let in_use = state.lock().unwrap().nick_in_use.clone();
-                        if in_use.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&requested)) {
+                        let in_use = state.lock().unwrap().nicks_in_use.clone();
+                        if in_use.iter().any(|n| n.eq_ignore_ascii_case(&requested)) {
                             let _ = send(&mut write, &format!(":server 433 * {requested} :Nickname is already in use")).await;
                         } else {
                             nick = requested;
@@ -432,8 +438,14 @@ async fn handle_connection(stream: BoxStream, state: Arc<Mutex<ServerState>>) {
                     }
                     "JOIN" => {
                         let channel = parsed.param(0).unwrap_or("").to_owned();
-                        state.lock().unwrap().joined.insert(channel.clone());
-                        let _ = send(&mut write, &format!(":{nick}!u@h JOIN {channel}")).await;
+                        let echo = {
+                            let mut s = state.lock().unwrap();
+                            s.joined.insert(channel.clone());
+                            !s.skip_join_echo
+                        };
+                        if echo {
+                            let _ = send(&mut write, &format!(":{nick}!u@h JOIN {channel}")).await;
+                        }
                         let _ = send(&mut write, &format!(":server 353 {nick} = {channel} :{nick} @alice")).await;
                         let _ = send(&mut write, &format!(":server 366 {nick} {channel} :End of /NAMES list")).await;
                     }
@@ -482,6 +494,10 @@ async fn handle_connection(stream: BoxStream, state: Arc<Mutex<ServerState>>) {
                                 };
                                 let batch_id = format!("hist{}", state.lock().unwrap().connections);
                                 let _ = send(&mut write, &format!(":server BATCH +{batch_id} chathistory {channel}")).await;
+                                let extras = state.lock().unwrap().history_extra.clone();
+                                for extra in extras {
+                                    let _ = send(&mut write, &extra.replace("{batch}", &batch_id)).await;
+                                }
                                 for message in messages {
                                     let account = message
                                         .account
@@ -509,8 +525,14 @@ async fn handle_connection(stream: BoxStream, state: Arc<Mutex<ServerState>>) {
                 }
                 if cap_end && !registered && !nick.is_empty() && !user.is_empty() {
                     registered = true;
-                    state.lock().unwrap().registered_nick = Some(nick.clone());
-                    let case_mapping = state.lock().unwrap().case_mapping.clone();
+                    let (case_mapping, notice) = {
+                        let mut s = state.lock().unwrap();
+                        s.registered_nick = Some(nick.clone());
+                        (s.case_mapping.clone(), s.early_notice.take())
+                    };
+                    if let Some(notice) = notice {
+                        let _ = send(&mut write, &notice).await;
+                    }
                     let _ = send(&mut write, &format!(":server 001 {nick} :Welcome to the fixture")).await;
                     let _ = send(&mut write, &format!(":server 005 {nick} CASEMAPPING={case_mapping} CHANTYPES=# PREFIX=(ov)@+ LINELEN=512 :are supported")).await;
                     let _ = send(&mut write, &format!(":server 376 {nick} :End of /MOTD")).await;
@@ -1242,7 +1264,7 @@ async fn nickserv_negative_and_ambiguous_notices_fail_closed() {
 async fn nick_fallback_casemapping_and_membership_updates() {
     let root = tempfile::tempdir().unwrap();
     let fixture = Fixture::start(|state| {
-        state.nick_in_use = Some("mercury".into());
+        state.nicks_in_use = ["mercury".into()].into_iter().collect();
         state.alt_nick = Some("mercury_".into());
     })
     .await;
@@ -1971,4 +1993,369 @@ async fn quit_and_logout_invalidate_nick_identity_before_reuse() {
     assert_eq!(sends[1].text, "answer done");
     assert_eq!(model.requests().len(), 2);
     gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn whois_end_resolves_pending_probe() {
+    let connection = test_connection(Default::default());
+    let (sender, receiver) = oneshot::channel();
+    lock(&connection.shared)
+        .whois
+        .insert("alice".into(), sender);
+    let line = parse_line(":server 318 mercury alice :End of /WHOIS list").unwrap();
+    crate::client::handle_whois_end(&connection, &line);
+    assert_eq!(receiver.await.unwrap(), None);
+    assert!(lock(&connection.shared).whois.is_empty());
+}
+
+#[tokio::test]
+async fn registration_learns_isupport_before_nickserv_notice() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start_tls(|state| {
+        state.nickserv = Some(("alice".into(), "fixture-secret".into()));
+        state.case_mapping = "ascii".into();
+        state.early_notice = Some(
+            ":NickServ!service@server NOTICE mercury :You are now identified for alice".into(),
+        );
+    })
+    .await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let mut settings = tls_settings(fixture.port(), fixture.ca().unwrap());
+    settings["auth"] = json!("nickserv");
+    settings["nickserv_account"] = json!("alice");
+    dispatch(
+        &gateway,
+        "messaging.profile.irc.create",
+        &json!({"name": "irc-isup", "settings": settings, "enabled": true}),
+        true,
+    )
+    .await
+    .unwrap();
+    let lease = gateway
+        .begin_adapter_enrollment("irc-isup", Duration::from_secs(60))
+        .await
+        .unwrap();
+    gateway
+        .complete_adapter_enrollment(
+            "irc-isup",
+            &lease.id,
+            EnrollmentCredential::new("fixture-secret".into()).unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = wait_ready(&gateway, "irc-isup").await;
+    assert_eq!(
+        status["verification"]["irc-isup"]["casemapping"],
+        "ascii"
+    );
+    assert!(
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .nickserv_identifies
+            .iter()
+            .any(|line| line == "IDENTIFY alice fixture-secret"),
+        "registration must still identify after the early notice"
+    );
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn alt_nick_exhaustion_stops_the_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start(|state| {
+        state.nicks_in_use = ["mercury".into(), "mercury2".into()].into_iter().collect();
+    })
+    .await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let mut settings = plaintext_settings(fixture.port());
+    settings["alt_nicks"] = json!(["mercury2"]);
+    configure(&gateway, "irc-alts", settings).await;
+    wait_status(&gateway, |status| {
+        status["connections"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["name"] == "irc-alts" && row["health"] == "configuration"))
+    })
+    .await;
+    assert!(
+        fixture
+            .received()
+            .iter()
+            .filter(|line| line.starts_with("NICK"))
+            .count()
+            <= 2,
+        "alt nick retries must advance the index: {:?}",
+        fixture.received()
+    );
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn account_lines_update_identity_and_reconnect_on_self_change() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start(|_| {}).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "irc-acct", plaintext_settings(fixture.port())).await;
+    wait_ready(&gateway, "irc-acct").await;
+
+    fixture.push(":mercury!u@h ACCOUNT *");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(fixture.connections(), 1, "clearing an unset account is a no-op");
+
+    fixture.push(":mercury!u@h ACCOUNT staff");
+    fixture.wait_connections(2).await;
+
+    fixture.push(":alice!u@h ACCOUNT alice");
+    fixture.push("@msgid=a1 :alice!u@h PRIVMSG mercury :tagged");
+    let sends = wait_sends(&fixture, 1).await;
+    assert_eq!(sends[0].text, "answer tagged");
+    assert!(
+        fixture.whois_requests().is_empty(),
+        "account-notify must satisfy the lookup without WHOIS"
+    );
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn free_channel_replies_to_unaddressed_chatter() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start(|_| {}).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "irc-free", plaintext_settings(fixture.port())).await;
+    wait_ready(&gateway, "irc-free").await;
+    fixture.push("@account=alice;msgid=f1 :alice!u@h PRIVMSG #mercury :unaddressed chatter");
+    let sends = wait_sends(&fixture, 1).await;
+    assert_eq!(sends[0].target, "#mercury");
+    assert_eq!(sends[0].text, "answer unaddressed chatter");
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn error_and_auth_numerics_drive_reconnects() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start(|_| {}).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "irc-err", plaintext_settings(fixture.port())).await;
+    wait_ready(&gateway, "irc-err").await;
+
+    fixture.push(":server ERROR :closing");
+    fixture.wait_connections(2).await;
+    fixture.push(":server 904 mercury :SASL authentication failed");
+    fixture.wait_connections(3).await;
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn cap_notify_drops_removed_capabilities() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start(|_| {}).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "irc-caps", plaintext_settings(fixture.port())).await;
+    let status = wait_ready(&gateway, "irc-caps").await;
+    assert!(
+        status["verification"]["irc-caps"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("multi-prefix"))
+    );
+
+    fixture.push(":server CAP mercury DEL :multi-prefix");
+    wait_status(&gateway, |status| {
+        status["verification"]["irc-caps"]["capabilities"]
+            .as_array()
+            .is_some_and(|caps| !caps.contains(&json!("multi-prefix")))
+    })
+    .await;
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn rate_limit_numeric_defers_sends() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start(|_| {}).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "irc-slow", plaintext_settings(fixture.port())).await;
+    wait_ready(&gateway, "irc-slow").await;
+
+    fixture.push(":server 439 mercury :Please wait");
+    fixture.push("@account=alice;msgid=r1 :alice!u@h PRIVMSG mercury :later");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        fixture.sends().is_empty(),
+        "439 must defer outbound sends"
+    );
+    let sends = wait_sends(&fixture, 1).await;
+    assert_eq!(sends[0].text, "answer later");
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn names_end_confirms_join_without_self_echo() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start(|state| {
+        state.skip_join_echo = true;
+    })
+    .await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "irc-names", plaintext_settings(fixture.port())).await;
+    let status = wait_ready(&gateway, "irc-names").await;
+    assert_eq!(
+        status["verification"]["irc-names"]["channels"]["#mercury"],
+        true,
+        "366 must confirm the join when the server skips the echo"
+    );
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn extended_join_records_the_sender_account() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start(|_| {}).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "irc-ext", plaintext_settings(fixture.port())).await;
+    wait_ready(&gateway, "irc-ext").await;
+
+    fixture.push(":alice!u@h JOIN #mercury alice :Alice");
+    fixture.push("@msgid=e1 :alice!u@h PRIVMSG mercury :joined");
+    let sends = wait_sends(&fixture, 1).await;
+    assert_eq!(sends[0].text, "answer joined");
+    assert!(
+        fixture.whois_requests().is_empty(),
+        "extended-join must satisfy the account without WHOIS"
+    );
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn stop_and_steer_controls_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start(|_| {}).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "irc-ctl", plaintext_settings(fixture.port())).await;
+    wait_ready(&gateway, "irc-ctl").await;
+
+    fixture.push("@account=alice;msgid=sw1 :alice!u@h PRIVMSG #mercury :mercury: steer wait");
+    wait_turns(&model, 1).await;
+
+    fixture.push("@account=alice;msgid=steerx :alice!u@h PRIVMSG #mercury :mercury: /steer");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let status = gateway.messaging_status().await.unwrap();
+    assert!(
+        status["input"]
+            .as_array()
+            .is_some_and(|rows| !rows.iter().any(|row| row["id"] == "irc:fixture:steerx")),
+        "a bare /steer must be ignored: {status}"
+    );
+
+    fixture.push("@account=alice;msgid=steerg :alice!u@h PRIVMSG #mercury :mercury: /steer go");
+    wait_status(&gateway, |status| {
+        status["input"]
+            .as_array()
+            .is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row["id"] == "irc:fixture:steerg" && row["reason"] == "applied")
+            })
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        model.requests().len(),
+        1,
+        "steer must wait for the running turn instead of pre-empting it"
+    );
+    model.release_waiting_turn();
+    wait_turns(&model, 2).await;
+
+    fixture.push("@account=alice;msgid=holdm :alice!u@h PRIVMSG #mercury :mercury: hold");
+    wait_turns(&model, 3).await;
+    fixture.push("@account=alice;msgid=stopm :alice!u@h PRIVMSG #mercury :mercury: /stop");
+    let status = wait_status(&gateway, |status| {
+        status["input"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["id"] == "irc:fixture:stopm" && row["reason"] == "applied")
+        })
+    })
+    .await;
+    assert_eq!(input_row(&status, "irc:fixture:holdm")["state"], "done");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        model.requests().len(),
+        3,
+        "interrupt must abort the turn instead of queueing a new request"
+    );
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn history_batch_ignores_cached_accounts() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start(|state| {
+        state.history = vec![
+            HistoryMessage {
+                msgid: "h1".into(),
+                nick: "alice".into(),
+                account: Some("alice".into()),
+                text: "mercury: tagged".into(),
+            },
+            HistoryMessage {
+                msgid: "h2".into(),
+                nick: "alice".into(),
+                account: None,
+                text: "mercury: untagged".into(),
+            },
+        ];
+        state.history_extra = vec!["@batch={batch} :alice!u@h ACCOUNT alice".into()];
+    })
+    .await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "irc-hist", plaintext_settings(fixture.port())).await;
+    wait_ready(&gateway, "irc-hist").await;
+    fixture.push("@account=alice;msgid=h1 :alice!u@h PRIVMSG #mercury :mercury: tagged");
+    let sends = wait_sends(&fixture, 1).await;
+    assert_eq!(sends[0].text, "answer tagged");
+    wait_status(&gateway, |status| {
+        status["input"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["id"] == "irc:fixture:h1" && row["state"] == "done")
+        })
+    })
+    .await;
+    gateway.shutdown().await.unwrap();
+
+    let resumed = model.gateway(root.path(), vec![]).await;
+    wait_ready(&resumed, "irc-hist").await;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while fixture
+            .history_requests()
+            .iter()
+            .all(|request| !request.contains("AFTER #mercury msgid=h1"))
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("history repair request");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let status = resumed.messaging_status().await.unwrap();
+    assert!(
+        status["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["id"] != "irc:fixture:h2"),
+        "batch lines must not borrow live account cache: {status}"
+    );
+    resumed.shutdown().await.unwrap();
 }
