@@ -70,6 +70,26 @@ fn named_profile_scope_bytes_are_stable_after_setup() {
 }
 
 #[test]
+fn reopening_a_profile_reads_the_catalog_once() {
+    let temporary = tempfile::tempdir().unwrap();
+    let library = Library::open(temporary.path()).unwrap();
+    for index in 0..16 {
+        library
+            .create_session(None, Some(&format!("Saved {index}")))
+            .unwrap();
+    }
+    drop(library);
+    catalog_snapshot::CATALOG_READS.set(0);
+    let reopened = Library::open(temporary.path()).unwrap();
+    assert_eq!(
+        catalog_snapshot::CATALOG_READS.replace(0),
+        1,
+        "opening a profile reopened the catalog"
+    );
+    assert_eq!(reopened.sessions(None).unwrap().len(), 16);
+}
+
+#[test]
 fn native_catalog_persists_workspace_selection_titles_and_distinct_histories() {
     let temporary = tempfile::tempdir().unwrap();
     let workspace = temporary.path().join("project");
