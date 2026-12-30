@@ -6,9 +6,9 @@ publish = false
 
 [features]
 ui-test = ["desktop", "mercury-desktop/ui-test"]
-gateway = ["dep:mercury-gateway"]
+gateway = ["dep:mercury-gateway", "dep:mercury-cliproxyapi-plugin", "dep:anyhow"]
 video-frames = ["desktop", "mercury-desktop/video-frames"]
-desktop = ["dep:mercury-desktop"]
+desktop = ["dep:mercury-desktop", "dep:mercury-cliproxyapi-plugin"]
 pdf-pages = ["desktop", "mercury-desktop/pdf-pages"]
 image-generation = ["desktop", "mercury-desktop/image-generation"]
 embedded-herdr = ["desktop", "mercury-desktop/embedded-herdr"]
@@ -28,8 +28,8 @@ name = "gateway"
 required-features = ["gateway"]
 
 [dependencies]
-anyhow.workspace = true
-mercury-cliproxyapi-plugin = { path = "../cliproxyapi" }
+anyhow = { workspace = true, optional = true }
+mercury-cliproxyapi-plugin = { path = "../cliproxyapi", optional = true }
 mercury-gateway = { path = "../../gateway", optional = true }
 mercury-desktop = { path = "../../desktop", optional = true }
 
