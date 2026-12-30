@@ -584,10 +584,11 @@ async fn recovery_identifies_python_work_without_decoding_unrelated_transcripts(
 
     lock(&gateway.shared.python_memory.pending).clear();
     gateway.shared.recover_python_work().unwrap();
-    let pending_ids = lock(&gateway.shared.python_memory.pending);
-    assert!(pending_ids.contains(&pending.id), "{pending_ids:?}");
-    assert!(!pending_ids.contains(&unrelated.id), "{pending_ids:?}");
-    assert!(!pending_ids.contains(&damaged.id), "{pending_ids:?}");
-    drop(pending_ids);
+    {
+        let pending_ids = lock(&gateway.shared.python_memory.pending);
+        assert!(pending_ids.contains(&pending.id), "{pending_ids:?}");
+        assert!(!pending_ids.contains(&unrelated.id), "{pending_ids:?}");
+        assert!(!pending_ids.contains(&damaged.id), "{pending_ids:?}");
+    }
     gateway.shutdown().await.unwrap();
 }
