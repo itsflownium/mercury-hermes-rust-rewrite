@@ -34,7 +34,7 @@ test -x "$host"
 bridge="$app/Contents/Resources/whatsapp-bridge"
 modules="$bridge/node_modules"
 bridge_source="$root/crates/plugins/whatsapp/bridge"
-for asset in bridge.mjs package.json package-lock.json; do
+for asset in bridge.mjs package.json bun.lock; do
     cmp "$bridge/$asset" "$bridge_source/$asset"
 done
 test -f "$modules/@whiskeysockets/baileys/package.json" || {
