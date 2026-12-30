@@ -89,9 +89,6 @@ issue for more details and possible workarounds.
  */
 use std::collections::HashMap;
 
-#[cfg(not(feature = "async-secret-service"))]
-use dbus_secret_service::{Collection, EncryptionType, Error, Item, SecretService};
-#[cfg(feature = "async-secret-service")]
 use secret_service::{
     blocking::{Collection, Item, SecretService},
     EncryptionType, Error,
@@ -845,9 +842,6 @@ mod tests {
     }
 
     fn delete_collection(name: &str) {
-        #[cfg(not(feature = "async-secret-service"))]
-        use dbus_secret_service::{EncryptionType, SecretService};
-        #[cfg(feature = "async-secret-service")]
         use secret_service::{blocking::SecretService, EncryptionType};
 
         let ss =
@@ -857,9 +851,6 @@ mod tests {
     }
 
     fn create_v1_entry(name: &str, password: &str) {
-        #[cfg(not(feature = "async-secret-service"))]
-        use dbus_secret_service::{EncryptionType, SecretService};
-        #[cfg(feature = "async-secret-service")]
         use secret_service::{blocking::SecretService, EncryptionType};
 
         let cred = SsCredential::new_with_no_target(name, name)

@@ -360,30 +360,11 @@ impl Config {
             .clone()
     }
 
-    /// Ensures a global disposer has been set, initializing one if not.
-    // Only the serenity and twilight managers call this; Mercury builds the driver without them.
-    #[cfg(any(feature = "serenity", feature = "twilight"))]
-    #[must_use]
-    pub(crate) fn initialise_disposer(self) -> Self {
-        if self.disposer.is_some() {
-            self
-        } else {
-            self.disposer(DisposalThread::run())
-        }
-    }
-
     /// This is used to prevent changes which would invalidate the current session.
     pub(crate) fn make_safe(&mut self, previous: &Config, connected: bool) {
         if connected {
             self.crypto_mode = previous.crypto_mode;
         }
-    }
-}
-
-#[cfg(not(feature = "driver"))]
-impl Config {
-    pub(crate) fn initialise_disposer(self) -> Self {
-        self
     }
 }
 

@@ -115,11 +115,6 @@ impl From<&WsError> for DisconnectReason {
                 CloseCode::Library(l) => VoiceCloseCode::from_u16(l),
                 _ => None,
             },
-            #[cfg(feature = "tws")]
-            WsError::WsClosed(Some(code)) => match (*code).into() {
-                code @ 4000..=4999_u16 => VoiceCloseCode::from_u16(code),
-                _ => None,
-            },
             _ => None,
         })
     }

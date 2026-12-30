@@ -1,14 +1,8 @@
 //! Driver and gateway error handling.
 
-#[cfg(feature = "serenity")]
-use futures::channel::mpsc::TrySendError;
 pub use serde_json::Error as JsonError;
-#[cfg(feature = "serenity")]
-use serenity::gateway::ShardRunnerMessage;
 #[cfg(feature = "gateway")]
 use std::{error::Error, fmt};
-#[cfg(feature = "twilight")]
-use twilight_gateway::error::ChannelError;
 
 #[cfg(feature = "gateway")]
 #[derive(Debug)]
@@ -43,12 +37,6 @@ pub enum JoinError {
     /// *Users should `leave` the server on the gateway before
     /// re-attempting connection.*
     Driver(ConnectionError),
-    #[cfg(feature = "serenity")]
-    /// Serenity-specific WebSocket send error.
-    Serenity(Box<TrySendError<ShardRunnerMessage>>),
-    #[cfg(feature = "twilight")]
-    /// Twilight-specific WebSocket send error when a message fails to send over websocket.
-    Twilight(ChannelError),
 }
 
 #[cfg(feature = "gateway")]
@@ -87,10 +75,6 @@ impl fmt::Display for JoinError {
             JoinError::TimedOut => write!(f, "gateway response from Discord timed out"),
             #[cfg(feature = "driver")]
             JoinError::Driver(_) => write!(f, "establishing connection failed"),
-            #[cfg(feature = "serenity")]
-            JoinError::Serenity(e) => e.fmt(f),
-            #[cfg(feature = "twilight")]
-            JoinError::Twilight(e) => e.fmt(f),
         }
     }
 }
@@ -105,25 +89,7 @@ impl Error for JoinError {
             JoinError::TimedOut => None,
             #[cfg(feature = "driver")]
             JoinError::Driver(e) => Some(e),
-            #[cfg(feature = "serenity")]
-            JoinError::Serenity(e) => e.source(),
-            #[cfg(feature = "twilight")]
-            JoinError::Twilight(e) => e.source(),
         }
-    }
-}
-
-#[cfg(all(feature = "serenity", feature = "gateway"))]
-impl From<Box<TrySendError<ShardRunnerMessage>>> for JoinError {
-    fn from(e: Box<TrySendError<ShardRunnerMessage>>) -> Self {
-        JoinError::Serenity(e)
-    }
-}
-
-#[cfg(all(feature = "twilight", feature = "gateway"))]
-impl From<ChannelError> for JoinError {
-    fn from(e: ChannelError) -> Self {
-        JoinError::Twilight(e)
     }
 }
 
