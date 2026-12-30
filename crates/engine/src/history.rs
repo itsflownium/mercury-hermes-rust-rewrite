@@ -238,7 +238,7 @@ pub fn saved_authority(dir: &Path) -> Result<Option<Value>> {
 /// Reads saved gateway state for conversations in one profile through one database connection.
 pub struct AuthorityReader {
     root: PathBuf,
-    db: Option<Option<rusqlite::Connection>>,
+    db: Option<rusqlite::Connection>,
 }
 
 impl AuthorityReader {
@@ -248,9 +248,9 @@ impl AuthorityReader {
 
     fn database(&mut self) -> Result<Option<&mut rusqlite::Connection>> {
         if self.db.is_none() {
-            self.db = Some(db::open_existing(&self.root)?);
+            self.db = db::open_existing(&self.root)?;
         }
-        Ok(self.db.as_mut().and_then(Option::as_mut))
+        Ok(self.db.as_mut())
     }
 
     /// The conversation's saved gateway state, without decoding its transcript or prompt snapshots.
@@ -1217,6 +1217,18 @@ mod storage_tests {
         let stale = Checkpoint { revision: 1, index: 0, turn: running("stale") };
         fs::write(dir.join(LEGACY_CHECKPOINT), serde_json::to_vec(&stale).unwrap()).unwrap();
         assert_eq!(Store::open(&dir).unwrap().1, history);
+    }
+
+    #[test]
+    fn authority_reader_finds_database_created_after_first_lookup() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("sessions/new");
+        let mut reader = AuthorityReader::open(root.path());
+        assert_eq!(reader.read(&dir).unwrap(), None);
+        let (store, history) = Store::open(&dir).unwrap();
+        let authority = json!({"version":1, "receipts":[{"id":"later","status":"queued"}]});
+        store.commit(Some(&history), &authority).unwrap();
+        assert_eq!(reader.read(&dir).unwrap(), Some(authority));
     }
 
     #[test]
