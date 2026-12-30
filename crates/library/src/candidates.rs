@@ -64,7 +64,6 @@ impl Library {
             sessions.push(record);
         }
         let catalog = Catalog {
-            version: head.version,
             projects,
             sessions,
             pinned_order: head.pinned_order,

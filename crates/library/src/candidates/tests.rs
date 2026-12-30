@@ -19,7 +19,7 @@ fn scoped_sessions_match_the_list_and_skip_unrelated_catalog_work() {
     let pinned_second = library.create_session(Some(&project.id), Some("Pinned second")).unwrap();
     library.set_pinned(&pinned_first.id, true).unwrap();
     library.set_pinned(&pinned_second.id, true).unwrap();
-    library.move_pinned(&pinned_second.id, Some(&pinned_first.id)).unwrap();
+    library.move_pinned(&pinned_first.id, Some(&pinned_second.id)).unwrap();
     let archived = library.create_session(Some(&project.id), Some("Archived")).unwrap();
     library.set_archived(&archived.id, true).unwrap();
     let hidden = library.create_session(Some(&project.id), Some("Hidden")).unwrap();
@@ -31,6 +31,11 @@ fn scoped_sessions_match_the_list_and_skip_unrelated_catalog_work() {
             find_session_mut(catalog, &bot_chat.id)?.bot = Some("ada".into());
             find_session_mut(catalog, &other_roster.id)?.roster_audience =
                 Some(RosterAudience::Group { group_id: "group-1".into() });
+            // Pin order [first, second] must beat recency [second, first].
+            find_session_mut(catalog, &pinned_first.id)?.last_active =
+                Some("2999-01-01T00:00:00Z".into());
+            find_session_mut(catalog, &pinned_second.id)?.last_active =
+                Some("2999-01-02T00:00:00Z".into());
             Ok(())
         })
         .unwrap();
@@ -62,7 +67,7 @@ fn scoped_sessions_match_the_list_and_skip_unrelated_catalog_work() {
         .collect();
     assert_eq!(expected.len(), 5, "origin, first, second and both pins stay in scope");
     let expected_pins: Vec<&str> = expected[..2].iter().map(|row| row.id.as_str()).collect();
-    assert_eq!(expected_pins, [pinned_second.id.as_str(), pinned_first.id.as_str()]);
+    assert_eq!(expected_pins, [pinned_first.id.as_str(), pinned_second.id.as_str()]);
     assert!(library.authority_sessions().unwrap().len() > 100);
 
     reset_catalog_read_count(library.root());
