@@ -410,6 +410,8 @@ async fn revoked_access_token_stops_the_connection_until_reauthorization() {
     fixture.set_token("replacement-token");
     let status = wait_status(&gateway, |status| {
         status["verification"]["matrix-revoked"]["last_refusal"] == "credentials"
+            && status["connections"][0]["health"] == "credentials"
+            && status["verification"]["matrix-revoked"]["ready"] == false
     })
     .await;
     assert_eq!(status["connections"][0]["health"], "credentials");
