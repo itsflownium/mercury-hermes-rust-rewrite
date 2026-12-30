@@ -1,4 +1,6 @@
-use mercury_engine::plugins::{self, PluginSource, ProvenanceState, updates};
+use mercury_engine::plugins::{
+    PluginSource, ProvenanceState, installed, provenance_status, updates,
+};
 use mercury_gateway_core::stock_plugins::MeetingPackageStatus;
 use std::path::Path;
 
@@ -44,7 +46,7 @@ pub(super) fn status(root: &Path) -> MeetingPackageStatus {
     let Ok(source) = PluginSource::from_catalog(&row.entry) else {
         return make(false, false, false, None, "catalog package pin is invalid");
     };
-    let packages = match plugins::installed(root) {
+    let packages = match installed(root) {
         Ok(packages) => packages,
         Err(_) => {
             return make(
@@ -82,7 +84,7 @@ pub(super) fn status(root: &Path) -> MeetingPackageStatus {
         .as_ref()
         .map(|provenance| &provenance.source)
         != Some(&source)
-        || plugins::provenance_status(root, &package).state != ProvenanceState::Trusted
+        || provenance_status(root, &package).state != ProvenanceState::Trusted
     {
         return make(
             false,

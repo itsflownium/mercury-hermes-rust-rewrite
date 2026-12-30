@@ -1,22 +1,11 @@
+use super::{Meetings, RpcError, RpcResult};
 use super::{
-    METHODS, package_status,
+    package_status,
     store::{self, JobRecord},
 };
-use crate::{Peer, RpcError, RpcResult, Shared, stock_plugins::MeetingPackageStatus};
+use crate::stock_plugins::MeetingPackageStatus;
 use serde_json::{Value, json};
-use std::{path::Path, sync::Arc};
-
-fn require_owner(peer: &Peer) -> Result<(), RpcError> {
-    if peer.canonical && peer.local_native && !peer.scoped() && peer.member.is_none() {
-        Ok(())
-    } else {
-        Err(RpcError::new(
-            4403,
-            "permission_denied",
-            "Private profile owner required",
-        ))
-    }
-}
+use std::path::Path;
 
 fn required_text(params: &Value, key: &str, label: &'static str) -> Result<String, RpcError> {
     let value = params
@@ -123,18 +112,11 @@ fn job_value(job: &JobRecord, delivery: Option<store::DeliveryRecord>) -> Value 
     })
 }
 
-pub(super) async fn handle(
-    shared: &Arc<Shared>,
-    method: &str,
-    params: &Value,
-    peer: &Peer,
-) -> RpcResult {
-    require_owner(peer)?;
+pub(super) fn handle(root: &Path, meetings: &Meetings, method: &str, params: &Value) -> RpcResult {
     if !params.is_object() {
         return Err(RpcError::invalid("params must be an object"));
     }
-    let root = shared.library.root();
-    let plugin = shared.meetings.plugin;
+    let plugin = meetings.plugin;
     match method {
         "meetings.status" => Ok(status_value(root, plugin)),
         "meetings.configure" => {
@@ -163,40 +145,10 @@ pub(super) async fn handle(
                 ));
             }
             store::save_settings(root, &normalized).map_err(RpcError::internal)?;
-            shared.meetings.wake();
+            meetings.wake();
             Ok(status_value(root, Some(plugin)))
         }
-        "meetings.register_subscription" => {
-            let plugin =
-                plugin.ok_or_else(|| RpcError::invalid("Teams meetings plugin is unavailable"))?;
-            let package = package_status(plugin, root);
-            if !package.active {
-                return Err(RpcError::invalid(format!(
-                    "Teams meeting catalog package is inactive: {}",
-                    package.reason
-                )));
-            }
-            let settings = store::load_settings(root)
-                .map_err(RpcError::internal)?
-                .ok_or_else(|| {
-                    RpcError::invalid("Configure Teams meetings before registering a subscription")
-                })?;
-            let policy = (plugin.policy)(&settings).map_err(|message| {
-                RpcError::invalid(format!("Invalid Teams meetings settings: {message}"))
-            })?;
-            let subscription_id = required_text(params, "subscription_id", "subscription_id")?;
-            let resource = required_text(params, "resource", "resource")?;
-            if let Some(tenant_id) = params.get("tenant_id").and_then(Value::as_str)
-                && tenant_id.trim() != policy.tenant_id
-            {
-                return Err(RpcError::invalid(
-                    "Subscription tenant must match the authorized Graph tenant",
-                ));
-            }
-            store::register_subscription(root, &subscription_id, &policy.tenant_id, &resource)
-                .map_err(RpcError::internal)?;
-            Ok(status_value(root, Some(plugin)))
-        }
+        "meetings.register_subscription" => register_subscription(root, plugin, params),
         "meetings.revoke_subscription" => {
             let subscription_id = required_text(params, "subscription_id", "subscription_id")?;
             let revoked =
@@ -204,38 +156,74 @@ pub(super) async fn handle(
             if !revoked {
                 return Err(RpcError::invalid("Unknown meeting subscription"));
             }
-            shared.meetings.wake();
+            meetings.wake();
             Ok(status_value(root, plugin))
         }
-        "meetings.jobs" => {
-            if let Some(job_id) = params.get("job_id") {
-                let job_id = job_id
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| RpcError::invalid("job_id must be a non-empty string"))?;
-                let job = store::job(root, job_id)
-                    .map_err(RpcError::internal)?
-                    .ok_or_else(|| RpcError::invalid("Unknown meeting job"))?;
-                let delivery = store::delivery_for_job(root, job_id).map_err(RpcError::internal)?;
-                return Ok(json!({"job": job_value(&job, delivery)}));
-            }
-            let limit = params
-                .get("limit")
-                .and_then(Value::as_u64)
-                .unwrap_or(100)
-                .min(500) as usize;
-            let jobs = store::list_jobs(root, limit).map_err(RpcError::internal)?;
-            let rows: Vec<Value> = jobs
-                .iter()
-                .map(|job| {
-                    let delivery = store::delivery_for_job(root, &job.job_id).ok().flatten();
-                    job_value(job, delivery)
-                })
-                .collect();
-            Ok(json!({"jobs": rows}))
-        }
-        _ if METHODS.contains(&method) => Err(RpcError::invalid("Unsupported meetings method")),
+        "meetings.jobs" => jobs(root, params),
         _ => Err(RpcError::invalid("Unsupported meetings method")),
     }
+}
+
+fn register_subscription(
+    root: &Path,
+    plugin: Option<crate::stock_plugins::TeamsMeetingsPlugin>,
+    params: &Value,
+) -> RpcResult {
+    let plugin = plugin.ok_or_else(|| RpcError::invalid("Teams meetings plugin is unavailable"))?;
+    let package = package_status(plugin, root);
+    if !package.active {
+        return Err(RpcError::invalid(format!(
+            "Teams meeting catalog package is inactive: {}",
+            package.reason
+        )));
+    }
+    let settings = store::load_settings(root)
+        .map_err(RpcError::internal)?
+        .ok_or_else(|| {
+            RpcError::invalid("Configure Teams meetings before registering a subscription")
+        })?;
+    let policy = (plugin.policy)(&settings).map_err(|message| {
+        RpcError::invalid(format!("Invalid Teams meetings settings: {message}"))
+    })?;
+    let subscription_id = required_text(params, "subscription_id", "subscription_id")?;
+    let resource = required_text(params, "resource", "resource")?;
+    if let Some(tenant_id) = params.get("tenant_id").and_then(Value::as_str)
+        && tenant_id.trim() != policy.tenant_id
+    {
+        return Err(RpcError::invalid(
+            "Subscription tenant must match the authorized Graph tenant",
+        ));
+    }
+    store::register_subscription(root, &subscription_id, &policy.tenant_id, &resource)
+        .map_err(RpcError::internal)?;
+    Ok(status_value(root, Some(plugin)))
+}
+
+fn jobs(root: &Path, params: &Value) -> RpcResult {
+    if let Some(job_id) = params.get("job_id") {
+        let job_id = job_id
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| RpcError::invalid("job_id must be a non-empty string"))?;
+        let job = store::job(root, job_id)
+            .map_err(RpcError::internal)?
+            .ok_or_else(|| RpcError::invalid("Unknown meeting job"))?;
+        let delivery = store::delivery_for_job(root, job_id).map_err(RpcError::internal)?;
+        return Ok(json!({"job": job_value(&job, delivery)}));
+    }
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(100)
+        .min(500) as usize;
+    let jobs = store::list_jobs(root, limit).map_err(RpcError::internal)?;
+    let rows: Vec<Value> = jobs
+        .iter()
+        .map(|job| {
+            let delivery = store::delivery_for_job(root, &job.job_id).ok().flatten();
+            job_value(job, delivery)
+        })
+        .collect();
+    Ok(json!({"jobs": rows}))
 }

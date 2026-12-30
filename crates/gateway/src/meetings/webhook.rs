@@ -1,16 +1,13 @@
+use super::Meetings;
 use super::store::{self, AdmissionError};
-use crate::{
-    Shared,
-    stock_plugins::{MeetingPolicy, MeetingRejectionKind, TeamsMeetingsPlugin},
-};
+use crate::stock_plugins::{MeetingPolicy, MeetingRejectionKind, TeamsMeetingsPlugin};
 use axum::{
     body::Bytes,
-    extract::{Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::Value;
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, path::Path};
 
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_VALIDATION_TOKEN: usize = 1024;
@@ -21,9 +18,8 @@ struct Active {
     policy: MeetingPolicy,
 }
 
-fn active(shared: &Shared) -> Option<Active> {
-    let plugin = shared.meetings.plugin?;
-    let root = shared.library.root();
+fn active(root: &Path, meetings: &Meetings) -> Option<Active> {
+    let plugin = meetings.plugin?;
     if !(plugin.package)(root).active {
         return None;
     }
@@ -40,11 +36,12 @@ fn plain(status: StatusCode, message: &'static str) -> Response {
     (status, message).into_response()
 }
 
-pub(crate) async fn validation(
-    State(shared): State<Arc<Shared>>,
-    Query(query): Query<HashMap<String, String>>,
+pub(super) fn validation(
+    root: &Path,
+    meetings: &Meetings,
+    query: HashMap<String, String>,
 ) -> Response {
-    if active(&shared).is_none() {
+    if active(root, meetings).is_none() {
         return plain(StatusCode::NOT_FOUND, "meeting integration inactive");
     }
     let Some(token) = query
@@ -64,15 +61,16 @@ pub(crate) async fn validation(
         .into_response()
 }
 
-pub(crate) async fn notification(
-    State(shared): State<Arc<Shared>>,
-    Query(query): Query<HashMap<String, String>>,
+pub(super) fn notification(
+    root: &Path,
+    meetings: &Meetings,
+    query: HashMap<String, String>,
     body: Bytes,
 ) -> Response {
     if body.len() > MAX_BODY {
         return plain(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
     }
-    let Some(active) = active(&shared) else {
+    let Some(active) = active(root, meetings) else {
         return plain(StatusCode::NOT_FOUND, "meeting integration inactive");
     };
     if let Some(token) = query
@@ -115,11 +113,10 @@ pub(crate) async fn notification(
             }
         }
     }
-    let root = shared.library.root();
     match store::admit(root, &active.policy.tenant_id, &notifications) {
         Ok(admitted) => {
             if admitted.iter().any(|entry| !entry.duplicate) {
-                shared.meetings.wake();
+                meetings.wake();
             }
             StatusCode::ACCEPTED.into_response()
         }

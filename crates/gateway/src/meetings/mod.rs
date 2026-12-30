@@ -6,9 +6,14 @@ mod store;
 mod webhook;
 mod worker;
 
-pub(crate) use webhook::{notification as webhook_notification, validation as webhook_validation};
+use axum::{
+    body::Bytes,
+    extract::{Query, State},
+    response::Response,
+};
+use std::collections::HashMap;
 
-use crate::{RpcResult, Shared, stock_plugins::TeamsMeetingsPlugin};
+use crate::{Peer, RpcError, RpcResult, Shared, stock_plugins::TeamsMeetingsPlugin};
 use serde_json::Value;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::AtomicBool;
@@ -66,16 +71,31 @@ pub(super) fn start(shared: Arc<Shared>) {
         return;
     }
     let task_shared = shared.clone();
-    shared.gateway_tasks.spawn(worker::run(task_shared));
+    shared.gateway_tasks.spawn(async move {
+        worker::run(
+            task_shared.library.root(),
+            &task_shared.meetings,
+            &task_shared.shutdown,
+        )
+        .await;
+    });
 }
 
-pub(super) async fn method(
-    shared: &Arc<Shared>,
-    method: &str,
-    params: &Value,
-    peer: &crate::Peer,
-) -> RpcResult {
-    methods::handle(shared, method, params, peer).await
+fn require_owner(peer: &Peer) -> Result<(), RpcError> {
+    if peer.canonical && peer.local_native && !peer.scoped() && peer.member.is_none() {
+        Ok(())
+    } else {
+        Err(RpcError::new(
+            4403,
+            "permission_denied",
+            "Private profile owner required",
+        ))
+    }
+}
+
+pub(super) fn method(shared: &Arc<Shared>, method: &str, params: &Value, peer: &Peer) -> RpcResult {
+    require_owner(peer)?;
+    methods::handle(shared.library.root(), &shared.meetings, method, params)
 }
 
 fn package_status(
@@ -83,4 +103,19 @@ fn package_status(
     root: &Path,
 ) -> crate::stock_plugins::MeetingPackageStatus {
     (plugin.package)(root)
+}
+
+pub(crate) async fn webhook_validation(
+    State(shared): State<Arc<Shared>>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    webhook::validation(shared.library.root(), &shared.meetings, query)
+}
+
+pub(crate) async fn webhook_notification(
+    State(shared): State<Arc<Shared>>,
+    Query(query): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> Response {
+    webhook::notification(shared.library.root(), &shared.meetings, query, body)
 }

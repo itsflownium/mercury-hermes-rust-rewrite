@@ -201,7 +201,10 @@ pub(super) async fn deliver(
                 Ok(response) => response,
                 Err(error) => {
                     return Ok(MeetingDeliveryOutcome::Unknown {
-                        message: format!("Teams incoming webhook request failed: {error}"),
+                        message: format!(
+                            "Teams incoming webhook request failed: {}",
+                            error.without_url()
+                        ),
                     });
                 }
             };

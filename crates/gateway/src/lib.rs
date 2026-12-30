@@ -1524,59 +1524,16 @@ impl Approval {
     }
 }
 
-#[derive(Debug)]
-struct RpcError {
-    code: i64,
-    message: String,
-    data: Value,
-}
-type RpcResult = std::result::Result<Value, RpcError>;
+mod rpc_error;
+use rpc_error::{RpcError, RpcResult};
+
 impl RpcError {
-    fn new(code: i64, reason: &str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-            data: json!({"reason":reason}),
-        }
-    }
-    fn invalid(message: impl Into<String>) -> Self {
-        Self::new(-32602, "invalid_params", message)
-    }
-    fn unsupported(message: impl Into<String>) -> Self {
-        Self::new(4001, "unsupported_control", message)
-    }
-    fn branch(error: anyhow::Error) -> Self {
-        if error.is::<mercury_library::BranchBusy>() {
-            Self::new(4001, "session_busy", error.to_string())
-        } else {
-            Self::internal(error)
-        }
-    }
-    fn internal(error: impl std::fmt::Display) -> Self {
-        Self::new(-32603, "internal_error", error.to_string())
-    }
-    /// A reused request identity whose request changed. The fields are names
-    /// only: a value may be a credential or a private path, and this text is
-    /// both logged and framed to the client.
-    fn conflict(fields: &[String]) -> Self {
-        Self {
-            code: 4001,
-            message: format!(
-                "Creation request identity was reused with different options; changed: {}",
-                fields.join(", ")
-            ),
-            data: json!({"reason":"request_conflict","fields":fields}),
-        }
-    }
     fn fenced(reason: &str, message: &str, view: &View) -> Self {
         Self {
             code: 4001,
             message: message.into(),
             data: json!({"reason":reason,"revision":view.revision,"execution_generation":view.generation}),
         }
-    }
-    fn value(self) -> Value {
-        json!({"code":self.code,"message":self.message,"data":self.data})
     }
 }
 
@@ -2266,6 +2223,17 @@ impl Shared {
         Ok(())
     }
 
+    async fn dispatch_teams(self: &Arc<Self>, method: &str, params: &Value, peer: &Peer) -> Option<RpcResult> {
+        if teams::METHODS.contains(&method) {
+            return Some(self.teams_method(method, params, peer).await);
+        }
+        #[cfg(feature = "teams-meetings")]
+        if meetings::METHODS.contains(&method) {
+            return Some(meetings::method(self, method, params, peer));
+        }
+        None
+    }
+
     async fn dispatch(self: &Arc<Self>, method: &str, params: &Value, peer: &Peer) -> RpcResult {
         let denied = || RpcError::new(4403, "permission_denied", "Permission denied");
         let bound_profile = peer.principal.as_ref()
@@ -2273,14 +2241,8 @@ impl Shared {
         if !bound_profile || !self.allows_method(peer, method) {
             return Err(denied());
         }
-        if teams::METHODS.contains(&method) {
-            return self.teams_method(method, params, peer).await;
-        }
-        #[cfg(feature = "teams-meetings")]
-        {
-            if meetings::METHODS.contains(&method) {
-                return meetings::method(self, method, params, peer).await;
-            }
+        if let Some(result) = self.dispatch_teams(method, params, peer).await {
+            return result;
         }
         let roster = roster_sessions::METHODS.contains(&method);
         if let Some(actor) = peer.member && !roster {
