@@ -1,5 +1,5 @@
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use reqwest::Url;
+use url::Url;
 
 fn escape(output: &mut String, text: &str) {
     for character in text.chars() {
