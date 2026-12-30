@@ -1655,13 +1655,27 @@ async fn projects_rpcs_read_the_catalog_once_per_request() {
     call("projects.discover_repos", json!({})).await.unwrap();
     assert_eq!(reads(&root), 1, "projects.discover_repos");
 
+    let elsewhere = dir.path().join("Elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
     mercury_library::reset_catalog_read_count(&root);
     call(
         "projects.record_repos",
-        json!({"repos":[{"root":site,"label":"Site"}]}),
+        json!({"repos":[{"root":elsewhere,"label":"Side work"}]}),
     )
     .await
     .unwrap();
     assert_eq!(reads(&root), 2, "projects.record_repos writes once and reads once");
+
+    mercury_library::reset_catalog_read_count(&root);
+    let repos = call("projects.discover_repos", json!({})).await.unwrap();
+    assert_eq!(reads(&root), 1, "projects.discover_repos after recording");
+    let elsewhere_root = elsewhere.canonicalize().unwrap();
+    assert!(
+        repos["repos"].as_array().unwrap().iter().any(|row| {
+            row["root"].as_str() == Some(elsewhere_root.to_string_lossy().as_ref())
+                && row["label"].as_str() == Some("Side work")
+        }),
+        "a recorded repo outside every project folder comes back from discover_repos"
+    );
     gateway.shutdown().await.unwrap();
 }
