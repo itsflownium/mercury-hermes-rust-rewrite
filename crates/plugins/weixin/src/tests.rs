@@ -592,6 +592,74 @@ fn settings_and_credentials_are_bound_to_the_application_and_api_origin() {
     }
 }
 
+#[tokio::test]
+async fn deny_only_approval_prompt_never_offers_approval() {
+    use mercury_gateway_core::messaging::{
+        Adapter, DeliveryBody, DeliveryIntent, Prompt, Room, RoomKind,
+    };
+    use tokio_util::sync::CancellationToken;
+
+    let fixture = Fixture::start().await;
+    let settings: crate::Settings = serde_json::from_value(json!({
+        "account_id": ACCOUNT,
+        "api_origin": fixture.origin,
+        "cdn_origin": fixture.cdn_origin,
+    }))
+    .unwrap();
+    let (api_origin, cdn_origin) = settings.origins().unwrap();
+    let connection = Arc::new(crate::Connection {
+        api: crate::Api::new(api_origin, cdn_origin, ACCOUNT.into(), TOKEN.into()).unwrap(),
+        settings,
+        status: Arc::new(Mutex::new(Value::Null)),
+    });
+    let adapter = crate::Weixin(connection.clone());
+    let intent = DeliveryIntent {
+        id: "approval-deny-only".into(),
+        room: Room {
+            kind: RoomKind::Direct,
+            chat: ALICE.into(),
+            thread: None,
+        },
+        reply_anchor: None,
+        edit_target: None,
+        body: DeliveryBody::Prompt {
+            action_id: "action-deny-only".into(),
+            prompt: Prompt::Approval {
+                text: "Command shortened and the full command could not be shown here, so only Deny is offered. Review it in the CLI or Desktop app.".into(),
+                allow_session: true,
+                allow_persistent: true,
+                deny_only: true,
+            },
+        },
+    };
+    let parts = adapter.prepare(&intent).expect("deny-only approval prompt");
+    assert_eq!(parts.len(), 1);
+    let DeliveryBody::Reply(message) = &parts[0].body else {
+        panic!("approval prompt must render as text");
+    };
+    assert!(message.text.ends_with("Reply with /deny"));
+    assert!(!message.text.contains("/approve"));
+    let cancel = CancellationToken::new();
+    connection
+        .api
+        .send_message(
+            ALICE,
+            "ctx-deny-only",
+            "wx-approval-deny-only-0",
+            vec![json!({"type": 1, "text_item": {"text": message.text}})],
+            &cancel,
+        )
+        .await
+        .unwrap();
+    let sends = fixture.take_sends();
+    assert_eq!(sends.len(), 1);
+    let posted = sends[0]["msg"]["item_list"][0]["text_item"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(posted.ends_with("Reply with /deny"));
+    assert!(!posted.contains("/approve"));
+}
+
 #[test]
 fn verified_identity_does_not_imply_poll_readiness() {
     use super::{Adapter, AdapterFactory, Api, Connection, Factory, Settings, Weixin};
