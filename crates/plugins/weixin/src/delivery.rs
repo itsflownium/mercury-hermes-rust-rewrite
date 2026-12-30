@@ -3,7 +3,6 @@ use mercury_gateway_core::messaging::{
     DeliveryBody, DeliveryIntent, DeliveryPart, DeliveryResult, Effect, Ingress, Message,
     ModelMenuButton, PreparationFailure, Prompt, RetryScope, SendAttempt,
 };
-use rand::RngCore;
 use serde_json::json;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -126,12 +125,9 @@ async fn upload_item(
     cancel: &CancellationToken,
 ) -> Result<serde_json::Value, ApiError> {
     let media_type = media::media_type_for_name(name);
-    let mut key = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut key);
+    let key = rand::random::<[u8; 16]>();
     let ciphertext = media::encrypt(bytes, &key);
-    let mut filekey_bytes = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut filekey_bytes);
-    let filekey = hex::encode(filekey_bytes);
+    let filekey = hex::encode(rand::random::<[u8; 16]>());
     let target = connection
         .api
         .get_upload_url(

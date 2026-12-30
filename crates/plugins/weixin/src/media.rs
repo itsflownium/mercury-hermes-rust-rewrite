@@ -130,7 +130,7 @@ pub fn encrypt(plaintext: &[u8], key: &[u8; 16]) -> Vec<u8> {
 
 pub fn decrypt(ciphertext: &[u8], key: &str) -> Option<Vec<u8>> {
     let key = decode_key(key)?;
-    if ciphertext.is_empty() || ciphertext.len() % 16 != 0 {
+    if !ciphertext.len().is_multiple_of(16) {
         return None;
     }
     let cipher = Aes128::new_from_slice(&key).ok()?;
@@ -337,11 +337,14 @@ fn hex_keys_are_accepted_but_incomplete_blocks_are_rejected() {
     assert!(strip_padding(vec![17; 32]).is_none());
     assert!(strip_padding(vec![1, 2]).is_none());
     assert_eq!(strip_padding(vec![16; 16]), Some(Vec::new()));
-    let key = [23u8; 16];
+    let key = rand::random::<[u8; 16]>();
     let encoded = hex::encode(key);
     assert_eq!(decode_key(&encoded), Some(key));
     let bytes = encrypt(b"note", &key);
     assert_eq!(decrypt(&bytes, &encoded).unwrap(), b"note");
     assert!(decrypt(&bytes[..15], &encoded).is_none());
+    let mut partial = bytes;
+    partial.push(1);
+    assert!(decrypt(&partial, &encoded).is_none());
     assert!(decrypt(&[], &encoded).is_none());
 }
