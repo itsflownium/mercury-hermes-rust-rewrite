@@ -1076,8 +1076,6 @@ impl Library {
 
     /// Caller holds `library.lock` through `holding_catalog`.
     fn locked_catalog<T>(&self, save: bool, f: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
-        #[cfg(test)]
-        catalog_snapshot::CATALOG_READS.set(catalog_snapshot::CATALOG_READS.get() + 1);
         #[cfg(any(test, feature = "test-support"))]
         catalog_snapshot::record_catalog_read(&self.root);
         let mut db = db::open(&self.root)?;
