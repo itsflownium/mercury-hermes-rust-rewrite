@@ -4,7 +4,7 @@ pub use self::metadata::*;
 use crate::constants::{SAMPLE_RATE, SAMPLE_RATE_RAW};
 
 use std::io::{Seek, SeekFrom};
-use symphonia::core::{
+use symphonia_core::{
     codecs::{CodecParameters, CODEC_TYPE_OPUS},
     errors::{self as symph_err, Error as SymphError, Result as SymphResult, SeekErrorKind},
     formats::prelude::*,

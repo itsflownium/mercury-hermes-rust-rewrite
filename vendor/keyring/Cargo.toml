@@ -49,10 +49,6 @@ async-secret-service = [
     "dep:secret-service",
     "dep:zbus",
 ]
-crypto-openssl = [
-    "dbus-secret-service?/crypto-openssl",
-    "secret-service?/crypto-openssl",
-]
 crypto-rust = [
     "dbus-secret-service?/crypto-rust",
     "secret-service?/crypto-rust",
@@ -67,11 +63,6 @@ linux-native-sync-persistent = [
     "sync-secret-service",
 ]
 sync-secret-service = ["dep:dbus-secret-service"]
-tokio = ["zbus?/tokio"]
-vendored = [
-    "dbus-secret-service?/vendored",
-    "openssl?/vendored",
-]
 windows-native = [
     "dep:windows-sys",
     "dep:byteorder",
@@ -84,37 +75,14 @@ path = "src/lib.rs"
 [dependencies.log]
 version = "0.4.22"
 
-[dependencies.openssl]
-version = "0.10.66"
-optional = true
-
-[dev-dependencies.base64]
-version = "0.22"
-
-[dev-dependencies.clap]
-version = "4"
-features = [
-    "derive",
-    "wrap_help",
-]
-
 [dev-dependencies.doc-comment]
 version = "0.3"
-
-[dev-dependencies.env_logger]
-version = "0.11.5"
 
 [dev-dependencies.fastrand]
 version = "2"
 
 [dev-dependencies.rpassword]
 version = "7"
-
-[dev-dependencies.rprompt]
-version = "2"
-
-[dev-dependencies.whoami]
-version = "1.5"
 
 [target.'cfg(target_os = "freebsd")'.dependencies.dbus-secret-service]
 version = "4.0.1"

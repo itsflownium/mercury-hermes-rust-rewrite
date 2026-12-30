@@ -1,5 +1,3 @@
-#[cfg(feature = "napi")]
-use napi_derive::napi;
 use std::{collections::HashMap, time::Instant};
 
 use tracing::warn;
@@ -16,8 +14,6 @@ use super::{
   *,
 };
 
-#[cfg_attr(feature = "napi", napi(object))]
-#[cfg_attr(feature = "pyo3", pyclass(get_all, from_py_object))]
 #[derive(Clone)]
 pub struct EncryptionStats {
   /// Number of encryption successes

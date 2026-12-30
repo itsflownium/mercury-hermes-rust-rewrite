@@ -17,9 +17,6 @@ readme = "README.md"
 license = "MIT"
 repository = "https://github.com/openmls/openmls/tree/main/openmls_rust_crypto"
 
-[features]
-test-utils = ["openmls_memory_storage/test-utils"]
-
 [lib]
 name = "openmls_rust_crypto"
 path = "src/lib.rs"
@@ -42,10 +39,7 @@ version = "0.12"
 
 [dependencies.hpke]
 version = "0.8"
-features = [
-    "hazmat",
-    "serialization",
-]
+features = ["hazmat"]
 default-features = false
 package = "hpke-rs"
 
@@ -73,10 +67,6 @@ version = "0.10"
 
 [dependencies.rand_core]
 version = "0.10"
-
-[dependencies.serde]
-version = "^1.0"
-features = ["derive"]
 
 [dependencies.sha2]
 version = "0.10"

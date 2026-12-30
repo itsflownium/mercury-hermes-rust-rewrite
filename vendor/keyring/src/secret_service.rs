@@ -137,9 +137,9 @@ impl CredentialApi for SsCredential {
     /// When creating, the item is put into a collection named by the credential's `target`
     /// attribute.
     fn set_secret(&self, secret: &[u8]) -> Result<()> {
-        #[cfg(any(feature = "crypto-rust", feature = "crypto-openssl"))]
+        #[cfg(feature = "crypto-rust")]
         let session_type = EncryptionType::Dh;
-        #[cfg(not(any(feature = "crypto-rust", feature = "crypto-openssl")))]
+        #[cfg(not(feature = "crypto-rust"))]
         let session_type = EncryptionType::Plain;
         let ss = SecretService::connect(session_type).map_err(platform_failure)?;
         // first try to find a unique, existing, matching item and set its password
@@ -330,9 +330,9 @@ impl SsCredential {
         F: Fn(&Item) -> Result<T>,
         T: Sized,
     {
-        #[cfg(any(feature = "crypto-rust", feature = "crypto-openssl"))]
+        #[cfg(feature = "crypto-rust")]
         let session_type = EncryptionType::Dh;
-        #[cfg(not(any(feature = "crypto-rust", feature = "crypto-openssl")))]
+        #[cfg(not(feature = "crypto-rust"))]
         let session_type = EncryptionType::Plain;
         let ss = SecretService::connect(session_type).map_err(platform_failure)?;
         let attributes: HashMap<&str, &str> = self.search_attributes(false).into_iter().collect();

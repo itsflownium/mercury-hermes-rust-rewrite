@@ -1,5 +1,5 @@
 use std::io::{Seek, SeekFrom};
-use symphonia::core::{
+use symphonia_core::{
     audio::Channels,
     codecs::{CodecParameters, CODEC_TYPE_PCM_F32LE},
     errors::{self as symph_err, Result as SymphResult, SeekErrorKind},

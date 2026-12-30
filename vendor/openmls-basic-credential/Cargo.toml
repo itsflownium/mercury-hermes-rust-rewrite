@@ -17,10 +17,6 @@ readme = "README.md"
 license = "MIT"
 repository = "https://github.com/openmls/openmls/tree/main/basic_credential"
 
-[features]
-clonable = []
-test-utils = []
-
 [lib]
 name = "openmls_basic_credential"
 path = "src/lib.rs"
