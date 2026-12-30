@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) const WAKE_PATH: &str = "/raft/wake";
 pub(super) const ACTIVITY_PATH: &str = "/raft/activity/drain";
-const MAX_BODY: usize = 16 * 1024;
+pub(super) const MAX_BODY: usize = 16 * 1024;
 
 struct BridgeState {
     ingress: Ingress,
@@ -88,15 +88,7 @@ async fn wake(State(state): State<Arc<BridgeState>>, headers: HeaderMap, body: B
                 let wakes = status["wakes"].as_u64().unwrap_or(0) + 1;
                 status.insert("wakes".into(), json!(wakes));
             }
-            let code = match receipt.disposition {
-                Disposition::Accepted | Disposition::Coalesced | Disposition::Deferred => {
-                    StatusCode::ACCEPTED
-                }
-                Disposition::Conflict => StatusCode::CONFLICT,
-                Disposition::Forbidden => StatusCode::FORBIDDEN,
-                Disposition::Invalid | Disposition::Unsupported => StatusCode::BAD_REQUEST,
-                _ => StatusCode::SERVICE_UNAVAILABLE,
-            };
+            let code = wake_status(receipt.disposition);
             (
                 code,
                 Json(json!({
@@ -157,6 +149,18 @@ async fn activity(
     }
 }
 
+pub(super) fn wake_status(disposition: Disposition) -> StatusCode {
+    match disposition {
+        Disposition::Accepted | Disposition::Coalesced | Disposition::Deferred => {
+            StatusCode::ACCEPTED
+        }
+        Disposition::Conflict => StatusCode::CONFLICT,
+        Disposition::Forbidden => StatusCode::FORBIDDEN,
+        Disposition::Invalid | Disposition::Unsupported => StatusCode::BAD_REQUEST,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+
 fn authorized(state: &BridgeState, headers: &HeaderMap) -> bool {
     let presented = headers
         .get(header::AUTHORIZATION)
@@ -173,7 +177,7 @@ fn authorized(state: &BridgeState, headers: &HeaderMap) -> bool {
     false
 }
 
-fn wake_id(value: &Value) -> Option<String> {
+pub(super) fn wake_id(value: &Value) -> Option<String> {
     let object = value.as_object()?;
     let allowed: BTreeSet<&str> = ["id", "time", "attempt"].into_iter().collect();
     if object.keys().any(|key| !allowed.contains(key.as_str())) {
@@ -194,7 +198,7 @@ fn wake_id(value: &Value) -> Option<String> {
     Some(id.to_owned())
 }
 
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+pub(super) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }
@@ -213,6 +217,6 @@ fn unauthorized() -> Response {
     (StatusCode::UNAUTHORIZED, "invalid bridge token").into_response()
 }
 
-fn unavailable() -> Response {
+pub(super) fn unavailable() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, "gateway unavailable").into_response()
 }
