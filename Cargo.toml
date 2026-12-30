@@ -81,6 +81,10 @@ opt-level = 2
 strip = true
 opt-level = "z"
 
+# Size optimization slows the speech front end, including the FFT code it instantiates.
+[profile.release.package.mercury-native-speech]
+opt-level = 3
+
 # Reliquary without its optional Lore project history, which Mercury does not use and which would
 # bring in a QUIC and telemetry stack.
 [patch."https://github.com/Lokee86/Reliquary.git"]

@@ -132,7 +132,7 @@ After the version PR merges, tag its merge commit `v<version>` and push the tag 
 
 ## Measure release executable size
 
-The shipped desktop executable is `mercury-cliproxyapi-desktop` from `mercury-cliproxyapi-launcher` built with `--features embedded-herdr` and the workspace release profile. The release profile strips symbols and optimizes for size (`opt-level = "z"`). Panic unwinding and existing error behavior stay unchanged. Compare builds with the same commit, lockfile, target and features, each in a clean `CARGO_TARGET_DIR`.
+The shipped desktop executable is `mercury-cliproxyapi-desktop` from `mercury-cliproxyapi-launcher` built with `--features embedded-herdr` and the workspace release profile. The release profile strips symbols and optimizes for size (`opt-level = "z"`). The `mercury-native-speech` crate keeps speed optimization (`opt-level = 3`). Panic unwinding and existing error behavior stay unchanged. Compare builds with the same commit, lockfile, target and features, each in a clean `CARGO_TARGET_DIR`.
 
 ```sh
 export CARGO_TARGET_DIR="$(mktemp -d)"
@@ -144,12 +144,14 @@ On Windows x64 at `d989ea7d`, rustc 1.100.1, with Zig 0.16.0 and Visual Studio 2
 
 | Release profile | Stripped bytes | `.text` | `.rdata` | Clean build | Final launcher compile and link |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| current (`strip = true`) | 197,624,320 | 131,472,384 | 59,914,240 | 405 s | 6.85 s |
+| baseline (`strip = true`) | 197,624,320 | 131,472,384 | 59,914,240 | 405 s | 6.85 s |
 | `lto = "thin"` | 200,764,416 | 134,454,272 | 60,103,168 | 780 s | 505.66 s |
 | `opt-level = "s"` | 154,199,552 | 89,926,656 | 58,041,856 | 383 s | 11.33 s |
 | `opt-level = "z"` | 146,806,784 | 83,177,472 | 57,057,792 | 284 s | 6.81 s |
 
-A clean rebuild with the profile written into `Cargo.toml` measured 262 s and produced the same 146,806,784 bytes. Build times vary with machine load; thin LTO's final link and code generation step alone took over eight minutes and produced a larger executable, so it is not used. Full LTO and reduced codegen units were not tried after that cost. On the same machine, startup and first-response medians stayed within a few milliseconds; median interactive completion over 60 turns was 24.25 ms for the old profile, 25.96 ms for `s` and 26.00 ms for `z`. The local fixture measures gateway overhead with an immediate mock provider, not CPU-bound desktop or speech work; record the same machine, commit, lockfile digest, target, toolchain and feature list with each comparison.
+A clean rebuild with the uniform `z` profile measured 262 s and produced the same 146,806,784 bytes. Build times vary with machine load; thin LTO's final link and code generation step alone took over eight minutes and produced a larger executable, so it is not used. Full LTO and reduced codegen units were not tried after that cost. On the same machine, startup and first-response medians stayed within a few milliseconds; median interactive completion over 60 turns was 24.25 ms for the old profile, 25.96 ms for `s` and 26.00 ms for `z`. The local fixture measures gateway overhead with an immediate mock provider, not CPU-bound desktop or speech work; record the same machine, commit, lockfile digest, target, toolchain and feature list with each comparison.
+
+The table predates the speech exception. On Windows x64 with rustc 1.100.0 and rustfft 6.4.1, an isolated run of the speech front end on 30 seconds of 16 kHz audio took a median 7.63 ms at level 3, 12.33 ms at `z`, and 7.22 ms with only the calling crate restored to level 3 (60 interleaved samples each). This measures log-mel preprocessing before tensor construction. Rebuild the launcher to measure the final packaged size.
 
 A linker map from the same link attributes baseline bytes to archives. The largest archives at `d989ea7d` were `mercury_desktop` (39.7 MB), `mercury_gateway_core` (33.0 MB), `mercury_engine` (24.5 MB), `reliquary_owner_session` (13.4 MB), `herdr_core` (7.6 MB), `reliquary_runtime_gateway` (4.5 MB), `mercury_discord_plugin` (4.0 MB) and `songbird` (2.8 MB). Unwind data (`.pdata`, 5.7 MB) has no linker-map symbols and stays unattributed. Linker-map ranges approximate symbol ownership and folded aliases are attributed once.
 
