@@ -1,5 +1,5 @@
 use super::*;
-use crate::catalog_snapshot::CATALOG_READS;
+use crate::{catalog_read_count, reset_catalog_read_count};
 
 #[test]
 fn scoped_sessions_match_the_list_and_skip_unrelated_catalog_work() {
@@ -65,18 +65,18 @@ fn scoped_sessions_match_the_list_and_skip_unrelated_catalog_work() {
     assert_eq!(expected_pins, [pinned_second.id.as_str(), pinned_first.id.as_str()]);
     assert!(library.authority_sessions().unwrap().len() > 100);
 
-    CATALOG_READS.set(0);
+    reset_catalog_read_count(library.root());
     probe::reset();
     let rows = library.scoped_sessions(&origin_summary).unwrap();
     assert_eq!(rows, expected);
-    assert_eq!(CATALOG_READS.replace(0), 0, "scoped candidates read the full catalog");
+    assert_eq!(catalog_read_count(library.root()), 0, "scoped candidates read the full catalog");
     assert_eq!(probe::records(), 7, "only same-scope session records load");
     assert_eq!(probe::directories(), 7, "only same-scope folders are checked");
 
-    CATALOG_READS.set(0);
+    reset_catalog_read_count(library.root());
     probe::reset();
     assert!(library.scoped_sessions(&bot_summary).unwrap().is_empty());
-    assert_eq!(CATALOG_READS.replace(0), 0);
+    assert_eq!(catalog_read_count(library.root()), 0);
     assert_eq!(probe::records(), 0, "bot origins skip candidate catalog work");
     assert_eq!(probe::directories(), 0);
 
@@ -128,8 +128,8 @@ fn scoped_sessions_follow_a_catalog_file() {
     let catalog = crate::tests::catalog_as_file(library.root());
     fs::write(library.root().join("library.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();
 
-    CATALOG_READS.set(0);
+    reset_catalog_read_count(library.root());
     let ids: Vec<String> = library.scoped_sessions(&origin_summary).unwrap().into_iter().map(|row| row.id).collect();
     assert_eq!(ids, expected);
-    assert_eq!(CATALOG_READS.replace(0), 1, "a catalog file keeps the validated full-catalog path");
+    assert_eq!(catalog_read_count(library.root()), 1, "a catalog file keeps the validated full-catalog path");
 }
