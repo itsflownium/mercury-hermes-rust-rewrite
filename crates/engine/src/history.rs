@@ -1268,6 +1268,13 @@ mod storage_tests {
     }
 
     #[test]
+    fn legacy_authority_propagates_open_errors_other_than_missing_files() {
+        // An embedded NUL fails before filesystem access, even for privileged test users.
+        let error = read_legacy_authority(Path::new("invalid\0chat")).unwrap_err();
+        assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
     fn authority_reader_falls_back_to_legacy_and_reports_damaged_chats_apart() {
         let root = tempfile::tempdir().unwrap();
         let authority = json!({"version": 1, "receipts": [{"id": "old", "status": "queued"}]});
