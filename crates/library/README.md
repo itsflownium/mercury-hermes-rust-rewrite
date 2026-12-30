@@ -47,6 +47,12 @@ row, so a reply writes its own rows rather than the whole chat, and a chat's tra
 state are saved in one transaction. The database uses WAL, full syncing, and overwrites what is
 deleted. It is readable only by the user's account.
 
+A follow-up turn's chat lookup, folder lookup, workspace lookup and activity update read or rewrite
+only that chat's own catalog record and check only its own folder. They do not decode, validate or
+check every other chat. A profile whose catalog is still `library.json` uses the full catalog path.
+An update advances the catalog revision and keeps record positions, pins, archives and unavailable
+chats untouched, so another window still sees its concurrent moves and a restart sees the same list.
+
 In **Settings → Backup**, choose **Measure** under **Local chat storage**. The desktop runs [`Library::storage_usage`](src/storage.rs) on a background thread. File counts and logical sizes include the database and journals, chat attachments, usage ledgers, other session files (including governed-memory receipts), locally stored gateway views, profile uploads and session-scoped uploads. Database totals also cover routines. Hard links count once per name. Workspaces, other profiles and files on remote machines are outside the scan.
 
 The report is read-only. It counts regular `web-` files strictly older than seven days as a subset of staged uploads, using the gateway's cleanup rule. The gateway checks those files on the next web upload. The scanner marks a total as partial if it skips links or inaccessible entries, or if a tree exceeds 24 directory levels or the shared 100,000-entry budget.
@@ -128,6 +134,17 @@ reads with one snapshot over 1,000 local conversation folders, run
 `cargo test --locked -p mercury-library --lib compare_startup_catalog_reads -- --ignored --nocapture`.
 The measurement covers catalog I/O, validation and projection. It excludes
 gateway startup and window rendering.
+
+`Library::probe_storage(&mut validated)` is the bounded store check used by periodic
+readiness samples. It reads the catalog revision, opens the catalog lock file for
+read and write access and checks the sessions directory, database and write-ahead log metadata. It
+loads and validates the catalog (including its chat directory checks) only when
+that mark changes or `validated` is empty. A failed check clears the mark so the
+next sample validates again. External writers must advance the catalog revision.
+Metadata alone cannot detect every change on coarse timestamp filesystems. Run
+`cargo test --locked -p mercury-library --lib storage_probe::tests`, and
+`cargo test --locked -p mercury-library --lib measure_readiness_store_probe -- --ignored --nocapture`
+to print catalog reads, directory checks, lock time and latency at 1, 100 and 500 chats.
 
 The `test-support` feature exposes `catalog_read_count(root)` and
 `reset_catalog_read_count(root)` for tests that count full catalog reads per
