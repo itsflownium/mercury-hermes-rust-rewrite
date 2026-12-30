@@ -22,6 +22,5 @@ unicode-segmentation = "1"
 axum = { version = "0.8", features = ["ws"] }
 mercury-gateway-core = { path = "../../gateway/core", features = ["test-support"] }
 mercury-library = { path = "../../library" }
-ring = "0.17"
 tempfile = "3"
 url = "2"

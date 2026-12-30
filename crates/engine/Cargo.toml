@@ -31,7 +31,7 @@ same-file = "1"
 glob = "0.3"
 regex = "1"
 flate2 = "1"
-fancy-regex = "0.16"
+fancy-regex = "0.17"
 unicode-normalization = "0.1"
 futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }

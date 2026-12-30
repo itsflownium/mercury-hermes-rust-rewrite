@@ -16,5 +16,5 @@ mercury-engine = { path = "../../engine" }
 mercury-library = { path = "../../library" }
 tempfile = "3"
 tokio.workspace = true
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio-tungstenite = "0.30"
