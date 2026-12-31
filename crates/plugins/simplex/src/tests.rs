@@ -2525,3 +2525,26 @@ async fn file_completion_bounds_offers_stages_zero_sizes_and_cleans_up() {
     drop(db);
     gateway.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn oversized_frames_still_reach_the_model() {
+    // Text beyond a couple KiB must survive the daemon frame limit.
+    let root = tempfile::tempdir().unwrap();
+    let exchange = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = Model::new().await.with_stock_adapter(crate::STOCK_ADAPTER);
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let settings = settings_for(&fixture, Some(exchange.path()), &["1"], &[]);
+    enroll(&gateway, &fixture, "simplex-one", settings).await;
+
+    let big = "b".repeat(4 * 1024);
+    fixture.emit_item(direct_item(1, 10, &big, None, None));
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while model.requests().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the oversized inbound frame is delivered");
+    wait_sends(&fixture, 1).await;
+}

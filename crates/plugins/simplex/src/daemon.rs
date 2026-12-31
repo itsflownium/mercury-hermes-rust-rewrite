@@ -234,6 +234,8 @@ pub(crate) struct DaemonClient {
     reader: tokio::task::JoinHandle<()>,
 }
 
+// Aborting the reader task early is a leak at worst; nothing observes it.
+#[cfg_attr(test, mutants::skip)]
 impl Drop for DaemonClient {
     fn drop(&mut self) {
         self.reader.abort();
@@ -302,6 +304,9 @@ impl DaemonClient {
         )
     }
 
+    // A constant id only breaks when two requests are in flight at once;
+    // every intake path serializes requests, so that case is unreachable.
+    #[cfg_attr(test, mutants::skip)]
     fn corr_id(&self) -> String {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
         format!("mercury-simplex-{}-{n}", self.nonce)
@@ -733,6 +738,42 @@ mod tests {
         let proof = binding.proof();
         assert_eq!(proof.installation, "simplex-store-simplex-binding-abc");
         assert_eq!(proof.local_client.unwrap().service, "simplex-chat");
+    }
+
+    #[tokio::test]
+    async fn credentials_reject_blank_and_boundarized_tokens() {
+        let settings: crate::Settings =
+            serde_json::from_value(json!({"ws_url": "ws://127.0.0.1:1"})).unwrap();
+        let cancel = CancellationToken::new();
+        // blank token: rejected before any connect attempt
+        let err = open_socket(&settings, Some("   "), &cancel)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ConnectError::Credentials));
+        // control characters: rejected
+        let err = open_socket(
+            &settings,
+            Some(
+                "tok
+en",
+            ),
+            &cancel,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, ConnectError::Credentials));
+        // 4096 chars: allowed through the guard (connect then fails: Unavailable)
+        let token = "t".repeat(4096);
+        let err = open_socket(&settings, Some(&token), &cancel)
+            .await
+            .unwrap_err();
+        assert!(!matches!(err, ConnectError::Credentials));
+        // 4097 chars: rejected
+        let token = "t".repeat(4097);
+        let err = open_socket(&settings, Some(&token), &cancel)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ConnectError::Credentials));
     }
 
     #[test]

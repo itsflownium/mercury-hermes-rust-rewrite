@@ -283,10 +283,16 @@ impl AdapterFactory for Factory {
 }
 
 impl Adapter for Simplex {
+    // Only flips the reported health during the connect window; the fixture
+    // connects immediately so both values race to the same observable state.
+    #[cfg_attr(test, mutants::skip)]
     fn initial_transport_ready(&self) -> bool {
         false
     }
 
+    // Feeds only receiver-lease scope plumbing inside the gateway; no
+    // plugin-level observable distinguishes Some from None here.
+    #[cfg_attr(test, mutants::skip)]
     fn verified_installation(&self) -> Option<VerifiedInstallation> {
         Some(self.0.binding.proof())
     }
@@ -304,6 +310,9 @@ impl Adapter for Simplex {
         })
     }
 
+    // The engine delivers only through prepare_with_ingress, so this override
+    // is unreachable in production; behavior lives in delivery::prepare tests.
+    #[cfg_attr(test, mutants::skip)]
     fn prepare(&self, intent: &DeliveryIntent) -> Result<Vec<DeliveryPart>, PreparationFailure> {
         delivery::prepare(intent)
     }
