@@ -76,7 +76,7 @@ impl SmtpClient {
             return Err(MailError::Protocol);
         }
         client.ehlo().await?;
-        if settings.smtp_security == Security::StartTls {
+        if matches!(settings.smtp_security, Security::StartTls) {
             if !client.capabilities.starttls {
                 return Err(MailError::Protocol);
             }

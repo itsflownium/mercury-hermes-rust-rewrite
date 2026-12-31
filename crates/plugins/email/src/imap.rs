@@ -76,10 +76,9 @@ async fn connect_wire(
     let security = settings.imap_security;
     let tls = tls.clone();
     let wire = timed(cancel, CONNECT_TIMEOUT, async move {
-        if security == crate::Security::Tls {
-            Wire::connect_tls(&host, port, tls).await
-        } else {
-            Wire::connect_plain(&host, port, tls).await
+        match security {
+            crate::Security::Tls => Wire::connect_tls(&host, port, tls).await,
+            crate::Security::StartTls => Wire::connect_plain(&host, port, tls).await,
         }
     })
     .await?;
@@ -116,7 +115,7 @@ impl ImapClient {
             tag: 0,
             cancel: cancel.clone(),
         };
-        if settings.imap_security == crate::Security::StartTls {
+        if matches!(settings.imap_security, crate::Security::StartTls) {
             let capabilities = client.command("CAPABILITY").await?;
             if capabilities.status.is_err()
                 || !capabilities
