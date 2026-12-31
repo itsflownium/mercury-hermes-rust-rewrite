@@ -711,7 +711,7 @@ For saved chats, start with `session.list` and `{"scope":"stored","limit":50}`. 
 
 The bundled executable registers Discord, Telegram, Slack, WhatsApp linked device, and WhatsApp Business Cloud API adapters. Build with `--features signal` for [opt-in direct Signal text](SIGNAL_ADAPTER_SPEC.md#direct-text-in-one-profile). It uses an operator-linked local daemon and stays disabled until the profile owner enables it. The registry contributes `messaging.profile.<platform>.list`, `.create` and `.update` to `rpc.discover`. Connections are configured and enabled per profile. The default gateway build also links the optional Reliquary memory plugin and document plugin. [Adapter registry](src/bundled.rs) · [Bundle features](Cargo.toml)
 
-The optional `relay` feature adds a [separately enrolled Relay connector](../plugins/relay/README.md) for Telegram direct text. The experimental v1 connector has local fixture coverage only. Leave the feature off to keep the default registrations.
+The optional `relay` feature adds a [separately enrolled Relay connector](../plugins/relay/README.md) for Telegram direct text. The experimental v1 connector has local fixture coverage only. Leave the feature off to keep the default registrations. The optional `raft` feature adds the [Raft plugin](../plugins/raft/src/lib.rs) for authenticated wake and activity drain.
 
 The optional [channel handoff queue](#channel-handoffs) uses the same routes and outbox as `messaging.send`. Build with `--features handoff` and opt in per profile.
 
@@ -757,6 +757,13 @@ When a tool awaits approval, Mercury publishes `session.info` after registering 
 A session's `replay_epoch` changes whenever its in-memory event stream is recreated. Match both epoch and sequence when resuming. Each subscribed session has its own bounded event backlog. If it falls behind, the gateway sends an unsequenced `session.replay_gap` for that session with its epoch and latest sequence. Resume that session to restore delivery. Other subscriptions and RPC replies remain on the same socket.
 
 Events use `{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"…","seq":3,"replay_epoch":"…","execution_generation":1,"payload":{"text":"hello","turn_id":"…","segment":0,"offset":0}}}`. Delta offsets count UTF-16 code units, matching the first-party renderer; interim segments have independent offsets. Complete events use upstream statuses `complete`, `error` or `interrupted`. Approval events expose both canonical `prompt_id` and legacy `request_id`.
+
+Reply text the engine has already queued for one turn is published as one `message.delta` per
+batch: the chunk that opens a text run keeps its own delta, chunks queued behind it fold into
+the next one up to 4 KiB, and a non-text event ends the batch and keeps its place. A batch
+carries its first chunk's offset, so client offsets stay contiguous, and a provider that
+returns a whole reply in immediate chunks no longer fills the backlog or forces a recovery
+snapshot.
 
 When a turn reaches inference, `message.complete` and its durable receipt include a `route` object with the effective `provider` scope and `model`. CLIProxyAPI routes also report their group and wire when applicable. The reported route can reflect a fallback from the saved primary selection.
 
