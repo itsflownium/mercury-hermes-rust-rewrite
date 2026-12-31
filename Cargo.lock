@@ -6321,7 +6321,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-weixin-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "aes 0.8.4",
  "anyhow",
