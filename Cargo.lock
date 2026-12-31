@@ -5979,6 +5979,7 @@ dependencies = [
  "flate2",
  "mercury-engine",
  "mercury-gateway-core",
+ "mutants",
  "rcgen",
  "rusqlite",
  "rustls",
