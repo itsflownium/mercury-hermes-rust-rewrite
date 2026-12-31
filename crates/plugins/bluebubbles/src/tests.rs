@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 const ALICE: &str = "+15550002222";
 const BOB: &str = "+15550003333";
 const PASSWORD: &str = "fixture-password";
-const SECRET: &str = "fixture-webhook-secret";
+const PATH_TOKEN: &str = "fixture-webhook-secret";
 const DM_CHAT: &str = "iMessage;-;+15550002222";
 const GROUP_CHAT: &str = "iMessage;+;group-1";
 
@@ -160,7 +160,7 @@ async fn deny_only_approval_prompt_offers_no_approval_command() {
     let settings = json!({
         "server_url": fixture.origin,
         "webhook_port": 0,
-        "webhook_secret": SECRET,
+        "webhook_secret": PATH_TOKEN,
         "bot_handle": "@mercury-bot",
         "access": {
             "users": [ALICE],
@@ -210,7 +210,7 @@ async fn configure_and_enroll(gateway: &RunningGateway, fixture: &Fixture, name:
     let settings = json!({
         "server_url": fixture.origin,
         "webhook_port": 0,
-        "webhook_secret": SECRET,
+        "webhook_secret": PATH_TOKEN,
         "bot_handle": "@mercury-bot",
         "access": {
             "users": [ALICE],
@@ -272,12 +272,12 @@ async fn wait_sends(fixture: &Fixture, count: usize) {
 async fn post_webhook(
     client: &reqwest::Client,
     port: u16,
-    secret: &str,
+    webhook_path: &str,
     event: Value,
 ) -> reqwest::Result<reqwest::Response> {
     client
         .post(format!(
-            "http://127.0.0.1:{port}/bluebubbles/webhook/{secret}"
+            "http://127.0.0.1:{port}/bluebubbles/webhook/{webhook_path}"
         ))
         .json(&event)
         .send()
@@ -332,12 +332,12 @@ async fn bluebubbles_dm_group_redelivery_restart_and_revocation() {
     assert_eq!(webhooks.len(), 1);
     assert_eq!(
         webhooks[0]["url"],
-        format!("http://127.0.0.1:{port}/bluebubbles/webhook/{SECRET}")
+        format!("http://127.0.0.1:{port}/bluebubbles/webhook/{PATH_TOKEN}")
     );
     assert_eq!(webhooks[0]["events"], json!(["new-message"]));
     let client = reqwest::Client::new();
 
-    let response = post_webhook(&client, port, SECRET, dm_event("msg-1", "hello"))
+    let response = post_webhook(&client, port, PATH_TOKEN, dm_event("msg-1", "hello"))
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
@@ -352,7 +352,7 @@ async fn bluebubbles_dm_group_redelivery_restart_and_revocation() {
     let response = post_webhook(
         &client,
         port,
-        SECRET,
+        PATH_TOKEN,
         group_event("msg-2", "@mercury-bot thread hello"),
     )
     .await
@@ -364,7 +364,7 @@ async fn bluebubbles_dm_group_redelivery_restart_and_revocation() {
     assert_eq!(second.message, "answer @mercury-bot thread hello");
     assert_eq!(model.requests().len(), 2);
 
-    let response = post_webhook(&client, port, SECRET, dm_event("msg-1", "hello"))
+    let response = post_webhook(&client, port, PATH_TOKEN, dm_event("msg-1", "hello"))
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
@@ -391,7 +391,7 @@ async fn bluebubbles_dm_group_redelivery_restart_and_revocation() {
             "isFromMe": false
         }
     });
-    let response = post_webhook(&client, port, SECRET, bob).await.unwrap();
+    let response = post_webhook(&client, port, PATH_TOKEN, bob).await.unwrap();
     assert_eq!(response.status(), 200);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(fixture.sends().len(), 0);
@@ -407,7 +407,7 @@ async fn bluebubbles_dm_group_redelivery_restart_and_revocation() {
         .as_u64()
         .unwrap() as u16;
     assert_eq!(fixture.webhooks().len(), 2);
-    let response = post_webhook(&client, port, SECRET, dm_event("msg-1", "hello"))
+    let response = post_webhook(&client, port, PATH_TOKEN, dm_event("msg-1", "hello"))
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
@@ -415,9 +415,14 @@ async fn bluebubbles_dm_group_redelivery_restart_and_revocation() {
     assert_eq!(fixture.sends().len(), 0);
     assert_eq!(model.requests().len(), 2);
 
-    let response = post_webhook(&client, port, SECRET, dm_event("msg-4", "after restart"))
-        .await
-        .unwrap();
+    let response = post_webhook(
+        &client,
+        port,
+        PATH_TOKEN,
+        dm_event("msg-4", "after restart"),
+    )
+    .await
+    .unwrap();
     assert_eq!(response.status(), 200);
     wait_sends(&fixture, 1).await;
     let third = fixture.take_sends().remove(0);
@@ -428,7 +433,7 @@ async fn bluebubbles_dm_group_redelivery_restart_and_revocation() {
         .enable_adapter("bluebubbles-one", false)
         .await
         .unwrap();
-    let stopped = post_webhook(&client, port, SECRET, dm_event("msg-5", "disabled")).await;
+    let stopped = post_webhook(&client, port, PATH_TOKEN, dm_event("msg-5", "disabled")).await;
     assert!(stopped.is_err() || stopped.unwrap().status() != 200);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(fixture.sends().len(), 0);

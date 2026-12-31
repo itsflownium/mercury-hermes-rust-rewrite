@@ -91,9 +91,10 @@ async fn inbound(
     if body.len() > MAX_BODY {
         return (StatusCode::PAYLOAD_TOO_LARGE, "request body too large").into_response();
     }
-    let Ok(value) = serde_json::from_slice::<Value>(&body) else {
+    let Ok(Json(value)) = Json::<serde_json::Map<String, Value>>::from_bytes(&body) else {
         return (StatusCode::BAD_REQUEST, "invalid JSON").into_response();
     };
+    let value = Value::Object(value);
     let Some(event) = parse_event(&value, &state.connection.settings) else {
         return (StatusCode::OK, Json(json!({}))).into_response();
     };
