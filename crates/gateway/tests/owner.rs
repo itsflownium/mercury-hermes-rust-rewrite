@@ -276,6 +276,10 @@ async fn bundled_gateway_registers_discord_for_the_profile_owner() {
     for method in ["list", "create", "update"] {
         assert!(methods.contains(&json!(format!("messaging.profile.discord.{method}"))));
         assert_eq!(
+            methods.contains(&json!(format!("messaging.profile.irc.{method}"))),
+            cfg!(feature = "irc")
+        );
+        assert_eq!(
             methods.contains(&json!(format!("messaging.profile.signal.{method}"))),
             cfg!(feature = "signal")
         );
@@ -286,6 +290,14 @@ async fn bundled_gateway_registers_discord_for_the_profile_owner() {
         assert_eq!(
             methods.contains(&json!(format!("messaging.profile.qqbot.{method}"))),
             cfg!(feature = "qqbot")
+        );
+        assert_eq!(
+            methods.contains(&json!(format!("messaging.profile.ntfy.{method}"))),
+            cfg!(feature = "ntfy")
+        );
+        assert_eq!(
+            methods.contains(&json!(format!("messaging.profile.raft.{method}"))),
+            cfg!(feature = "raft")
         );
     }
     for method in [
