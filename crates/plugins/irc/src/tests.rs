@@ -267,6 +267,25 @@ impl Fixture {
         .await
         .expect("fixture connections");
     }
+
+    async fn wait_received(&self, needle: &str, count: usize) {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                if self
+                    .received()
+                    .iter()
+                    .filter(|line| line.as_str() == needle)
+                    .count()
+                    >= count
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("fixture received");
+    }
 }
 
 async fn accept_loop(
@@ -2108,6 +2127,9 @@ async fn account_lines_update_identity_and_reconnect_on_self_change() {
 
     fixture.push(":mercury!u@h ACCOUNT staff");
     fixture.wait_connections(2).await;
+    // Lines pushed during the new registration would be dropped, so wait for
+    // the second connection's post-registration JOIN before driving it.
+    fixture.wait_received("JOIN #mercury", 2).await;
 
     fixture.push(":alice!u@h ACCOUNT alice");
     fixture.push("@msgid=a1 :alice!u@h PRIVMSG mercury :tagged");
@@ -2144,10 +2166,17 @@ async fn error_and_auth_numerics_drive_reconnects() {
     configure(&gateway, "irc-err", plaintext_settings(fixture.port())).await;
     wait_ready(&gateway, "irc-err").await;
 
+    // The reconnect's registration fails with a 904 credentials numeric.
+    fixture.state.lock().unwrap().early_notice =
+        Some(":server 904 mercury :SASL authentication failed".into());
     fixture.push(":server ERROR :closing");
     fixture.wait_connections(2).await;
-    fixture.push(":server 904 mercury :SASL authentication failed");
-    fixture.wait_connections(3).await;
+    wait_status(&gateway, |status| {
+        status["connections"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["name"] == "irc-err" && row["health"] == "credentials"))
+    })
+    .await;
     gateway.shutdown().await.unwrap();
 }
 
@@ -2280,14 +2309,17 @@ async fn stop_and_steer_controls_dispatch() {
     fixture.push("@account=alice;msgid=holdm :alice!u@h PRIVMSG #mercury :mercury: hold");
     wait_turns(&model, 3).await;
     fixture.push("@account=alice;msgid=stopm :alice!u@h PRIVMSG #mercury :mercury: /stop");
-    let status = wait_status(&gateway, |status| {
+    wait_status(&gateway, |status| {
         status["input"].as_array().is_some_and(|rows| {
             rows.iter()
                 .any(|row| row["id"] == "irc:fixture:stopm" && row["reason"] == "applied")
         })
     })
     .await;
-    assert_eq!(input_row(&status, "irc:fixture:holdm")["state"], "done");
+    wait_status(&gateway, |status| {
+        input_row(status, "irc:fixture:holdm")["state"] == "done"
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         model.requests().len(),
@@ -2358,4 +2390,73 @@ async fn history_batch_ignores_cached_accounts() {
         "batch lines must not borrow live account cache: {status}"
     );
     resumed.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn whois_end_without_account_removes_the_stale_mapping() {
+    let root = tempfile::tempdir().unwrap();
+    // No WHOIS account data: the fixture replies 311 + 318 only.
+    let fixture = Fixture::start(|_| {}).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let settings = plaintext_settings(fixture.port());
+    configure(&gateway, "irc-whois-end", settings).await;
+    wait_ready(&gateway, "irc-whois-end").await;
+    fixture.push("@account=alice;msgid=whois-end-1 :alice!u@h PRIVMSG mercury :hello");
+    wait_sends(&fixture, 1).await;
+    let route = {
+        let db = rusqlite::Connection::open(root.path().join("mercury.db")).unwrap();
+        let room = serde_json::to_string(&Room {
+            kind: RoomKind::Direct,
+            chat: ALICE.into(),
+            thread: None,
+        })
+        .unwrap();
+        db.query_row(
+            "SELECT id FROM messaging_routes WHERE room = ?1",
+            [room],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    // Quitting clears the in-memory nick map but keeps the stored mapping, so
+    // the next send to the account room must verify the nick with a WHOIS.
+    fixture.push(":alice!u@h QUIT :gone");
+    fixture.push("PING :sync");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !fixture.received().iter().any(|l| l == "PONG :sync") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    dispatch(
+        &gateway,
+        "messaging.send",
+        &json!({"route": route, "request_id": "whois-end", "text": "still there?"}),
+        true,
+    )
+    .await
+    .unwrap();
+    // The 318 end-of-WHOIS resolves the request to "no account": the stored
+    // mapping is removed and the send is rejected instead of retried forever.
+    let db = rusqlite::Connection::open(root.path().join("mercury.db")).unwrap();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while db
+            .query_row(
+                "SELECT COUNT(*) FROM messaging_irc_accounts WHERE account='alice'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+            != 0
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(fixture.whois_requests().iter().any(|nick| nick == "alice"));
+    assert_eq!(fixture.sends().len(), 1);
+    gateway.shutdown().await.unwrap();
 }
