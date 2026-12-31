@@ -27,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 const PLATFORM: &str = "ntfy";
 const DEFAULT_ENDPOINT: &str = "https://ntfy.sh";
 const DEFAULT_MAX_BYTES: usize = 4_096;
-const MAX_CA_CERT: u64 = 1024 * 1024;
+const MAX_CA_CERT: u64 = 1_048_576;
 pub(crate) const EVIDENCE_MS: i64 = 1_800_000;
 pub(crate) const STREAM: &str = "ntfy-inbound";
 pub(crate) const ECHO_TAG_PREFIX: &str = "mercury-echo-";

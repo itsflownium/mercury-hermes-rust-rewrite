@@ -1,6 +1,6 @@
 use crate::api::Auth;
-use crate::delivery::{prepare, truncate};
-use crate::{Role, Settings, valid_topic};
+use crate::delivery::{cooldown, prepare, set_cooldown, truncate};
+use crate::{Factory, PLATFORM, Role, Settings, lock, valid_topic};
 use axum::{
     Json, Router,
     body::{Body, Bytes},
@@ -15,8 +15,10 @@ use mercury_engine::plugins::{Installed, PluginProvenance, PluginSource, updates
 use mercury_gateway_core::{
     RunningGateway,
     messaging::{
-        Adapter, DeliveryBody, DeliveryIntent, EnrollmentCredential, Message, PreparationFailure,
-        Room, RoomKind,
+        Adapter, AdapterConfig, AdapterFactory, AdapterFuture, CONTRACT_VERSION, Capabilities,
+        ConnectionFailure, DeliveryBody, DeliveryIntent, DeliveryPart, DeliveryResult, Descriptor,
+        EnrollmentCredential, Ingress, Message, PreparationFailure, Room, RoomKind, SendAttempt,
+        VerifiedAdapter, VerifiedInstallation,
         test_support::{Model, dispatch},
     },
 };
@@ -30,7 +32,8 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{net::TcpListener, sync::broadcast, task::JoinHandle};
+use tokio::{net::TcpListener, sync::broadcast, sync::mpsc, task::JoinHandle, time::timeout};
+use tokio_util::sync::CancellationToken;
 
 const TOKEN: &str = "fixture-token";
 
@@ -631,10 +634,16 @@ fn truncation_is_unicode_safe_and_bounded() {
     assert_eq!(truncate("abcd", 3), "abc");
     // max_bytes at the suffix length never appends the suffix.
     assert_eq!(truncate(&"a".repeat(20), 12), "a".repeat(12));
-    assert_eq!(truncate(&"a".repeat(20), 13), "a
-[truncated]");
-    assert_eq!(truncate(&"a".repeat(20), 15), "aaa
-[truncated]");
+    assert_eq!(
+        truncate(&"a".repeat(20), 13),
+        "a
+[truncated]"
+    );
+    assert_eq!(
+        truncate(&"a".repeat(20), 15),
+        "aaa
+[truncated]"
+    );
     assert_eq!(truncate("🪐🪐🪐", 8), "🪐🪐");
     assert_eq!(truncate("🪐🪐🪐", 7), "🪐");
 }
@@ -775,6 +784,28 @@ fn preparation_rejects_unapproved_rooms_and_edits() {
             )
         ),
         Err(PreparationFailure::Unsupported)
+    ));
+    let with_attachment: Message = serde_json::from_value(
+        json!({"text": "hi", "attachments": [{"id": "a1", "name": "f.txt"}]}),
+    )
+    .unwrap();
+    assert!(matches!(
+        prepare(
+            &settings,
+            &intent("in", RoomKind::Direct, DeliveryBody::Reply(with_attachment))
+        ),
+        Err(PreparationFailure::Rejected)
+    ));
+    assert!(matches!(
+        prepare(
+            &settings,
+            &intent(
+                "in",
+                RoomKind::Direct,
+                DeliveryBody::Reply(Message::text("   "))
+            )
+        ),
+        Err(PreparationFailure::Rejected)
     ));
 }
 
@@ -1466,7 +1497,13 @@ fn credential_replacement_tracks_connection_relevant_fields() {
         "max_bytes": 512
     });
     assert!(!crate::replace_credential(&base, &base));
-    for key in ["endpoint", "inbound_topic", "publish_topic", "role", "ca_cert"] {
+    for key in [
+        "endpoint",
+        "inbound_topic",
+        "publish_topic",
+        "role",
+        "ca_cert",
+    ] {
         let mut changed = base.clone();
         changed[key] = json!("different");
         assert!(crate::replace_credential(&base, &changed), "{key}");
@@ -1499,10 +1536,7 @@ fn auth_enforces_secret_bounds() {
         Auth::parse(":pass"),
         Err(crate::ApiError::Credentials)
     ));
-    assert!(matches!(
-        Auth::parse("user:pass").unwrap(),
-        Auth::Basic(_)
-    ));
+    assert!(matches!(Auth::parse("user:pass").unwrap(), Auth::Basic(_)));
     assert!(matches!(Auth::parse("token").unwrap(), Auth::Bearer(_)));
     assert!(Auth::parse("user:pass").unwrap().is_basic());
     assert!(!Auth::parse("token").unwrap().is_basic());
@@ -1712,20 +1746,23 @@ async fn message_time_uses_the_event_time_with_a_clock_fallback() {
     .await;
 
     // A missing/zero event time falls back to the local clock in seconds.
-    fixture.push_raw("{\"event\":\"message\",\"id\":\"t0\",\"topic\":\"in\",\"time\":0,\"message\":\"m\"}");
+    fixture.push_raw(
+        "{\"event\":\"message\",\"id\":\"t0\",\"topic\":\"in\",\"time\":0,\"message\":\"m\"}",
+    );
     wait_input_state(&gateway, ":t0", "done").await;
-    let checkpoint: Value =
-        serde_json::from_str(&committed_checkpoint(root.path())).unwrap();
+    let checkpoint: Value = serde_json::from_str(&committed_checkpoint(root.path())).unwrap();
     let fallback = checkpoint["time"].as_i64().unwrap();
-    assert!((1_000_000_000..2_000_000_000).contains(&fallback), "{fallback}");
+    assert!(
+        (1_000_000_000..2_000_000_000).contains(&fallback),
+        "{fallback}"
+    );
 
     // A positive event time wins over the clock.
     fixture.push_raw(
         "{\"event\":\"message\",\"id\":\"t2\",\"topic\":\"in\",\"time\":2100000000,\"message\":\"m\"}",
     );
     wait_input_state(&gateway, ":t2", "done").await;
-    let checkpoint: Value =
-        serde_json::from_str(&committed_checkpoint(root.path())).unwrap();
+    let checkpoint: Value = serde_json::from_str(&committed_checkpoint(root.path())).unwrap();
     assert_eq!(checkpoint["time"].as_i64().unwrap(), 2_100_000_000);
     gateway.shutdown().await.unwrap();
 }
@@ -1898,13 +1935,17 @@ async fn pending_echo_rows_are_cleared_after_publish() {
     wait_published(&fixture, 1).await;
     let db = mercury_engine::db::open(root.path()).unwrap();
     let pending: i64 = db
-        .query_row("SELECT COUNT(*) FROM messaging_ntfy_pending_echoes", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT COUNT(*) FROM messaging_ntfy_pending_echoes",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(pending, 0);
     let confirmed: i64 = db
-        .query_row("SELECT COUNT(*) FROM messaging_ntfy_echoes", [], |row| row.get(0))
+        .query_row("SELECT COUNT(*) FROM messaging_ntfy_echoes", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     assert_eq!(confirmed, 1);
     gateway.shutdown().await.unwrap();
@@ -1969,4 +2010,143 @@ async fn slash_commands_dispatch_as_commands_not_messages() {
     gateway.shutdown().await.unwrap();
 }
 
+struct SpyFactory {
+    settings: Settings,
+    status: Arc<Mutex<Value>>,
+    tx: mpsc::UnboundedSender<Ingress>,
+}
 
+impl AdapterFactory for SpyFactory {
+    fn descriptor(&self) -> Descriptor {
+        Descriptor {
+            platform: PLATFORM.into(),
+            version: CONTRACT_VERSION,
+            capabilities: Capabilities::TEXT,
+        }
+    }
+
+    fn verification_status(&self) -> Option<Value> {
+        Some(lock(&self.status).clone())
+    }
+
+    fn connect(
+        &self,
+        cancel: CancellationToken,
+    ) -> AdapterFuture<'_, Result<VerifiedAdapter, ConnectionFailure>> {
+        let factory = Factory {
+            settings: self.settings.clone(),
+            status: self.status.clone(),
+        };
+        let tx = self.tx.clone();
+        Box::pin(async move {
+            let credential = EnrollmentCredential::new(TOKEN.into())
+                .map_err(|_| ConnectionFailure::Configuration)?;
+            let verified = factory.connect_enrolled(credential, cancel).await?;
+            Ok(VerifiedAdapter {
+                account: verified.account,
+                adapter: Arc::new(SpyAdapter {
+                    inner: verified.adapter,
+                    tx,
+                }),
+            })
+        })
+    }
+}
+
+struct SpyAdapter {
+    inner: Arc<dyn Adapter>,
+    tx: mpsc::UnboundedSender<Ingress>,
+}
+
+impl Adapter for SpyAdapter {
+    fn initial_transport_ready(&self) -> bool {
+        self.inner.initial_transport_ready()
+    }
+
+    fn verified_installation(&self) -> Option<VerifiedInstallation> {
+        self.inner.verified_installation()
+    }
+
+    fn listen(
+        &self,
+        ingress: Ingress,
+        cancel: CancellationToken,
+    ) -> AdapterFuture<'_, ConnectionFailure> {
+        let inner = self.inner.clone();
+        let tx = self.tx.clone();
+        Box::pin(async move {
+            let _ = ingress
+                .storage()
+                .write(|tx| tx.execute_batch(crate::intake::TABLES).map_err(Into::into));
+            let _ = tx.send(ingress.clone());
+            inner.listen(ingress, cancel).await
+        })
+    }
+
+    fn prepare(&self, intent: &DeliveryIntent) -> Result<Vec<DeliveryPart>, PreparationFailure> {
+        self.inner.prepare(intent)
+    }
+
+    fn send(
+        &self,
+        attempt: SendAttempt,
+        ingress: Ingress,
+        cancel: CancellationToken,
+    ) -> AdapterFuture<'_, DeliveryResult> {
+        let inner = self.inner.clone();
+        Box::pin(async move { inner.send(attempt, ingress, cancel).await })
+    }
+}
+
+/// A gateway hosting the real adapter behind a spy that captures the
+/// connection's `Ingress` for direct state and SQL access.
+async fn spy_gateway(root: &FsPath, settings: Value) -> (RunningGateway, Model, Ingress) {
+    let settings: Settings = serde_json::from_value(settings).unwrap();
+    let status = Arc::new(Mutex::new(json!({})));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let model = Model::new().await;
+    let gateway = model
+        .gateway(
+            root,
+            vec![AdapterConfig {
+                name: "ntfy-spy".into(),
+                factory: Arc::new(SpyFactory {
+                    status,
+                    tx,
+                    settings: settings.clone(),
+                }),
+                policy: settings.access.clone(),
+            }],
+        )
+        .await;
+    let ingress = timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .expect("adapter listen ingress")
+        .expect("adapter channel open");
+    (gateway, model, ingress)
+}
+
+#[tokio::test]
+async fn cooldown_state_round_trips_through_connection_storage() {
+    let root = tempfile::tempdir().unwrap();
+    install_ntfy_package(root.path());
+    let fixture = Fixture::start().await;
+    let (gateway, _model, ingress) =
+        spy_gateway(root.path(), publish_only_settings(&fixture, "alerts")).await;
+
+    set_cooldown(&ingress, "alerts", Duration::ZERO);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let first = cooldown(&ingress, "alerts");
+    assert!(
+        matches!(first, Some(held) if held == Duration::from_millis(1)),
+        "{first:?}"
+    );
+
+    set_cooldown(&ingress, "alerts", Duration::from_secs(30));
+    let left = cooldown(&ingress, "alerts");
+    assert!(
+        matches!(left, Some(held) if held.as_millis() >= 1 && held.as_secs() <= 30),
+        "{left:?}"
+    );
+    gateway.shutdown().await.unwrap();
+}

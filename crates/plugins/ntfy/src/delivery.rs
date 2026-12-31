@@ -14,9 +14,7 @@ pub(super) fn prepare(
     settings: &Settings,
     intent: &DeliveryIntent,
 ) -> Result<Vec<DeliveryPart>, PreparationFailure> {
-    if !sendable_room(&intent.room)
-        || settings.target_topic(&intent.room.chat).is_none()
-    {
+    if !sendable_room(&intent.room) || settings.target_topic(&intent.room.chat).is_none() {
         return Err(PreparationFailure::Rejected);
     }
     match &intent.body {
@@ -46,14 +44,14 @@ pub(crate) fn truncate(text: &str, max_bytes: usize) -> String {
     if max_bytes <= SUFFIX.len() {
         let mut end = max_bytes;
         while !text.is_char_boundary(end) {
-            end -= 1;
+            end = end.saturating_sub(1);
         }
         return text[..end].to_owned();
     }
     let limit = max_bytes - SUFFIX.len();
     let mut end = limit;
     while !text.is_char_boundary(end) {
-        end -= 1;
+        end = end.saturating_sub(1);
     }
     format!("{}{SUFFIX}", &text[..end])
 }
@@ -199,7 +197,7 @@ fn delivery_failure(
     }
 }
 
-fn cooldown(ingress: &Ingress, topic: &str) -> Option<Duration> {
+pub(crate) fn cooldown(ingress: &Ingress, topic: &str) -> Option<Duration> {
     let until = ingress
         .checked(false, |_| {
             db(ingress.storage().read(|db| {
@@ -220,7 +218,7 @@ fn cooldown(ingress: &Ingress, topic: &str) -> Option<Duration> {
     Some(Duration::from_millis(remaining.max(1) as u64))
 }
 
-fn set_cooldown(ingress: &Ingress, topic: &str, after: Duration) {
+pub(crate) fn set_cooldown(ingress: &Ingress, topic: &str, after: Duration) {
     let until = now().saturating_add(i64::try_from(after.as_millis()).unwrap_or(i64::MAX));
     let _ = ingress.checked(false, |_| {
         db(ingress.storage().write(|tx| {
