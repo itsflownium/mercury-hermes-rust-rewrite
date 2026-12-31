@@ -774,6 +774,15 @@ en",
             .await
             .unwrap_err();
         assert!(matches!(err, ConnectError::Credentials));
+        // wss WITH a token passes the guard (connect then fails: Unavailable)
+        let wss: crate::Settings =
+            serde_json::from_value(json!({"ws_url": "wss://10.255.255.1", "files_folder": "x"}))
+                .unwrap();
+        let err = open_socket(&wss, Some("tok"), &cancel).await.unwrap_err();
+        assert!(!matches!(err, ConnectError::Credentials));
+        // wss WITHOUT a token is rejected outright
+        let err = open_socket(&wss, None, &cancel).await.unwrap_err();
+        assert!(matches!(err, ConnectError::Credentials));
     }
 
     #[test]
