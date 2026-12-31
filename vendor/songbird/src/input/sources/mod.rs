@@ -1,9 +1,8 @@
 mod file;
-mod hls;
 mod http;
 mod ytdl;
 
-pub use self::{file::*, hls::*, http::*, ytdl::*};
+pub use self::{file::*, http::*, ytdl::*};
 
 use std::{
     io::{ErrorKind as IoErrorKind, Result as IoResult, SeekFrom},

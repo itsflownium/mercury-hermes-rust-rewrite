@@ -16,8 +16,6 @@ use std::{borrow::Cow, error::Error, io::ErrorKind};
 use symphonia_core::io::MediaSource;
 use tokio::process::Command;
 
-use super::HlsRequest;
-
 const YOUTUBE_DL_COMMAND: &str = "yt-dlp";
 
 #[derive(Clone, Debug)]
@@ -199,23 +197,17 @@ impl<'a> YoutubeDl<'a> {
             }));
         }
 
-        #[allow(clippy::single_match_else)]
-        match result.protocol.as_deref() {
-            Some("m3u8_native") => {
-                let mut req =
-                    HlsRequest::new_with_headers(self.client.clone(), result.url.clone(), headers);
-                req.create()
-            },
-            _ => {
-                let mut req = HttpRequest {
-                    client: self.client.clone(),
-                    request: result.url.clone(),
-                    headers,
-                    content_length: result.filesize,
-                };
-                req.create_async().await
-            },
+        if result.protocol.as_deref() == Some("m3u8_native") {
+            return Err(AudioStreamError::Unsupported);
         }
+
+        let mut req = HttpRequest {
+            client: self.client.clone(),
+            request: result.url.clone(),
+            headers,
+            content_length: result.filesize,
+        };
+        req.create_async().await
     }
 }
 
