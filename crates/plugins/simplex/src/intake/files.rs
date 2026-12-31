@@ -173,10 +173,13 @@ pub(super) async fn complete_immediate_file(
     let Ok((path, size)) = resolve_exchange_file(&connection.settings, raw) else {
         return reject_file(connection, ingress, item, "attachment_rejected", cancel).await;
     };
-    if size > max_file as u64
-        || !valid_name(&file.file_name)
-        || (file.file_size > 0 && file.file_size as u64 != size)
-    {
+    if size > max_file as u64 {
+        return reject_file(connection, ingress, item, "attachment_rejected", cancel).await;
+    }
+    if !valid_name(&file.file_name) {
+        return reject_file(connection, ingress, item, "attachment_rejected", cancel).await;
+    }
+    if file.file_size > 0 && file.file_size as u64 != size {
         return reject_file(connection, ingress, item, "attachment_rejected", cancel).await;
     }
     let voice = is_voice(&item.msg_type, &file.file_name);
@@ -241,8 +244,7 @@ pub(super) async fn request_receive(
 
 fn valid_offer(connection: &Connection, file: &ParsedFile) -> bool {
     let max_file = connection.settings.max_file();
-    file.file_size > 0
-        && usize::try_from(file.file_size).is_ok_and(|size| size <= max_file)
+    usize::try_from(file.file_size).is_ok_and(|size| size <= max_file)
         && valid_name(&file.file_name)
         && connection
             .settings
@@ -404,10 +406,13 @@ pub(super) async fn complete_transfer(
     let Ok((path, size)) = resolve_exchange_file(&connection.settings, raw_path) else {
         return fail_transfer(connection, ingress, transfer, "attachment_rejected", cancel).await;
     };
-    if size > max_file as u64
-        || transfer.file_size as u64 != size
-        || !valid_name(&transfer.file_name)
-    {
+    if size > max_file as u64 {
+        return fail_transfer(connection, ingress, transfer, "attachment_rejected", cancel).await;
+    }
+    if transfer.file_size as u64 != size {
+        return fail_transfer(connection, ingress, transfer, "attachment_rejected", cancel).await;
+    }
+    if !valid_name(&transfer.file_name) {
         return fail_transfer(connection, ingress, transfer, "attachment_rejected", cancel).await;
     }
     let source = MediaSource {

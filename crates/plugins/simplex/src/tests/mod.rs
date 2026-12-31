@@ -26,6 +26,7 @@ use std::{
 use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle};
 
 mod coverage;
+mod restart;
 
 const TOKEN: &str = "fixture-token";
 
@@ -631,6 +632,15 @@ impl Fixture {
             "contact": {"contactId": contact_id, "localDisplayName": name,
                 "profile": {"displayName": name}}
         }));
+    }
+
+    // The singular envelope carries one item at the top level.
+    fn push_single_item(&self, ac: Value) {
+        let user = self.service.lock().unwrap().user.clone();
+        let mut event = ac;
+        event["type"] = json!("newChatItem");
+        event["user"] = user;
+        self.push_raw(event);
     }
 
     fn push_group_event(&self, event_type: &str, group_id: i64, name: &str) {

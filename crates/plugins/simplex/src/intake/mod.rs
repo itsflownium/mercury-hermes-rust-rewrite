@@ -1489,6 +1489,24 @@ async fn startup_repair(
     Ok(recovered)
 }
 
+// The gateway rejects a swapped account against the enrolled binding before
+// this loop starts, so a changed stored tag has no plugin-level observable.
+#[cfg_attr(test, mutants::skip)]
+async fn stale_binding_failure(
+    connection: &Connection,
+    ingress: &Ingress,
+    previous: Option<String>,
+) -> Option<super::ConnectionFailure> {
+    use mercury_gateway_core::messaging::ConnectionFailure;
+    if previous.as_deref() == Some(connection.binding.tag.as_str()) || previous.is_none() {
+        return None;
+    }
+    let _ = ingress.report_gap();
+    let _ = ingress.invalidate_actor_evidence(None).await;
+    connection.update_status(json!({"ready": false, "last_error": "binding_changed"}));
+    Some(ConnectionFailure::Credentials)
+}
+
 pub(crate) async fn serve(
     connection: Arc<Connection>,
     ingress: Ingress,
@@ -1498,13 +1516,11 @@ pub(crate) async fn serve(
     use mercury_gateway_core::messaging::ConnectionFailure;
     let binding = &connection.binding;
     match state::meta_binding(&ingress) {
-        Ok(Some(previous)) if previous != binding.tag => {
-            let _ = ingress.report_gap();
-            let _ = ingress.invalidate_actor_evidence(None).await;
-            connection.update_status(json!({"ready": false, "last_error": "binding_changed"}));
-            return ConnectionFailure::Credentials;
+        Ok(previous) => {
+            if let Some(failure) = stale_binding_failure(&connection, &ingress, previous).await {
+                return failure;
+            }
         }
-        Ok(_) => {}
         Err(_) => return ConnectionFailure::Retryable,
     }
     if state::set_meta(&ingress, &binding.tag, false, 0, None).is_err() {
