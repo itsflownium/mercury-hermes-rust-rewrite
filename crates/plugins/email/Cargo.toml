@@ -20,7 +20,9 @@ tokio-util.workspace = true
 webpki-roots = "1.0"
 
 [dev-dependencies]
+# Exercise protocol fixtures in the default test build, including mutation tests.
 flate2 = "1"
+mutants = "0.0.3"
 mercury-engine = { path = "../../engine" }
 mercury-gateway-core = { path = "../../gateway/core", features = ["test-support"] }
 rcgen = "0.14"

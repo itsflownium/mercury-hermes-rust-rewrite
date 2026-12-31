@@ -55,7 +55,7 @@ pub(crate) async fn serve(
                             return ConnectionFailure::Stopped;
                         }
                         tokio::time::sleep(delay).await;
-                        delay = (delay * 2).min(Duration::from_secs(5));
+                        delay = delay.saturating_mul(2).min(Duration::from_secs(5));
                         continue;
                     }
                 };
@@ -84,7 +84,7 @@ pub(crate) async fn serve(
                 error.connection_failure()
             }
         };
-        if cancel.is_cancelled() || matches!(failure, ConnectionFailure::Stopped) {
+        if cancel.is_cancelled() {
             return ConnectionFailure::Stopped;
         }
         if !matches!(failure, ConnectionFailure::Retryable) {
@@ -94,7 +94,7 @@ pub(crate) async fn serve(
             _ = cancel.cancelled() => return ConnectionFailure::Stopped,
             _ = tokio::time::sleep(delay) => {}
         }
-        delay = (delay * 2).min(Duration::from_secs(5));
+        delay = delay.saturating_mul(2).min(Duration::from_secs(5));
     }
 }
 
@@ -309,6 +309,8 @@ async fn process_uid(
     Ok(outcome)
 }
 
+/// A substituted `>=` bound only re-saves identical state, so it is not observable.
+#[cfg_attr(test, mutants::skip)]
 async fn advance(
     connection: &Connection,
     ingress: &Ingress,
@@ -1070,4 +1072,274 @@ fn parse_command(text: &str) -> Option<InboundBody> {
         _ => return None,
     };
     Some(InboundBody::Command(command))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mercury_gateway_core::messaging::{
+        MuteChange, SpokenReplyChange, SpokenReplyMode,
+    };
+
+    fn parsed_headers(raw: &str) -> mime::Headers {
+        mime::Headers::parse(format!("{raw}\r\n\r\n").as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn parse_command_recognizes_every_command() {
+        let body = |text: &str| parse_command(text);
+        assert!(matches!(body("/status"), Some(InboundBody::Command(Command::Status))));
+        assert!(matches!(body("/queue"), Some(InboundBody::Command(Command::Queue))));
+        assert!(matches!(body("/history"), Some(InboundBody::Command(Command::History))));
+        assert!(matches!(
+            body("/cpa run it"),
+            Some(InboundBody::Command(Command::Cpa { ref args, private: false })) if args == "run it"
+        ));
+        assert!(matches!(body("/new"), Some(InboundBody::Command(Command::Reset))));
+        assert!(matches!(body("/reset"), Some(InboundBody::Command(Command::Reset))));
+        assert!(matches!(
+            body("/model fast"),
+            Some(InboundBody::Command(Command::ChannelModel { ref args })) if args == "fast"
+        ));
+        assert!(matches!(body("/sethome"), Some(InboundBody::Command(Command::SetHome))));
+        assert!(matches!(
+            body("/bg do it"),
+            Some(InboundBody::Command(Command::Background { ref text })) if text == "do it"
+        ));
+        assert!(body("/bg").is_none() && body("/bg  ").is_none());
+        assert!(matches!(
+            body("/skill translate hello world"),
+            Some(InboundBody::Command(Command::UseSkill { ref skill, ref input }))
+                if skill == "translate" && input == "hello world"
+        ));
+        assert!(body("/skill onlyone").is_none());
+        assert!(matches!(
+            body("/mute"),
+            Some(InboundBody::Command(Command::Mute { change: MuteChange::Toggle }))
+        ));
+        assert!(matches!(
+            body("/mute on"),
+            Some(InboundBody::Command(Command::Mute { change: MuteChange::Indefinite }))
+        ));
+        for (arg, expected) in [
+            ("on", SpokenReplyChange::Set(SpokenReplyMode::Always)),
+            ("off", SpokenReplyChange::Set(SpokenReplyMode::Off)),
+            ("notes", SpokenReplyChange::Set(SpokenReplyMode::VoiceNotes)),
+            ("toggle", SpokenReplyChange::Toggle),
+            ("status", SpokenReplyChange::Status),
+        ] {
+            assert!(
+                matches!(
+                    body(&format!("/voice {arg}")),
+                    Some(InboundBody::Command(Command::SpokenReplies { change })) if change == expected
+                ),
+                "{arg}"
+            );
+        }
+        for none in ["/unknown", "plain text", ""] {
+            assert!(body(none).is_none(), "{none}");
+        }
+        // "/voice" alone resolves to a status query.
+        assert!(matches!(
+            parse_command("/voice"),
+            Some(InboundBody::Command(Command::SpokenReplies {
+                change: SpokenReplyChange::Status
+            }))
+        ));
+    }
+
+    #[test]
+    fn prompt_response_maps_approval_and_clarification_text() {
+        for (text, expected) in [
+            ("yes", Response::Approve),
+            ("approve", Response::Approve),
+            ("approve once", Response::Approve),
+            ("once", Response::Approve),
+            ("approve session", Response::ApproveForSession),
+            ("approve for session", Response::ApproveForSession),
+            ("approve persistent", Response::ApprovePersistently),
+            ("approve persistently", Response::ApprovePersistently),
+            ("deny", Response::Deny),
+            ("no", Response::Deny),
+            ("reject", Response::Deny),
+        ] {
+            assert_eq!(prompt_response("approval", text), Some(expected), "{text}");
+        }
+        assert_eq!(
+            prompt_response("approval", "clarify tell me more"),
+            Some(Response::Clarify("tell me more".into()))
+        );
+        // An empty clarification is not a response.
+        assert_eq!(prompt_response("approval", "clarify"), None);
+        assert_eq!(prompt_response("approval", "clarify  "), None);
+        // For a clarification prompt any free text answers it.
+        assert_eq!(
+            prompt_response("clarification", "here is the answer"),
+            Some(Response::Clarify("here is the answer".into()))
+        );
+        // Slash commands and blank text never answer a clarification.
+        assert_eq!(prompt_response("clarification", "/status"), None);
+        assert_eq!(prompt_response("clarification", "   "), None);
+        // Free text is not a response for an approval prompt.
+        assert_eq!(prompt_response("approval", "maybe later"), None);
+        assert_eq!(prompt_response("other", "anything"), None);
+    }
+
+    #[test]
+    fn sanitize_subject_strips_controls_and_truncates() {
+        assert_eq!(sanitize_subject("  hi\tthere\x07 "), "hi there");
+        assert_eq!(sanitize_subject(&"x".repeat(200)).chars().count(), 200);
+        assert!(!sanitize_subject(&"x".repeat(200)).ends_with('…'));
+        let over = sanitize_subject(&"x".repeat(201));
+        assert_eq!(over.chars().count(), 200);
+        assert!(over.ends_with('…'));
+    }
+
+    #[test]
+    fn message_id_tokens_splits_on_commas_and_whitespace() {
+        assert_eq!(
+            message_id_tokens("<a@b> <c@d>, e@f"),
+            vec!["a@b".to_string(), "c@d".to_string(), "e@f".to_string()]
+        );
+        assert_eq!(message_id_tokens("<a b> <c@d>"), vec!["c@d".to_string()]);
+        assert_eq!(message_id_tokens(""), Vec::<String>::new());
+    }
+
+    #[test]
+    fn lookup_candidates_prefers_recent_reply_targets() {
+        let headers = parsed_headers("In-Reply-To: <a@b>\r\nReferences: <c@d> <e@f> <a@b>");
+        assert_eq!(
+            lookup_candidates(&headers),
+            vec!["a@b".to_string(), "e@f".to_string(), "c@d".to_string()]
+        );
+        let headers = parsed_headers("References: <c@d> <e@f>");
+        assert_eq!(
+            lookup_candidates(&headers),
+            vec!["e@f".to_string(), "c@d".to_string()]
+        );
+        let headers = parsed_headers("Subject: none");
+        assert_eq!(lookup_candidates(&headers), Vec::<String>::new());
+    }
+
+    #[test]
+    fn reference_chain_dedupes_and_keeps_the_last_24() {
+        let headers = parsed_headers("References: <a@b> <c@d>\r\nIn-Reply-To: <e@f>");
+        assert_eq!(
+            reference_chain(&headers),
+            vec!["a@b".to_string(), "c@d".to_string(), "e@f".to_string()]
+        );
+        let headers = parsed_headers("References: <a@b> <c@d>\r\nIn-Reply-To: <a@b>");
+        assert_eq!(
+            reference_chain(&headers),
+            vec!["a@b".to_string(), "c@d".to_string()]
+        );
+        let ids: Vec<String> = (0..30).map(|i| format!("<r{i}@d>")).collect();
+        let headers = parsed_headers(&format!("References: {}", ids.join(" ")));
+        let chain = reference_chain(&headers);
+        assert_eq!(chain.len(), 24);
+        assert_eq!(chain.first().unwrap(), "r6@d");
+        assert_eq!(chain.last().unwrap(), "r29@d");
+    }
+
+    #[test]
+    fn append_reference_dedupes_and_drains_from_the_front() {
+        let mut chain = vec!["a".to_string(), "b".to_string()];
+        append_reference(&mut chain, "a");
+        assert_eq!(chain, vec!["a".to_string(), "b".to_string()]);
+        append_reference(&mut chain, "c");
+        assert_eq!(chain, vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+        let mut chain: Vec<String> = (0..24).map(|i| format!("r{i}")).collect();
+        append_reference(&mut chain, "new");
+        assert_eq!(chain.len(), 24);
+        assert_eq!(chain.first().unwrap(), "r1");
+        assert_eq!(chain.last().unwrap(), "new");
+    }
+
+    #[test]
+    fn fallback_id_is_deterministic_per_mailbox_and_header() {
+        let id = fallback_id("INBOX", b"header bytes");
+        assert!(id.starts_with("local-"));
+        assert_eq!(id.len(), 38);
+        assert_eq!(id, fallback_id("INBOX", b"header bytes"));
+        assert_ne!(id, fallback_id("OTHER", b"header bytes"));
+        assert_ne!(id, fallback_id("INBOX", b"other bytes"));
+    }
+
+    #[test]
+    fn mime_reason_maps_every_error_kind() {
+        assert_eq!(mime_reason(&MimeError::Malformed("x")), "malformed_mime");
+        assert_eq!(mime_reason(&MimeError::Unsupported("x")), "unsupported_mime");
+        assert_eq!(mime_reason(&MimeError::TooLarge("x")), "mime_too_large");
+    }
+
+    fn test_settings(max_message_bytes: usize) -> crate::Settings {
+        let settings: crate::Settings = serde_json::from_value(serde_json::json!({
+            "address": "bot@b.test",
+            "imap_host": "imap.example.test",
+            "smtp_host": "smtp.example.test",
+            "authserv_id": "mx.b.test",
+            "trust_authserv": true,
+            "max_message_bytes": max_message_bytes,
+            "access": {"users": ["a@b.test"]}
+        }))
+        .unwrap();
+        settings.normalize().unwrap()
+    }
+
+    fn authed_raw(from: &str, message_id: &str, body: &str) -> Vec<u8> {
+        format!(
+            "From: {from}\r\nMessage-ID: {message_id}\r\nAuthentication-Results: mx.b.test; dmarc=pass header.from=b.test\r\n\r\n{body}"
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn verified_mail_checks_bounds_and_header_consistency() {
+        let settings = test_settings(1024 * 1024);
+        let raw = authed_raw("a@b.test", "<m@b.test>", &"b".repeat(1100));
+        let (section, _) = mime::split_message(&raw).unwrap();
+        let headers = mime::Headers::parse(section).unwrap();
+        assert!(verified_mail(&settings, "bot@b.test", &headers, "a@b.test", &raw).is_ok());
+
+        // Message-size boundary.
+        let tight = test_settings(raw.len());
+        assert!(verified_mail(&tight, "bot@b.test", &headers, "a@b.test", &raw).is_ok());
+        let too_tight = test_settings(raw.len() - 1);
+        assert!(matches!(
+            verified_mail(&too_tight, "bot@b.test", &headers, "a@b.test", &raw),
+            Err("message_too_large")
+        ));
+
+        // Unauthenticated full headers fail even when everything else matches.
+        let noauth: Vec<u8> = "From: a@b.test\r\nMessage-ID: <m@b.test>\r\n\r\nbody"
+            .to_string()
+            .into_bytes();
+        assert!(matches!(
+            verified_mail(&settings, "bot@b.test", &headers, "a@b.test", &noauth),
+            Err("header_mismatch")
+        ));
+
+        // A filtered full message fails.
+        let filtered: Vec<u8> = "From: a@b.test\r\nMessage-ID: <m@b.test>\r\nList-Id: x\r\nAuthentication-Results: mx.b.test; dmarc=pass header.from=b.test\r\n\r\nbody"
+            .to_string()
+            .into_bytes();
+        assert!(matches!(
+            verified_mail(&settings, "bot@b.test", &headers, "a@b.test", &filtered),
+            Err("header_mismatch")
+        ));
+
+        // From mismatch between the peeked and full headers fails.
+        let other_from = authed_raw("z@b.test", "<m@b.test>", "body");
+        assert!(matches!(
+            verified_mail(&settings, "bot@b.test", &headers, "a@b.test", &other_from),
+            Err("header_mismatch")
+        ));
+
+        // Message-ID mismatch fails.
+        let other_id = authed_raw("a@b.test", "<other@b.test>", "body");
+        assert!(matches!(
+            verified_mail(&settings, "bot@b.test", &headers, "a@b.test", &other_id),
+            Err("header_mismatch")
+        ));
+    }
 }

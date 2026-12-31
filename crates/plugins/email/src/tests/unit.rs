@@ -8,8 +8,8 @@ use crate::{
 };
 use base64::Engine;
 use mercury_gateway_core::messaging::{
-    AccessPolicy, DeliveryBody, DeliveryIntent, EnrollmentCredential, PreparationFailure, Room,
-    RoomKind,
+    AccessPolicy, AdapterFactory, DeliveryBody, DeliveryIntent, EnrollmentCredential,
+    PreparationFailure, Room, RoomKind,
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -367,7 +367,8 @@ async fn imap_and_smtp_auth_failures_are_classified() {
     fixture.set_smtp_auth_reject(true);
     let error = smtp::verify(&settings, PASSWORD, &tls, &cancel)
         .await
-        .unwrap_err();
+        .err()
+        .unwrap();
     assert_eq!(error, crate::error::MailError::Auth);
 }
 
@@ -824,4 +825,387 @@ fn mail_subject_prefix_is_utf8_safe_and_identity_headers_are_unique() {
         )
         .is_err()
     );
+}
+
+fn dead_end_settings() -> Settings {
+    let settings: Settings = serde_json::from_value(json!({
+        "address": BOT,
+        "imap_host": "127.0.0.1",
+        "imap_port": 1,
+        "smtp_host": "127.0.0.1",
+        "smtp_port": 1,
+        "authserv_id": AUTHSERV,
+        "trust_authserv": true,
+        "access": {"users": [ALICE]}
+    }))
+    .unwrap();
+    settings.normalize().unwrap()
+}
+
+fn factory(settings: Settings) -> crate::Factory {
+    crate::Factory {
+        settings,
+        status: std::sync::Arc::new(std::sync::Mutex::new(Value::Null)),
+        package_version: "0.0.0-test".into(),
+    }
+}
+
+#[test]
+fn poll_interval_is_clamped_to_the_supported_range() {
+    let parse = |ms: u64| {
+        let mut value = minimal_settings();
+        value["poll_interval_ms"] = json!(ms);
+        serde_json::from_value::<Settings>(value)
+            .unwrap()
+            .poll_interval()
+    };
+    assert_eq!(parse(15_000), std::time::Duration::from_millis(15_000));
+    assert_eq!(parse(1), std::time::Duration::from_millis(10));
+    assert_eq!(parse(0), std::time::Duration::from_millis(10));
+    assert_eq!(
+        parse(u64::MAX),
+        std::time::Duration::from_millis(3_600_000)
+    );
+}
+
+#[test]
+fn descriptor_advertises_email_capabilities() {
+    let descriptor = factory(dead_end_settings()).descriptor();
+    assert_eq!(descriptor.platform, "email");
+    assert!(descriptor.capabilities.attachments);
+    assert!(descriptor.capabilities.threads);
+    assert!(descriptor.capabilities.interactive_prompts);
+    assert_eq!(descriptor.capabilities.prompt_text.limit, 4_000);
+    assert!(!descriptor.capabilities.prompt_text.escaped);
+}
+
+#[tokio::test]
+async fn connect_enrolled_enforces_the_credential_bound() {
+    let factory = factory(dead_end_settings());
+    let cancel = CancellationToken::new();
+
+    // Exactly MAX_CREDENTIAL bytes proceeds past the credential check.
+    let secret = EnrollmentCredential::new("x".repeat(4096)).unwrap();
+    let failure = factory
+        .connect_enrolled(secret, cancel.clone())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(failure, mercury_gateway_core::messaging::ConnectionFailure::Retryable);
+
+    // One byte over is a credential failure before any connection attempt.
+    let secret = EnrollmentCredential::new("x".repeat(4097)).unwrap();
+    let failure = factory
+        .connect_enrolled(secret, cancel.clone())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(
+        failure,
+        mercury_gateway_core::messaging::ConnectionFailure::Credentials
+    );
+
+    // connect() (unenrolled) always reports credentials needed.
+    let failure = factory.connect(cancel).await.err().unwrap();
+    assert_eq!(
+        failure,
+        mercury_gateway_core::messaging::ConnectionFailure::Credentials
+    );
+}
+
+#[tokio::test]
+async fn adapter_reports_readiness_installation_and_prepares_parts() {
+    let settings = dead_end_settings();
+    let connection = crate::Connection {
+        settings,
+        credential: "secret".into(),
+        status: std::sync::Arc::new(std::sync::Mutex::new(Value::Null)),
+        tls: tls::client_config(None).unwrap(),
+    };
+    let email = crate::Email(std::sync::Arc::new(connection));
+    assert!(!mercury_gateway_core::messaging::Adapter::initial_transport_ready(&email));
+
+    let installation = mercury_gateway_core::messaging::Adapter::verified_installation(&email)
+        .expect("email reports a verified installation");
+    assert_eq!(installation.installation, BOT);
+    assert_eq!(installation.application.as_deref(), Some("email"));
+    assert_eq!(
+        installation.receiver.as_deref(),
+        Some(format!("email:{BOT}").as_str())
+    );
+
+    let intent = DeliveryIntent {
+        id: "d1".into(),
+        room: Room {
+            kind: RoomKind::Direct,
+            chat: ALICE.into(),
+            thread: None,
+        },
+        reply_anchor: None,
+        edit_target: None,
+        body: DeliveryBody::Reply(
+            serde_json::from_value(json!({"text": "hi"})).unwrap(),
+        ),
+    };
+    let parts = mercury_gateway_core::messaging::Adapter::prepare(&email, &intent).unwrap();
+    assert_eq!(parts.len(), 1);
+}
+
+#[tokio::test]
+async fn wire_read_line_enforces_the_default_line_limit() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        let (mut socket, _) = listener.accept().await.unwrap();
+        socket.write_all(&vec![b'x'; 2000]).await.unwrap();
+        socket.write_all(b"\r\n").await.unwrap();
+        // The oversized line arrives without a terminator, so the buffered
+        // bytes trip the limit before any newline is seen.
+        socket.write_all(&vec![b'y'; 66 * 1024]).await.unwrap();
+        socket.flush().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    });
+    let mut wire = crate::wire::Wire::connect_plain(
+        "127.0.0.1",
+        port,
+        tls::client_config(None).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wire.read_line().await.unwrap().len(), 2000);
+    let error = wire.read_line().await.unwrap_err();
+    assert!(error.to_string().contains("exceeds"), "{error}");
+}
+
+#[tokio::test]
+async fn wire_read_line_boundary_accepts_exactly_max_line() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        let (mut socket, _) = listener.accept().await.unwrap();
+        // Exactly max_line (64KiB) bytes with no newline yet still waits.
+        socket.write_all(&vec![b'x'; 64 * 1024]).await.unwrap();
+        socket.flush().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        socket.write_all(b"\r\n").await.unwrap();
+        // One byte more than the limit is rejected.
+        socket.write_all(&vec![b'y'; 64 * 1024 + 1]).await.unwrap();
+        socket.flush().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    });
+    let mut wire = crate::wire::Wire::connect_plain(
+        "127.0.0.1",
+        port,
+        tls::client_config(None).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wire.read_line().await.unwrap().len(), 64 * 1024);
+    let error = wire.read_line().await.unwrap_err();
+    assert!(error.to_string().contains("exceeds"), "{error}");
+}
+
+#[tokio::test]
+async fn wire_read_exact_enforces_the_literal_bound() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        let (mut socket, _) = listener.accept().await.unwrap();
+        // 20KiB (past the 16*1024+1024 substitution), then 1.1MiB (past 16+1024*1024),
+        // then exactly 16MiB, then a short read whose peer closes.
+        socket.write_all(&vec![b'x'; 20_000]).await.unwrap();
+        socket.write_all(&vec![b'y'; 1_100_000]).await.unwrap();
+        socket.write_all(&vec![b'z'; 16 * 1024 * 1024]).await.unwrap();
+        socket.write_all(&[b'w'; 10]).await.unwrap();
+        socket.shutdown().await.unwrap();
+    });
+    let mut wire = crate::wire::Wire::connect_plain(
+        "127.0.0.1",
+        port,
+        tls::client_config(None).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wire.read_exact(20_000).await.unwrap().len(), 20_000);
+    assert_eq!(wire.read_exact(1_100_000).await.unwrap().len(), 1_100_000);
+    assert_eq!(
+        wire.read_exact(16 * 1024 * 1024).await.unwrap().len(),
+        16 * 1024 * 1024
+    );
+    // A short read completes when the peer sends exactly the requested bytes.
+    assert_eq!(wire.read_exact(10).await.unwrap().len(), 10);
+}
+
+#[tokio::test]
+async fn wire_tls_transport_reads_lines() {
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+    let rcgen::CertifiedKey { cert, signing_key } =
+        rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    let cert_pem = cert.pem();
+    #[allow(deprecated)]
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(signing_key.serialize_der())),
+        )
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut stream = acceptor.accept(socket).await.unwrap();
+        stream.write_all(&vec![b'x'; 2000]).await.unwrap();
+        stream.write_all(b"\r\n").await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    });
+    let mut wire = crate::wire::Wire::connect_tls(
+        "127.0.0.1",
+        port,
+        tls::client_config(Some(&cert_pem)).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wire.read_line().await.unwrap().len(), 2000);
+}
+
+#[tokio::test]
+async fn imap_greeting_variants_drive_connection_classification() {
+    let fixture = Fixture::start().await;
+    let tls = tls::client_config(Some(&fixture.cert_pem)).unwrap();
+    let cancel = CancellationToken::new();
+    let settings = parsed_settings(&fixture, json!({}));
+
+    // A BYE greeting is a network failure.
+    fixture.set_imap_greeting(Some("* BYE closing"));
+    assert!(matches!(
+        imap::verify(&settings, PASSWORD, &tls, &cancel).await,
+        Err(crate::error::MailError::Network)
+    ));
+    // An unrecognized greeting is a protocol failure.
+    fixture.set_imap_greeting(Some("* WHAT"));
+    assert!(matches!(
+        imap::verify(&settings, PASSWORD, &tls, &cancel).await,
+        Err(crate::error::MailError::Protocol)
+    ));
+    fixture.set_imap_greeting(None);
+    assert!(imap::verify(&settings, PASSWORD, &tls, &cancel).await.is_ok());
+}
+
+#[tokio::test]
+async fn imap_starttls_requires_the_capability() {
+    let fixture = Fixture::start_starttls().await;
+    let tls = tls::client_config(Some(&fixture.cert_pem)).unwrap();
+    let cancel = CancellationToken::new();
+    let settings = parsed_settings(
+        &fixture,
+        json!({"imap_security": "start_tls", "smtp_security": "start_tls"}),
+    );
+    fixture.set_imap_caps_no_starttls(true);
+    assert!(matches!(
+        imap::verify(&settings, PASSWORD, &tls, &cancel).await,
+        Err(crate::error::MailError::Protocol)
+    ));
+    fixture.set_imap_caps_no_starttls(false);
+    assert!(imap::verify(&settings, PASSWORD, &tls, &cancel).await.is_ok());
+}
+
+#[tokio::test]
+async fn imap_select_failure_classifies_auth_wording() {
+    let fixture = Fixture::start().await;
+    let tls = tls::client_config(Some(&fixture.cert_pem)).unwrap();
+    let cancel = CancellationToken::new();
+    let settings = parsed_settings(&fixture, json!({}));
+    fixture.set_imap_select_fail(true);
+    assert!(matches!(
+        imap::verify(&settings, PASSWORD, &tls, &cancel).await,
+        Err(crate::error::MailError::Auth)
+    ));
+}
+
+#[tokio::test]
+async fn imap_search_ignores_zero_uids() {
+    let fixture = Fixture::start().await;
+    let tls = tls::client_config(Some(&fixture.cert_pem)).unwrap();
+    let cancel = CancellationToken::new();
+    let settings = parsed_settings(&fixture, json!({}));
+    fixture.add_mail(
+        ALICE,
+        "x",
+        "m@example.test",
+        None,
+        &[],
+        None,
+        "Content-Type: text/plain\r\n\r\nbody",
+    );
+    let mut client = imap::ImapClient::connect(&settings, PASSWORD, &tls, &cancel)
+        .await
+        .unwrap();
+    client.select("INBOX").await.unwrap();
+    assert_eq!(client.search_unseen().await.unwrap(), vec![1]);
+    fixture.set_imap_search_zero(true);
+    assert_eq!(client.search_unseen().await.unwrap(), vec![1]);
+    client.logout().await;
+}
+
+#[tokio::test]
+async fn smtp_login_path_and_utf8_envelope_are_observable() {
+    let fixture = Fixture::start().await;
+    let tls = tls::client_config(Some(&fixture.cert_pem)).unwrap();
+    let cancel = CancellationToken::new();
+    let settings = parsed_settings(&fixture, json!({}));
+    let raw = b"From: <bot@example.test>\r\nSubject: x\r\n\r\nhi";
+
+    // LOGIN-only advertisement forces the AUTH LOGIN exchange.
+    fixture.set_smtp_auth_list("LOGIN");
+    assert_eq!(fixture.smtp_login_attempts(), 0);
+    smtp::verify(&settings, PASSWORD, &tls, &cancel).await.unwrap();
+    assert_eq!(fixture.smtp_login_attempts(), 1);
+
+    // A 504 on AUTH PLAIN falls back to AUTH LOGIN.
+    fixture.set_smtp_auth_list("PLAIN LOGIN");
+    fixture.set_smtp_plain_504(true);
+    smtp::verify(&settings, PASSWORD, &tls, &cancel).await.unwrap();
+    assert_eq!(fixture.smtp_login_attempts(), 2);
+    fixture.set_smtp_plain_504(false);
+
+    // A non-ASCII envelope requires and uses SMTPUTF8.
+    fixture.set_smtp_auth_list("PLAIN LOGIN XOAUTH2");
+    assert_eq!(fixture.smtp_utf8_mails(), 0);
+    let outcome = smtp::send_message(
+        &settings,
+        PASSWORD,
+        &tls,
+        &cancel,
+        "ñ@example.test",
+        ALICE,
+        raw,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(outcome, smtp::SendOutcome::Accepted));
+    assert_eq!(fixture.smtp_utf8_mails(), 1);
+
+    // An ASCII envelope never adds SMTPUTF8.
+    let outcome = smtp::send_message(
+        &settings,
+        PASSWORD,
+        &tls,
+        &cancel,
+        "bot@example.test",
+        ALICE,
+        raw,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(outcome, smtp::SendOutcome::Accepted));
+    assert_eq!(fixture.smtp_utf8_mails(), 1);
 }

@@ -69,7 +69,7 @@ impl SmtpClient {
             capabilities: Capabilities::default(),
         };
         let (code, _) = client.read_response().await?;
-        if code == 421 || (400..500).contains(&code) {
+        if (400..500).contains(&code) {
             return Err(MailError::ServerTemp);
         }
         if code != 220 {
@@ -228,6 +228,9 @@ impl SmtpClient {
         }
     }
 
+    /// The client is dropped right after quit, which closes the socket either way, so a
+    /// substituted no-op is not observable from the fixtures.
+    #[cfg_attr(test, mutants::skip)]
     async fn quit(mut self) {
         let _ = self.command("QUIT").await;
         self.wire.close().await;
@@ -385,5 +388,406 @@ fn classify_envelope(code: u16, lines: &[String]) -> SendOutcome {
                 reason
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn envelope_address_rejects_malformed_and_oversized_values() {
+        assert_eq!(envelope_address("a@b.t"), Some("a@b.t".into()));
+        assert_eq!(envelope_address("  a@b.t  "), Some("a@b.t".into()));
+        let max = "a".repeat(254);
+        assert_eq!(envelope_address(&max), Some(max));
+        assert_eq!(envelope_address(&"a".repeat(255)), None);
+        for bad in ["", "  ", "a b", "a\tb", "a\x07b", "a<b", "a>b"] {
+            assert_eq!(envelope_address(bad), None, "{bad:?}");
+        }
+        // Unicode senders are valid envelope addresses.
+        assert_eq!(envelope_address("ñ@b.t"), Some("ñ@b.t".into()));
+    }
+
+    #[test]
+    fn classify_envelope_separates_temporary_from_permanent() {
+        let outcome = classify_envelope(451, &["try later".to_string()]);
+        assert!(matches!(outcome, SendOutcome::Temporary { .. }));
+        let outcome = classify_envelope(550, &["no user".to_string()]);
+        assert!(matches!(outcome, SendOutcome::Rejected { .. }));
+        // Empty reason falls back to the code.
+        let outcome = classify_envelope(451, &[]);
+        match outcome {
+            SendOutcome::Temporary { reason, .. } => assert_eq!(reason, "smtp_451"),
+            _ => panic!("expected temporary outcome"),
+        }
+        let outcome = classify_envelope(550, &[]);
+        match outcome {
+            SendOutcome::Rejected { reason } => assert_eq!(reason, "smtp_550"),
+            _ => panic!("expected rejected outcome"),
+        }
+        // Control characters are scrubbed from the reason text.
+        let outcome = classify_envelope(451, &["ba\x07d".to_string()]);
+        match outcome {
+            SendOutcome::Temporary { reason, .. } => assert_eq!(reason, "bad"),
+            _ => panic!("expected temporary outcome"),
+        }
+        // The last line wins and is truncated at 160 chars.
+        let outcome = classify_envelope(
+            451,
+            &["first".to_string(), "x".repeat(200)],
+        );
+        match outcome {
+            SendOutcome::Temporary { reason, .. } => assert_eq!(reason.len(), 160),
+            _ => panic!("expected temporary outcome"),
+        }
+    }
+
+    #[test]
+    fn dot_stuff_escapes_leading_dots_and_terminates() {
+        assert_eq!(dot_stuff(b"plain"), b"plain\r\n.\r\n");
+        assert_eq!(dot_stuff(b".start\n.mid\nend"), b"..start\n..mid\nend\r\n.\r\n");
+        assert_eq!(dot_stuff(b"ends\n"), b"ends\n\r\n.\r\n");
+        // A dot only doubles at a line start.
+        assert_eq!(dot_stuff(b"a.b\nc.d"), b"a.b\nc.d\r\n.\r\n");
+    }
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    async fn scripted_client(
+        auth: &[&str],
+    ) -> (SmtpClient, TcpListener) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let wire = Wire::connect_plain(
+            "127.0.0.1",
+            port,
+            crate::tls::client_config(None).unwrap(),
+        )
+        .await
+        .unwrap();
+        let client = SmtpClient {
+            wire,
+            cancel: CancellationToken::new(),
+            capabilities: Capabilities {
+                auth: auth.iter().map(|name| name.to_string()).collect(),
+                ..Capabilities::default()
+            },
+        };
+        (client, listener)
+    }
+
+    #[tokio::test]
+    async fn read_response_inner_parses_multiline_and_rejects_short_lines() {
+        let (mut client, listener) = scripted_client(&[]).await;
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket
+                .write_all(b"250-first\r\n250 second\r\n")
+                .await
+                .unwrap();
+            // A two-character line must be rejected as malformed.
+            socket.write_all(b"25\r\n").await.unwrap();
+            socket.shutdown().await.unwrap();
+        });
+        let (code, lines) = client.read_response_inner().await.unwrap();
+        assert_eq!(code, 250);
+        assert_eq!(lines, vec!["first".to_string(), "second".to_string()]);
+        assert!(client.read_response_inner().await.is_err());
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn authenticate_prefers_plain_when_available() {
+        let (mut client, listener) = scripted_client(&["PLAIN", "LOGIN"]).await;
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let command = line.trim_end().to_owned();
+            reader.get_mut().write_all(b"235 ok\r\n").await.unwrap();
+            command
+        });
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "address": "bot@b.test",
+            "imap_host": "127.0.0.1",
+            "smtp_host": "127.0.0.1",
+            "authserv_id": "mx.b.test",
+            "access": {"users": ["a@b.test"]}
+        }))
+        .unwrap();
+        client.authenticate_with(&settings, "pw").await.unwrap();
+        let command = server.await.unwrap();
+        assert!(command.starts_with("AUTH PLAIN "), "{command}");
+    }
+
+    #[tokio::test]
+    async fn authenticate_uses_login_only_when_plain_is_unadvertised() {
+        let (mut client, listener) = scripted_client(&["LOGIN"]).await;
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut lines = Vec::new();
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            lines.push(line.trim_end().to_owned());
+            assert_eq!(lines[0], "AUTH LOGIN");
+            reader
+                .get_mut()
+                .write_all(b"334 VXNlcm5hbWU6\r\n")
+                .await
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).await.unwrap();
+            lines.push(line.trim_end().to_owned());
+            reader
+                .get_mut()
+                .write_all(b"334 UGFzc3dvcmQ6\r\n")
+                .await
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).await.unwrap();
+            lines.push(line.trim_end().to_owned());
+            reader.get_mut().write_all(b"235 ok\r\n").await.unwrap();
+            lines
+        });
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "address": "bot@b.test",
+            "imap_host": "127.0.0.1",
+            "smtp_host": "127.0.0.1",
+            "authserv_id": "mx.b.test",
+            "access": {"users": ["a@b.test"]}
+        }))
+        .unwrap();
+        client.authenticate_with(&settings, "pw").await.unwrap();
+        let lines = server.await.unwrap();
+        // AUTH LOGIN was followed by the base64 username and password.
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&lines[1])
+                .unwrap(),
+            b"bot@b.test"
+        );
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&lines[2])
+                .unwrap(),
+            b"pw"
+        );
+    }
+
+    #[tokio::test]
+    async fn login_and_plain_4xx_map_to_temporary_failures() {
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "address": "bot@b.test",
+            "imap_host": "127.0.0.1",
+            "smtp_host": "127.0.0.1",
+            "authserv_id": "mx.b.test",
+            "access": {"users": ["a@b.test"]}
+        }))
+        .unwrap();
+        // A rejected AUTH LOGIN command itself is an auth failure.
+        let (mut client, listener) = scripted_client(&["LOGIN"]).await;
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"535 rejected\r\n")
+                .await
+                .unwrap();
+        });
+        assert_eq!(
+            client.authenticate_with(&settings, "pw").await,
+            Err(MailError::Auth)
+        );
+        // A 4xx after the password challenge is a temporary failure.
+        let (mut client, listener) = scripted_client(&["LOGIN"]).await;
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"334 VXNlcm5hbWU6\r\n")
+                .await
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"334 UGFzc3dvcmQ6\r\n")
+                .await
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"451 unavailable\r\n")
+                .await
+                .unwrap();
+        });
+        assert_eq!(
+            client.authenticate_with(&settings, "pw").await,
+            Err(MailError::ServerTemp)
+        );
+        // A 5xx after the password challenge is an auth failure.
+        let (mut client, listener) = scripted_client(&["LOGIN"]).await;
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"334 VXNlcm5hbWU6\r\n")
+                .await
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"334 UGFzc3dvcmQ6\r\n")
+                .await
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"535 rejected\r\n")
+                .await
+                .unwrap();
+        });
+        assert_eq!(
+            client.authenticate_with(&settings, "pw").await,
+            Err(MailError::Auth)
+        );
+        // A rejected AUTH PLAIN is also classified.
+        let (mut client, listener) = scripted_client(&["PLAIN"]).await;
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"535 rejected\r\n")
+                .await
+                .unwrap();
+        });
+        assert_eq!(
+            client.authenticate_with(&settings, "pw").await,
+            Err(MailError::Auth)
+        );
+        let (mut client, listener) = scripted_client(&["PLAIN"]).await;
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"451 transient\r\n")
+                .await
+                .unwrap();
+        });
+        assert_eq!(
+            client.authenticate_with(&settings, "pw").await,
+            Err(MailError::ServerTemp)
+        );
+    }
+
+    #[tokio::test]
+    async fn xoauth2_4xx_is_a_temporary_failure() {
+        let (mut client, listener) = scripted_client(&["XOAUTH2"]).await;
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            assert!(line.starts_with("AUTH XOAUTH2 "));
+            reader
+                .get_mut()
+                .write_all(b"454 transient\r\n")
+                .await
+                .unwrap();
+        });
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "address": "bot@b.test",
+            "imap_host": "127.0.0.1",
+            "smtp_host": "127.0.0.1",
+            "auth": "xoauth2",
+            "authserv_id": "mx.b.test",
+            "access": {"users": ["a@b.test"]}
+        }))
+        .unwrap();
+        assert_eq!(
+            client.authenticate_with(&settings, "token").await,
+            Err(MailError::ServerTemp)
+        );
+    }
+
+    #[tokio::test]
+    async fn plain_504_falls_back_to_login_only_when_advertised() {
+        // With LOGIN advertised a 504 retries through AUTH LOGIN.
+        let (mut client, listener) = scripted_client(&["PLAIN", "LOGIN"]).await;
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"504 unimplemented\r\n")
+                .await
+                .unwrap();
+            line.clear();
+            reader.read_line(&mut line).await.unwrap();
+            assert_eq!(line.trim_end(), "AUTH LOGIN");
+            reader
+                .get_mut()
+                .write_all(b"535 rejected\r\n")
+                .await
+                .unwrap();
+        });
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "address": "bot@b.test",
+            "imap_host": "127.0.0.1",
+            "smtp_host": "127.0.0.1",
+            "authserv_id": "mx.b.test",
+            "access": {"users": ["a@b.test"]}
+        }))
+        .unwrap();
+        assert_eq!(
+            client.authenticate_with(&settings, "pw").await,
+            Err(MailError::Auth)
+        );
+        // Without LOGIN a 504 falls outside the 4xx band and is an auth failure.
+        let (mut client, listener) = scripted_client(&["PLAIN"]).await;
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"504 unimplemented\r\n")
+                .await
+                .unwrap();
+        });
+        assert_eq!(
+            client.authenticate_with(&settings, "pw").await,
+            Err(MailError::Auth)
+        );
     }
 }

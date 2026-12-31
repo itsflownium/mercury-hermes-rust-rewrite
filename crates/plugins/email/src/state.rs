@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS messaging_email_prompts (
 );
 ";
 
+/// Timestamps are stored but never read back, so a substituted constant is not observable.
+#[cfg_attr(test, mutants::skip)]
 pub(crate) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }

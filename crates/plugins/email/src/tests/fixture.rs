@@ -60,6 +60,14 @@ pub(super) struct State {
     pub smtp_auth_attempts: u32,
     pub imap_auth_attempts: u32,
     pub vanish_uid: Option<i64>,
+    pub smtp_login_attempts: u32,
+    pub smtp_utf8_mails: u32,
+    pub smtp_plain_504: bool,
+    pub smtp_auth_list: String,
+    pub imap_greeting: Option<String>,
+    pub imap_caps_no_starttls: bool,
+    pub imap_select_fail: bool,
+    pub imap_search_zero: bool,
 }
 
 pub(super) struct Fixture {
@@ -224,6 +232,7 @@ impl Fixture {
         let state = Arc::new(Mutex::new(State {
             uidvalidity: UIDVALIDITY,
             uidnext: 1,
+            smtp_auth_list: "PLAIN LOGIN XOAUTH2".into(),
             ..State::default()
         }));
         let imap_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -399,6 +408,38 @@ impl Fixture {
     pub(super) fn imap_auth_attempts(&self) -> u32 {
         lock(&self.state).imap_auth_attempts
     }
+
+    pub(super) fn smtp_login_attempts(&self) -> u32 {
+        lock(&self.state).smtp_login_attempts
+    }
+
+    pub(super) fn smtp_utf8_mails(&self) -> u32 {
+        lock(&self.state).smtp_utf8_mails
+    }
+
+    pub(super) fn set_smtp_auth_list(&self, list: &str) {
+        lock(&self.state).smtp_auth_list = list.to_owned();
+    }
+
+    pub(super) fn set_smtp_plain_504(&self, enabled: bool) {
+        lock(&self.state).smtp_plain_504 = enabled;
+    }
+
+    pub(super) fn set_imap_greeting(&self, greeting: Option<&str>) {
+        lock(&self.state).imap_greeting = greeting.map(str::to_owned);
+    }
+
+    pub(super) fn set_imap_caps_no_starttls(&self, enabled: bool) {
+        lock(&self.state).imap_caps_no_starttls = enabled;
+    }
+
+    pub(super) fn set_imap_select_fail(&self, enabled: bool) {
+        lock(&self.state).imap_select_fail = enabled;
+    }
+
+    pub(super) fn set_imap_search_zero(&self, enabled: bool) {
+        lock(&self.state).imap_search_zero = enabled;
+    }
 }
 
 pub(super) fn raw_mail(
@@ -463,7 +504,18 @@ async fn serve_imap(
     acceptor: TlsAcceptor,
     require_starttls: bool,
 ) {
-    if conn.write(b"* OK fixture ready\r\n").await.is_err() {
+    let greeting = {
+        let state = lock(&state);
+        state
+            .imap_greeting
+            .clone()
+            .unwrap_or_else(|| "* OK fixture ready".into())
+    };
+    if conn
+        .write(format!("{greeting}\r\n").as_bytes())
+        .await
+        .is_err()
+    {
         return;
     }
     let mut authed = false;
@@ -478,9 +530,13 @@ async fn serve_imap(
         };
         let upper = rest.to_ascii_uppercase();
         if upper.starts_with("CAPABILITY") {
-            let _ = conn
-                .write(b"* CAPABILITY IMAP4rev1 STARTTLS AUTH=PLAIN AUTH=XOAUTH2\r\n* OK done\r\n")
-                .await;
+            let line = if lock(&state).imap_caps_no_starttls {
+                b"* CAPABILITY IMAP4rev1 AUTH=PLAIN AUTH=XOAUTH2\r\n* OK done\r\n".as_slice()
+            } else {
+                b"* CAPABILITY IMAP4rev1 STARTTLS AUTH=PLAIN AUTH=XOAUTH2\r\n* OK done\r\n"
+                    .as_slice()
+            };
+            let _ = conn.write(line).await;
             let _ = conn
                 .write(format!("{tag} OK CAPABILITY completed\r\n").as_bytes())
                 .await;
@@ -509,6 +565,12 @@ async fn serve_imap(
             if !authed {
                 let _ = conn
                     .write(format!("{tag} NO not authenticated\r\n").as_bytes())
+                    .await;
+                continue;
+            }
+            if lock(&state).imap_select_fail {
+                let _ = conn
+                    .write(format!("{tag} NO login required\r\n").as_bytes())
                     .await;
                 continue;
             }
@@ -586,10 +648,13 @@ async fn serve_smtp(
         };
         let upper = line.to_ascii_uppercase();
         if upper.starts_with("EHLO ") {
+            let auth_list = lock(&state).smtp_auth_list.clone();
             let capabilities = if require_starttls && !conn.is_tls() {
-                "250-fixture\r\n250-STARTTLS\r\n250 AUTH PLAIN LOGIN XOAUTH2\r\n"
+                format!("250-fixture\r\n250-STARTTLS\r\n250 AUTH {auth_list}\r\n")
             } else {
-                "250-fixture\r\n250-AUTH PLAIN LOGIN XOAUTH2\r\n250-SMTPUTF8\r\n250 SIZE 10485760\r\n"
+                format!(
+                    "250-fixture\r\n250-AUTH {auth_list}\r\n250-SMTPUTF8\r\n250 SIZE 10485760\r\n"
+                )
             };
             let _ = conn.write(capabilities.as_bytes()).await;
         } else if upper == "STARTTLS" {
@@ -614,6 +679,9 @@ async fn serve_smtp(
             if !authed {
                 let _ = conn.write(b"530 5.7.0 authentication required\r\n").await;
                 continue;
+            }
+            if upper.contains("SMTPUTF8") {
+                lock(&state).smtp_utf8_mails += 1;
             }
             from = Some(
                 line.split_once('<')
@@ -686,6 +754,9 @@ async fn imap_search(
                 && !uids.contains(&uid)
             {
                 uids.push(uid);
+            }
+            if state.imap_search_zero {
+                uids.insert(0, 0);
             }
             uids
         } else {
@@ -795,6 +866,10 @@ async fn smtp_auth(
 ) -> bool {
     if upper.starts_with("AUTH PLAIN ") {
         lock(state).smtp_auth_attempts += 1;
+        if lock(state).smtp_plain_504 {
+            let _ = conn.write(b"504 unrecognized mechanism\r\n").await;
+            return true;
+        }
         let rejected = lock(state).smtp_auth_reject;
         let encoded = line.split_whitespace().nth(2).unwrap_or_default();
         let decoded = base64::engine::general_purpose::STANDARD
@@ -812,6 +887,7 @@ async fn smtp_auth(
         }
     } else if upper == "AUTH LOGIN" {
         lock(state).smtp_auth_attempts += 1;
+        lock(state).smtp_login_attempts += 1;
         let rejected = lock(state).smtp_auth_reject;
         if conn.write(b"334 VXNlcm5hbWU6\r\n").await.is_err() {
             return false;

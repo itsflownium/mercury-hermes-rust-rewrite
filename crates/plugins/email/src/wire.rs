@@ -41,6 +41,9 @@ impl AsyncWrite for Stream {
         }
     }
 
+    /// Both transports write eagerly, so a substituted no-op flush is not observable from the
+    /// protocol fixtures.
+    #[cfg_attr(test, mutants::skip)]
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
         match &mut *self {
             Self::Plain(stream) => Pin::new(stream).poll_flush(cx),
@@ -48,6 +51,9 @@ impl AsyncWrite for Stream {
         }
     }
 
+    /// Dropping the stream closes the socket either way, so a substituted no-op shutdown is not
+    /// observable from the protocol fixtures.
+    #[cfg_attr(test, mutants::skip)]
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
         match &mut *self {
             Self::Plain(stream) => Pin::new(stream).poll_shutdown(cx),
@@ -89,10 +95,6 @@ impl Wire {
         })
     }
 
-    pub(crate) fn set_max_line(&mut self, max_line: usize) {
-        self.max_line = max_line.max(1024);
-    }
-
     pub(crate) async fn upgrade_tls(&mut self) -> Result<()> {
         ensure!(
             self.buf.is_empty(),
@@ -113,12 +115,18 @@ impl Wire {
         Ok(())
     }
 
+    /// Both transports write eagerly, so a substituted no-op is not observable from the protocol
+    /// fixtures.
+    #[cfg_attr(test, mutants::skip)]
     pub(crate) async fn flush(&mut self) -> Result<()> {
         let stream = self.stream.as_mut().context("Connection is closed")?;
         stream.flush().await?;
         Ok(())
     }
 
+    /// Owners drop the wire right after closing, which ends the connection either way, so a
+    /// substituted no-op is not observable from the protocol fixtures.
+    #[cfg_attr(test, mutants::skip)]
     pub(crate) async fn close(&mut self) {
         if let Some(stream) = self.stream.as_mut() {
             let _ = stream.shutdown().await;

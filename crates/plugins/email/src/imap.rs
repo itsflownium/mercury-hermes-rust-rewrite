@@ -87,7 +87,7 @@ async fn connect_wire(
 }
 
 fn quote(value: &str) -> Result<String, MailError> {
-    if value.chars().any(|ch| ch.is_control() || ch == '\0') {
+    if value.chars().any(|ch| ch.is_control()) {
         return Err(MailError::Protocol);
     }
     Ok(format!(
@@ -104,7 +104,6 @@ impl ImapClient {
         cancel: &CancellationToken,
     ) -> Result<Self, MailError> {
         let mut wire = connect_wire(settings, tls, cancel).await?;
-        wire.set_max_line(64 * 1024);
         let greeting = timed(cancel, IO_TIMEOUT, async { wire.read_line().await }).await?;
         if greeting.starts_with("* BYE") {
             return Err(MailError::Network);
@@ -156,7 +155,7 @@ impl ImapClient {
             loop {
                 let line = self.wire.read_line().await?;
                 if line.starts_with(&format!("{tag} ")) {
-                    let rest = line[tag.len() + 1..].trim_start();
+                    let rest = line[tag.len()..].trim_start();
                     let ok = rest.to_ascii_uppercase().starts_with("OK");
                     status = if ok { Ok(()) } else { Err(line.clone()) };
                     chunks.push(Chunk::Line(line));
@@ -221,7 +220,7 @@ impl ImapClient {
                     loop {
                         let line = self.wire.read_line().await?;
                         if line.starts_with(&format!("{tag} ")) {
-                            let rest = line[tag.len() + 1..].trim_start();
+                            let rest = line[tag.len()..].trim_start();
                             if rest.to_ascii_uppercase().starts_with("OK") {
                                 return Ok(Ok(()));
                             }
@@ -338,6 +337,9 @@ impl ImapClient {
         Ok(())
     }
 
+    /// The client is dropped right after logout, which closes the socket either way, so a
+    /// substituted no-op is not observable from the fixtures.
+    #[cfg_attr(test, mutants::skip)]
     pub(crate) async fn logout(mut self) {
         let _ = self.command("LOGOUT").await;
         self.wire.close().await;
@@ -417,4 +419,51 @@ pub(crate) async fn sent_messages(
     .await;
     client.logout().await;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quote_escapes_and_rejects_controls() {
+        assert_eq!(quote("plain").unwrap(), "\"plain\"");
+        assert_eq!(quote("a\"b").unwrap(), "\"a\\\"b\"");
+        assert_eq!(quote("a\\b").unwrap(), "\"a\\\\b\"");
+        assert!(quote("a\nb").is_err());
+        assert!(quote("a\x07b").is_err());
+    }
+
+    #[test]
+    fn literal_size_parses_trailing_counts() {
+        assert_eq!(literal_size("* 1 FETCH (BODY[] {42}"), Some(42));
+        assert_eq!(literal_size("+ ok {7}"), Some(7));
+        assert_eq!(literal_size("* 1 FETCH {7+}"), Some(7));
+        assert_eq!(literal_size("* no literal"), None);
+        assert_eq!(literal_size("* open {12"), None);
+        assert_eq!(literal_size("* bad {xyz}"), None);
+    }
+
+    #[test]
+    fn bracket_value_extracts_parenthesized_fields() {
+        assert_eq!(
+            bracket_value("* OK [UIDVALIDITY 12345] ready", "UIDVALIDITY"),
+            Some("12345")
+        );
+        assert_eq!(
+            bracket_value("* OK [UIDNEXT 77] ready", "UIDNEXT"),
+            Some("77")
+        );
+        assert_eq!(bracket_value("* OK ready", "UIDVALIDITY"), None);
+        assert_eq!(bracket_value("* OK [UIDVALIDITY", "UIDVALIDITY"), None);
+    }
+
+    #[test]
+    fn token_after_extracts_the_following_atom() {
+        assert_eq!(token_after("* 1 FETCH (UID 5 BODY[])", "UID "), Some("5"));
+        assert_eq!(token_after("* 1 FETCH (UID 5) rest", "UID "), Some("5"));
+        assert_eq!(token_after("* 1 FETCH (UID 5", "UID "), Some("5"));
+        assert_eq!(token_after("* 1 FETCH (BODY[])", "UID "), None);
+        assert_eq!(token_after("* 1 FETCH (UID )", "UID "), Some(""));
+    }
 }

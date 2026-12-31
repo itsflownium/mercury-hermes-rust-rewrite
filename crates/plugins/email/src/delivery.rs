@@ -587,3 +587,176 @@ pub(crate) async fn reconcile_uncertain(
     });
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mercury_gateway_core::messaging::{MarkerRef, Message, ModelMenuButton};
+
+    // AttachmentRef fields are crate-private; tests build them through serde.
+
+    fn room(chat: &str) -> Room {
+        Room {
+            kind: RoomKind::Direct,
+            chat: chat.into(),
+            thread: None,
+        }
+    }
+
+    fn intent(body: DeliveryBody) -> DeliveryIntent {
+        DeliveryIntent {
+            id: "d1".into(),
+            room: room("alice@b.test"),
+            reply_anchor: None,
+            edit_target: None,
+            body,
+        }
+    }
+
+    #[test]
+    fn render_prompt_lists_only_allowed_replies() {
+        let approval = Prompt::Approval {
+            text: "run it?".into(),
+            allow_session: true,
+            allow_persistent: true,
+            deny_only: false,
+        };
+        let text = render_prompt(&approval);
+        assert!(text.contains("run it?"));
+        assert!(text.contains("approve, approve session, approve persistent, deny"));
+        let sessionless = Prompt::Approval {
+            text: "go?".into(),
+            allow_session: false,
+            allow_persistent: false,
+            deny_only: false,
+        };
+        assert_eq!(
+            render_prompt(&sessionless),
+            "go?\n\nReply with one of: approve, deny"
+        );
+        let deny_only = Prompt::Approval {
+            text: "hidden".into(),
+            allow_session: true,
+            allow_persistent: true,
+            deny_only: true,
+        };
+        assert_eq!(render_prompt(&deny_only), "hidden\n\nReply with one of: deny");
+        let clarify = Prompt::Clarification {
+            question: "which?".into(),
+            choices: vec!["a".into(), "b".into()],
+        };
+        assert_eq!(
+            render_prompt(&clarify),
+            "which?\n\nChoices:\n1. a\n2. b\n\nReply with your answer."
+        );
+        let no_choices = Prompt::Clarification {
+            question: "q".into(),
+            choices: Vec::new(),
+        };
+        assert_eq!(render_prompt(&no_choices), "q\nReply with your answer.");
+    }
+
+    #[test]
+    fn render_model_menu_numbers_buttons() {
+        let buttons = vec![
+            ModelMenuButton {
+                label: "fast".into(),
+                args: "f".into(),
+            },
+            ModelMenuButton {
+                label: "smart".into(),
+                args: "s".into(),
+            },
+        ];
+        assert_eq!(render_model_menu("pick:", &buttons), "pick:\n\n1. fast\n2. smart\n");
+        assert_eq!(render_model_menu("pick:", &[]), "pick:");
+    }
+
+    #[test]
+    fn plan_parts_enforces_recipient_and_size_bounds() {
+        // A normal reply plans one part.
+        let parts = plan_parts(&intent(DeliveryBody::Reply(Message::text("hi")))).unwrap();
+        assert_eq!(parts.len(), 1);
+
+        // Empty text with no attachments is rejected.
+        for body in [
+            DeliveryBody::Reply(Message::text("")),
+            DeliveryBody::Reply(Message::text("   \n\t ")),
+        ] {
+            assert!(plan_parts(&intent(body)).is_err());
+        }
+
+        // Text length boundary at MAX_REPLY_TEXT.
+        let ok = Message::text("x".repeat(MAX_REPLY_TEXT));
+        assert!(plan_parts(&intent(DeliveryBody::Reply(ok))).is_ok());
+        let over = Message::text("x".repeat(MAX_REPLY_TEXT + 1));
+        assert!(plan_parts(&intent(DeliveryBody::Reply(over))).is_err());
+
+        // Attachment count boundary at MAX_ATTACHMENTS.
+        let artifact = |i| {
+            serde_json::from_value(serde_json::json!({
+                "id": format!("a{i}"),
+                "name": format!("a{i}.txt")
+            }))
+            .unwrap()
+        };
+        let mut message = Message::text("hi");
+        message.attachments = (0..MAX_ATTACHMENTS).map(artifact).collect();
+        assert!(plan_parts(&intent(DeliveryBody::Reply(message))).is_ok());
+        let mut message = Message::text("hi");
+        message.attachments = (0..=MAX_ATTACHMENTS).map(artifact).collect();
+        assert!(plan_parts(&intent(DeliveryBody::Reply(message))).is_err());
+
+        // Non-direct rooms and invalid addresses are rejected.
+        let mut bad = intent(DeliveryBody::Reply(Message::text("hi")));
+        bad.room = Room {
+            kind: RoomKind::Group,
+            chat: "chan".into(),
+            thread: None,
+        };
+        assert!(plan_parts(&bad).is_err());
+        let mut bad = intent(DeliveryBody::Reply(Message::text("hi")));
+        bad.room = room("not an address");
+        assert!(plan_parts(&bad).is_err());
+
+        // Prompt/ModelMenu validate the recipient; Progress/Retire do not.
+        let prompt = DeliveryBody::Prompt {
+            action_id: "a1".into(),
+            prompt: Prompt::Approval {
+                text: "ok?".into(),
+                allow_session: false,
+                allow_persistent: false,
+                deny_only: false,
+            },
+        };
+        assert_eq!(plan_parts(&intent(prompt)).unwrap().len(), 1);
+        let mut bad = intent(DeliveryBody::Prompt {
+            action_id: "a1".into(),
+            prompt: Prompt::Approval {
+                text: "ok?".into(),
+                allow_session: false,
+                allow_persistent: false,
+                deny_only: false,
+            },
+        });
+        bad.room = room("bad addr");
+        assert!(plan_parts(&bad).is_err());
+        let menu = DeliveryBody::ModelMenu {
+            text: "choose".into(),
+            buttons: Vec::new(),
+        };
+        assert_eq!(plan_parts(&intent(menu)).unwrap().len(), 1);
+        let progress = DeliveryBody::Progress {
+            text: "working".into(),
+            reply_id: "r1".into(),
+        };
+        assert_eq!(plan_parts(&intent(progress)).unwrap().len(), 1);
+        let retire = DeliveryBody::Retire {
+            marker: MarkerRef {
+                delivery: "d1".into(),
+                part: 0,
+            },
+        };
+        assert_eq!(plan_parts(&intent(retire)).unwrap().len(), 1);
+    }
+}

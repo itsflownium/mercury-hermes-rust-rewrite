@@ -80,3 +80,31 @@ pub(crate) async fn upgrade(
         .await
         .with_context(|| format!("TLS handshake with {host} failed"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_certificates_extracts_every_pem_block() {
+        let one = "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----";
+        let certs = parse_certificates(one).unwrap();
+        assert_eq!(certs.len(), 1);
+        assert_eq!(certs[0].as_ref(), b"ABC");
+        // Two blocks with noise around them.
+        let two = format!("junk\n{one}\nmore\n{one}\ntail");
+        assert_eq!(parse_certificates(&two).unwrap().len(), 2);
+        // No blocks returns an empty vec.
+        assert_eq!(parse_certificates("no pem here").unwrap().len(), 0);
+        // Unterminated, empty, and badly-encoded blocks fail.
+        assert!(parse_certificates("-----BEGIN CERTIFICATE-----\nQUJD").is_err());
+        assert!(parse_certificates(
+            "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----"
+        )
+        .is_err());
+        assert!(parse_certificates(
+            "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----"
+        )
+        .is_err());
+    }
+}

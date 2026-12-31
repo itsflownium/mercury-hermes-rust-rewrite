@@ -47,3 +47,64 @@ impl From<anyhow::Error> for MailError {
         Self::Network
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_and_status_messages_describe_each_failure() {
+        assert_eq!(
+            MailError::Auth.to_string(),
+            "Mail authentication failed: account authorization was rejected or expired; re-enroll the mailbox credential"
+        );
+        assert_eq!(
+            MailError::Tls.status_message("IMAP"),
+            "IMAP TLS verification failed"
+        );
+        assert_eq!(
+            MailError::Network.status_message("SMTP"),
+            "SMTP connection failed"
+        );
+        assert_eq!(
+            MailError::Protocol.status_message("IMAP"),
+            "IMAP protocol error"
+        );
+        assert_eq!(
+            MailError::ServerTemp.status_message("SMTP"),
+            "SMTP temporary server refusal"
+        );
+        assert_eq!(
+            MailError::Cancelled.status_message("IMAP"),
+            "IMAP operation cancelled"
+        );
+    }
+
+    #[test]
+    fn connection_failure_maps_each_error_kind() {
+        assert_eq!(
+            MailError::Auth.connection_failure(),
+            ConnectionFailure::Credentials
+        );
+        assert_eq!(
+            MailError::Tls.connection_failure(),
+            ConnectionFailure::Configuration
+        );
+        assert_eq!(
+            MailError::Protocol.connection_failure(),
+            ConnectionFailure::Configuration
+        );
+        assert_eq!(
+            MailError::Network.connection_failure(),
+            ConnectionFailure::Retryable
+        );
+        assert_eq!(
+            MailError::ServerTemp.connection_failure(),
+            ConnectionFailure::Retryable
+        );
+        assert_eq!(
+            MailError::Cancelled.connection_failure(),
+            ConnectionFailure::Stopped
+        );
+    }
+}
