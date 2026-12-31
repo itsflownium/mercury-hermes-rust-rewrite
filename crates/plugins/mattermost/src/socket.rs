@@ -205,9 +205,7 @@ fn mentions_bot(message: &str, username: &str) -> bool {
     message.match_indices('@').any(|(index, _)| {
         let rest = &message[index + 1..];
         !message[..index].ends_with(name_char)
-            && rest
-                .get(..username.len())
-                .is_some_and(|name| name.eq_ignore_ascii_case(username))
+            && rest.get(..username.len()).is_some_and(|name| name.eq_ignore_ascii_case(username))
             && !rest[username.len()..].starts_with(name_char)
     })
 }
