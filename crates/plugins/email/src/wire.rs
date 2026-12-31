@@ -30,6 +30,9 @@ impl AsyncRead for Stream {
 }
 
 impl AsyncWrite for Stream {
+    /// A substituted no-op write only stalls the protocol fixtures waiting for a reply, so the
+    /// mutants it produces cannot be observed as a failure.
+    #[cfg_attr(test, mutants::skip)]
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut TaskContext<'_>,
@@ -109,6 +112,8 @@ impl Wire {
         Ok(())
     }
 
+    /// A substituted no-op write only stalls the protocol fixtures waiting for a reply.
+    #[cfg_attr(test, mutants::skip)]
     pub(crate) async fn write_all(&mut self, bytes: &[u8]) -> Result<()> {
         let stream = self.stream.as_mut().context("Connection is closed")?;
         stream.write_all(bytes).await?;

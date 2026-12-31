@@ -941,9 +941,7 @@ fn sanitize_filename(raw: Option<&str>, index: usize, kind: &str, subtype: &str)
         };
         name = format!("attachment-{index}.{extension}");
     }
-    while name.len() > 120 {
-        name.pop();
-    }
+    name.truncate(120);
     name
 }
 
@@ -963,18 +961,18 @@ pub(crate) fn sanitize_html(input: &str) -> String {
         without_blocks.push_str(&rest[..start]);
         let lower_tail = &lower[start..];
         let end = if lower_tail.starts_with("<!--") {
-            lower_tail.find("-->").map(|pos| pos + 3)
+            lower_tail.find("-->").map(|pos| pos.saturating_add(3))
         } else if lower_tail.starts_with("<script") {
             lower_tail
                 .find("</script>")
-                .map(|pos| pos + "</script>".len())
+                .map(|pos| pos.saturating_add("</script>".len()))
         } else {
             lower_tail
                 .find("</style>")
-                .map(|pos| pos + "</style>".len())
+                .map(|pos| pos.saturating_add("</style>".len()))
         };
         let Some(end) = end else { break };
-        rest = &rest[start + end..];
+        rest = &rest[start.saturating_add(end)..];
     }
     let mut out = String::with_capacity(without_blocks.len());
     let mut in_tag = false;

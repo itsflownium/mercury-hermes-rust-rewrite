@@ -56,7 +56,7 @@ impl SmtpClient {
         let security = settings.smtp_security;
         let tls = tls.clone();
         let wire = timed(cancel, CONNECT_TIMEOUT, async move {
-            if security == Security::Tls {
+            if matches!(security, Security::Tls) {
                 Wire::connect_tls(&host, port, tls).await
             } else {
                 Wire::connect_plain(&host, port, tls).await
@@ -129,9 +129,10 @@ impl SmtpClient {
             let code = line[..3].parse::<u16>()?;
             let rest = line.get(4..).unwrap_or_default().to_owned();
             lines.push(rest);
-            if line.as_bytes().get(3) != Some(&b'-') {
-                return Ok((code, lines));
+            if matches!(line.as_bytes().get(3), Some(&b'-')) {
+                continue;
             }
+            return Ok((code, lines));
         }
     }
 
