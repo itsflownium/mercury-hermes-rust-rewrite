@@ -432,6 +432,9 @@ so callers can show the operator what stayed behind.
 | --- | --- |
 | Feishu/Lark (`feishu`), Weixin (`weixin`), QQ Bot (`qqbot`), Buzz (`buzz`) | Check catalog availability and the installed package's pin, provenance and enablement. Review the account and routing before reauthorizing. The default gateway build has no live transport for these packages; the optional `feishu` plugin feature provides a native Feishu/Lark transport. The optional `qqbot` plugin feature provides a native QQ Bot transport. The optional `buzz` plugin feature provides a native Buzz transport. |
 | DingTalk, WeCom including callback mode, Yuanbao | Unsupported upstream Labs integrations. Leave them inactive. |
+| IRC (`irc`) | A bundled stock adapter built with the gateway's optional `irc` feature, not an upstream catalog package. Upstream IRC platform bindings stay behind with the other inactive bindings; configure IRC in the destination profile. |
+
+The optional ntfy plugin checks its own `ntfy` catalog package in the profile; it is not part of the library import rows above.
 
 The preview checks platform sections in `config.yaml` and legacy
 `gateway.json`, plugin enablement lists, known package directories and
