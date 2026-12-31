@@ -55,6 +55,66 @@ fn can_replay(remote: bool, polling: bool) -> bool {
     remote && !polling
 }
 
+const REASONING_EFFORTS: [&str; 11] = [
+    "none", "false", "disabled", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent",
+];
+
+/// The composer picker's `config.set model` value: `<model> --provider <id> [--session]`.
+fn picker_model_mutation(value: &str) -> bool {
+    let mut tokens = value.split_whitespace();
+    let Some(model) = tokens.next() else { return false };
+    if model.starts_with('-') { return false; }
+    let mut rest: Vec<&str> = tokens.collect();
+    if rest.last() == Some(&"--session") { rest.pop(); }
+    rest.len() == 2 && rest[0] == "--provider" && !rest[1].starts_with('-')
+}
+
+/// Typed `/model`, `/branch` and `/compress` directives travel as canonical mutations.
+fn slash_mutation(command: &str) -> bool {
+    let trimmed = command.trim().trim_start_matches('/');
+    let mut words = trimmed.split_whitespace();
+    let Some(name) = words.next() else { return false };
+    let rest: Vec<&str> = words.collect();
+    match name {
+        "model" => {
+            let tokens: Vec<&str> = rest.iter().enumerate()
+                .filter(|(i, token)| **token != "--session" || (*i > 0 && rest[*i - 1] == "--provider"))
+                .map(|(_, token)| *token).collect();
+            let Some(model) = tokens.first() else { return false };
+            if model.starts_with('-') { return false; }
+            tokens.len() == 1 || picker_model_mutation(&tokens.join(" "))
+        }
+        "branch" | "compress" => true,
+        _ => false,
+    }
+}
+
+/// Edits fenced by the chat's revision: only an attach on this socket teaches that revision,
+/// and only an attached chat has a live owner to edit.
+fn edits_stock_session(method: &str, params: &Value, legacy: bool) -> bool {
+    let named = params["session_id"].is_string()
+        || (method == "session.workspace.move" && params["session_key"].is_string());
+    if !named { return false; }
+    let value = match params.get("value") {
+        Some(Value::String(text)) => text.clone(),
+        None | Some(Value::Null) => String::new(),
+        Some(other) => other.to_string(),
+    };
+    match method {
+        "slash.exec" => params["command"].as_str().is_some_and(slash_mutation),
+        "config.set" => match params["key"].as_str() {
+            Some("model") => picker_model_mutation(&value),
+            Some("reasoning") => params["scope"] != "global"
+                && REASONING_EFFORTS.contains(&value.trim().to_lowercase().as_str()),
+            Some("show_reasoning") => !legacy,
+            _ => false,
+        },
+        "session.title" | "session.archive" | "session.compress" | "session.rewind"
+        | "session.model" | "session.branch" | "session.cwd.set" | "session.workspace.move" => true,
+        _ => false,
+    }
+}
+
 /// An activation the backend cannot serve is not a resume failure: the plain resume still can be
 /// tried, so a stale runtime id or a backend without `session.activate` both fall through.
 fn activation_is_recoverable(error: &ClientError) -> bool {
@@ -682,17 +742,18 @@ impl Connection {
                     input.remove("project_id");
                 }
             }
-            method if matches!(method, "prompt.submit" | "session.title" | "session.interrupt"
+            method if matches!(method, "prompt.submit" | "session.interrupt"
                 | "file.attach" | "image.attach_bytes" | "approval.respond")
-                || (method == "config.set" && !legacy && params["key"] == "show_reasoning") =>
+                || edits_stock_session(method, params, legacy) =>
             {
-                let stored = params["session_id"].as_str().ok_or(tr("Missing stored session ID"))?;
+                let key = if params["session_id"].is_string() { "session_id" } else { "session_key" };
+                let stored = params[key].as_str().ok_or(tr("Missing stored session ID"))?;
                 let runtime = match self.stock_runtime(stored, true) {
                     Some(runtime) => runtime,
                     None => self.resume(stored, false).await?["session_id"].as_str()
                         .ok_or(tr("The gateway returned no live session ID"))?.to_owned(),
                 };
-                params["session_id"] = json!(runtime);
+                params[key] = json!(runtime);
                 let input = params.as_object_mut().expect("session parameters form an object");
                 match method {
                     // The canonical handler refuses an admission that carries no idempotency key

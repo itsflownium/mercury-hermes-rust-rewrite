@@ -1109,6 +1109,79 @@ async fn two_gateway_connections_remain_independent() {
 }
 
 #[tokio::test]
+async fn revision_fenced_edits_attach_a_restored_chat_before_editing() {
+    use axum::{Json, Router, extract::{State, WebSocketUpgrade, ws::Message as WsMessage}, routing::{get, post}};
+    type Seen = Arc<std::sync::Mutex<Vec<Value>>>;
+    let seen: Seen = Arc::default();
+    let router = Router::new()
+        .route("/api/auth/ws-ticket", post(|| async { Json(json!({"ticket":"edits-fixture"})) }))
+        .route("/api/ws", get(|State(seen): State<Seen>, ws: WebSocketUpgrade| async move {
+            ws.protocols(["hermes-gateway-v1"]).on_upgrade(move |mut socket| async move {
+                let mut revision = 4;
+                while let Some(Ok(WsMessage::Text(text))) = socket.recv().await {
+                    let request: Value = serde_json::from_str(&text).unwrap();
+                    seen.lock().unwrap().push(request.clone());
+                    let result = if request["method"] == "session.resume" {
+                        revision += 1;
+                        json!({"stored_session_id":"chat","session_id":"live","revision":revision,"execution_generation":revision})
+                    } else {
+                        json!({"ok":true,"revision":revision})
+                    };
+                    let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
+                    if socket.send(WsMessage::Text(reply.to_string().into())).await.is_err() { break; }
+                }
+            })
+        })).with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let root = tempfile::tempdir().unwrap();
+    super::super::gateway_oauth::save_stock_fixture_login(root.path(), &base);
+    let route = Route::remote(root.path(), &base, "").unwrap();
+    assert!(route.is_stock());
+
+    let cases = [
+        ("session.cwd.set", json!({"session_id":"chat","cwd":"/work/site"})),
+        ("session.title", json!({"session_id":"chat","title":"Site"})),
+        ("session.compress", json!({"session_id":"chat"})),
+        ("session.branch", json!({"session_id":"chat"})),
+        ("session.model", json!({"session_id":"chat","payload":{"model":"m","provider":"p"}})),
+        ("config.set", json!({"session_id":"chat","key":"model","value":"m --provider p"})),
+        ("config.set", json!({"session_id":"chat","key":"reasoning","value":"high"})),
+        ("slash.exec", json!({"session_id":"chat","command":"/model m --provider p"})),
+    ];
+    for (method, params) in cases {
+        seen.lock().unwrap().clear();
+        let conn = Connection::new(root.path().to_owned(), route.clone(), Config::default());
+        conn.request(method, params).await.unwrap();
+        let calls = seen.lock().unwrap().clone();
+        let methods: Vec<&str> = calls.iter().filter_map(|call| call["method"].as_str()).collect();
+        assert!(methods.starts_with(&["session.resume", method]), "{method}: {methods:?}");
+        assert_eq!(calls.iter().filter(|call| call["method"] == "session.resume").count(), 1);
+        let edit = calls.iter().find(|call| call["method"] == method).unwrap();
+        assert_eq!(edit["params"]["session_id"], "live", "{method}: {edit}");
+        conn.close();
+    }
+    // Edits that are not revision-fenced still travel without an attach.
+    for (method, params) in [
+        ("slash.exec", json!({"session_id":"chat","command":"/status"})),
+        ("config.set", json!({"session_id":"chat","key":"theme","value":"dark"})),
+        ("config.set", json!({"session_id":"chat","key":"model","value":"m"})),
+        ("config.set", json!({"session_id":"chat","key":"reasoning","value":"high","scope":"global"})),
+        ("config.set", json!({"session_id":"chat","key":"reasoning","value":"loud"})),
+    ] {
+        seen.lock().unwrap().clear();
+        let conn = Connection::new(root.path().to_owned(), route.clone(), Config::default());
+        conn.request(method, params).await.unwrap();
+        let calls = seen.lock().unwrap().clone();
+        let methods: Vec<&str> = calls.iter().filter_map(|call| call["method"].as_str()).collect();
+        assert!(!methods.contains(&"session.resume"), "{method}: {methods:?}");
+        conn.close();
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn remote_settings_retry_fences_and_return_other_errors_without_retrying() {
     use axum::{Json, Router, extract::{State, WebSocketUpgrade, ws::Message as WsMessage}, routing::{get, post}};
     type Requests = Arc<std::sync::Mutex<Vec<Value>>>;
