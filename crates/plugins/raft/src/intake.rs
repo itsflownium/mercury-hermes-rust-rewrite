@@ -1,8 +1,8 @@
 use super::{Connection, lock};
 use axum::{
     Json, Router,
-    body::Bytes,
-    extract::State,
+    extract::rejection::JsonRejection,
+    extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
@@ -50,6 +50,7 @@ pub(super) async fn serve(
     let router = Router::new()
         .route(WAKE_PATH, post(wake))
         .route(ACTIVITY_PATH, post(activity))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(state);
     let shutdown = async move {
         tokio::select! {
@@ -70,14 +71,18 @@ pub(super) async fn serve(
     }
 }
 
-async fn wake(State(state): State<Arc<BridgeState>>, headers: HeaderMap, body: Bytes) -> Response {
-    if body.len() > MAX_BODY {
+async fn wake(
+    State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+    body: Result<Json<WakeRequest>, JsonRejection>,
+) -> Response {
+    if matches!(&body, Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE) {
         return (StatusCode::PAYLOAD_TOO_LARGE, "request body too large").into_response();
     }
     if !authorized(&state, &headers) {
         return unauthorized();
     }
-    let Ok(request) = serde_json::from_slice::<WakeRequest>(&body) else {
+    let Ok(Json(request)) = body else {
         return bad_request("invalid JSON");
     };
     let Some(id) = wake_id(&request) else {
@@ -110,30 +115,29 @@ async fn wake(State(state): State<Arc<BridgeState>>, headers: HeaderMap, body: B
 async fn activity(
     State(state): State<Arc<BridgeState>>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Result<Json<ActivityRequest>, JsonRejection>,
 ) -> Response {
-    if body.len() > MAX_BODY {
+    if matches!(&body, Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE) {
         return (StatusCode::PAYLOAD_TOO_LARGE, "request body too large").into_response();
     }
     if !authorized(&state, &headers) {
         return unauthorized();
     }
-    let limit = if body.is_empty() {
-        state.connection.settings.activity_limit
-    } else {
-        let Ok(request) = serde_json::from_slice::<ActivityRequest>(&body) else {
-            return bad_request("invalid JSON");
-        };
-        let Some(limit) = request.limit else {
-            return bad_request("invalid activity limit");
-        };
-        let Ok(limit) = usize::try_from(limit) else {
-            return bad_request("invalid activity limit");
-        };
-        if !(1..=128).contains(&limit) {
-            return bad_request("invalid activity limit");
+    let limit = match body {
+        Err(JsonRejection::MissingJsonContentType(_)) => state.connection.settings.activity_limit,
+        Err(_) => return bad_request("invalid JSON"),
+        Ok(Json(request)) => {
+            let Some(limit) = request.limit else {
+                return bad_request("invalid activity limit");
+            };
+            let Ok(limit) = usize::try_from(limit) else {
+                return bad_request("invalid activity limit");
+            };
+            if !(1..=128).contains(&limit) {
+                return bad_request("invalid activity limit");
+            }
+            limit
         }
-        limit
     };
     match state.ingress.drain_activity(limit).await {
         Ok(drain) => {
