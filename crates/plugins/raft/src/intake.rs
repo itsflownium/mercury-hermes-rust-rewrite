@@ -8,8 +8,9 @@ use axum::{
     routing::post,
 };
 use mercury_gateway_core::messaging::{ConnectionFailure, Disposition, GatewayError, Ingress};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
@@ -76,10 +77,10 @@ async fn wake(State(state): State<Arc<BridgeState>>, headers: HeaderMap, body: B
     if !authorized(&state, &headers) {
         return unauthorized();
     }
-    let Ok(value) = serde_json::from_slice::<Value>(&body) else {
+    let Ok(request) = serde_json::from_slice::<WakeRequest>(&body) else {
         return bad_request("invalid JSON");
     };
-    let Some(id) = wake_id(&value) else {
+    let Some(id) = wake_id(&request) else {
         return bad_request("invalid wake metadata");
     };
     match state.ingress.wake(id).await {
@@ -120,10 +121,10 @@ async fn activity(
     let limit = if body.is_empty() {
         state.connection.settings.activity_limit
     } else {
-        let Ok(value) = serde_json::from_slice::<Value>(&body) else {
+        let Ok(request) = serde_json::from_slice::<ActivityRequest>(&body) else {
             return bad_request("invalid JSON");
         };
-        let Some(limit) = value["limit"].as_u64() else {
+        let Some(limit) = request.limit else {
             return bad_request("invalid activity limit");
         };
         let Ok(limit) = usize::try_from(limit) else {
@@ -177,21 +178,29 @@ fn authorized(state: &BridgeState, headers: &HeaderMap) -> bool {
     false
 }
 
-pub(super) fn wake_id(value: &Value) -> Option<String> {
-    let object = value.as_object()?;
-    let allowed: BTreeSet<&str> = ["id", "time", "attempt"].into_iter().collect();
-    if object.keys().any(|key| !allowed.contains(key.as_str())) {
-        return None;
-    }
-    let id = object.get("id")?.as_str()?.trim();
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WakeRequest {
+    id: String,
+    #[serde(default)]
+    time: Option<Value>,
+    #[serde(default)]
+    attempt: Option<Value>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ActivityRequest {
+    #[serde(default)]
+    limit: Option<u64>,
+}
+
+pub(super) fn wake_id(request: &WakeRequest) -> Option<String> {
+    let id = request.id.trim();
     if id.is_empty() || id.len() > 512 || id.chars().any(char::is_control) {
         return None;
     }
-    for key in ["time", "attempt"] {
-        if let Some(value) = object.get(key)
-            && !value.is_string()
-            && !value.is_number()
-        {
+    for value in [&request.time, &request.attempt].into_iter().flatten() {
+        if !value.is_string() && !value.is_number() {
             return None;
         }
     }

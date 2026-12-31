@@ -107,13 +107,18 @@ async fn connect_enrolled_validates_the_bridge_token() {
 
 #[test]
 fn wake_id_accepts_the_documented_shape_only() {
-    use crate::intake::wake_id;
+    use crate::intake::{WakeRequest, wake_id};
+    let check = |value: Value| {
+        serde_json::from_value::<WakeRequest>(value)
+            .ok()
+            .and_then(|request| wake_id(&request))
+    };
     assert_eq!(
-        wake_id(&json!({"id": "w1", "time": "t", "attempt": 2})).as_deref(),
+        check(json!({"id": "w1", "time": "t", "attempt": 2})).as_deref(),
         Some("w1")
     );
     let id = "x".repeat(512);
-    assert_eq!(wake_id(&json!({"id": id})).as_deref(), Some(id.as_str()));
+    assert_eq!(check(json!({"id": id})).as_deref(), Some(id.as_str()));
     for value in [
         json!({"id": ""}),
         json!({"id": "   "}),
@@ -125,7 +130,7 @@ fn wake_id_accepts_the_documented_shape_only() {
         json!({"id": "w", "time": {}}),
         json!({"id": "w", "attempt": true}),
     ] {
-        assert_eq!(wake_id(&value), None, "{value}");
+        assert_eq!(check(value.clone()), None, "{value}");
     }
 }
 
