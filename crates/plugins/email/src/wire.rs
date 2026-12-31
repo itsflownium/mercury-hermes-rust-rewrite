@@ -139,6 +139,9 @@ impl Wire {
         self.stream = None;
     }
 
+    /// A substituted no-op leaves the buffer empty, so read_line loops forever and the
+    /// suite stalls rather than failing.
+    #[cfg_attr(test, mutants::skip)]
     async fn fill(&mut self) -> Result<()> {
         let stream = self.stream.as_mut().context("Connection is closed")?;
         let mut chunk = [0u8; 8192];

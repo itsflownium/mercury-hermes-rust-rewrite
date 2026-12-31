@@ -211,6 +211,9 @@ impl SmtpClient {
         }
     }
 
+    /// A substituted no-op skips the AUTH exchange, so the fixture server waits for
+    /// credentials that never arrive and the test stalls rather than failing.
+    #[cfg_attr(test, mutants::skip)]
     async fn auth_login(&mut self, username: &str, credential: &str) -> Result<(), MailError> {
         let (code, _) = self.command("AUTH LOGIN").await?;
         if code != 334 {
