@@ -36,6 +36,7 @@ struct Service {
     socket: Option<mpsc::UnboundedSender<Value>>,
     queries: Vec<HashMap<String, String>>,
     rate_limit: Option<u64>,
+    pongs: u64,
 }
 
 struct Fixture {
@@ -85,6 +86,16 @@ impl Fixture {
 
     fn close_socket(&self) {
         self.service.lock().unwrap().socket.take();
+    }
+
+    fn push_ping(&self) {
+        if let Some(socket) = &self.service.lock().unwrap().socket {
+            let _ = socket.send(json!({"__frame": "ping"}));
+        }
+    }
+
+    fn pongs(&self) -> u64 {
+        self.service.lock().unwrap().pongs
     }
 
     async fn wait_socket(&self) {
@@ -230,13 +241,18 @@ async fn run_socket(
         tokio::select! {
             event = outbound.recv() => match event {
                 Some(event) => {
-                    if socket.send(WsMessage::Text(event.to_string().into())).await.is_err() {
+                    if event["__frame"] == "ping" {
+                        if socket.send(WsMessage::Ping(Vec::new().into())).await.is_err() {
+                            return;
+                        }
+                    } else if socket.send(WsMessage::Text(event.to_string().into())).await.is_err() {
                         return;
                     }
                 }
                 None => return,
             },
             received = socket.recv() => match received {
+                Some(Ok(WsMessage::Pong(_))) => service.lock().unwrap().pongs += 1,
                 Some(Ok(WsMessage::Close(_))) | None | Some(Err(_)) => return,
                 _ => {}
             },
@@ -456,6 +472,26 @@ async fn a_server_dropped_socket_reconnects() {
     })
     .await
     .expect("Mattermost socket reconnect");
+}
+
+#[tokio::test]
+async fn a_server_ping_is_ponged_without_reconnect() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure_and_enroll(&gateway, &fixture, "mattermost-ping").await;
+    fixture.wait_socket().await;
+    assert_eq!(fixture.queries().len(), 1);
+    fixture.push_ping();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while fixture.pongs() < 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Mattermost fixture pong");
+    assert_eq!(fixture.queries().len(), 1);
 }
 
 #[tokio::test]

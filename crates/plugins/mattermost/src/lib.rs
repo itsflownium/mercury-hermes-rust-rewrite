@@ -261,6 +261,19 @@ mod unit_tests {
     }
 
     #[test]
+    fn validation_rejects_unsafe_urls_and_bad_home() {
+        use mercury_gateway_core::messaging::{Room, RoomKind};
+        assert!(settings("http://mm.example.com").validate().is_err());
+        let mut bad_home = settings("https://mm.example.com");
+        bad_home.home = Some(Room {
+            kind: RoomKind::Direct,
+            chat: " ".into(),
+            thread: None,
+        });
+        assert!(bad_home.validate().is_err());
+    }
+
+    #[test]
     fn credential_replacement_tracks_the_server_url() {
         assert!(replace_credential(
             &serde_json::json!({"server_url": "a"}),
@@ -279,6 +292,24 @@ mod unit_tests {
             status: Arc::new(Mutex::new(Value::Null)),
         };
         assert_eq!(factory.descriptor().capabilities.prompt_text, PROMPT_TEXT);
+    }
+
+    #[test]
+    fn verified_installation_reports_the_tls_origin() {
+        let connection = Connection {
+            api: api::Api::new("https://mm.example.com".parse().unwrap(), "t".into()),
+            settings: settings("https://mm.example.com"),
+            auth_token: "t".into(),
+            user_id: "bot-user".into(),
+            username: "bot".into(),
+            status: Arc::new(Mutex::new(Value::Null)),
+        };
+        let adapter = Mattermost(Arc::new(connection));
+        let installation = adapter.verified_installation().expect("installation");
+        assert_eq!(
+            installation.origin.as_deref(),
+            Some("https://mm.example.com")
+        );
     }
 
     #[test]

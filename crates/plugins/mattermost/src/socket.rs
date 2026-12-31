@@ -68,11 +68,11 @@ pub(super) async fn serve(
             Ok(pair) => pair,
             Err(_) => {
                 set_ready(&connection, false);
-                if !sleep_or_cancel(&cancel, delay).await {
-                    return ConnectionFailure::Stopped;
+                if sleep_or_cancel(&cancel, delay).await {
+                    delay = delay.saturating_mul(2).min(Duration::from_secs(5));
+                    continue;
                 }
-                delay = (delay * 2).min(Duration::from_secs(5));
-                continue;
+                return ConnectionFailure::Stopped;
             }
         };
         delay = Duration::from_millis(250);
@@ -140,14 +140,14 @@ pub(super) async fn serve(
                         break;
                     }
                 }
-                Some(Ok(Frame::Close(_))) | None | Some(Err(_)) => break,
-                _ => {}
+                _ => break,
             }
         }
         set_ready(&connection, false);
-        if !sleep_or_cancel(&cancel, delay).await {
-            return ConnectionFailure::Stopped;
+        if sleep_or_cancel(&cancel, delay).await {
+            continue;
         }
+        return ConnectionFailure::Stopped;
     }
 }
 
@@ -181,7 +181,7 @@ fn parse_posted(value: &Value, bot_user_id: &str, bot_username: &str) -> Option<
         .as_str()
         .filter(|root| !root.is_empty())
         .map(str::to_owned);
-    let mentioned = kind == RoomKind::Direct || mentions_bot(message, bot_username);
+    let mentioned = matches!(kind, RoomKind::Direct) || mentions_bot(message, bot_username);
     let event_id = format!("mm-{id}");
     Some(InboundEvent {
         id: event_id.clone(),
@@ -205,7 +205,9 @@ fn mentions_bot(message: &str, username: &str) -> bool {
     message.match_indices('@').any(|(index, _)| {
         let rest = &message[index + 1..];
         !message[..index].ends_with(name_char)
-            && rest.get(..username.len()).is_some_and(|name| name.eq_ignore_ascii_case(username))
+            && rest
+                .get(..username.len())
+                .is_some_and(|name| name.eq_ignore_ascii_case(username))
             && !rest[username.len()..].starts_with(name_char)
     })
 }
@@ -213,7 +215,13 @@ fn mentions_bot(message: &str, username: &str) -> bool {
 #[test]
 fn only_an_exact_bot_address_counts() {
     assert!(mentions_bot("hello @Mercury-bot!", "mercury-bot"));
-    for text in ["mail@mercury-bot", "@mercury-bot2", "@mercury-bot.alt", "@all", "@channel"] {
+    for text in [
+        "mail@mercury-bot",
+        "@mercury-bot2",
+        "@mercury-bot.alt",
+        "@all",
+        "@channel",
+    ] {
         assert!(!mentions_bot(text, "mercury-bot"));
     }
 }
