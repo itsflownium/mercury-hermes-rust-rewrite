@@ -728,7 +728,12 @@ impl Library {
     }
 
     pub fn touch_session(&self, id: &str) -> Result<SessionSummary> {
-        self.with_session_record(id, true, |session, directory| {
+        self.refresh_activity(id, None)
+    }
+
+    /// Coordinate the final catalog write with the live session's writer.
+    pub fn refresh_activity(&self, id: &str, writer: Option<&mercury_engine::ConversationWriter>) -> Result<SessionSummary> {
+        self.with_session_record(id, true, writer, |session, directory| {
             let (history, _) = mercury_engine::saved_conversation(directory)?
                 .context("Could not refresh the conversation title")?;
             if session.title == "New chat" && let Some(title) = title_from_history(&history) {
@@ -742,11 +747,11 @@ impl Library {
     }
 
     pub fn session(&self, id: &str) -> Result<SessionSummary> {
-        self.with_session_record(id, false, |session, _| Ok(self.summary(session)))
+        self.with_session_record(id, false, None, |session, _| Ok(self.summary(session)))
     }
 
     pub fn session_dir(&self, id: &str) -> Result<PathBuf> {
-        self.with_session_record(id, false, |_, directory| Ok(directory.to_path_buf()))
+        self.with_session_record(id, false, None, |_, directory| Ok(directory.to_path_buf()))
     }
 
     pub fn workspace_for_session(&self, id: &str) -> Result<Option<PathBuf>> {
@@ -774,6 +779,7 @@ impl Library {
         &self,
         id: &str,
         save: bool,
+        writer: Option<&mercury_engine::ConversationWriter>,
         f: impl FnOnce(&mut SessionRecord, &Path) -> Result<T>,
     ) -> Result<T> {
         self.holding_catalog(|| {
@@ -790,7 +796,10 @@ impl Library {
                 let body = serde_json::to_string(&session)?;
                 #[cfg(test)]
                 catalog_probe::bump(&catalog_probe::ROWS_SAVED);
-                db::rewrite_record(&mut db_handle, CATALOG, "session", id, &body)?;
+                match writer {
+                    Some(writer) => writer.rewrite_related_record(&mut db_handle, CATALOG, "session", id, &body)?,
+                    None => db::rewrite_record(&mut db_handle, CATALOG, "session", id, &body)?,
+                }
             }
             Ok(result)
         })

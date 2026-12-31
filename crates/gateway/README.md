@@ -759,6 +759,9 @@ Events use `{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","
 After committing the turn and queuing `message.complete`, the gateway runs the
 catalog refresh on a blocking worker. It waits for that refresh before publishing
 the updated session information. A failed refresh still reports a session warning.
+The worker coordinates the final catalog write with the session writer. A
+follow-up can start while the worker reads the catalog, and the two writes
+take turns without waiting for SQLite to retry a busy connection.
 
 Reply text the engine has already queued for one turn is published as one `message.delta` per
 batch: the chunk that opens a text run keeps its own delta, chunks queued behind it fold into

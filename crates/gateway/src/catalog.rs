@@ -5,10 +5,10 @@ use mercury_library::{DeletionArchive, DeletionGuard, GuardedDeletion};
 
 /// The turn is already committed. Leave the socket writer free to deliver it
 /// while the catalog waits for its file lock and refreshes the session title.
-pub(super) async fn refresh_activity(library: &Library, id: &str) -> Result<SessionSummary> {
+pub(super) async fn refresh_activity(library: &Library, id: &str, writer: Arc<ConversationWriter>) -> Result<SessionSummary> {
     let library = library.clone();
     let id = id.to_owned();
-    tokio::task::spawn_blocking(move || library.touch_session(&id)).await?
+    tokio::task::spawn_blocking(move || library.refresh_activity(&id, Some(&writer))).await?
 }
 
 #[cfg(test)]
@@ -20,6 +20,7 @@ mod activity_tests {
         let home = tempfile::tempdir().unwrap();
         let library = Library::open(home.path()).unwrap();
         let chat = library.create_session(None, Some("Test")).unwrap();
+        let writer = Arc::new(ConversationWriter::open(&chat.directory).unwrap().0);
         let file = std::fs::File::options().write(true).open(home.path().join("library.lock")).unwrap();
         file.lock().unwrap();
         let (release, wait) = std::sync::mpsc::channel();
@@ -30,7 +31,7 @@ mod activity_tests {
             drop(file);
             signal.unwrap();
         });
-        let refresh = refresh_activity(&library, &chat.id);
+        let refresh = refresh_activity(&library, &chat.id, writer.clone());
         tokio::pin!(refresh);
         tokio::select! {
             biased;
@@ -39,7 +40,7 @@ mod activity_tests {
         }
         assert_eq!(refresh.await.unwrap().id, chat.id);
         guard.join().unwrap();
-        assert!(refresh_activity(&library, "missing").await.is_err());
+        assert!(refresh_activity(&library, "missing", writer).await.is_err());
     }
 }
 

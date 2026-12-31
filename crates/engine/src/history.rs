@@ -649,6 +649,16 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Queue a related record write behind this conversation's commits instead
+    /// of having two local connections back off against each other in SQLite.
+    /// Keep the caller's validated database and transaction boundaries.
+    pub fn rewrite_related_record(
+        &self, connection: &mut rusqlite::Connection, document: &str, kind: &str, id: &str, body: &str,
+    ) -> Result<()> {
+        let _writer = self.saved.lock().expect("conversation writer poisoned");
+        db::rewrite_record(connection, document, kind, id, body)
+    }
+
     pub fn authority(&self) -> Option<Value> {
         self.saved.lock().expect("conversation writer poisoned").record.as_ref()?.authority.clone()
     }
