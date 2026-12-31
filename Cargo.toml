@@ -35,6 +35,8 @@ members = [
     "crates/plugins/qqbot",
     "crates/plugins/matrix/protocol",
     "crates/plugins/matrix",
+    "crates/plugins/mattermost",
+    "crates/plugins/email",
     "crates/plugins/ntfy",
     "crates/plugins/raft",
 ]
