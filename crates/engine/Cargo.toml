@@ -55,7 +55,7 @@ mercury-optimization-plugin = { path = "../plugins/optimization" }
 # `#[cfg_attr(test, mutants::skip)]` marks code the tests can never reach: the
 # directory sync is an OS call, so a mutant of it cannot be told apart from
 # the real thing in CI.
-mutants = "0.0.3"
+mutants = "0.0.4"
 # Exercise the optional Warlock path in tests and mutation checks.
 mercury-engine = { path = ".", features = ["warlock"] }
 axum = "0.8"

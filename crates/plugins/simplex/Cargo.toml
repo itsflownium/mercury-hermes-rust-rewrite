@@ -20,7 +20,7 @@ uuid = { version = "1", features = ["v4"] }
 [dev-dependencies]
 mercury-engine = { path = "../../engine" }
 # `#[cfg_attr(test, mutants::skip)]` marks comparisons the fixture can never reach.
-mutants = "0.0.3"
+mutants = "0.0.4"
 axum = { version = "0.8", features = ["ws"] }
 flate2 = "1"
 mercury-gateway-core = { path = "../../gateway/core", features = ["test-support"] }

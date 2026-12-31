@@ -73,7 +73,7 @@ raw-window-handle = "0.6"
 accesskit_consumer = "0.39.3"
 # `#[cfg_attr(test, mutants::skip)]` marks code the tests can never reach: the clipboard is an OS
 # call, so a mutant of it cannot be told apart from the real thing in CI.
-mutants = "0.0.3"
+mutants = "0.0.4"
 # Exercise optional integrations in tests and mutation checks.
 mercury-desktop = { path = ".", default-features = false, features = ["warlock", "video-frames", "pdf-pages", "prompt-history", "moa"] }
 mercury-cliproxyapi-plugin = { path = "../providers/cliproxyapi" }

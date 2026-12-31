@@ -22,7 +22,7 @@ tungstenite = { version = "0.30", optional = true }
 [dev-dependencies]
 # Exercise the sandbox fixtures in the default test build, including mutation tests.
 fs2 = "0.4"
-mutants = "0.0.3"
+mutants = "0.0.4"
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
