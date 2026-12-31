@@ -5877,6 +5877,7 @@ dependencies = [
  "mercury-library",
  "mercury-local-prompt-history-plugin",
  "mercury-management-plugin",
+ "mercury-matrix-plugin",
  "mercury-moa-plugin",
  "mercury-openai-plugin",
  "mercury-optimization-plugin",
@@ -6032,6 +6033,38 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "mercury-matrix-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "flate2",
+ "futures-util",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "mercury-matrix-protocol",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "mercury-matrix-protocol"
+version = "0.6.0"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
