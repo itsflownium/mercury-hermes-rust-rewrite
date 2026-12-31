@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace == with != in begin_registration
+@@ -473,17 +473,17 @@
+     }
+ }
+ 
+ async fn begin_registration(
+     settings: &Settings,
+     credential: Option<&str>,
+     writer: &mut WriteStream,
+ ) -> Result<(), ConnectionFailure> {
+-    if settings.auth == Auth::Server {
++    if settings.auth != /* ~ changed by cargo-mutants ~ */ Auth::Server {
+         let Some(credential) = credential else {
+             return Err(ConnectionFailure::Credentials);
+         };
+         if credential.contains(['\r', '\n', '\0']) {
+             return Err(ConnectionFailure::Credentials);
+         }
+         send_line(writer, &format!("PASS :{credential}")).await?;
+     }

@@ -1,0 +1,36 @@
+--- crates/plugins/irc/src/irc.rs
++++ replace parse_ctcp -> CtcpText with Default::default()
+@@ -219,32 +219,17 @@
+ #[derive(Clone, Debug, Eq, PartialEq)]
+ pub(crate) enum CtcpText {
+     Plain(String),
+     Action(String),
+     Refused,
+ }
+ 
+ pub(crate) fn parse_ctcp(text: &str) -> CtcpText {
+-    if !text.contains('\u{1}') {
+-        return CtcpText::Plain(text.to_owned());
+-    }
+-    let Some(inner) = text
+-        .strip_prefix('\u{1}')
+-        .and_then(|value| value.strip_suffix('\u{1}'))
+-    else {
+-        return CtcpText::Refused;
+-    };
+-    if inner.contains('\u{1}') {
+-        return CtcpText::Refused;
+-    }
+-    if let Some(action) = inner.strip_prefix("ACTION ") {
+-        return CtcpText::Action(action.trim().to_owned());
+-    }
+-    CtcpText::Refused
++    Default::default() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Strip an exact `nick:`, `nick,` or `nick ` address prefix.
+ pub(crate) fn address(text: &str, nick: &str, case: CaseMapping) -> Option<String> {
+     let trimmed = text.trim_start();
+     let folded_nick = case.fold(nick);
+     let folded = case.fold(trimmed);
+     if !folded.starts_with(&folded_nick) {

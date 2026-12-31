@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace == with != in resolve_account_nick
+@@ -1871,17 +1871,17 @@
+     else {
+         return Ok(None);
+     };
+     let case = lock(&connection.shared).case_mapping;
+     let folded = case.fold(&nick);
+     if lock(&connection.shared)
+         .nick_accounts
+         .get(&folded)
+-        .is_some_and(|current| current == account)
++        .is_some_and(|current| current != /* ~ changed by cargo-mutants ~ */ account)
+     {
+         return Ok(Some(nick));
+     }
+     let (sender, receiver) = oneshot::channel();
+     lock(&connection.shared).whois.insert(folded, sender);
+     if write_line(connection, &format!("WHOIS {nick}"))
+         .await
+         .is_err()

@@ -1,0 +1,48 @@
+--- crates/plugins/irc/src/client.rs
++++ replace nickserv_verified -> Result<bool, ConnectionFailure> with Ok(false)
+@@ -367,44 +367,17 @@
+                 "PREFIX" => *prefix = value.to_owned(),
+                 _ => {}
+             }
+         }
+     }
+ }
+ 
+ fn nickserv_verified(text: &str, expected: &str) -> Result<bool, ConnectionFailure> {
+-    let notice = text.trim().to_ascii_lowercase();
+-    for prefix in ["you are now identified for ", "you are now logged in as "] {
+-        if let Some(account) = notice.strip_prefix(prefix) {
+-            return if account
+-                .strip_suffix('.')
+-                .unwrap_or(account)
+-                .eq_ignore_ascii_case(expected)
+-            {
+-                Ok(true)
+-            } else {
+-                Err(ConnectionFailure::Credentials)
+-            };
+-        }
+-    }
+-    if [
+-        "password",
+-        "invalid",
+-        "failed",
+-        "incorrect",
+-        "identified",
+-        "logged in",
+-    ]
+-    .iter()
+-    .any(|term| notice.contains(term))
+-    {
+-        return Err(ConnectionFailure::Credentials);
+-    }
+-    Ok(false)
++    Ok(false) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ #[cfg(test)]
+ #[test]
+ fn nickserv_requires_positive_confirmation_for_the_expected_account() {
+     for msg in [
+         "You are not identified",
+         "You are now logged in as Eve.",

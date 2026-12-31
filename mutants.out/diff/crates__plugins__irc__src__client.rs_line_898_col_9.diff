@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "ERROR" in handle_protocol_line
+@@ -890,17 +890,17 @@
+         .await
+         .map_err(|_| LineFailure::Retryable)
+ }
+ 
+ fn handle_protocol_line(connection: &Connection, line: &IrcLine) -> Result<(), LineFailure> {
+     match line.command.as_str() {
+         "CAP" => handle_cap(connection, line),
+         "005" => handle_isupport(connection, line),
+-        "ERROR" => return Err(LineFailure::Retryable),
++         /* ~ changed by cargo-mutants ~ */
+         _ => {}
+     }
+     Ok(())
+ }
+ 
+ fn handle_event_line(
+     connection: &Connection,
+     ingress: &Ingress,

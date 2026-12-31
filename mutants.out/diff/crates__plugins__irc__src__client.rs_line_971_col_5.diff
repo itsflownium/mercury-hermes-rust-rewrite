@@ -1,0 +1,31 @@
+--- crates/plugins/irc/src/client.rs
++++ replace handle_isupport with ()
+@@ -963,27 +963,17 @@
+         }
+         _ => return,
+     }
+     drop(state);
+     connection.publish_status();
+ }
+ 
+ fn handle_isupport(connection: &Connection, line: &IrcLine) {
+-    let mut guard = lock(&connection.shared);
+-    let state = &mut *guard;
+-    parse_support(
+-        line,
+-        &mut state.case_mapping,
+-        &mut state.chantypes,
+-        &mut state.line_limit,
+-        &mut state.prefix,
+-    );
+-    drop(guard);
+-    connection.publish_status();
++    () /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn resolve_label(connection: &Connection, label: &str, receipt: Receipt) {
+     if let Some(pending) = lock(&connection.pending).remove(label) {
+         let _ = pending.sender.send(receipt);
+     }
+ }
+ 

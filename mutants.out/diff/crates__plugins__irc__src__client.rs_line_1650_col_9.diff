@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "queue" in parse_command
+@@ -1642,17 +1642,17 @@
+         }
+     }
+     Ok(Some(InboundBody::Message(Message::text(trimmed))))
+ }
+ 
+ fn parse_command(name: &str, argument: &str) -> Option<Command> {
+     Some(match name {
+         "status" => Command::Status,
+-        "queue" => Command::Queue,
++         /* ~ changed by cargo-mutants ~ */
+         "history" => Command::History,
+         "cpa" => Command::Cpa {
+             args: argument.to_owned(),
+             private: false,
+         },
+         "reset" | "new" => Command::Reset,
+         "model" if argument.is_empty() => Command::ModelPicker,
+         "model" => Command::SelectModel {

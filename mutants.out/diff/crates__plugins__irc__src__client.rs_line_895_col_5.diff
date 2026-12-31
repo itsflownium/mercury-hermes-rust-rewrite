@@ -1,0 +1,27 @@
+--- crates/plugins/irc/src/client.rs
++++ replace handle_protocol_line -> Result<(), LineFailure> with Ok(())
+@@ -887,23 +887,17 @@
+ async fn reply_ping(connection: &Connection, line: &IrcLine) -> Result<(), LineFailure> {
+     let token = line.param(0).unwrap_or("");
+     write_line(connection, &format!("PONG :{token}"))
+         .await
+         .map_err(|_| LineFailure::Retryable)
+ }
+ 
+ fn handle_protocol_line(connection: &Connection, line: &IrcLine) -> Result<(), LineFailure> {
+-    match line.command.as_str() {
+-        "CAP" => handle_cap(connection, line),
+-        "005" => handle_isupport(connection, line),
+-        "ERROR" => return Err(LineFailure::Retryable),
+-        _ => {}
+-    }
+-    Ok(())
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn handle_event_line(
+     connection: &Connection,
+     ingress: &Ingress,
+     line: &IrcLine,
+ ) -> Result<(), LineFailure> {
+     match line.command.as_str() {

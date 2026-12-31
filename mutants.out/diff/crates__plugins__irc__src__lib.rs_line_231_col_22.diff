@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace != with == in Settings::validate
+@@ -223,17 +223,17 @@
+                         && value.len() <= 64
+                         && !value
+                             .chars()
+                             .any(|ch| ch.is_whitespace() || ch.is_control()),
+                     "Invalid IRC {label}"
+                 );
+             }
+         }
+-        if self.auth != Auth::None && !self.tls {
++        if self.auth == /* ~ changed by cargo-mutants ~ */ Auth::None && !self.tls {
+             anyhow::bail!("Plaintext IRC connections cannot carry credentials");
+         }
+         if !self.tls {
+             anyhow::ensure!(
+                 self.allow_plaintext,
+                 "Plaintext IRC requires allow_plaintext"
+             );
+             anyhow::ensure!(

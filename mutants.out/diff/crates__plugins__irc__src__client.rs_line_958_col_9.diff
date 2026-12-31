@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "ACK" in handle_cap
+@@ -950,17 +950,17 @@
+     Ok(())
+ }
+ 
+ fn handle_cap(connection: &Connection, line: &IrcLine) {
+     let sub = line.param(1).unwrap_or("").to_ascii_uppercase();
+     let caps = line.trailing().unwrap_or("");
+     let mut state = lock(&connection.shared);
+     match sub.as_str() {
+-        "ACK" => state.caps.extend(cap_names(caps)),
++         /* ~ changed by cargo-mutants ~ */
+         "DEL" => {
+             for cap in cap_names(caps) {
+                 state.caps.remove(&cap);
+             }
+         }
+         _ => return,
+     }
+     drop(state);

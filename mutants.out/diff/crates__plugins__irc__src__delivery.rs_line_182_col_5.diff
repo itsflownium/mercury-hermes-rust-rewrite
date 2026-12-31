@@ -1,0 +1,36 @@
+--- crates/plugins/irc/src/delivery.rs
++++ replace authorize_send -> Result<(), DeliveryResult> with Ok(())
+@@ -174,32 +174,17 @@
+     }
+ }
+ 
+ async fn authorize_send(
+     attempt: &SendAttempt,
+     ingress: &Ingress,
+     prompt: Option<&PromptAction>,
+ ) -> Result<(), DeliveryResult> {
+-    if ingress.recheck_send(attempt).await.is_err() {
+-        return Err(DeliveryResult::Rejected);
+-    }
+-    if let Some(prompt) = prompt
+-        && record_prompt(
+-            ingress,
+-            &attempt.payload.room,
+-            &prompt.action_id,
+-            prompt.kind,
+-        )
+-        .await
+-        .is_err()
+-    {
+-        return Err(DeliveryResult::Rejected);
+-    }
+-    Ok(())
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ async fn await_receipt(
+     connection: &Connection,
+     key: &str,
+     receiver: oneshot::Receiver<Receipt>,
+     cancel: &CancellationToken,
+ ) -> DeliveryResult {

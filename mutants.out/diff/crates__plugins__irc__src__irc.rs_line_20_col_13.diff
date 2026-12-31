@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/irc.rs
++++ delete match arm "strict-rfc1459" in CaseMapping::parse
+@@ -12,17 +12,17 @@
+     Rfc1459,
+     StrictRfc1459,
+ }
+ 
+ impl CaseMapping {
+     pub(crate) fn parse(value: &str) -> Self {
+         match value.to_ascii_lowercase().as_str() {
+             "ascii" => Self::Ascii,
+-            "strict-rfc1459" => Self::StrictRfc1459,
++             /* ~ changed by cargo-mutants ~ */
+             _ => Self::Rfc1459,
+         }
+     }
+ 
+     // Replacement mutants can only stall every fixture wait, never fail an
+     // assertion; the folding table is pinned by unit tests instead.
+     #[cfg_attr(test, mutants::skip)]
+     pub(crate) fn fold(self, value: &str) -> String {

@@ -1,0 +1,23 @@
+--- crates/plugins/irc/src/client.rs
++++ replace verify_credential -> Result<(), ConnectionFailure> with Ok(())
+@@ -657,19 +657,17 @@
+     Ok(registration.finish(reader, writer, caps))
+ }
+ 
+ pub(crate) async fn verify_credential(
+     settings: &Settings,
+     credential: &str,
+     cancel: &CancellationToken,
+ ) -> Result<(), ConnectionFailure> {
+-    let mut registered = register_stream(settings, Some(credential), cancel).await?;
+-    let _ = send_line(&mut registered.writer, "QUIT :verification complete").await;
+-    Ok(())
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn reconnect_delay(previous: Duration) -> Duration {
+     previous.saturating_mul(2).min(Duration::from_secs(5))
+ }
+ 
+ pub(crate) async fn serve(
+     connection: Arc<Connection>,

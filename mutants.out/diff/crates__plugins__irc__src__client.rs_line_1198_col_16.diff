@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace == with != in handle_account
+@@ -1190,17 +1190,17 @@
+         let current = lock(&connection.shared).account.clone();
+         let next = (account != "*").then(|| account.to_owned());
+         if current != next {
+             return Err(LineFailure::Retryable);
+         }
+         return Ok(());
+     }
+     let folded = case.fold(nick);
+-    if account == "*" {
++    if account != /* ~ changed by cargo-mutants ~ */ "*" {
+         lock(&connection.shared).nick_accounts.remove(&folded);
+     } else {
+         lock(&connection.shared)
+             .nick_accounts
+             .insert(folded, account.to_owned());
+         let _ = state::record_account_nick(ingress, account, nick);
+     }
+     Ok(())

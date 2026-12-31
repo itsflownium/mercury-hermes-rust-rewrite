@@ -1,0 +1,30 @@
+--- crates/plugins/irc/src/client.rs
++++ replace record_self_echo with ()
+@@ -1343,26 +1343,17 @@
+ fn record_self_echo(
+     connection: &Connection,
+     line: &IrcLine,
+     target: &str,
+     text: &str,
+     msgid: Option<&str>,
+     supports_echo: bool,
+ ) {
+-    if let Some(label) = line.tag("label") {
+-        resolve_label(
+-            connection,
+-            label,
+-            Receipt::Confirmed(msgid.unwrap_or(label).to_owned()),
+-        );
+-    } else if supports_echo {
+-        let receipt = Receipt::Confirmed(msgid.unwrap_or("echo").to_owned());
+-        resolve_echo(connection, target, text, receipt);
+-    }
++    () /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn message_account(
+     connection: &Connection,
+     line: &IrcLine,
+     nick: &str,
+     case: CaseMapping,
+     history: bool,

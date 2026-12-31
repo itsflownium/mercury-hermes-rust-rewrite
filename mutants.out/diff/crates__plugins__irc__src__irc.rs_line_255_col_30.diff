@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/irc.rs
++++ replace != with == in address
+@@ -247,17 +247,17 @@
+     let trimmed = text.trim_start();
+     let folded_nick = case.fold(nick);
+     let folded = case.fold(trimmed);
+     if !folded.starts_with(&folded_nick) {
+         return None;
+     }
+     let rest = &trimmed[nick.len()..];
+     let first = rest.chars().next()?;
+-    if first != ':' && first != ',' && !first.is_whitespace() {
++    if first != ':' && first == /* ~ changed by cargo-mutants ~ */ ',' && !first.is_whitespace() {
+         return None;
+     }
+     Some(rest[first.len_utf8()..].trim_start().to_owned())
+ }
+ 
+ pub(crate) fn is_channel(target: &str, chantypes: &str) -> bool {
+     target
+         .chars()

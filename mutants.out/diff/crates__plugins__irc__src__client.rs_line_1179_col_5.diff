@@ -1,0 +1,48 @@
+--- crates/plugins/irc/src/client.rs
++++ replace handle_account -> Result<(), LineFailure> with Ok(())
+@@ -1171,44 +1171,17 @@
+     Ok(())
+ }
+ 
+ fn handle_account(
+     connection: &Connection,
+     ingress: &Ingress,
+     line: &IrcLine,
+ ) -> Result<(), LineFailure> {
+-    let Some(account) = line.param(0) else {
+-        return Ok(());
+-    };
+-    let Some(nick) = line.nick() else {
+-        return Ok(());
+-    };
+-    let (our_nick, case) = {
+-        let state = lock(&connection.shared);
+-        (state.nick.clone(), state.case_mapping)
+-    };
+-    if case.eq(nick, &our_nick) {
+-        let current = lock(&connection.shared).account.clone();
+-        let next = (account != "*").then(|| account.to_owned());
+-        if current != next {
+-            return Err(LineFailure::Retryable);
+-        }
+-        return Ok(());
+-    }
+-    let folded = case.fold(nick);
+-    if account == "*" {
+-        lock(&connection.shared).nick_accounts.remove(&folded);
+-    } else {
+-        lock(&connection.shared)
+-            .nick_accounts
+-            .insert(folded, account.to_owned());
+-        let _ = state::record_account_nick(ingress, account, nick);
+-    }
+-    Ok(())
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn handle_quit(connection: &Connection, line: &IrcLine) {
+     let Some(nick) = line.nick() else {
+         return;
+     };
+     let folded = lock(&connection.shared).case_mapping.fold(nick);
+     lock(&connection.shared).nick_accounts.remove(&folded);

@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/delivery.rs
++++ delete ! in wait_for_send
+@@ -88,17 +88,17 @@
+         .unwrap_or_default();
+     let wait = retry.max(flood);
+     if !wait.is_zero() {
+         tokio::select! {
+             _ = cancel.cancelled() => return false,
+             _ = tokio::time::sleep(wait) => {}
+         }
+     }
+-    !cancel.is_cancelled()
++     /* ~ changed by cargo-mutants ~ */cancel.is_cancelled()
+ }
+ 
+ async fn send_target(
+     connection: &Connection,
+     attempt: &SendAttempt,
+     ingress: &Ingress,
+     cancel: &CancellationToken,
+ ) -> Result<String, DeliveryResult> {

@@ -1,0 +1,25 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace <impl AdapterFactory for Factory>::connect -> AdapterFuture<'_, Result<VerifiedAdapter, ConnectionFailure>> with AdapterFuture::from_iter([Ok(Default::default())])
+@@ -530,21 +530,17 @@
+     fn verification_status(&self) -> Option<Value> {
+         Some(lock(&self.status).clone())
+     }
+ 
+     fn connect(
+         &self,
+         _: CancellationToken,
+     ) -> AdapterFuture<'_, Result<VerifiedAdapter, ConnectionFailure>> {
+-        Box::pin(std::future::ready(if self.settings.auth == Auth::None {
+-            Ok(self.verified(None))
+-        } else {
+-            Err(ConnectionFailure::Credentials)
+-        }))
++        AdapterFuture::from_iter([Ok(Default::default())]) /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     fn connect_enrolled(
+         &self,
+         credential: EnrollmentCredential,
+         cancel: CancellationToken,
+     ) -> AdapterFuture<'_, Result<VerifiedAdapter, ConnectionFailure>> {
+         Box::pin(async move {

@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete ! in cap_names
+@@ -204,17 +204,17 @@
+         caps.insert("sasl");
+     }
+     caps
+ }
+ 
+ fn cap_names(text: &str) -> Vec<String> {
+     text.split_whitespace()
+         .filter_map(|cap| cap.split('=').next())
+-        .filter(|name| !name.is_empty())
++        .filter(|name|  /* ~ changed by cargo-mutants ~ */name.is_empty())
+         .map(str::to_owned)
+         .collect()
+ }
+ 
+ #[derive(Default)]
+ struct CapabilitiesInFlight {
+     offered: BTreeSet<String>,
+     acked: BTreeSet<String>,

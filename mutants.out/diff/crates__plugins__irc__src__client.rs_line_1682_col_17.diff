@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "notes" in parse_command
+@@ -1674,17 +1674,17 @@
+         }
+         "mute" => Command::Mute {
+             change: MuteChange::parse(argument),
+         },
+         "voice" => Command::SpokenReplies {
+             change: match argument {
+                 "on" => SpokenReplyChange::Set(SpokenReplyMode::Always),
+                 "off" => SpokenReplyChange::Set(SpokenReplyMode::Off),
+-                "notes" => SpokenReplyChange::Set(SpokenReplyMode::VoiceNotes),
++                 /* ~ changed by cargo-mutants ~ */
+                 "toggle" => SpokenReplyChange::Toggle,
+                 _ => SpokenReplyChange::Status,
+             },
+         },
+         _ => return None,
+     })
+ }
+ 

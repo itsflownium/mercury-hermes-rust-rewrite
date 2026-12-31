@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/irc.rs
++++ delete ! in split_text
+@@ -175,17 +175,17 @@
+ 
+ pub(crate) fn split_text(text: &str, budget: usize) -> Vec<String> {
+     let text = sanitize_text(text);
+     if text.is_empty() || budget == 0 {
+         return Vec::new();
+     }
+     let mut parts = Vec::new();
+     let mut rest = text.as_str();
+-    while !rest.is_empty() {
++    while  /* ~ changed by cargo-mutants ~ */rest.is_empty() {
+         if rest.len() <= budget {
+             let part = rest.trim();
+             if !part.is_empty() {
+                 parts.push(part.to_owned());
+             }
+             break;
+         }
+         let mut end = 0;

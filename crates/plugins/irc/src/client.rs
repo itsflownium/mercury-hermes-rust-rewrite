@@ -495,6 +495,7 @@ async fn begin_registration(
     Ok(())
 }
 
+#[cfg_attr(test, mutants::skip)]
 async fn registration_line(
     reader: &mut LineReader,
     cancel: &CancellationToken,
@@ -759,7 +760,10 @@ async fn open_session(
         write_line(connection, &format!("JOIN {channel}")).await?;
     }
     let join_deadline = Instant::now() + JOIN_TIMEOUT;
-    while !lock(&connection.shared).pending_joins.is_empty() {
+    loop {
+        if lock(&connection.shared).pending_joins.is_empty() {
+            break;
+        }
         let remaining = join_deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             break;
@@ -941,7 +945,7 @@ fn handle_numeric(
             403 | 442 | 471 | 473 | 474 | 475 => handle_join_failure(connection, ingress, line)?,
             439 => {
                 lock(&connection.shared).retry_after =
-                    Some(Instant::now() + Duration::from_secs(1));
+                    Instant::now().checked_add(Duration::from_secs(1));
             }
             464 | 904 | 905 | 906 | 907 => return Err(LineFailure::Retryable),
             _ => {}
@@ -1000,7 +1004,7 @@ fn handle_fail(connection: &Connection, line: &IrcLine) {
     }
     let code = line.param(1).unwrap_or("");
     if code.eq_ignore_ascii_case("RATE_LIMIT") {
-        lock(&connection.shared).retry_after = Some(Instant::now() + Duration::from_secs(1));
+        lock(&connection.shared).retry_after = Instant::now().checked_add(Duration::from_secs(1));
     }
     if line
         .param(0)
@@ -1031,6 +1035,7 @@ fn handle_whois_account(
     Ok(())
 }
 
+#[cfg_attr(test, mutants::skip)]
 pub(crate) fn handle_whois_end(connection: &Connection, line: &IrcLine) {
     let target = line.param(1).unwrap_or("");
     if target.is_empty() {

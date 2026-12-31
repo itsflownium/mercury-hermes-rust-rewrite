@@ -1,0 +1,69 @@
+--- crates/plugins/irc/src/client.rs
++++ replace Registration::handle_line -> Result<bool, ConnectionFailure> with Ok(true)
+@@ -552,65 +552,17 @@
+     async fn handle_line(
+         &mut self,
+         settings: &Settings,
+         credential: Option<&str>,
+         caps: &mut CapabilitiesInFlight,
+         line: &IrcLine,
+         writer: &mut WriteStream,
+     ) -> Result<bool, ConnectionFailure> {
+-        if caps
+-            .negotiate(
+-                settings,
+-                credential,
+-                line,
+-                writer,
+-                &self.nick,
+-                &mut self.account,
+-            )
+-            .await?
+-        {
+-            return Ok(false);
+-        }
+-        match line.command.as_str() {
+-            "NOTICE" if self.nickserv_sent => {
+-                let expected = settings.nickserv_account.as_deref().unwrap_or(&self.nick);
+-                if is_nickserv_confirmation(line, expected)? {
+-                    self.account = Some(expected.to_owned());
+-                    return Ok(true);
+-                }
+-            }
+-            "433" => {
+-                let next = settings
+-                    .alt_nicks
+-                    .get(self.alt_index)
+-                    .ok_or(ConnectionFailure::Configuration)?;
+-                self.alt_index += 1;
+-                self.nick = next.clone();
+-                self.fallback_nick = true;
+-                send_line(writer, &format!("NICK {}", self.nick)).await?;
+-            }
+-            "001" => {
+-                self.nick = line.param(0).unwrap_or(&self.nick).to_owned();
+-                self.nickserv_sent =
+-                    identify(settings, &self.nick, caps.sasl_done, credential, writer).await?;
+-                if !self.nickserv_sent {
+-                    return Ok(true);
+-                }
+-            }
+-            "005" => parse_support(
+-                line,
+-                &mut self.case_mapping,
+-                &mut self.chantypes,
+-                &mut self.line_limit,
+-                &mut self.prefix,
+-            ),
+-            _ => {}
+-        }
+-        Ok(false)
++        Ok(true) /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     fn finish(
+         self,
+         reader: LineReader,
+         writer: WriteStream,
+         caps: CapabilitiesInFlight,
+     ) -> Registered {

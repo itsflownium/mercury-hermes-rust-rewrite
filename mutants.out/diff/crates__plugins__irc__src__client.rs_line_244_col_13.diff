@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "CAP" in CapabilitiesInFlight::negotiate
+@@ -236,17 +236,17 @@
+     ) -> Result<bool, ConnectionFailure> {
+         match line.command.as_str() {
+             "PING" => {
+                 let token = line.param(0).unwrap_or("");
+                 send_line(writer, &format!("PONG :{token}")).await?;
+             }
+             "ERROR" => return Err(ConnectionFailure::Retryable),
+             "465" => return Err(ConnectionFailure::Configuration),
+-            "CAP" => self.receive(settings, line, writer).await?,
++             /* ~ changed by cargo-mutants ~ */
+             "AUTHENTICATE" if self.sasl_started && !self.sasl_done => {
+                 authenticate(settings, credential, line, writer).await?;
+             }
+             "900" | "903" if self.sasl_started => {
+                 self.sasl_done = true;
+                 *account = Some(
+                     settings
+                         .sasl_username

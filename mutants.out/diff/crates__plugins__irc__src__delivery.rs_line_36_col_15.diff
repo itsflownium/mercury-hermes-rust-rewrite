@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/delivery.rs
++++ replace == with != in prepare
+@@ -28,17 +28,17 @@
+     }
+     let receipt = supports_receipt(connection);
+     let labeled = supports_labeled(connection);
+     let target_len = match intent.room.kind {
+         RoomKind::Group => intent.room.chat.len(),
+         RoomKind::Direct => 64,
+     };
+     let budget = content_budget(line_limit(connection), target_len, labeled);
+-    if budget == 0 {
++    if budget != /* ~ changed by cargo-mutants ~ */ 0 {
+         return Err(PreparationFailure::Rejected);
+     }
+     let make = |body, write_only| DeliveryPart {
+         room: intent.room.clone(),
+         body,
+         effect: Effect {
+             write_only,
+             ..Default::default()

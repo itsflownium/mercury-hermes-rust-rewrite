@@ -1,0 +1,48 @@
+--- crates/plugins/irc/src/client.rs
++++ replace history_cursor_for_repair -> Result<Option<String>, ConnectionFailure> with Ok(None)
+@@ -1688,44 +1688,17 @@
+     })
+ }
+ 
+ async fn history_cursor_for_repair(
+     ingress: &Ingress,
+     channel: &str,
+     case: CaseMapping,
+ ) -> Result<Option<String>, ConnectionFailure> {
+-    let stored =
+-        state::history_cursor(ingress, channel).map_err(|_| ConnectionFailure::Retryable)?;
+-    let stream = format!("irc-history-{}", case.fold(channel));
+-    let committed = ingress
+-        .checkpoint(stream.clone())
+-        .await
+-        .map_err(|_| ConnectionFailure::Retryable)?;
+-    match (stored, committed) {
+-        (_, Some(cursor)) => {
+-            let _ = state::record_history_cursor(ingress, channel, &cursor);
+-            Ok(Some(cursor))
+-        }
+-        (Some(cursor), None) => {
+-            ingress
+-                .submit(
+-                    Vec::new(),
+-                    Some(Advance {
+-                        stream,
+-                        previous: None,
+-                        checkpoint: cursor.clone(),
+-                    }),
+-                )
+-                .await
+-                .map_err(|_| ConnectionFailure::Retryable)?;
+-            Ok(Some(cursor))
+-        }
+-        (None, None) => Ok(None),
+-    }
++    Ok(None) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn is_history_line(line: &IrcLine) -> bool {
+     matches!(line.command.as_str(), "BATCH" | "PING" | "FAIL") || line.tag("batch").is_some()
+ }
+ 
+ async fn repair_history(
+     connection: &Connection,

@@ -1,0 +1,30 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm Auth::NickServ in identify
+@@ -454,26 +454,17 @@
+     settings: &Settings,
+     nick: &str,
+     sasl_done: bool,
+     credential: Option<&str>,
+     writer: &mut WriteStream,
+ ) -> Result<bool, ConnectionFailure> {
+     match settings.auth {
+         Auth::Sasl if !sasl_done => Err(ConnectionFailure::Credentials),
+-        Auth::NickServ => {
+-            let credential = credential.ok_or(ConnectionFailure::Credentials)?;
+-            let account = settings.nickserv_account.as_deref().unwrap_or(nick);
+-            send_line(
+-                writer,
+-                &format!("PRIVMSG NickServ :IDENTIFY {account} {credential}"),
+-            )
+-            .await?;
+-            Ok(true)
+-        }
++         /* ~ changed by cargo-mutants ~ */
+         _ => Ok(false),
+     }
+ }
+ 
+ async fn begin_registration(
+     settings: &Settings,
+     credential: Option<&str>,
+     writer: &mut WriteStream,

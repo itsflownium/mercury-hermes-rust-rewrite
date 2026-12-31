@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace == with != in desired_caps
+@@ -195,17 +195,17 @@
+         "multi-prefix",
+         "echo-message",
+         "labeled-response",
+         "batch",
+         "chathistory",
+         "draft/chathistory",
+         "cap-notify",
+     ]);
+-    if settings.auth == Auth::Sasl {
++    if settings.auth != /* ~ changed by cargo-mutants ~ */ Auth::Sasl {
+         caps.insert("sasl");
+     }
+     caps
+ }
+ 
+ fn cap_names(text: &str) -> Vec<String> {
+     text.split_whitespace()
+         .filter_map(|cap| cap.split('=').next())

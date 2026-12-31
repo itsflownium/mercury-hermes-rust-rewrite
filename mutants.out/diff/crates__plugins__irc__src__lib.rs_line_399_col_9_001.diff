@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace RuntimeState::supports_labeled -> bool with false
+@@ -391,17 +391,17 @@
+         }
+     }
+ 
+     pub(crate) fn supports_receipt(&self) -> bool {
+         self.caps.contains("echo-message") || self.caps.contains("labeled-response")
+     }
+ 
+     pub(crate) fn supports_labeled(&self) -> bool {
+-        self.caps.contains("labeled-response")
++        false /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     pub(crate) fn supports_echo(&self) -> bool {
+         self.caps.contains("echo-message")
+     }
+ 
+     pub(crate) fn supports_history(&self) -> bool {
+         self.caps.contains("chathistory") || self.caps.contains("draft/chathistory")

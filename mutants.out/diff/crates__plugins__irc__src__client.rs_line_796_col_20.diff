@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete ! in open_session
+@@ -788,17 +788,17 @@
+             for channel in &configured {
+                 let Some(cursor) = history_cursor_for_repair(ingress, channel, case).await? else {
+                     repaired_all = false;
+                     continue;
+                 };
+                 let repaired =
+                     repair_history(connection, ingress, &mut reader, channel, &cursor, cancel)
+                         .await?;
+-                if !repaired {
++                if  /* ~ changed by cargo-mutants ~ */repaired {
+                     repaired_all = false;
+                 }
+             }
+         } else {
+             repaired_all = false;
+         }
+         if !repaired_all {
+             let _ = ingress.report_gap();

@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/irc.rs
++++ delete ! in parse_line
+@@ -109,17 +109,17 @@
+         rest = remainder.trim_start();
+     }
+     let (command, remainder) = rest.split_once(' ').unwrap_or((rest, ""));
+     if command.is_empty() {
+         return None;
+     }
+     let mut params = Vec::new();
+     let mut remainder = remainder.trim_start();
+-    while !remainder.is_empty() {
++    while  /* ~ changed by cargo-mutants ~ */remainder.is_empty() {
+         if let Some(trailing) = remainder.strip_prefix(':') {
+             params.push(trailing.to_owned());
+             break;
+         }
+         let (param, next) = remainder.split_once(' ').unwrap_or((remainder, ""));
+         params.push(param.to_owned());
+         remainder = next.trim_start();
+     }

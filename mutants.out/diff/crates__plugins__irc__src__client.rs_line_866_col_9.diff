@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm GatewayError::StaleConnection in gateway_failure
+@@ -858,17 +858,17 @@
+             LineFailure::Stopped => Self::Stopped,
+             LineFailure::Retryable => Self::Retryable,
+         }
+     }
+ }
+ 
+ fn gateway_failure(error: GatewayError) -> LineFailure {
+     match error {
+-        GatewayError::StaleConnection => LineFailure::Stopped,
++         /* ~ changed by cargo-mutants ~ */
+         _ => LineFailure::Retryable,
+     }
+ }
+ 
+ async fn handle_line(
+     connection: &Connection,
+     ingress: &Ingress,
+     raw: &str,

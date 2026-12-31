@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/irc.rs
++++ replace || with && in format_privmsg
+@@ -282,17 +282,17 @@
+         && !channel
+             .chars()
+             .any(|ch| ch.is_whitespace() || ch.is_control() || ch == ',')
+ }
+ 
+ pub(crate) fn format_privmsg(target: &str, text: &str, label: Option<&str>) -> Option<String> {
+     if target.is_empty()
+         || target.len() > 200
+-        || target
++        && /* ~ changed by cargo-mutants ~ */ target
+             .chars()
+             .any(|ch| ch.is_whitespace() || ch.is_control())
+     {
+         return None;
+     }
+     let text = sanitize_text(text);
+     if text.is_empty() {
+         return None;

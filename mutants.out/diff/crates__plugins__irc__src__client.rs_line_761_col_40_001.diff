@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace + with * in open_session
+@@ -753,17 +753,17 @@
+         .filter(|channel| valid_channel(channel, &registered.chantypes))
+         .cloned()
+         .collect();
+     for channel in &configured {
+         let folded = registered.case_mapping.fold(channel);
+         lock(&connection.shared).pending_joins.insert(folded);
+         write_line(connection, &format!("JOIN {channel}")).await?;
+     }
+-    let join_deadline = Instant::now() + JOIN_TIMEOUT;
++    let join_deadline = Instant::now() * /* ~ changed by cargo-mutants ~ */ JOIN_TIMEOUT;
+     while !lock(&connection.shared).pending_joins.is_empty() {
+         let remaining = join_deadline.saturating_duration_since(Instant::now());
+         if remaining.is_zero() {
+             break;
+         }
+         let line = tokio::select! {
+             _ = cancel.cancelled() => return Err(ConnectionFailure::Stopped),
+             result = timeout(remaining, reader.read_line()) => result,

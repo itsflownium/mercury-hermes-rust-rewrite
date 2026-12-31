@@ -1,0 +1,37 @@
+--- crates/plugins/irc/src/client.rs
++++ replace handle_part -> Result<(), LineFailure> with Ok(())
+@@ -1084,33 +1084,17 @@
+     Ok(())
+ }
+ 
+ fn handle_part(
+     connection: &Connection,
+     ingress: &Ingress,
+     line: &IrcLine,
+ ) -> Result<(), LineFailure> {
+-    let Some(channel) = line.param(0) else {
+-        return Ok(());
+-    };
+-    let Some(nick) = line.nick() else {
+-        return Ok(());
+-    };
+-    let (our_nick, case) = {
+-        let state = lock(&connection.shared);
+-        (state.nick.clone(), state.case_mapping)
+-    };
+-    if case.eq(nick, &our_nick) {
+-        let folded = case.fold(channel);
+-        lock(&connection.shared).joined.remove(&folded);
+-        let _ = state::record_channel(ingress, channel, false);
+-        connection.publish_status();
+-    }
+-    Ok(())
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn handle_kick(
+     connection: &Connection,
+     ingress: &Ingress,
+     line: &IrcLine,
+ ) -> Result<(), LineFailure> {
+     let Some(channel) = line.param(0) else {

@@ -1,0 +1,71 @@
+--- crates/plugins/irc/src/client.rs
++++ replace parse_body -> Result<Option<InboundBody>, LineFailure> with Ok(Some(Default::default()))
+@@ -1586,67 +1586,17 @@
+ }
+ 
+ async fn parse_body(
+     ingress: &Ingress,
+     room: &Room,
+     sender: &Sender,
+     text: &str,
+ ) -> Result<Option<InboundBody>, LineFailure> {
+-    let trimmed = text.trim();
+-    if let Some(rest) = trimmed.strip_prefix('/') {
+-        let (name, argument) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+-        let argument = argument.trim();
+-        let name = name.to_ascii_lowercase();
+-        if let Some(response) = prompt_response(&name, argument) {
+-            let Some((action_id, kind)) =
+-                state::pending_prompt(ingress, room).map_err(gateway_failure)?
+-            else {
+-                return Ok(None);
+-            };
+-            let clarification = matches!(response, Response::Clarify(_));
+-            if clarification != (kind == "clarification") {
+-                return Ok(None);
+-            }
+-            return Ok(Some(InboundBody::Control(Control::Respond {
+-                action_id,
+-                response,
+-            })));
+-        }
+-        if matches!(name.as_str(), "stop" | "steer" | "redirect") {
+-            if name != "stop" {
+-                if argument.is_empty() {
+-                    return Ok(None);
+-                }
+-            }
+-            let execution_generation = match ingress.active_execution(room, sender).await {
+-                Ok(Some(generation)) => generation,
+-                Ok(None) | Err(GatewayError::Forbidden) => return Ok(None),
+-                Err(error) => return Err(gateway_failure(error)),
+-            };
+-            let control = match name.as_str() {
+-                "stop" => Control::Interrupt {
+-                    execution_generation,
+-                },
+-                "steer" => Control::Steer {
+-                    execution_generation,
+-                    text: argument.to_owned(),
+-                },
+-                _ => Control::Redirect {
+-                    execution_generation,
+-                    text: argument.to_owned(),
+-                },
+-            };
+-            return Ok(Some(InboundBody::Control(control)));
+-        }
+-        if let Some(command) = parse_command(&name, argument) {
+-            return Ok(Some(InboundBody::Command(command)));
+-        }
+-    }
+-    Ok(Some(InboundBody::Message(Message::text(trimmed))))
++    Ok(Some(Default::default())) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn parse_command(name: &str, argument: &str) -> Option<Command> {
+     Some(match name {
+         "status" => Command::Status,
+         "queue" => Command::Queue,
+         "history" => Command::History,
+         "cpa" => Command::Cpa {

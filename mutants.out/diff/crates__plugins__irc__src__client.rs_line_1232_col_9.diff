@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace && with || in handle_batch
+@@ -1224,17 +1224,17 @@
+         if kind == "chathistory" && state.history_pending && state.history.is_none() {
+             state.history = Some(HistoryBatch {
+                 id: id.to_owned(),
+                 items: Vec::new(),
+                 complete: false,
+             });
+         }
+     } else if let Some(id) = reference.strip_prefix('-')
+-        && state.history.as_ref().is_some_and(|batch| batch.id == id)
++        || /* ~ changed by cargo-mutants ~ */ state.history.as_ref().is_some_and(|batch| batch.id == id)
+     {
+         if let Some(batch) = state.history.as_mut() {
+             batch.complete = true;
+         }
+     }
+ }
+ 
+ fn handle_end_of_names(

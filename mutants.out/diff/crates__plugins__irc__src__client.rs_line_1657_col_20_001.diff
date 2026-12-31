@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace match guard argument.is_empty() with false in parse_command
+@@ -1649,17 +1649,17 @@
+         "status" => Command::Status,
+         "queue" => Command::Queue,
+         "history" => Command::History,
+         "cpa" => Command::Cpa {
+             args: argument.to_owned(),
+             private: false,
+         },
+         "reset" | "new" => Command::Reset,
+-        "model" if argument.is_empty() => Command::ModelPicker,
++        "model" if false /* ~ changed by cargo-mutants ~ */ => Command::ModelPicker,
+         "model" => Command::SelectModel {
+             model: argument.to_owned(),
+         },
+         "set-home" | "sethome" => Command::SetHome,
+         "fetch-result" if !argument.is_empty() => Command::FetchResult {
+             action: argument.to_owned(),
+         },
+         "bg" if !argument.is_empty() => Command::Background {

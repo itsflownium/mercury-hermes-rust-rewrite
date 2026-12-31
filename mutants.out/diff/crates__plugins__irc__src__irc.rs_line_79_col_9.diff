@@ -1,0 +1,23 @@
+--- crates/plugins/irc/src/irc.rs
++++ replace IrcLine::nick -> Option<&str> with None
+@@ -71,19 +71,17 @@
+         self.params.last().map(String::as_str)
+     }
+ 
+     pub(crate) fn tag(&self, key: &str) -> Option<&str> {
+         self.tags.get(key).map(String::as_str)
+     }
+ 
+     pub(crate) fn nick(&self) -> Option<&str> {
+-        self.prefix
+-            .as_ref()
+-            .and_then(|prefix| prefix.nick.as_deref())
++        None /* ~ changed by cargo-mutants ~ */
+     }
+ }
+ 
+ pub(crate) fn parse_line(line: &str) -> Option<IrcLine> {
+     if line.contains('\0') || line.contains('\r') || line.contains('\n') {
+         return None;
+     }
+     let mut rest = line.trim_end_matches(['\r', '\n']);

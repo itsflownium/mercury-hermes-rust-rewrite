@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/delivery.rs
++++ delete ! in render_outgoing
+@@ -145,17 +145,17 @@
+ struct PromptAction {
+     action_id: String,
+     kind: &'static str,
+ }
+ 
+ fn render_outgoing(body: &DeliveryBody) -> Result<(String, Option<PromptAction>), DeliveryResult> {
+     match body {
+         DeliveryBody::Reply(message) => {
+-            if !message.attachments.is_empty() {
++            if  /* ~ changed by cargo-mutants ~ */message.attachments.is_empty() {
+                 return Err(DeliveryResult::Rejected);
+             }
+             Ok((message.text.clone(), None))
+         }
+         DeliveryBody::Prompt { action_id, prompt } => {
+             let kind = match prompt {
+                 Prompt::Approval { .. } => "approval",
+                 Prompt::Clarification { .. } => "clarification",

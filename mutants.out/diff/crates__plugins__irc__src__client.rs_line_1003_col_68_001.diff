@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace + with * in handle_fail
+@@ -995,17 +995,17 @@
+ }
+ 
+ fn handle_fail(connection: &Connection, line: &IrcLine) {
+     if let Some(label) = line.tag("label") {
+         resolve_label(connection, label, Receipt::Rejected);
+     }
+     let code = line.param(1).unwrap_or("");
+     if code.eq_ignore_ascii_case("RATE_LIMIT") {
+-        lock(&connection.shared).retry_after = Some(Instant::now() + Duration::from_secs(1));
++        lock(&connection.shared).retry_after = Some(Instant::now() * /* ~ changed by cargo-mutants ~ */ Duration::from_secs(1));
+     }
+     if line
+         .param(0)
+         .is_some_and(|command| command.eq_ignore_ascii_case("CHATHISTORY"))
+     {
+         lock(&connection.shared).history_failed = true;
+     }
+ }

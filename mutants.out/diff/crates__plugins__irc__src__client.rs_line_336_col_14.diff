@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace == with != in authenticate
+@@ -328,17 +328,17 @@
+ 
+ async fn authenticate(
+     settings: &Settings,
+     credential: Option<&str>,
+     line: &IrcLine,
+     writer: &mut WriteStream,
+ ) -> Result<(), ConnectionFailure> {
+     let param = line.param(0).unwrap_or("");
+-    if param == "+" {
++    if param != /* ~ changed by cargo-mutants ~ */ "+" {
+         let Some(credential) = credential else {
+             return Err(ConnectionFailure::Credentials);
+         };
+         let username = settings.sasl_username.as_deref().unwrap_or(&settings.nick);
+         let payload = format!("\0{username}\0{credential}");
+         let encoded = base64::engine::general_purpose::STANDARD.encode(payload);
+         send_line(writer, &format!("AUTHENTICATE {encoded}")).await?;
+     } else if param == "*" {

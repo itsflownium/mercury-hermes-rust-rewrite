@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace + with - in repair_history
+@@ -1768,17 +1768,17 @@
+     )
+     .await
+     .is_err()
+     {
+         let _ = ingress.finish_repair(window_id, None).await;
+         lock(&connection.shared).history_pending = false;
+         return Ok(false);
+     }
+-    let deadline = Instant::now() + HISTORY_TIMEOUT;
++    let deadline = Instant::now() - /* ~ changed by cargo-mutants ~ */ HISTORY_TIMEOUT;
+     let mut buffered = Vec::new();
+     let mut complete = false;
+     loop {
+         let remaining = deadline.saturating_duration_since(Instant::now());
+         if remaining.is_zero() {
+             break;
+         }
+         let line = tokio::select! {

@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/delivery.rs
++++ delete field write_only from struct Effect expression in prepare
+@@ -35,17 +35,17 @@
+     let budget = content_budget(line_limit(connection), target_len, labeled);
+     if budget == 0 {
+         return Err(PreparationFailure::Rejected);
+     }
+     let make = |body, write_only| DeliveryPart {
+         room: intent.room.clone(),
+         body,
+         effect: Effect {
+-            write_only,
++             /* ~ changed by cargo-mutants ~ */
+             ..Default::default()
+         },
+         edit_target: None,
+     };
+     match &intent.body {
+         DeliveryBody::Reply(message) => {
+             if !message.attachments.is_empty() {
+                 return Err(PreparationFailure::Unsupported);

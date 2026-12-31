@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace Settings::account_id -> String with String::new()
+@@ -127,17 +127,17 @@
+                 .nickserv_account
+                 .clone()
+                 .unwrap_or_else(|| self.nick.clone()),
+             Auth::None | Auth::Server => self.nick.clone(),
+         }
+     }
+ 
+     pub(crate) fn account_id(&self) -> String {
+-        format!("irc:{}:{}:{}", self.host, self.port, self.identity())
++        String::new() /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     pub(crate) fn line_limit(&self) -> usize {
+         self.line_limit.unwrap_or(DEFAULT_LINE_LIMIT)
+     }
+ 
+     pub(crate) fn flood_delay(&self) -> Duration {
+         Duration::from_millis(self.flood_delay_ms.unwrap_or(500))

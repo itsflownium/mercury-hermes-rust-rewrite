@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace || with && in incoming_room
+@@ -1307,17 +1307,17 @@
+         let folded = case.fold(target);
+         let canonical = state.joined.get(&folded)?.clone();
+         let free = connection
+             .settings
+             .free_response_channels
+             .iter()
+             .any(|channel| case.eq(channel, target));
+         let addressed = address(text, &state.nick, case);
+-        let mentioned = addressed.is_some() || free;
++        let mentioned = addressed.is_some() && /* ~ changed by cargo-mutants ~ */ free;
+         if !mentioned {
+             return None;
+         }
+         let display = addressed.unwrap_or_else(|| text.to_owned());
+         (
+             Room {
+                 kind: RoomKind::Group,
+                 chat: canonical,

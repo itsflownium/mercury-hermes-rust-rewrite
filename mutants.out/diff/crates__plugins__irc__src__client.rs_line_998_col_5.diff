@@ -1,0 +1,33 @@
+--- crates/plugins/irc/src/client.rs
++++ replace handle_fail with ()
+@@ -990,29 +990,17 @@
+ fn resolve_echo(connection: &Connection, target: &str, text: &str, receipt: Receipt) {
+     let key = echo_key(target, text);
+     if let Some(pending) = lock(&connection.pending).remove(&key) {
+         let _ = pending.sender.send(receipt);
+     }
+ }
+ 
+ fn handle_fail(connection: &Connection, line: &IrcLine) {
+-    if let Some(label) = line.tag("label") {
+-        resolve_label(connection, label, Receipt::Rejected);
+-    }
+-    let code = line.param(1).unwrap_or("");
+-    if code.eq_ignore_ascii_case("RATE_LIMIT") {
+-        lock(&connection.shared).retry_after = Some(Instant::now() + Duration::from_secs(1));
+-    }
+-    if line
+-        .param(0)
+-        .is_some_and(|command| command.eq_ignore_ascii_case("CHATHISTORY"))
+-    {
+-        lock(&connection.shared).history_failed = true;
+-    }
++    () /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn handle_whois_account(
+     connection: &Connection,
+     ingress: &Ingress,
+     line: &IrcLine,
+ ) -> Result<(), LineFailure> {
+     let target = line.param(1).unwrap_or("");

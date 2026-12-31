@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace package_version -> anyhow::Result<Option<String>> with Ok(Some("xyzzy".into()))
+@@ -315,17 +315,17 @@
+     })
+ }
+ 
+ /// Gate on an `irc` catalog package when the profile catalog offers one.
+ /// The bundled catalog currently has no IRC package, so the stock plugin
+ /// remains usable without one; an offered package must be installed, trusted
+ /// and enabled.
+ fn package_version(root: &Path) -> anyhow::Result<Option<String>> {
+-    mercury_gateway_core::stock_plugins::verified_platform_version(root, "irc")
++    Ok(Some("xyzzy".into())) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn replace_credential(previous: &Value, next: &Value) -> bool {
+     [
+         "host",
+         "port",
+         "tls",
+         "tls_ca_pem",

@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace match guard !sasl_done with false in identify
+@@ -453,17 +453,17 @@
+ async fn identify(
+     settings: &Settings,
+     nick: &str,
+     sasl_done: bool,
+     credential: Option<&str>,
+     writer: &mut WriteStream,
+ ) -> Result<bool, ConnectionFailure> {
+     match settings.auth {
+-        Auth::Sasl if !sasl_done => Err(ConnectionFailure::Credentials),
++        Auth::Sasl if false /* ~ changed by cargo-mutants ~ */ => Err(ConnectionFailure::Credentials),
+         Auth::NickServ => {
+             let credential = credential.ok_or(ConnectionFailure::Credentials)?;
+             let account = settings.nickserv_account.as_deref().unwrap_or(nick);
+             send_line(
+                 writer,
+                 &format!("PRIVMSG NickServ :IDENTIFY {account} {credential}"),
+             )
+             .await?;

@@ -1,0 +1,38 @@
+--- crates/plugins/irc/src/irc.rs
++++ replace unescape_tag -> String with "xyzzy".into()
+@@ -137,34 +137,17 @@
+     Prefix {
+         nick: (!nick.is_empty()).then(|| nick.to_owned()),
+         user: (!user.is_empty()).then(|| user.to_owned()),
+         host: (!host.is_empty()).then(|| host.to_owned()),
+     }
+ }
+ 
+ fn unescape_tag(value: &str) -> String {
+-    let mut out = String::with_capacity(value.len());
+-    let mut chars = value.chars();
+-    while let Some(ch) = chars.next() {
+-        if ch != '\\' {
+-            out.push(ch);
+-            continue;
+-        }
+-        match chars.next() {
+-            Some(':') => out.push(';'),
+-            Some('s') => out.push(' '),
+-            Some('\\') => out.push('\\'),
+-            Some('r') => out.push('\r'),
+-            Some('n') => out.push('\n'),
+-            Some(other) => out.push(other),
+-            None => out.push('\\'),
+-        }
+-    }
+-    out
++    "xyzzy".into() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) fn sanitize_text(text: &str) -> String {
+     let mut out = String::with_capacity(text.len());
+     for ch in text.chars() {
+         match ch {
+             '\r' | '\n' | '\0' | '\u{1}' => out.push(' '),
+             other => out.push(other),

@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace record_prompt -> Result<(), GatewayError> with Ok(())
+@@ -1904,17 +1904,17 @@
+ }
+ 
+ pub(crate) async fn record_prompt(
+     ingress: &Ingress,
+     room: &Room,
+     action: &str,
+     kind: &str,
+ ) -> Result<(), GatewayError> {
+-    state::record_prompt(ingress, room, action, kind, now().saturating_add(PROMPT_MS))
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) fn channel_joined(connection: &Connection, channel: &str) -> bool {
+     let state = lock(&connection.shared);
+     let folded = state.case_mapping.fold(channel);
+     state.joined.contains_key(&folded)
+ }
+ 

@@ -1,0 +1,44 @@
+--- crates/plugins/irc/src/state.rs
++++ replace read_state -> Result<State, GatewayError> with Ok(Default::default())
+@@ -52,40 +52,17 @@
+ }
+ 
+ fn storage_error(error: anyhow::Error) -> GatewayError {
+     let _ = error;
+     GatewayError::TemporarilyUnavailable
+ }
+ 
+ pub(crate) fn read_state(ingress: &Ingress) -> Result<State, GatewayError> {
+-    ingress.checked(true, |_| {
+-        ingress
+-            .storage()
+-            .read(|db| {
+-                let row = db
+-                    .query_row(
+-                        "SELECT registered_once,observation,nick,account,fallback_nick
+-                         FROM messaging_irc_state WHERE connection = ?1",
+-                        [ingress.connection_name()],
+-                        |row| {
+-                            Ok(State {
+-                                registered_once: row.get::<_, i64>(0)? != 0,
+-                                observation: row.get::<_, i64>(1)?.max(0) as u64,
+-                                nick: row.get(2)?,
+-                                account: row.get(3)?,
+-                                fallback_nick: row.get(4)?,
+-                            })
+-                        },
+-                    )
+-                    .optional()?;
+-                Ok(row.unwrap_or_default())
+-            })
+-            .map_err(storage_error)
+-    })
++    Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) fn write_state(ingress: &Ingress, state: &State) -> Result<(), GatewayError> {
+     ingress.checked(true, |_| {
+         ingress
+             .storage()
+             .write(|tx| {
+                 tx.execute(

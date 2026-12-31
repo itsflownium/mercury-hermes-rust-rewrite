@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/irc.rs
++++ replace || with && in valid_channel
+@@ -276,17 +276,17 @@
+ }
+ 
+ pub(crate) fn valid_channel(channel: &str, chantypes: &str) -> bool {
+     channel.len() >= 2
+         && channel.len() <= 200
+         && is_channel(channel, chantypes)
+         && !channel
+             .chars()
+-            .any(|ch| ch.is_whitespace() || ch.is_control() || ch == ',')
++            .any(|ch| ch.is_whitespace() && /* ~ changed by cargo-mutants ~ */ ch.is_control() || ch == ',')
+ }
+ 
+ pub(crate) fn format_privmsg(target: &str, text: &str, label: Option<&str>) -> Option<String> {
+     if target.is_empty()
+         || target.len() > 200
+         || target
+             .chars()
+             .any(|ch| ch.is_whitespace() || ch.is_control())

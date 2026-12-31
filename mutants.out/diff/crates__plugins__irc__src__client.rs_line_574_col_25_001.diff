@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace match guard self.nickserv_sent with false in Registration::handle_line
+@@ -566,17 +566,17 @@
+                 &self.nick,
+                 &mut self.account,
+             )
+             .await?
+         {
+             return Ok(false);
+         }
+         match line.command.as_str() {
+-            "NOTICE" if self.nickserv_sent => {
++            "NOTICE" if false /* ~ changed by cargo-mutants ~ */ => {
+                 let expected = settings.nickserv_account.as_deref().unwrap_or(&self.nick);
+                 if is_nickserv_confirmation(line, expected)? {
+                     self.account = Some(expected.to_owned());
+                     return Ok(true);
+                 }
+             }
+             "433" => {
+                 let next = settings

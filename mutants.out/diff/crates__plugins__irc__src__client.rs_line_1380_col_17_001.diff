@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace match guard history with false in message_account
+@@ -1372,17 +1372,17 @@
+             if !history {
+                 lock(&connection.shared)
+                     .nick_accounts
+                     .remove(&case.fold(nick));
+             }
+             None
+         }
+         Some(value) => Some(value.to_owned()),
+-        None if history => None,
++        None if false /* ~ changed by cargo-mutants ~ */ => None,
+         None => lock(&connection.shared)
+             .nick_accounts
+             .get(&case.fold(nick))
+             .cloned(),
+     }
+ }
+ 
+ fn message_actor(

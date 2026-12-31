@@ -246,10 +246,13 @@ async fn rate_limit_numeric_defers_sends() {
 
     fixture.push(":server 439 mercury :Please wait");
     fixture.push("@account=alice;msgid=r1 :alice!u@h PRIVMSG mercury :later");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(fixture.sends().is_empty(), "439 must defer outbound sends");
+    let deferred = Instant::now();
     let sends = wait_sends(&fixture, 1).await;
     assert_eq!(sends[0].text, "answer later");
+    assert!(
+        deferred.elapsed() >= Duration::from_millis(900),
+        "439 must defer outbound sends by the retry window"
+    );
     gateway.shutdown().await.unwrap();
 }
 

@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace match guard found == account with false in resolve_account_nick
+@@ -1889,17 +1889,17 @@
+         lock(&connection.shared).whois.remove(&case.fold(&nick));
+         return Err(ConnectionFailure::Retryable);
+     }
+     let result = tokio::select! {
+         _ = cancel.cancelled() => return Err(ConnectionFailure::Stopped),
+         result = timeout(WHOIS_TIMEOUT, receiver) => result,
+     };
+     match result {
+-        Ok(Ok(Some(found))) if found == account => Ok(Some(nick)),
++        Ok(Ok(Some(found))) if false /* ~ changed by cargo-mutants ~ */ => Ok(Some(nick)),
+         Ok(Ok(Some(_))) | Ok(Ok(None)) => {
+             let _ = state::remove_account_nick(ingress, account);
+             Ok(None)
+         }
+         Ok(Err(_)) | Err(_) => Err(ConnectionFailure::Retryable),
+     }
+ }
+ 

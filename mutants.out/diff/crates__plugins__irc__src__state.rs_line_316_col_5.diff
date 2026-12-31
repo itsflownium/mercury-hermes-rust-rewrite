@@ -1,0 +1,25 @@
+--- crates/plugins/irc/src/state.rs
++++ replace clear_prompt -> Result<(), GatewayError> with Ok(())
+@@ -308,21 +308,10 @@
+                     )
+                     .optional()?)
+             })
+             .map_err(storage_error)
+     })
+ }
+ 
+ pub(crate) fn clear_prompt(ingress: &Ingress, action: &str) -> Result<(), GatewayError> {
+-    ingress.checked(true, |_| {
+-        ingress
+-            .storage()
+-            .write(|tx| {
+-                tx.execute(
+-                    "DELETE FROM messaging_irc_prompts WHERE connection = ?1 AND action = ?2",
+-                    params![ingress.connection_name(), action],
+-                )?;
+-                Ok(())
+-            })
+-            .map_err(storage_error)
+-    })
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }

@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/delivery.rs
++++ delete ! in prepare
+@@ -55,17 +55,17 @@
+                 return Err(PreparationFailure::Rejected);
+             }
+             Ok(parts
+                 .into_iter()
+                 .map(|text| make(DeliveryBody::Reply(Message::text(text)), !receipt))
+                 .collect())
+         }
+         DeliveryBody::Prompt { prompt, .. } => {
+-            if !receipt || render_prompt(prompt).len() > budget {
++            if  /* ~ changed by cargo-mutants ~ */receipt || render_prompt(prompt).len() > budget {
+                 return Err(PreparationFailure::Unsupported);
+             }
+             Ok(vec![make(intent.body.clone(), false)])
+         }
+         DeliveryBody::ModelMenu { text, buttons } => {
+             if !receipt || render_model_menu(text, buttons).len() > budget {
+                 return Err(PreparationFailure::Unsupported);
+             }

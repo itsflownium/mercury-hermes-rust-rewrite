@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm 464 | 904 | 905 | 906 | 907 in handle_numeric
+@@ -938,17 +938,17 @@
+             330 => handle_whois_account(connection, ingress, line)?,
+             318 | 401 => handle_whois_end(connection, line),
+             366 => handle_end_of_names(connection, ingress, line)?,
+             403 | 442 | 471 | 473 | 474 | 475 => handle_join_failure(connection, ingress, line)?,
+             439 => {
+                 lock(&connection.shared).retry_after =
+                     Some(Instant::now() + Duration::from_secs(1));
+             }
+-            464 | 904 | 905 | 906 | 907 => return Err(LineFailure::Retryable),
++             /* ~ changed by cargo-mutants ~ */
+             _ => {}
+         }
+     }
+     Ok(())
+ }
+ 
+ fn handle_cap(connection: &Connection, line: &IrcLine) {
+     let sub = line.param(1).unwrap_or("").to_ascii_uppercase();

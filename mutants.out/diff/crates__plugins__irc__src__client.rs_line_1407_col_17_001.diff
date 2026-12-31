@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace match guard allow_nick_grants with false in message_actor
+@@ -1399,17 +1399,17 @@
+             if !history {
+                 lock(&connection.shared)
+                     .nick_accounts
+                     .insert(case.fold(nick), account.to_owned());
+                 let _ = state::record_account_nick(ingress, account, nick);
+             }
+             Some(format!("account:{account}"))
+         }
+-        None if allow_nick_grants => Some(format!("nick:{nick}")),
++        None if false /* ~ changed by cargo-mutants ~ */ => Some(format!("nick:{nick}")),
+         None => None,
+     }
+ }
+ 
+ fn message_event_id(
+     connection: &Connection,
+     ingress: &Ingress,
+     msgid: Option<&str>,

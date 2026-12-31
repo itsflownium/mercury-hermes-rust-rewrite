@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/delivery.rs
++++ delete ! in send_target
+@@ -109,17 +109,17 @@
+     if !wait_for_send(connection, cancel).await {
+         return Err(DeliveryResult::Retryable {
+             after: Duration::from_millis(250),
+             scope: RetryScope::Part,
+         });
+     }
+     let target = match attempt.payload.room.kind {
+         RoomKind::Group => {
+-            if !channel_joined(connection, &attempt.payload.room.chat) {
++            if  /* ~ changed by cargo-mutants ~ */channel_joined(connection, &attempt.payload.room.chat) {
+                 return Err(DeliveryResult::Rejected);
+             }
+             attempt.payload.room.chat.clone()
+         }
+         RoomKind::Direct => {
+             let chat = attempt.payload.room.chat.as_str();
+             if let Some(nick) = chat.strip_prefix("nick:") {
+                 nick.to_owned()

@@ -1,0 +1,23 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace Settings::network_label -> String with String::new()
+@@ -107,19 +107,17 @@
+     #[serde(default)]
+     pub history_budget: Option<usize>,
+     #[serde(default)]
+     pub network: Option<String>,
+ }
+ 
+ impl Settings {
+     pub(crate) fn network_label(&self) -> String {
+-        self.network
+-            .clone()
+-            .unwrap_or_else(|| format!("{}:{}", self.host, self.port))
++        String::new() /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     pub(crate) fn identity(&self) -> String {
+         match self.auth {
+             Auth::Sasl => self
+                 .sasl_username
+                 .clone()
+                 .unwrap_or_else(|| self.nick.clone()),

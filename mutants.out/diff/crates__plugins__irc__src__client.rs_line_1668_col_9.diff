@@ -1,0 +1,27 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "skill" in parse_command
+@@ -1660,23 +1660,17 @@
+         },
+         "set-home" | "sethome" => Command::SetHome,
+         "fetch-result" if !argument.is_empty() => Command::FetchResult {
+             action: argument.to_owned(),
+         },
+         "bg" if !argument.is_empty() => Command::Background {
+             text: argument.to_owned(),
+         },
+-        "skill" => {
+-            let (skill, input) = argument.split_once(char::is_whitespace)?;
+-            Command::UseSkill {
+-                skill: skill.to_owned(),
+-                input: input.trim().to_owned(),
+-            }
+-        }
++         /* ~ changed by cargo-mutants ~ */
+         "mute" => Command::Mute {
+             change: MuteChange::parse(argument),
+         },
+         "voice" => Command::SpokenReplies {
+             change: match argument {
+                 "on" => SpokenReplyChange::Set(SpokenReplyMode::Always),
+                 "off" => SpokenReplyChange::Set(SpokenReplyMode::Off),
+                 "notes" => SpokenReplyChange::Set(SpokenReplyMode::VoiceNotes),

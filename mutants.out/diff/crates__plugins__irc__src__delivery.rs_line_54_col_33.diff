@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/delivery.rs
++++ replace || with && in prepare
+@@ -46,17 +46,17 @@
+         edit_target: None,
+     };
+     match &intent.body {
+         DeliveryBody::Reply(message) => {
+             if !message.attachments.is_empty() {
+                 return Err(PreparationFailure::Unsupported);
+             }
+             let parts = split_text(&message.text, budget);
+-            if parts.is_empty() || parts.len() > MAX_PARTS {
++            if parts.is_empty() && /* ~ changed by cargo-mutants ~ */ parts.len() > MAX_PARTS {
+                 return Err(PreparationFailure::Rejected);
+             }
+             Ok(parts
+                 .into_iter()
+                 .map(|text| make(DeliveryBody::Reply(Message::text(text)), !receipt))
+                 .collect())
+         }
+         DeliveryBody::Prompt { prompt, .. } => {

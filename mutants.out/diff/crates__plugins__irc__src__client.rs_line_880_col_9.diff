@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "PRIVMSG" in handle_line
+@@ -872,17 +872,17 @@
+     connection: &Connection,
+     ingress: &Ingress,
+     raw: &str,
+ ) -> Result<(), LineFailure> {
+     let Some(line) = parse_line(raw) else {
+         return Ok(());
+     };
+     match line.command.as_str() {
+-        "PRIVMSG" => handle_privmsg(connection, ingress, &line).await,
++         /* ~ changed by cargo-mutants ~ */
+         "PING" => reply_ping(connection, &line).await,
+         "CAP" | "005" | "ERROR" => handle_protocol_line(connection, &line),
+         _ => handle_event_line(connection, ingress, &line),
+     }
+ }
+ 
+ async fn reply_ping(connection: &Connection, line: &IrcLine) -> Result<(), LineFailure> {
+     let token = line.param(0).unwrap_or("");

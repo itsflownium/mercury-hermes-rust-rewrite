@@ -1,0 +1,29 @@
+--- crates/plugins/irc/src/client.rs
++++ replace write_line -> Result<(), ConnectionFailure> with Ok(())
+@@ -101,25 +101,17 @@
+         .await
+         .map_err(|_| ConnectionFailure::Retryable)
+ }
+ 
+ pub(crate) async fn write_line(
+     connection: &Connection,
+     line: &str,
+ ) -> Result<(), ConnectionFailure> {
+-    let mut guard = connection.writer.lock().await;
+-    let Some(writer) = guard.as_mut() else {
+-        return Err(ConnectionFailure::Retryable);
+-    };
+-    if send_line(writer, line).await.is_err() {
+-        *guard = None;
+-        return Err(ConnectionFailure::Retryable);
+-    }
+-    Ok(())
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ #[allow(deprecated)]
+ async fn connect_stream(
+     settings: &Settings,
+     cancel: &CancellationToken,
+ ) -> Result<BoxStream, ConnectionFailure> {
+     let tcp = tokio::select! {

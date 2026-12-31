@@ -1,0 +1,103 @@
+--- crates/plugins/irc/src/client.rs
++++ replace handle_privmsg -> Result<(), LineFailure> with Ok(())
+@@ -1431,99 +1431,17 @@
+     }
+ }
+ 
+ async fn handle_privmsg(
+     connection: &Connection,
+     ingress: &Ingress,
+     line: &IrcLine,
+ ) -> Result<(), LineFailure> {
+-    let Some(nick) = line.nick() else {
+-        return Ok(());
+-    };
+-    let Some(target) = line.param(0) else {
+-        return Ok(());
+-    };
+-    let Some(text) = line.param(1) else {
+-        return Ok(());
+-    };
+-    let (our_nick, case, supports_echo) = {
+-        let state = lock(&connection.shared);
+-        (
+-            state.nick.clone(),
+-            state.case_mapping,
+-            state.supports_echo(),
+-        )
+-    };
+-    let msgid = line
+-        .tag("msgid")
+-        .filter(|value| valid_msgid(value))
+-        .map(str::to_owned);
+-    if case.eq(nick, &our_nick) {
+-        record_self_echo(
+-            connection,
+-            line,
+-            target,
+-            text,
+-            msgid.as_deref(),
+-            supports_echo,
+-        );
+-        return Ok(());
+-    }
+-    // Replayed messages describe the sender at the time of the message.
+-    // Neither consult nor update the current identity from a history batch.
+-    let history = line.tag("batch").is_some();
+-    let account = message_account(connection, line, nick, case, history);
+-    let Some((room, display)) = incoming_room(connection, nick, target, text, account.as_deref())
+-    else {
+-        return Ok(());
+-    };
+-    let Some(actor) = message_actor(
+-        connection,
+-        ingress,
+-        account.as_deref(),
+-        nick,
+-        case,
+-        connection.settings.allow_nick_grants,
+-        history,
+-    ) else {
+-        return Ok(());
+-    };
+-    let sender = Sender {
+-        id: actor,
+-        roles: BTreeSet::new(),
+-    };
+-    ingress
+-        .observe_membership(
+-            sender.id.clone(),
+-            ActorKind::Person,
+-            MemberEvidence {
+-                room: room.clone(),
+-                roles: BTreeSet::new(),
+-            },
+-            now().saturating_add(EVIDENCE_MS),
+-        )
+-        .await
+-        .map_err(gateway_failure)?;
+-    let Some(body) = parse_body(ingress, &room, &sender, &display).await? else {
+-        return Ok(());
+-    };
+-    if account.is_none() && !matches!(body, InboundBody::Message(_)) {
+-        return Ok(());
+-    }
+-    let event_id = message_event_id(connection, ingress, msgid.as_deref())?;
+-    let event = InboundEvent {
+-        id: event_id,
+-        room,
+-        sender,
+-        reply_anchor: msgid,
+-        mentioned: true,
+-        body,
+-    };
+-    submit_privmsg(connection, ingress, line, event).await
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ async fn submit_privmsg(
+     connection: &Connection,
+     ingress: &Ingress,
+     line: &IrcLine,
+     event: InboundEvent,
+ ) -> Result<(), LineFailure> {

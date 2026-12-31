@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace match guard !argument.is_empty() with true in parse_command
+@@ -1657,17 +1657,17 @@
+         "model" if argument.is_empty() => Command::ModelPicker,
+         "model" => Command::SelectModel {
+             model: argument.to_owned(),
+         },
+         "set-home" | "sethome" => Command::SetHome,
+         "fetch-result" if !argument.is_empty() => Command::FetchResult {
+             action: argument.to_owned(),
+         },
+-        "bg" if !argument.is_empty() => Command::Background {
++        "bg" if true /* ~ changed by cargo-mutants ~ */ => Command::Background {
+             text: argument.to_owned(),
+         },
+         "skill" => {
+             let (skill, input) = argument.split_once(char::is_whitespace)?;
+             Command::UseSkill {
+                 skill: skill.to_owned(),
+                 input: input.trim().to_owned(),
+             }

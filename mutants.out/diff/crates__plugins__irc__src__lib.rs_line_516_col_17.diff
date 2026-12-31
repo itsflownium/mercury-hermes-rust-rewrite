@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/lib.rs
++++ delete field interactive_prompts from struct Capabilities expression in <impl AdapterFactory for Factory>::descriptor
+@@ -508,17 +508,17 @@
+ struct Irc(Arc<Connection>);
+ 
+ impl AdapterFactory for Factory {
+     fn descriptor(&self) -> Descriptor {
+         Descriptor {
+             platform: PLATFORM.into(),
+             version: CONTRACT_VERSION,
+             capabilities: Capabilities {
+-                interactive_prompts: true,
++                 /* ~ changed by cargo-mutants ~ */
+                 effects: EffectCapabilities {
+                     submitted: true,
+                     ..Default::default()
+                 },
+                 prompt_text: PromptText {
+                     limit: PROMPT_LIMIT,
+                     escaped: false,
+                 },

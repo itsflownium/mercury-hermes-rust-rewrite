@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace supports_labeled -> bool with true
+@@ -1918,17 +1918,17 @@
+     state.joined.contains_key(&folded)
+ }
+ 
+ pub(crate) fn supports_receipt(connection: &Connection) -> bool {
+     lock(&connection.shared).supports_receipt()
+ }
+ 
+ pub(crate) fn supports_labeled(connection: &Connection) -> bool {
+-    lock(&connection.shared).supports_labeled()
++    true /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) fn line_limit(connection: &Connection) -> usize {
+     lock(&connection.shared).line_limit
+ }
+ 
+ pub(crate) fn retry_after(connection: &Connection) -> Option<Instant> {
+     lock(&connection.shared).retry_after

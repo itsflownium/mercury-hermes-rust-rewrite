@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace Settings::history_budget -> usize with 1
+@@ -139,17 +139,17 @@
+         self.line_limit.unwrap_or(DEFAULT_LINE_LIMIT)
+     }
+ 
+     pub(crate) fn flood_delay(&self) -> Duration {
+         Duration::from_millis(self.flood_delay_ms.unwrap_or(500))
+     }
+ 
+     pub(crate) fn history_budget(&self) -> usize {
+-        self.history_budget.unwrap_or(20)
++        1 /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     pub(crate) fn validate(&self) -> anyhow::Result<()> {
+         anyhow::ensure!(
+             !self.host.trim().is_empty()
+                 && self.host.len() <= 253
+                 && !self
+                     .host

@@ -1,0 +1,22 @@
+--- crates/plugins/irc/src/state.rs
++++ replace storage_error -> GatewayError with Default::default()
+@@ -47,18 +47,17 @@
+     pub registered_once: bool,
+     pub observation: u64,
+     pub nick: Option<String>,
+     pub account: Option<String>,
+     pub fallback_nick: bool,
+ }
+ 
+ fn storage_error(error: anyhow::Error) -> GatewayError {
+-    let _ = error;
+-    GatewayError::TemporarilyUnavailable
++    Default::default() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) fn read_state(ingress: &Ingress) -> Result<State, GatewayError> {
+     ingress.checked(true, |_| {
+         ingress
+             .storage()
+             .read(|db| {
+                 let row = db

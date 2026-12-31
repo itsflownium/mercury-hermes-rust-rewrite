@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace RuntimeState::supports_history -> bool with false
+@@ -399,17 +399,17 @@
+         self.caps.contains("labeled-response")
+     }
+ 
+     pub(crate) fn supports_echo(&self) -> bool {
+         self.caps.contains("echo-message")
+     }
+ 
+     pub(crate) fn supports_history(&self) -> bool {
+-        self.caps.contains("chathistory") || self.caps.contains("draft/chathistory")
++        false /* ~ changed by cargo-mutants ~ */
+     }
+ }
+ 
+ pub(crate) struct PendingReceipt {
+     pub sender: oneshot::Sender<Receipt>,
+ }
+ 
+ #[derive(Clone, Debug)]

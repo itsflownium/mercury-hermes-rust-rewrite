@@ -1,0 +1,24 @@
+--- crates/plugins/irc/src/lib.rs
++++ delete field prompt_text from struct Capabilities expression in <impl AdapterFactory for Factory>::descriptor
+@@ -513,20 +513,17 @@
+             platform: PLATFORM.into(),
+             version: CONTRACT_VERSION,
+             capabilities: Capabilities {
+                 interactive_prompts: true,
+                 effects: EffectCapabilities {
+                     submitted: true,
+                     ..Default::default()
+                 },
+-                prompt_text: PromptText {
+-                    limit: PROMPT_LIMIT,
+-                    escaped: false,
+-                },
++                 /* ~ changed by cargo-mutants ~ */
+                 ..Capabilities::TEXT
+             },
+         }
+     }
+ 
+     fn verification_status(&self) -> Option<Value> {
+         Some(lock(&self.status).clone())
+     }

@@ -1,0 +1,68 @@
+--- crates/plugins/irc/src/delivery.rs
++++ replace send -> DeliveryResult with Default::default()
+@@ -224,64 +224,17 @@
+ }
+ 
+ pub(crate) async fn send(
+     connection: &Connection,
+     attempt: SendAttempt,
+     ingress: &Ingress,
+     cancel: &CancellationToken,
+ ) -> DeliveryResult {
+-    let target = match send_target(connection, &attempt, ingress, cancel).await {
+-        Ok(target) => target,
+-        Err(result) => return result,
+-    };
+-    let (text, prompt) = match render_outgoing(&attempt.payload.body) {
+-        Ok(rendered) => rendered,
+-        Err(result) => return result,
+-    };
+-    let text = sanitize_text(&text);
+-    if text.is_empty() {
+-        return DeliveryResult::Rejected;
+-    }
+-    if let Err(result) = authorize_send(&attempt, ingress, prompt.as_ref()).await {
+-        return result;
+-    }
+-    let receipt = supports_receipt(connection);
+-    let label = supports_labeled(connection).then(|| next_label(connection));
+-    let Some(line) = format_privmsg(&target, &text, label.as_deref()) else {
+-        return DeliveryResult::Rejected;
+-    };
+-    let pending = if receipt {
+-        let key = label.clone().unwrap_or_else(|| echo_key(&target, &text));
+-        let receiver = register_pending(connection, key.clone());
+-        Some((key, receiver))
+-    } else {
+-        None
+-    };
+-    if write_line(connection, &line).await.is_err() {
+-        if let Some((key, _)) = &pending {
+-            remove_pending(connection, key);
+-        }
+-        return DeliveryResult::Uncertain;
+-    }
+-    *crate::lock(&connection.last_send) = Some(Instant::now());
+-    let Some((key, receiver)) = pending else {
+-        return if attempt.payload.effect.write_only {
+-            DeliveryResult::Submitted
+-        } else {
+-            DeliveryResult::Uncertain
+-        };
+-    };
+-    let outcome = await_receipt(connection, &key, receiver, cancel).await;
+-    if let Some(prompt) = &prompt
+-        && !matches!(outcome, DeliveryResult::Confirmed { .. })
+-    {
+-        let _ = crate::state::clear_prompt(ingress, &prompt.action_id);
+-    }
+-    outcome
++    Default::default() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn render_prompt(prompt: &Prompt) -> String {
+     match prompt {
+         Prompt::Approval {
+             text,
+             allow_session,
+             allow_persistent,

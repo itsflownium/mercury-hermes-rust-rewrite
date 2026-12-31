@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/delivery.rs
++++ replace || with && in prepare
+@@ -18,17 +18,17 @@
+ use tokio_util::sync::CancellationToken;
+ 
+ const MAX_PARTS: usize = 128;
+ 
+ pub(crate) fn prepare(
+     connection: &Connection,
+     intent: &DeliveryIntent,
+ ) -> Result<Vec<DeliveryPart>, PreparationFailure> {
+-    if intent.room.thread.is_some() || intent.room.chat.trim().is_empty() {
++    if intent.room.thread.is_some() && /* ~ changed by cargo-mutants ~ */ intent.room.chat.trim().is_empty() {
+         return Err(PreparationFailure::Unsupported);
+     }
+     let receipt = supports_receipt(connection);
+     let labeled = supports_labeled(connection);
+     let target_len = match intent.room.kind {
+         RoomKind::Group => intent.room.chat.len(),
+         RoomKind::Direct => 64,
+     };

@@ -1,0 +1,37 @@
+--- crates/plugins/irc/src/state.rs
++++ replace pending_prompt -> Result<Option<(String, String)>, GatewayError> with Ok(Some((String::new(), String::new())))
+@@ -288,33 +288,17 @@
+             .map_err(storage_error)
+     })
+ }
+ 
+ pub(crate) fn pending_prompt(
+     ingress: &Ingress,
+     room: &Room,
+ ) -> Result<Option<(String, String)>, GatewayError> {
+-    let room = serde_json::to_string(room).map_err(|_| GatewayError::Invalid)?;
+-    ingress.checked(true, |_| {
+-        ingress
+-            .storage()
+-            .read(|db| {
+-                Ok(db
+-                    .query_row(
+-                        "SELECT action,kind FROM messaging_irc_prompts
+-                         WHERE connection = ?1 AND room = ?2 AND expires > ?3
+-                         ORDER BY expires DESC LIMIT 1",
+-                        params![ingress.connection_name(), room, now()],
+-                        |row| Ok((row.get(0)?, row.get(1)?)),
+-                    )
+-                    .optional()?)
+-            })
+-            .map_err(storage_error)
+-    })
++    Ok(Some((String::new(), String::new()))) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) fn clear_prompt(ingress: &Ingress, action: &str) -> Result<(), GatewayError> {
+     ingress.checked(true, |_| {
+         ingress
+             .storage()
+             .write(|tx| {
+                 tx.execute(

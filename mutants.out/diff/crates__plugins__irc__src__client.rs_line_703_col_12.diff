@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete ! in serve
+@@ -695,17 +695,17 @@
+             state.nick_accounts.clear();
+             state.history = None;
+             state.history_pending = false;
+             state.history_failed = false;
+         }
+         *connection.writer.lock().await = None;
+         lock(&connection.pending).clear();
+         connection.publish_status();
+-        if !matches!(failure, ConnectionFailure::Retryable) {
++        if  /* ~ changed by cargo-mutants ~ */matches!(failure, ConnectionFailure::Retryable) {
+             return failure;
+         }
+         tokio::select! {
+             _ = cancel.cancelled() => return ConnectionFailure::Stopped,
+             _ = tokio::time::sleep(delay) => {}
+         }
+         delay = reconnect_delay(delay);
+     }

@@ -1,0 +1,35 @@
+--- crates/plugins/irc/src/state.rs
++++ replace lookup_account_nick -> Result<Option<String>, GatewayError> with Ok(Some(String::new()))
+@@ -180,31 +180,17 @@
+             .map_err(storage_error)
+     })
+ }
+ 
+ pub(crate) fn lookup_account_nick(
+     ingress: &Ingress,
+     account: &str,
+ ) -> Result<Option<String>, GatewayError> {
+-    ingress.checked(false, |_| {
+-        ingress
+-            .storage()
+-            .read(|db| {
+-                Ok(db
+-                    .query_row(
+-                        "SELECT nick FROM messaging_irc_accounts
+-                         WHERE connection = ?1 AND account = ?2",
+-                        params![ingress.connection_name(), account],
+-                        |row| row.get(0),
+-                    )
+-                    .optional()?)
+-            })
+-            .map_err(storage_error)
+-    })
++    Ok(Some(String::new())) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) fn remove_account_nick(ingress: &Ingress, account: &str) -> Result<(), GatewayError> {
+     ingress.checked(false, |_| {
+         ingress
+             .storage()
+             .write(|tx| {
+                 tx.execute(

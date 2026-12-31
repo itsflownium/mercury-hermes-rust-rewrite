@@ -1,0 +1,25 @@
+--- crates/plugins/irc/src/client.rs
++++ replace cap_names -> Vec<String> with vec!["xyzzy".into()]
+@@ -202,21 +202,17 @@
+     ]);
+     if settings.auth == Auth::Sasl {
+         caps.insert("sasl");
+     }
+     caps
+ }
+ 
+ fn cap_names(text: &str) -> Vec<String> {
+-    text.split_whitespace()
+-        .filter_map(|cap| cap.split('=').next())
+-        .filter(|name| !name.is_empty())
+-        .map(str::to_owned)
+-        .collect()
++    vec!["xyzzy".into()] /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ #[derive(Default)]
+ struct CapabilitiesInFlight {
+     offered: BTreeSet<String>,
+     acked: BTreeSet<String>,
+     cap_req_sent: bool,
+     cap_end_sent: bool,

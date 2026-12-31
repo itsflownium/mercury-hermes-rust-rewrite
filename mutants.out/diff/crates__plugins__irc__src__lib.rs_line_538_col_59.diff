@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace == with != in <impl AdapterFactory for Factory>::connect
+@@ -530,17 +530,17 @@
+     fn verification_status(&self) -> Option<Value> {
+         Some(lock(&self.status).clone())
+     }
+ 
+     fn connect(
+         &self,
+         _: CancellationToken,
+     ) -> AdapterFuture<'_, Result<VerifiedAdapter, ConnectionFailure>> {
+-        Box::pin(std::future::ready(if self.settings.auth == Auth::None {
++        Box::pin(std::future::ready(if self.settings.auth != /* ~ changed by cargo-mutants ~ */ Auth::None {
+             Ok(self.verified(None))
+         } else {
+             Err(ConnectionFailure::Credentials)
+         }))
+     }
+ 
+     fn connect_enrolled(
+         &self,

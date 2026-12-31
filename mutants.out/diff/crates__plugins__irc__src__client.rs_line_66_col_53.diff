@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace + with - in LineReader::read_line
+@@ -58,17 +58,17 @@
+                 let available = self.inner.fill_buf().await.map_err(|_| ())?;
+                 if available.is_empty() {
+                     if line.is_empty() {
+                         return Ok(None);
+                     }
+                     return Err(());
+                 }
+                 if let Some(pos) = available.iter().position(|byte| *byte == b'\n') {
+-                    (available[..pos].to_vec(), pos + 1, true)
++                    (available[..pos].to_vec(), pos - /* ~ changed by cargo-mutants ~ */ 1, true)
+                 } else {
+                     (available.to_vec(), available.len(), false)
+                 }
+             };
+             self.inner.consume(consumed);
+             if line.len() + chunk.len() > self.max {
+                 return Err(());
+             }

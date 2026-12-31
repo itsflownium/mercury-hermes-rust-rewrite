@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/irc.rs
++++ delete ! in parse_line
+@@ -88,17 +88,17 @@
+     }
+     let mut rest = line.trim_end_matches(['\r', '\n']);
+     if rest.is_empty() {
+         return None;
+     }
+     let mut tags = BTreeMap::new();
+     if let Some(after) = rest.strip_prefix('@') {
+         let (raw_tags, remainder) = after.split_once(' ')?;
+-        for raw in raw_tags.split(';').filter(|raw| !raw.is_empty()) {
++        for raw in raw_tags.split(';').filter(|raw|  /* ~ changed by cargo-mutants ~ */raw.is_empty()) {
+             let (key, value) = raw.split_once('=').unwrap_or((raw, ""));
+             if key.is_empty() {
+                 continue;
+             }
+             tags.insert(key.to_owned(), unescape_tag(value));
+         }
+         rest = remainder.trim_start();
+     }

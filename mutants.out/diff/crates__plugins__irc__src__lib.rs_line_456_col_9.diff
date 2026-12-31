@@ -1,0 +1,48 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace Connection::publish_status with ()
+@@ -448,44 +448,17 @@
+             label: AtomicU64::new(1),
+             credential,
+         };
+         connection.publish_status();
+         connection
+     }
+ 
+     pub(crate) fn publish_status(&self) {
+-        let state = lock(&self.shared);
+-        let mut channels = BTreeMap::new();
+-        for channel in &self.settings.channels {
+-            let folded = state.case_mapping.fold(channel);
+-            channels.insert(channel.clone(), state.joined.contains_key(&folded));
+-        }
+-        let mut capabilities: Vec<_> = state.caps.iter().cloned().collect();
+-        capabilities.sort();
+-        let value = json!({
+-            "network": self.settings.network_label(),
+-            "configured_nick": self.settings.nick,
+-            "nick": state.nick,
+-            "account": state.account,
+-            "fallback_nick": state.fallback_nick,
+-            "registered": state.registered,
+-            "ready": state.ready,
+-            "channels": channels,
+-            "capabilities": capabilities,
+-            "casemapping": match state.case_mapping {
+-                CaseMapping::Ascii => "ascii",
+-                CaseMapping::Rfc1459 => "rfc1459",
+-                CaseMapping::StrictRfc1459 => "strict-rfc1459",
+-            },
+-            "line_limit": state.line_limit,
+-            "auth": self.settings.auth,
+-            "package_version": self.package_version,
+-        });
+-        *lock(&self.status) = value;
++        () /* ~ changed by cargo-mutants ~ */
+     }
+ }
+ 
+ struct Factory {
+     settings: Settings,
+     status: Arc<Mutex<Value>>,
+     package_version: Option<String>,
+ }

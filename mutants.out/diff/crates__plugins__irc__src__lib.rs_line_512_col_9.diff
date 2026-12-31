@@ -1,0 +1,36 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace <impl AdapterFactory for Factory>::descriptor -> Descriptor with Default::default()
+@@ -504,32 +504,17 @@
+         }
+     }
+ }
+ 
+ struct Irc(Arc<Connection>);
+ 
+ impl AdapterFactory for Factory {
+     fn descriptor(&self) -> Descriptor {
+-        Descriptor {
+-            platform: PLATFORM.into(),
+-            version: CONTRACT_VERSION,
+-            capabilities: Capabilities {
+-                interactive_prompts: true,
+-                effects: EffectCapabilities {
+-                    submitted: true,
+-                    ..Default::default()
+-                },
+-                prompt_text: PromptText {
+-                    limit: PROMPT_LIMIT,
+-                    escaped: false,
+-                },
+-                ..Capabilities::TEXT
+-            },
+-        }
++        Default::default() /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     fn verification_status(&self) -> Option<Value> {
+         Some(lock(&self.status).clone())
+     }
+ 
+     fn connect(
+         &self,

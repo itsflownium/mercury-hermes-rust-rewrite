@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace <impl Adapter for Irc>::listen -> AdapterFuture<'_, ConnectionFailure> with AdapterFuture::from(Default::default())
+@@ -574,17 +574,17 @@
+         })
+     }
+ 
+     fn listen(
+         &self,
+         ingress: Ingress,
+         cancel: CancellationToken,
+     ) -> AdapterFuture<'_, ConnectionFailure> {
+-        Box::pin(client::serve(self.0.clone(), ingress, cancel))
++        AdapterFuture::from(Default::default()) /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     fn prepare(&self, intent: &DeliveryIntent) -> Result<Vec<DeliveryPart>, PreparationFailure> {
+         delivery::prepare(&self.0, intent)
+     }
+ 
+     fn send(
+         &self,

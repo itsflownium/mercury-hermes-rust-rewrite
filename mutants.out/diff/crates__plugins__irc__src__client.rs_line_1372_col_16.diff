@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete ! in message_account
+@@ -1364,17 +1364,17 @@
+     connection: &Connection,
+     line: &IrcLine,
+     nick: &str,
+     case: CaseMapping,
+     history: bool,
+ ) -> Option<String> {
+     match line.tag("account") {
+         Some("" | "*") => {
+-            if !history {
++            if  /* ~ changed by cargo-mutants ~ */history {
+                 lock(&connection.shared)
+                     .nick_accounts
+                     .remove(&case.fold(nick));
+             }
+             None
+         }
+         Some(value) => Some(value.to_owned()),
+         None if history => None,

@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/lib.rs
++++ replace Settings::line_limit -> usize with 1
+@@ -131,17 +131,17 @@
+         }
+     }
+ 
+     pub(crate) fn account_id(&self) -> String {
+         format!("irc:{}:{}:{}", self.host, self.port, self.identity())
+     }
+ 
+     pub(crate) fn line_limit(&self) -> usize {
+-        self.line_limit.unwrap_or(DEFAULT_LINE_LIMIT)
++        1 /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     pub(crate) fn flood_delay(&self) -> Duration {
+         Duration::from_millis(self.flood_delay_ms.unwrap_or(500))
+     }
+ 
+     pub(crate) fn history_budget(&self) -> usize {
+         self.history_budget.unwrap_or(20)

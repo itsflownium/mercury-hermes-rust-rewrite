@@ -1,0 +1,54 @@
+--- crates/plugins/irc/src/delivery.rs
++++ replace render_prompt -> String with String::new()
+@@ -275,50 +275,17 @@
+         && !matches!(outcome, DeliveryResult::Confirmed { .. })
+     {
+         let _ = crate::state::clear_prompt(ingress, &prompt.action_id);
+     }
+     outcome
+ }
+ 
+ fn render_prompt(prompt: &Prompt) -> String {
+-    match prompt {
+-        Prompt::Approval {
+-            text,
+-            allow_session,
+-            allow_persistent,
+-            deny_only,
+-        } => {
+-            let mut reply = String::from("Approval required:\n");
+-            reply.push_str(text);
+-            if *deny_only {
+-                reply.push_str("\nReply with /deny");
+-            } else {
+-                reply.push_str("\nReply with /approve");
+-                if *allow_session {
+-                    reply.push_str(", /approve-session");
+-                }
+-                if *allow_persistent {
+-                    reply.push_str(", /approve-always");
+-                }
+-                reply.push_str(" or /deny");
+-            }
+-            reply
+-        }
+-        Prompt::Clarification { question, choices } => {
+-            if choices.is_empty() {
+-                format!("{question}\nReply with /answer <text>")
+-            } else {
+-                format!(
+-                    "{question}\nChoices: {}\nReply with /answer <text>",
+-                    choices.join(", ")
+-                )
+-            }
+-        }
+-    }
++    String::new() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn render_model_menu(text: &str, buttons: &[ModelMenuButton]) -> String {
+     if buttons.is_empty() {
+         return text.to_owned();
+     }
+     let labels = buttons
+         .iter()

@@ -1,0 +1,40 @@
+--- crates/plugins/irc/src/state.rs
++++ replace record_prompt -> Result<(), GatewayError> with Ok(())
+@@ -262,36 +262,17 @@
+ 
+ pub(crate) fn record_prompt(
+     ingress: &Ingress,
+     room: &Room,
+     action: &str,
+     kind: &str,
+     expires: i64,
+ ) -> Result<(), GatewayError> {
+-    let room = serde_json::to_string(room).map_err(|_| GatewayError::Invalid)?;
+-    ingress.checked(false, |_| {
+-        ingress
+-            .storage()
+-            .write(|tx| {
+-                tx.execute(
+-                    "DELETE FROM messaging_irc_prompts WHERE connection = ?1 AND expires <= ?2",
+-                    params![ingress.connection_name(), now()],
+-                )?;
+-                tx.execute(
+-                    "INSERT INTO messaging_irc_prompts (connection,room,action,kind,expires)
+-                     VALUES (?1,?2,?3,?4,?5)
+-                     ON CONFLICT(connection,action) DO UPDATE SET
+-                       room = excluded.room, kind = excluded.kind, expires = excluded.expires",
+-                    params![ingress.connection_name(), room, action, kind, expires],
+-                )?;
+-                Ok(())
+-            })
+-            .map_err(storage_error)
+-    })
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) fn pending_prompt(
+     ingress: &Ingress,
+     room: &Room,
+ ) -> Result<Option<(String, String)>, GatewayError> {
+     let room = serde_json::to_string(room).map_err(|_| GatewayError::Invalid)?;
+     ingress.checked(true, |_| {

@@ -1,0 +1,23 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "model" in parse_command
+@@ -1650,19 +1650,17 @@
+         "queue" => Command::Queue,
+         "history" => Command::History,
+         "cpa" => Command::Cpa {
+             args: argument.to_owned(),
+             private: false,
+         },
+         "reset" | "new" => Command::Reset,
+         "model" if argument.is_empty() => Command::ModelPicker,
+-        "model" => Command::SelectModel {
+-            model: argument.to_owned(),
+-        },
++         /* ~ changed by cargo-mutants ~ */
+         "set-home" | "sethome" => Command::SetHome,
+         "fetch-result" if !argument.is_empty() => Command::FetchResult {
+             action: argument.to_owned(),
+         },
+         "bg" if !argument.is_empty() => Command::Background {
+             text: argument.to_owned(),
+         },
+         "skill" => {

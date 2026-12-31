@@ -1,0 +1,17 @@
+--- crates/plugins/irc/src/client.rs
++++ replace receipt_timeout -> Duration with Default::default()
+@@ -1951,13 +1951,13 @@
+     lock(&connection.pending).remove(key);
+ }
+ 
+ pub(crate) fn echo_key(target: &str, text: &str) -> String {
+     format!("echo:{}:{}", target.to_ascii_lowercase(), text)
+ }
+ 
+ pub(crate) fn receipt_timeout() -> Duration {
+-    RECEIPT_TIMEOUT
++    Default::default() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ #[cfg(test)]
+ mod tests;

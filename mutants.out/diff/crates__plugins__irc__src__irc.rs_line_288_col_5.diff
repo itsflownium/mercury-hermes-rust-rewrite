@@ -1,0 +1,37 @@
+--- crates/plugins/irc/src/irc.rs
++++ replace format_privmsg -> Option<String> with None
+@@ -280,33 +280,17 @@
+         && channel.len() <= 200
+         && is_channel(channel, chantypes)
+         && !channel
+             .chars()
+             .any(|ch| ch.is_whitespace() || ch.is_control() || ch == ',')
+ }
+ 
+ pub(crate) fn format_privmsg(target: &str, text: &str, label: Option<&str>) -> Option<String> {
+-    if target.is_empty()
+-        || target.len() > 200
+-        || target
+-            .chars()
+-            .any(|ch| ch.is_whitespace() || ch.is_control())
+-    {
+-        return None;
+-    }
+-    let text = sanitize_text(text);
+-    if text.is_empty() {
+-        return None;
+-    }
+-    let line = match label {
+-        Some(label) => format!("@label={label} PRIVMSG {target} :{text}"),
+-        None => format!("PRIVMSG {target} :{text}"),
+-    };
+-    (!line.contains(['\r', '\n', '\0'])).then_some(line)
++    None /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) fn content_budget(line_limit: usize, target_len: usize, labeled: bool) -> usize {
+     let label_overhead = if labeled { 80 } else { 0 };
+     let overhead = "PRIVMSG ".len() + target_len.min(200) + " :\r\n".len() + label_overhead;
+     let available = line_limit.saturating_sub(overhead);
+     available.min(CONSERVATIVE_CONTENT_BUDGET)
+ }

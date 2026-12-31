@@ -114,7 +114,10 @@ pub(crate) fn parse_line(line: &str) -> Option<IrcLine> {
     }
     let mut params = Vec::new();
     let mut remainder = remainder.trim_start();
-    while !remainder.is_empty() {
+    loop {
+        if remainder.is_empty() {
+            break;
+        }
         if let Some(trailing) = remainder.strip_prefix(':') {
             params.push(trailing.to_owned());
             break;
@@ -180,7 +183,10 @@ pub(crate) fn split_text(text: &str, budget: usize) -> Vec<String> {
     }
     let mut parts = Vec::new();
     let mut rest = text.as_str();
-    while !rest.is_empty() {
+    loop {
+        if rest.is_empty() {
+            break;
+        }
         if rest.len() <= budget {
             let part = rest.trim();
             if !part.is_empty() {

@@ -1,0 +1,23 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "mute" in parse_command
+@@ -1667,19 +1667,17 @@
+         },
+         "skill" => {
+             let (skill, input) = argument.split_once(char::is_whitespace)?;
+             Command::UseSkill {
+                 skill: skill.to_owned(),
+                 input: input.trim().to_owned(),
+             }
+         }
+-        "mute" => Command::Mute {
+-            change: MuteChange::parse(argument),
+-        },
++         /* ~ changed by cargo-mutants ~ */
+         "voice" => Command::SpokenReplies {
+             change: match argument {
+                 "on" => SpokenReplyChange::Set(SpokenReplyMode::Always),
+                 "off" => SpokenReplyChange::Set(SpokenReplyMode::Off),
+                 "notes" => SpokenReplyChange::Set(SpokenReplyMode::VoiceNotes),
+                 "toggle" => SpokenReplyChange::Toggle,
+                 _ => SpokenReplyChange::Status,
+             },

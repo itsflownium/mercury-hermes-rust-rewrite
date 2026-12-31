@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace != with == in parse_body
+@@ -1607,17 +1607,17 @@
+                 return Ok(None);
+             }
+             return Ok(Some(InboundBody::Control(Control::Respond {
+                 action_id,
+                 response,
+             })));
+         }
+         if matches!(name.as_str(), "stop" | "steer" | "redirect") {
+-            if name != "stop" {
++            if name == /* ~ changed by cargo-mutants ~ */ "stop" {
+                 if argument.is_empty() {
+                     return Ok(None);
+                 }
+             }
+             let execution_generation = match ingress.active_execution(room, sender).await {
+                 Ok(Some(generation)) => generation,
+                 Ok(None) | Err(GatewayError::Forbidden) => return Ok(None),
+                 Err(error) => return Err(gateway_failure(error)),

@@ -1,0 +1,23 @@
+--- crates/plugins/irc/src/client.rs
++++ replace register_pending -> oneshot::Receiver<Receipt> with Receiver::from_iter([Default::default()])
+@@ -1937,19 +1937,17 @@
+ pub(crate) fn next_label(connection: &Connection) -> String {
+     let serial = connection
+         .label
+         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+     format!("m{serial}")
+ }
+ 
+ pub(crate) fn register_pending(connection: &Connection, key: String) -> oneshot::Receiver<Receipt> {
+-    let (sender, receiver) = oneshot::channel();
+-    lock(&connection.pending).insert(key, crate::PendingReceipt { sender });
+-    receiver
++    Receiver::from_iter([Default::default()]) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) fn remove_pending(connection: &Connection, key: &str) {
+     lock(&connection.pending).remove(key);
+ }
+ 
+ pub(crate) fn echo_key(target: &str, text: &str) -> String {
+     format!("echo:{}:{}", target.to_ascii_lowercase(), text)

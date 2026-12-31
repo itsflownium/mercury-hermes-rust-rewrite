@@ -1,0 +1,52 @@
+--- crates/plugins/irc/src/client.rs
++++ replace handle_nick -> Result<(), LineFailure> with Ok(())
+@@ -1132,48 +1132,17 @@
+     Ok(())
+ }
+ 
+ fn handle_nick(
+     connection: &Connection,
+     ingress: &Ingress,
+     line: &IrcLine,
+ ) -> Result<(), LineFailure> {
+-    let Some(new_nick) = line.param(0) else {
+-        return Ok(());
+-    };
+-    let Some(old_nick) = line.nick() else {
+-        return Ok(());
+-    };
+-    let (our_nick, case) = {
+-        let state = lock(&connection.shared);
+-        (state.nick.clone(), state.case_mapping)
+-    };
+-    let old_folded = case.fold(old_nick);
+-    let new_folded = case.fold(new_nick);
+-    if case.eq(old_nick, &our_nick) {
+-        let account = {
+-            let mut state = lock(&connection.shared);
+-            state.nick = new_nick.to_owned();
+-            state.account.clone()
+-        };
+-        if let Some(account) = account {
+-            let _ = state::record_account_nick(ingress, &account, new_nick);
+-        }
+-        connection.publish_status();
+-    } else {
+-        let account = lock(&connection.shared).nick_accounts.remove(&old_folded);
+-        if let Some(account) = account {
+-            lock(&connection.shared)
+-                .nick_accounts
+-                .insert(new_folded, account.clone());
+-            let _ = state::record_account_nick(ingress, &account, new_nick);
+-        }
+-    }
+-    Ok(())
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn handle_account(
+     connection: &Connection,
+     ingress: &Ingress,
+     line: &IrcLine,
+ ) -> Result<(), LineFailure> {
+     let Some(account) = line.param(0) else {

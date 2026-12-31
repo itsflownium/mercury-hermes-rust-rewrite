@@ -1,0 +1,2 @@
+crates/plugins/irc/src/client.rs:944:41: replace + with - in handle_numeric
+crates/plugins/irc/src/client.rs:942:13: delete match arm 439 in handle_numeric

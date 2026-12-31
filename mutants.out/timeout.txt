@@ -1,0 +1,3 @@
+crates/plugins/irc/src/client.rs:503:5: replace registration_line -> Result<Option<IrcLine>, ConnectionFailure> with Ok(None)
+crates/plugins/irc/src/client.rs:1035:5: replace handle_whois_end with ()
+crates/plugins/irc/src/irc.rs:117:11: delete ! in parse_line

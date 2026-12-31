@@ -1,0 +1,41 @@
+--- crates/plugins/irc/src/client.rs
++++ replace register_stream -> Result<Registered, ConnectionFailure> with Ok(Default::default())
+@@ -629,37 +629,17 @@
+     }
+ }
+ 
+ async fn register_stream(
+     settings: &Settings,
+     credential: Option<&str>,
+     cancel: &CancellationToken,
+ ) -> Result<Registered, ConnectionFailure> {
+-    let stream = connect_stream(settings, cancel).await?;
+-    let (read, mut writer) = tokio::io::split(stream);
+-    let mut reader = LineReader::new(read, MAX_LINE);
+-    begin_registration(settings, credential, &mut writer).await?;
+-
+-    let mut caps = CapabilitiesInFlight::default();
+-    let mut registration = Registration::new(settings);
+-    let deadline = Instant::now() + REGISTRATION_TIMEOUT;
+-
+-    loop {
+-        let Some(line) = registration_line(&mut reader, cancel, deadline).await? else {
+-            continue;
+-        };
+-        if registration
+-            .handle_line(settings, credential, &mut caps, &line, &mut writer)
+-            .await?
+-        {
+-            break;
+-        }
+-    }
+-    Ok(registration.finish(reader, writer, caps))
++    Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) async fn verify_credential(
+     settings: &Settings,
+     credential: &str,
+     cancel: &CancellationToken,
+ ) -> Result<(), ConnectionFailure> {
+     let mut registered = register_stream(settings, Some(credential), cancel).await?;

@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace reconnect_delay -> Duration with Default::default()
+@@ -663,17 +663,17 @@
+     cancel: &CancellationToken,
+ ) -> Result<(), ConnectionFailure> {
+     let mut registered = register_stream(settings, Some(credential), cancel).await?;
+     let _ = send_line(&mut registered.writer, "QUIT :verification complete").await;
+     Ok(())
+ }
+ 
+ fn reconnect_delay(previous: Duration) -> Duration {
+-    previous.saturating_mul(2).min(Duration::from_secs(5))
++    Default::default() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ pub(crate) async fn serve(
+     connection: Arc<Connection>,
+     ingress: Ingress,
+     cancel: CancellationToken,
+ ) -> ConnectionFailure {
+     let mut delay = Duration::from_millis(250);

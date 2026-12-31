@@ -1,0 +1,24 @@
+--- crates/plugins/irc/src/client.rs
++++ replace gateway_failure -> LineFailure with Default::default()
+@@ -857,20 +857,17 @@
+         match value {
+             LineFailure::Stopped => Self::Stopped,
+             LineFailure::Retryable => Self::Retryable,
+         }
+     }
+ }
+ 
+ fn gateway_failure(error: GatewayError) -> LineFailure {
+-    match error {
+-        GatewayError::StaleConnection => LineFailure::Stopped,
+-        _ => LineFailure::Retryable,
+-    }
++    Default::default() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ async fn handle_line(
+     connection: &Connection,
+     ingress: &Ingress,
+     raw: &str,
+ ) -> Result<(), LineFailure> {
+     let Some(line) = parse_line(raw) else {

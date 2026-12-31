@@ -1,0 +1,35 @@
+--- crates/plugins/irc/src/client.rs
++++ replace parse_support with ()
+@@ -349,31 +349,17 @@
+ 
+ fn parse_support(
+     line: &IrcLine,
+     case_mapping: &mut CaseMapping,
+     chantypes: &mut String,
+     line_limit: &mut usize,
+     prefix: &mut String,
+ ) {
+-    for token in line.params.iter().skip(1) {
+-        if let Some((key, value)) = token.split_once('=') {
+-            match key.to_ascii_uppercase().as_str() {
+-                "CASEMAPPING" => *case_mapping = CaseMapping::parse(value),
+-                "CHANTYPES" => *chantypes = value.to_owned(),
+-                "LINELEN" => {
+-                    if let Ok(limit) = value.parse::<usize>() {
+-                        *line_limit = limit.clamp(64, 4096);
+-                    }
+-                }
+-                "PREFIX" => *prefix = value.to_owned(),
+-                _ => {}
+-            }
+-        }
+-    }
++    () /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn nickserv_verified(text: &str, expected: &str) -> Result<bool, ConnectionFailure> {
+     let notice = text.trim().to_ascii_lowercase();
+     for prefix in ["you are now identified for ", "you are now logged in as "] {
+         if let Some(account) = notice.strip_prefix(prefix) {
+             return if account
+                 .strip_suffix('.')

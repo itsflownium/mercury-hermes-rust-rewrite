@@ -1,0 +1,68 @@
+--- crates/plugins/irc/src/client.rs
++++ replace connect_stream -> Result<BoxStream, ConnectionFailure> with Ok(Default::default())
+@@ -117,64 +117,17 @@
+     Ok(())
+ }
+ 
+ #[allow(deprecated)]
+ async fn connect_stream(
+     settings: &Settings,
+     cancel: &CancellationToken,
+ ) -> Result<BoxStream, ConnectionFailure> {
+-    let tcp = tokio::select! {
+-        _ = cancel.cancelled() => return Err(ConnectionFailure::Stopped),
+-        result = timeout(
+-            Duration::from_secs(8),
+-            TcpStream::connect((settings.host.as_str(), settings.port)),
+-        ) => result,
+-    };
+-    let tcp = match tcp {
+-        Ok(Ok(tcp)) => tcp,
+-        Ok(Err(_)) | Err(_) => return Err(ConnectionFailure::Retryable),
+-    };
+-    let _ = tcp.set_nodelay(true);
+-    if !settings.tls {
+-        return Ok(Box::new(tcp));
+-    }
+-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+-    let builder = rustls::ClientConfig::builder_with_provider(provider)
+-        .with_safe_default_protocol_versions()
+-        .map_err(|_| ConnectionFailure::Configuration)?;
+-    let mut roots = rustls::RootCertStore::empty();
+-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+-    if let Some(path) = &settings.tls_ca_pem {
+-        let certs = rustls::pki_types::CertificateDer::pem_file_iter(path)
+-            .map_err(|_| ConnectionFailure::Configuration)?
+-            .collect::<Result<Vec<_>, _>>()
+-            .map_err(|_| ConnectionFailure::Configuration)?;
+-        if certs.is_empty() {
+-            return Err(ConnectionFailure::Configuration);
+-        }
+-        for cert in certs {
+-            roots
+-                .add(cert)
+-                .map_err(|_| ConnectionFailure::Configuration)?;
+-        }
+-    }
+-    let config = builder.with_root_certificates(roots).with_no_client_auth();
+-    let server_name = rustls::pki_types::ServerName::try_from(settings.host.clone())
+-        .map_err(|_| ConnectionFailure::Configuration)?;
+-    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+-    let stream = tokio::select! {
+-        _ = cancel.cancelled() => return Err(ConnectionFailure::Stopped),
+-        result = timeout(Duration::from_secs(8), connector.connect(server_name, tcp)) => result,
+-    };
+-    match stream {
+-        Ok(Ok(stream)) => Ok(Box::new(stream)),
+-        Ok(Err(_)) => Err(ConnectionFailure::Configuration),
+-        Err(_) => Err(ConnectionFailure::Retryable),
+-    }
++    Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ struct Registered {
+     reader: LineReader,
+     writer: WriteStream,
+     nick: String,
+     account: Option<String>,
+     caps: BTreeSet<String>,

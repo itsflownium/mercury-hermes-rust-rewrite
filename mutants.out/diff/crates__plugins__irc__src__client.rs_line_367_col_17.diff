@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "PREFIX" in parse_support
+@@ -359,17 +359,17 @@
+             match key.to_ascii_uppercase().as_str() {
+                 "CASEMAPPING" => *case_mapping = CaseMapping::parse(value),
+                 "CHANTYPES" => *chantypes = value.to_owned(),
+                 "LINELEN" => {
+                     if let Ok(limit) = value.parse::<usize>() {
+                         *line_limit = limit.clamp(64, 4096);
+                     }
+                 }
+-                "PREFIX" => *prefix = value.to_owned(),
++                 /* ~ changed by cargo-mutants ~ */
+                 _ => {}
+             }
+         }
+     }
+ }
+ 
+ fn nickserv_verified(text: &str, expected: &str) -> Result<bool, ConnectionFailure> {
+     let notice = text.trim().to_ascii_lowercase();

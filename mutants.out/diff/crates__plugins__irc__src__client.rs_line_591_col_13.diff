@@ -1,0 +1,28 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "001" in Registration::handle_line
+@@ -583,24 +583,17 @@
+                     .alt_nicks
+                     .get(self.alt_index)
+                     .ok_or(ConnectionFailure::Configuration)?;
+                 self.alt_index += 1;
+                 self.nick = next.clone();
+                 self.fallback_nick = true;
+                 send_line(writer, &format!("NICK {}", self.nick)).await?;
+             }
+-            "001" => {
+-                self.nick = line.param(0).unwrap_or(&self.nick).to_owned();
+-                self.nickserv_sent =
+-                    identify(settings, &self.nick, caps.sasl_done, credential, writer).await?;
+-                if !self.nickserv_sent {
+-                    return Ok(true);
+-                }
+-            }
++             /* ~ changed by cargo-mutants ~ */
+             "005" => parse_support(
+                 line,
+                 &mut self.case_mapping,
+                 &mut self.chantypes,
+                 &mut self.line_limit,
+                 &mut self.prefix,
+             ),
+             _ => {}

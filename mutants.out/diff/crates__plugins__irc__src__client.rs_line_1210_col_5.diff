@@ -1,0 +1,25 @@
+--- crates/plugins/irc/src/client.rs
++++ replace handle_quit with ()
+@@ -1202,21 +1202,17 @@
+             .nick_accounts
+             .insert(folded, account.to_owned());
+         let _ = state::record_account_nick(ingress, account, nick);
+     }
+     Ok(())
+ }
+ 
+ fn handle_quit(connection: &Connection, line: &IrcLine) {
+-    let Some(nick) = line.nick() else {
+-        return;
+-    };
+-    let folded = lock(&connection.shared).case_mapping.fold(nick);
+-    lock(&connection.shared).nick_accounts.remove(&folded);
++    () /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn handle_batch(connection: &Connection, line: &IrcLine) {
+     let Some(reference) = line.param(0) else {
+         return;
+     };
+     let mut state = lock(&connection.shared);
+     if let Some(id) = reference.strip_prefix('+') {

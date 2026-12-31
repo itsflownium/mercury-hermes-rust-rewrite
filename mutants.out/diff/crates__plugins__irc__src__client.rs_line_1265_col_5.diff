@@ -1,0 +1,32 @@
+--- crates/plugins/irc/src/client.rs
++++ replace handle_join_failure -> Result<(), LineFailure> with Ok(())
+@@ -1257,28 +1257,17 @@
+     Ok(())
+ }
+ 
+ fn handle_join_failure(
+     connection: &Connection,
+     ingress: &Ingress,
+     line: &IrcLine,
+ ) -> Result<(), LineFailure> {
+-    let Some(channel) = line.param(1) else {
+-        return Ok(());
+-    };
+-    let case = lock(&connection.shared).case_mapping;
+-    let folded = case.fold(channel);
+-    let mut state = lock(&connection.shared);
+-    state.pending_joins.remove(&folded);
+-    state.joined.remove(&folded);
+-    drop(state);
+-    let _ = state::record_channel(ingress, channel, false);
+-    connection.publish_status();
+-    Ok(())
++    Ok(()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn valid_msgid(value: &str) -> bool {
+     !value.is_empty()
+         && value.len() <= 256
+         && !value
+             .chars()
+             .any(|ch| ch.is_whitespace() || ch.is_control())

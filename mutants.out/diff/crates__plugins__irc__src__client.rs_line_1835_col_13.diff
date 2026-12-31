@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ replace && with || in repair_history
+@@ -1827,17 +1827,17 @@
+                         previous: None,
+                         items: batch.items,
+                     },
+                 )
+                 .await
+                 .map(|_| ())
+         };
+         if staged.is_ok()
+-            && ingress
++            || /* ~ changed by cargo-mutants ~ */ ingress
+                 .finish_repair(
+                     window_id.clone(),
+                     Some(Advance {
+                         stream,
+                         previous: Some(cursor.to_owned()),
+                         checkpoint: checkpoint.clone(),
+                     }),
+                 )

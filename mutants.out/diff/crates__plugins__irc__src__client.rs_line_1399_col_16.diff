@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete ! in message_actor
+@@ -1391,17 +1391,17 @@
+     account: Option<&str>,
+     nick: &str,
+     case: CaseMapping,
+     allow_nick_grants: bool,
+     history: bool,
+ ) -> Option<String> {
+     match account {
+         Some(account) => {
+-            if !history {
++            if  /* ~ changed by cargo-mutants ~ */history {
+                 lock(&connection.shared)
+                     .nick_accounts
+                     .insert(case.fold(nick), account.to_owned());
+                 let _ = state::record_account_nick(ingress, account, nick);
+             }
+             Some(format!("account:{account}"))
+         }
+         None if allow_nick_grants => Some(format!("nick:{nick}")),

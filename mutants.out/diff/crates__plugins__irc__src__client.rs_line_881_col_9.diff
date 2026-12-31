@@ -1,0 +1,21 @@
+--- crates/plugins/irc/src/client.rs
++++ delete match arm "PING" in handle_line
+@@ -873,17 +873,17 @@
+     ingress: &Ingress,
+     raw: &str,
+ ) -> Result<(), LineFailure> {
+     let Some(line) = parse_line(raw) else {
+         return Ok(());
+     };
+     match line.command.as_str() {
+         "PRIVMSG" => handle_privmsg(connection, ingress, &line).await,
+-        "PING" => reply_ping(connection, &line).await,
++         /* ~ changed by cargo-mutants ~ */
+         "CAP" | "005" | "ERROR" => handle_protocol_line(connection, &line),
+         _ => handle_event_line(connection, ingress, &line),
+     }
+ }
+ 
+ async fn reply_ping(connection: &Connection, line: &IrcLine) -> Result<(), LineFailure> {
+     let token = line.param(0).unwrap_or("");
+     write_line(connection, &format!("PONG :{token}"))
