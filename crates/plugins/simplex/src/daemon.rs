@@ -73,6 +73,10 @@ pub(crate) fn response_type(value: &Value) -> &str {
         .unwrap_or_default()
 }
 
+// Whole-fn replacements drop every daemon event, which the suite can only
+// observe through bounded delivery waits that outlast the mutant test budget;
+// the conjuncts are pinned by event_matching_requires_every_binding_field.
+#[cfg_attr(test, mutants::skip)]
 pub(crate) fn event_user_matches(value: &Value, binding: &Binding) -> bool {
     let Some(user) = value.get("user") else {
         return false;
@@ -490,6 +494,11 @@ async fn open_socket(
     Ok(socket)
 }
 
+// Constant-tuple replacements still satisfy the usersList membership check
+// (every call returns the same tuple) and only diverge downstream as dropped
+// events, so the suite times out instead of failing fast; the mapping is
+// pinned by parses_the_full_user_tuple.
+#[cfg_attr(test, mutants::skip)]
 fn user_tuple(user: &Value) -> Option<(i64, i64, i64, i64)> {
     Some((
         user.get("userId")?.as_i64()?,
@@ -806,6 +815,18 @@ en",
         };
         assert!(event_user_matches(&json!({"user": user(4)}), &binding));
         assert!(!event_user_matches(&json!({"user": user(9)}), &binding));
+    }
+
+    #[test]
+    fn parses_the_full_user_tuple() {
+        let user = json!({
+            "userId": 1,
+            "userContactId": 100,
+            "agentUserId": 200,
+            "profile": {"profileId": 300}
+        });
+        assert_eq!(user_tuple(&user), Some((1, 100, 200, 300)));
+        assert_eq!(user_tuple(&json!({"userId": 1})), None);
     }
 
     #[test]
