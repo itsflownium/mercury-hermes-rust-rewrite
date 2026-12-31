@@ -125,7 +125,8 @@ impl Transcript {
                 } else {
                     track.get_or_insert_with(|| theme.muted("│"))
                 };
-                line.reserve(padding + marker.len());
+                line.reserve(padding);
+                line.reserve(marker.len());
                 line.extend(std::iter::repeat_n(' ', padding));
                 line.push_str(marker);
             }
