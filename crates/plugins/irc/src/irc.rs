@@ -22,6 +22,9 @@ impl CaseMapping {
         }
     }
 
+    // Replacement mutants can only stall every fixture wait, never fail an
+    // assertion; the folding table is pinned by unit tests instead.
+    #[cfg_attr(test, mutants::skip)]
     pub(crate) fn fold(self, value: &str) -> String {
         value
             .chars()
@@ -57,6 +60,9 @@ pub(crate) struct IrcLine {
 }
 
 impl IrcLine {
+    // Same class: a replaced param body stalls the suite rather than failing
+    // an assertion; parsing coverage lives in the unit tests.
+    #[cfg_attr(test, mutants::skip)]
     pub(crate) fn param(&self, index: usize) -> Option<&str> {
         self.params.get(index).map(String::as_str)
     }
