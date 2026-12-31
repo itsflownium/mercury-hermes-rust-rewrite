@@ -12,6 +12,7 @@ members = [
     "crates/plugins/discord",
     "crates/plugins/telegram",
     "crates/plugins/slack",
+    "crates/plugins/irc",
     "crates/plugins/whatsapp",
     "crates/telegram",
     "crates/python-host",
@@ -33,6 +34,7 @@ members = [
     "crates/plugins/feishu",
     "crates/plugins/qqbot",
     "crates/plugins/email",
+    "crates/plugins/ntfy",
     "crates/plugins/raft",
 ]
 default-members = ["crates/desktop"]

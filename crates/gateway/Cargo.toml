@@ -22,10 +22,12 @@ codex-runtime = ["dep:mercury-codex-runtime-plugin"]
 subscription-proxy = ["dep:mercury-subscription-proxy-plugin"]
 signal-delivery = ["dep:mercury-signal-plugin"]
 relay = ["dep:mercury-relay-plugin"]
+irc = ["dep:mercury-irc-plugin"]
 signal = ["signal-delivery"]
 feishu = ["dep:mercury-feishu-plugin"]
 qqbot = ["dep:mercury-qqbot-plugin"]
 email = ["dep:mercury-email-plugin"]
+ntfy = ["dep:mercury-ntfy-plugin"]
 raft = ["dep:mercury-raft-plugin"]
 warlock = ["mercury-gateway-core/warlock"]
 default = ["reliquary", "optimization", "kanban-github", "document", "image-generation"]
@@ -58,10 +60,12 @@ anyhow.workspace = true
 mercury-gateway-core = { path = "core" }
 mercury-discord-plugin = { path = "../plugins/discord" }
 mercury-telegram-plugin = { path = "../plugins/telegram" }
+mercury-irc-plugin = { path = "../plugins/irc", optional = true }
 mercury-signal-plugin = { path = "../plugins/signal", optional = true }
 mercury-feishu-plugin = { path = "../plugins/feishu", optional = true }
 mercury-qqbot-plugin = { path = "../plugins/qqbot", optional = true }
 mercury-email-plugin = { path = "../plugins/email", optional = true }
+mercury-ntfy-plugin = { path = "../plugins/ntfy", optional = true }
 mercury-raft-plugin = { path = "../plugins/raft", optional = true }
 mercury-relay-plugin = { path = "../plugins/relay", optional = true }
 mercury-slack-plugin = { path = "../plugins/slack" }
