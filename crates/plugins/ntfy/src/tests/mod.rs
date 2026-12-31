@@ -1,6 +1,6 @@
 use crate::api::Auth;
-use crate::delivery::{cooldown, prepare, set_cooldown, truncate};
-use crate::{Factory, PLATFORM, Role, Settings, lock, valid_topic};
+use crate::delivery::{prepare, truncate};
+use crate::{Role, Settings, valid_topic};
 use axum::{
     Json, Router,
     body::{Body, Bytes},
@@ -15,10 +15,8 @@ use mercury_engine::plugins::{Installed, PluginProvenance, PluginSource, updates
 use mercury_gateway_core::{
     RunningGateway,
     messaging::{
-        Adapter, AdapterConfig, AdapterFactory, AdapterFuture, CONTRACT_VERSION, Capabilities,
-        ConnectionFailure, DeliveryBody, DeliveryIntent, DeliveryPart, DeliveryResult, Descriptor,
-        EnrollmentCredential, Ingress, Message, PreparationFailure, Room, RoomKind, SendAttempt,
-        VerifiedAdapter, VerifiedInstallation,
+        Adapter, DeliveryBody, DeliveryIntent, EnrollmentCredential, Message, PreparationFailure,
+        Room, RoomKind,
         test_support::{Model, dispatch},
     },
 };
@@ -32,8 +30,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{net::TcpListener, sync::broadcast, sync::mpsc, task::JoinHandle, time::timeout};
-use tokio_util::sync::CancellationToken;
+use tokio::{net::TcpListener, sync::broadcast, task::JoinHandle};
 
 const TOKEN: &str = "fixture-token";
 
@@ -1951,202 +1948,5 @@ async fn pending_echo_rows_are_cleared_after_publish() {
     gateway.shutdown().await.unwrap();
 }
 
-#[tokio::test]
-async fn slash_commands_dispatch_as_commands_not_messages() {
-    let root = tempfile::tempdir().unwrap();
-    install_ntfy_package(root.path());
-    let fixture = Fixture::start().await;
-    let model = model().await;
-    let gateway = model.gateway(root.path(), vec![]).await;
-    let mut settings = bidirectional_settings(&fixture, "in", "out", &["in"]);
-    settings["access"]["operators"] = json!(["in"]);
-    configure_and_enroll(&gateway, "ntfy-commands", settings).await;
-    wait_status(&gateway, |status| {
-        status["verification"]["ntfy-commands"]["read_ready"] == true
-    })
-    .await;
-
-    // Every recognized command is parsed and refused by shared-actor authority;
-    // a deleted match arm would fall through to a plain message (done) instead.
-    for (id, text) in [
-        ("q1", "/queue"),
-        ("h1", "/history"),
-        ("c1", "/cpa scan"),
-        ("m0", "/model"),
-        ("m1", "/model gpt4o"),
-        ("s1", "/sethome"),
-        ("s2", "/set-home"),
-        ("f1", "/fetch-result act-9"),
-        ("b1", "/bg cleanup"),
-        ("k1", "/skill mytool do things"),
-        ("v0", "/voice"),
-        ("v1", "/voice on"),
-        ("v2", "/voice off"),
-        ("v3", "/voice notes"),
-        ("v4", "/voice toggle"),
-    ] {
-        fixture.push_message(id, "in", text, None);
-        wait_command_refused(&gateway, &format!(":{id}")).await;
-    }
-
-    // Arg-required commands fall through to plain messages when the arg is empty.
-    fixture.push_message("f2", "in", "/fetch-result", None);
-    wait_input_state(&gateway, ":f2", "done").await;
-    fixture.push_message("b2", "in", "/bg", None);
-    wait_input_state(&gateway, ":b2", "done").await;
-    fixture.push_message("k2", "in", "/skill oneword", None);
-    wait_input_state(&gateway, ":k2", "done").await;
-
-    // "/mute" stays last: the first toggle mutes, the second unmutes.
-    fixture.push_message("u1", "in", "/mute bogus", None);
-    wait_command_refused(&gateway, ":u1").await;
-    fixture.push_message("u2", "in", "/mute", None);
-    wait_command_refused(&gateway, ":u2").await;
-    fixture.push_message("u3", "in", "/mute", None);
-    wait_command_refused(&gateway, ":u3").await;
-
-    // Only the empty-arg strings reached the model as messages.
-    assert_eq!(model.requests().len(), 3);
-    gateway.shutdown().await.unwrap();
-}
-
-struct SpyFactory {
-    settings: Settings,
-    status: Arc<Mutex<Value>>,
-    tx: mpsc::UnboundedSender<Ingress>,
-}
-
-impl AdapterFactory for SpyFactory {
-    fn descriptor(&self) -> Descriptor {
-        Descriptor {
-            platform: PLATFORM.into(),
-            version: CONTRACT_VERSION,
-            capabilities: Capabilities::TEXT,
-        }
-    }
-
-    fn verification_status(&self) -> Option<Value> {
-        Some(lock(&self.status).clone())
-    }
-
-    fn connect(
-        &self,
-        cancel: CancellationToken,
-    ) -> AdapterFuture<'_, Result<VerifiedAdapter, ConnectionFailure>> {
-        let factory = Factory {
-            settings: self.settings.clone(),
-            status: self.status.clone(),
-        };
-        let tx = self.tx.clone();
-        Box::pin(async move {
-            let credential = EnrollmentCredential::new(TOKEN.into())
-                .map_err(|_| ConnectionFailure::Configuration)?;
-            let verified = factory.connect_enrolled(credential, cancel).await?;
-            Ok(VerifiedAdapter {
-                account: verified.account,
-                adapter: Arc::new(SpyAdapter {
-                    inner: verified.adapter,
-                    tx,
-                }),
-            })
-        })
-    }
-}
-
-struct SpyAdapter {
-    inner: Arc<dyn Adapter>,
-    tx: mpsc::UnboundedSender<Ingress>,
-}
-
-impl Adapter for SpyAdapter {
-    fn initial_transport_ready(&self) -> bool {
-        self.inner.initial_transport_ready()
-    }
-
-    fn verified_installation(&self) -> Option<VerifiedInstallation> {
-        self.inner.verified_installation()
-    }
-
-    fn listen(
-        &self,
-        ingress: Ingress,
-        cancel: CancellationToken,
-    ) -> AdapterFuture<'_, ConnectionFailure> {
-        let inner = self.inner.clone();
-        let tx = self.tx.clone();
-        Box::pin(async move {
-            let _ = ingress
-                .storage()
-                .write(|tx| tx.execute_batch(crate::intake::TABLES).map_err(Into::into));
-            let _ = tx.send(ingress.clone());
-            inner.listen(ingress, cancel).await
-        })
-    }
-
-    fn prepare(&self, intent: &DeliveryIntent) -> Result<Vec<DeliveryPart>, PreparationFailure> {
-        self.inner.prepare(intent)
-    }
-
-    fn send(
-        &self,
-        attempt: SendAttempt,
-        ingress: Ingress,
-        cancel: CancellationToken,
-    ) -> AdapterFuture<'_, DeliveryResult> {
-        let inner = self.inner.clone();
-        Box::pin(async move { inner.send(attempt, ingress, cancel).await })
-    }
-}
-
-/// A gateway hosting the real adapter behind a spy that captures the
-/// connection's `Ingress` for direct state and SQL access.
-async fn spy_gateway(root: &FsPath, settings: Value) -> (RunningGateway, Model, Ingress) {
-    let settings: Settings = serde_json::from_value(settings).unwrap();
-    let status = Arc::new(Mutex::new(json!({})));
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    let model = Model::new().await;
-    let gateway = model
-        .gateway(
-            root,
-            vec![AdapterConfig {
-                name: "ntfy-spy".into(),
-                factory: Arc::new(SpyFactory {
-                    status,
-                    tx,
-                    settings: settings.clone(),
-                }),
-                policy: settings.access.clone(),
-            }],
-        )
-        .await;
-    let ingress = timeout(Duration::from_secs(10), rx.recv())
-        .await
-        .expect("adapter listen ingress")
-        .expect("adapter channel open");
-    (gateway, model, ingress)
-}
-
-#[tokio::test]
-async fn cooldown_state_round_trips_through_connection_storage() {
-    let root = tempfile::tempdir().unwrap();
-    install_ntfy_package(root.path());
-    let fixture = Fixture::start().await;
-    let (gateway, _model, ingress) =
-        spy_gateway(root.path(), publish_only_settings(&fixture, "alerts")).await;
-
-    set_cooldown(&ingress, "alerts", Duration::ZERO);
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    let first = cooldown(&ingress, "alerts");
-    assert!(
-        matches!(first, Some(held) if held == Duration::from_millis(1)),
-        "{first:?}"
-    );
-
-    set_cooldown(&ingress, "alerts", Duration::from_secs(30));
-    let left = cooldown(&ingress, "alerts");
-    assert!(
-        matches!(left, Some(held) if held.as_millis() >= 1 && held.as_secs() <= 30),
-        "{left:?}"
-    );
-    gateway.shutdown().await.unwrap();
-}
+mod commands;
+mod spy;
