@@ -7,7 +7,7 @@ mod tests;
 use mercury_gateway_core::messaging::{
     AccessPolicy, Adapter, AdapterFactory, AdapterFuture, CONTRACT_VERSION, Capabilities,
     ConnectionFailure, DeliveryIntent, DeliveryPart, DeliveryResult, Descriptor,
-    EnrollmentCredential, Ingress, PreparationFailure, PromptText, SendAttempt, StockAdapter,
+    EnrollmentCredential, Ingress, PreparationFailure, SendAttempt, StockAdapter,
     StockConfiguration, VerifiedAdapter, VerifiedInstallation,
 };
 use serde::{Deserialize, Serialize};
@@ -19,10 +19,6 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 const PLATFORM: &str = "raft";
-const PROMPT_TEXT: PromptText = PromptText {
-    limit: 0,
-    escaped: false,
-};
 
 pub const STOCK_ADAPTER: StockAdapter = StockAdapter {
     platform: PLATFORM,
@@ -106,7 +102,6 @@ impl AdapterFactory for Factory {
                 text_intake: false,
                 text_delivery: false,
                 wake: true,
-                prompt_text: PROMPT_TEXT,
                 ..Capabilities::TEXT
             },
         }
