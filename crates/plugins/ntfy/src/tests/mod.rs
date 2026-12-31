@@ -1799,13 +1799,20 @@ async fn publish_rate_limit_records_and_obeys_a_bounded_cooldown() {
 
     // The Retry-After hint lands as a stored cooldown close to five seconds out.
     let db = mercury_engine::db::open(root.path()).unwrap();
-    let until: i64 = db
-        .query_row(
-            "SELECT until_ms FROM messaging_ntfy_cooldowns WHERE topic = 'alerts'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
+    let until: i64 = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Ok(until) = db.query_row(
+                "SELECT until_ms FROM messaging_ntfy_cooldowns WHERE topic = 'alerts'",
+                [],
+                |row| row.get::<_, i64>(0),
+            ) {
+                return until;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("ntfy cooldown row stored after publish");
     let remaining = until - now_ms();
     assert!((3_000..7_000).contains(&remaining), "{remaining}");
 
