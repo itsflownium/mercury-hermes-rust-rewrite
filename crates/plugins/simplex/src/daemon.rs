@@ -734,4 +734,39 @@ mod tests {
         assert_eq!(proof.installation, "simplex-store-simplex-binding-abc");
         assert_eq!(proof.local_client.unwrap().service, "simplex-chat");
     }
+
+    #[test]
+    fn event_matching_requires_every_binding_field() {
+        let binding = Binding {
+            user_id: 1,
+            user_contact_id: 2,
+            agent_user_id: 3,
+            profile_id: 4,
+            tag: "t".into(),
+            account: "a".into(),
+            installation: "i".into(),
+        };
+        let user = |profile_id| {
+            json!({
+                "userId": 1,
+                "userContactId": 2,
+                "agentUserId": 3,
+                "profile": {"profileId": profile_id}
+            })
+        };
+        assert!(event_user_matches(&json!({"user": user(4)}), &binding));
+        assert!(!event_user_matches(&json!({"user": user(9)}), &binding));
+    }
+
+    #[test]
+    fn group_parsing_skips_non_positive_ids() {
+        let value = json!({"groups": [
+            {"groupId": 0, "localDisplayName": "bad"},
+            {"groupId": 7, "localDisplayName": "team"}
+        ]});
+        let entries = parse_groups(&value).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, 7);
+        assert_eq!(entries[0].label, "team");
+    }
 }

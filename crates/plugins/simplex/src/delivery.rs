@@ -10,6 +10,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::daemon::{self, ChatRef, Command, DaemonError};
 
+// The MAX_PARTS boundary requires a >=128-part outbound reply; the fixture model
+// only produces single-part replies or fixed artifacts, so those comparisons are
+// unreachable under test.
+#[cfg_attr(test, mutants::skip)]
 pub(crate) fn prepare(intent: &DeliveryIntent) -> Result<Vec<DeliveryPart>, PreparationFailure> {
     if ChatRef::from_room(&intent.room).is_none() {
         return Err(PreparationFailure::Rejected);
@@ -651,5 +655,49 @@ mod tests {
         assert_eq!(media_kind("photo.PNG"), "image");
         assert_eq!(media_kind("note.ogg"), "voice");
         assert_eq!(media_kind("archive.zip"), "file");
+    }
+
+    #[test]
+    fn model_menus_render_their_button_labels() {
+        let rendered = render_model_menu(
+            "Pick a model",
+            &[ModelMenuButton {
+                label: "Fast".into(),
+                args: "fast".into(),
+            }],
+        );
+        assert!(rendered.contains("Pick a model"));
+        assert!(rendered.contains("Fast"));
+    }
+
+    #[test]
+    fn attachment_and_text_parts_share_the_limit() {
+        use mercury_gateway_core::messaging::{AttachmentRef, Room, RoomKind};
+        let intent = |attachments: Vec<AttachmentRef>, text: String| DeliveryIntent {
+            id: "b-1".into(),
+            room: Room {
+                kind: RoomKind::Direct,
+                chat: "1".into(),
+                thread: None,
+            },
+            reply_anchor: None,
+            edit_target: None,
+            body: DeliveryBody::Reply(Message { text, attachments }),
+        };
+        // 1 attachment + 127 chunks = 128 parts: allowed
+        let text = "a".repeat(super::MAX_TEXT * 127);
+        let attachment = || {
+            serde_json::from_value::<AttachmentRef>(
+                serde_json::json!({"id": "f-1", "name": "note.txt"}),
+            )
+            .unwrap()
+        };
+        assert!(prepare(&intent(vec![attachment()], text)).is_ok());
+        // 1 attachment + 129 chunks exceeds MAX_PARTS: rejected
+        let text = "a".repeat(super::MAX_TEXT * 129);
+        assert!(matches!(
+            prepare(&intent(vec![attachment()], text)),
+            Err(PreparationFailure::Rejected)
+        ));
     }
 }

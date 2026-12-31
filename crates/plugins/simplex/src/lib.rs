@@ -30,8 +30,8 @@ const PROMPT_TEXT: PromptText = PromptText {
 };
 pub(crate) const MAX_PARTS: usize = 128;
 pub(crate) const MEDIA_GRANT: std::time::Duration = std::time::Duration::from_secs(90);
-pub(crate) const PREPARATION_MS: i64 = 10 * 60 * 1_000;
-pub(crate) const EVIDENCE_MS: i64 = 30 * 60 * 1_000;
+pub(crate) const PREPARATION_MS: i64 = 600_000;
+pub(crate) const EVIDENCE_MS: i64 = 1_800_000;
 pub(crate) const REPAIR_PAGE: u32 = 50;
 pub(crate) const REPAIR_PAGES: usize = 4;
 

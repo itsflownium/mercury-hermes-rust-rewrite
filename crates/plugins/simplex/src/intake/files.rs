@@ -409,7 +409,7 @@ pub(super) async fn complete_transfer(
         return fail_transfer(connection, ingress, transfer, "attachment_rejected", cancel).await;
     };
     if size > max_file as u64
-        || (transfer.file_size > 0 && transfer.file_size as u64 != size)
+        || transfer.file_size as u64 != size
         || !valid_name(&transfer.file_name)
     {
         return fail_transfer(connection, ingress, transfer, "attachment_rejected", cancel).await;
