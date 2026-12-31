@@ -34,6 +34,7 @@ members = [
     "crates/plugins/feishu",
     "crates/plugins/qqbot",
     "crates/plugins/mattermost",
+    "crates/plugins/ntfy",
     "crates/plugins/raft",
 ]
 default-members = ["crates/desktop"]
