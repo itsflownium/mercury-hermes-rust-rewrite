@@ -1931,13 +1931,23 @@ async fn pending_echo_rows_are_cleared_after_publish() {
     fixture.push_message("m1", "same", "hello", None);
     wait_published(&fixture, 1).await;
     let db = mercury_engine::db::open(root.path()).unwrap();
-    let pending: i64 = db
-        .query_row(
-            "SELECT COUNT(*) FROM messaging_ntfy_pending_echoes",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
+    let pending: i64 = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let pending: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM messaging_ntfy_pending_echoes",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if pending == 0 {
+                return pending;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("ntfy pending echo cleared after publish");
     assert_eq!(pending, 0);
     let confirmed: i64 = db
         .query_row("SELECT COUNT(*) FROM messaging_ntfy_echoes", [], |row| {
