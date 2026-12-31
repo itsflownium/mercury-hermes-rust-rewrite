@@ -45,14 +45,14 @@ pub(crate) fn truncate(text: &str, max_bytes: usize) -> String {
     const SUFFIX: &str = "\n[truncated]";
     if max_bytes <= SUFFIX.len() {
         let mut end = max_bytes;
-        while end > 0 && !text.is_char_boundary(end) {
+        while !text.is_char_boundary(end) {
             end -= 1;
         }
         return text[..end].to_owned();
     }
     let limit = max_bytes - SUFFIX.len();
     let mut end = limit;
-    while end > 0 && !text.is_char_boundary(end) {
+    while !text.is_char_boundary(end) {
         end -= 1;
     }
     format!("{}{SUFFIX}", &text[..end])
