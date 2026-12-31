@@ -21,7 +21,7 @@ pub enum ApiError {
 pub struct Api {
     origin: Url,
     client: Client,
-    account: ServiceAccount,
+    service: ServiceAccount,
 }
 
 impl Api {
@@ -35,11 +35,11 @@ impl Api {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .unwrap_or_else(|_| Client::new());
-        let account = ServiceAccount::new(client.clone(), token_url, email, key_pem)?;
+        let service = ServiceAccount::new(client.clone(), token_url, email, key_pem)?;
         Ok(Self {
             origin,
             client,
-            account,
+            service,
         })
     }
 
@@ -48,7 +48,7 @@ impl Api {
     }
 
     pub async fn verify(&self, cancel: &CancellationToken) -> Result<(), ApiError> {
-        self.account.token(cancel).await.map(|_| ())
+        self.service.token(cancel).await.map(|_| ())
     }
 
     pub async fn create_message(
@@ -71,7 +71,7 @@ impl Api {
         if let Some(thread) = thread.filter(|thread| !thread.is_empty()) {
             body["thread"] = json!({"name": thread});
         }
-        let token = self.account.token(cancel).await?;
+        let token = self.service.token(cancel).await?;
         let request = self
             .client
             .post(url)

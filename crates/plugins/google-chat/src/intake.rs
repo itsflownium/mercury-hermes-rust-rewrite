@@ -97,9 +97,10 @@ async fn inbound(
         }
         Err(VerifyError::Unavailable) => return unavailable(),
     }
-    let Ok(value) = serde_json::from_slice::<Value>(&body) else {
+    let Ok(Json(value)) = Json::<serde_json::Map<String, Value>>::from_bytes(&body) else {
         return bad_request("invalid JSON");
     };
+    let value = Value::Object(value);
     let Some(event) = parse_event(&value, &state.connection.settings) else {
         return ok_json();
     };

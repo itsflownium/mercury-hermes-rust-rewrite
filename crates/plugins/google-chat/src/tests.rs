@@ -356,6 +356,21 @@ async fn post_event(
         .await
 }
 
+async fn post_raw(
+    client: &reqwest::Client,
+    port: u16,
+    token: &str,
+    body: &'static str,
+) -> reqwest::Result<reqwest::Response> {
+    client
+        .post(format!("http://127.0.0.1:{port}/google-chat/events"))
+        .bearer_auth(token)
+        .header("content-type", "application/json")
+        .body(body)
+        .send()
+        .await
+}
+
 fn dm_event(name: &str, text: &str) -> Value {
     json!({
         "type": "MESSAGE",
@@ -562,6 +577,37 @@ async fn google_chat_dm_thread_redelivery_and_revocation() {
     assert_eq!(fixture.sends().len(), 0);
     assert_eq!(model.requests().len(), 4);
     resumed.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn intake_rejects_malformed_and_non_object_json() {
+    let root = tempfile::tempdir().unwrap();
+    let key = Arc::new(TestKey::load());
+    let fixture = Fixture::start(key.clone()).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let status = configure_and_enroll(&gateway, &fixture, &key, "google-chat-json").await;
+    let port = status["verification"]["google-chat-json"]["webhook_port"]
+        .as_u64()
+        .unwrap() as u16;
+    let client = reqwest::Client::new();
+    let token = signed_token(&key, ISSUER, PROJECT, 300);
+    for body in ["{not-json", "[]", "null"] {
+        let response = post_raw(&client, port, &token, body).await.unwrap();
+        assert_eq!(response.status(), 400, "{body}");
+    }
+    let response = post_event(
+        &client,
+        port,
+        &token,
+        dm_event("spaces/DM1/messages/after-bad-json", "hello"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), 200);
+    wait_sends(&fixture, 1).await;
+    assert_eq!(fixture.take_sends().remove(0).body["text"], "answer hello");
+    gateway.shutdown().await.unwrap();
 }
 
 #[tokio::test]
