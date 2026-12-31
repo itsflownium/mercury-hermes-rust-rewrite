@@ -1,12 +1,13 @@
 # Mercury gateway — multi-stage build.
 # Builder: Rust 1.100 toolchain matching the development host.
-# Runtime: Debian slim with only the gateway binary, CA roots (for outbound
-# provider calls), and curl for the HEALTHCHECK probe. The gateway binary runs
-# unprivileged as `mercury` (uid 10001); state lives in the /data volume.
+# Runtime: Debian slim with only the gateway binary and CA roots (for outbound
+# provider calls). The HEALTHCHECK uses the gateway's private readiness command.
+# The gateway binary runs unprivileged as `mercury` (uid 10001); state lives in
+# the /data volume.
 FROM rust:1.100-bookworm AS builder
-# Build scripts in the dependency graph shell out to cmake/pkg-config.
+# The vendored Opus build script shells out to cmake.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends cmake pkg-config \
+    && apt-get install -y --no-install-recommends cmake \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
@@ -15,7 +16,7 @@ RUN cargo build --release --locked -p mercury-gateway \
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system mercury \
     && useradd --system --gid mercury --uid 10001 \
@@ -36,11 +37,8 @@ USER mercury
 WORKDIR /data
 VOLUME ["/data"]
 EXPOSE 8000
-# /health is the gateway's existing readiness route. It answers 200 only when
-# the profile is ready (503 while draining/degraded), so this probe doubles
-# as a readiness check, not just a liveness check. The probe is plain HTTP
-# to loopback: override or disable it in TLS deployments
-# (--allow-remote --tls-*), where the listener cannot answer it.
+# `gateway status` reads the gateway's private readiness snapshot and prints
+# JSON. Require state "ready" so draining and degraded profiles fail the probe.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD curl -fsS "http://127.0.0.1:${MERCURY_GATEWAY_PORT:-8000}/health" >/dev/null || exit 1
+    CMD mercury-gateway gateway status | grep -q '"state": "ready"' || exit 1
 ENTRYPOINT ["mercury-gateway"]

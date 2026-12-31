@@ -54,7 +54,7 @@ services:
     cap_drop:
       - ALL
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${MERCURY_GATEWAY_PORT:-8000}/health >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "mercury-gateway gateway status | grep -q '\"state\": \"ready\"' || exit 1"]
       interval: 30s
       timeout: 5s
       start_period: 30s
