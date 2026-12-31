@@ -8,6 +8,7 @@ publish = false
 a2a-lf = "0.4.3"
 anyhow.workspace = true
 axum = "0.8"
+futures-util = "0.3"
 mercury-gateway-core = { path = "../../gateway/core" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 ring = "0.17"
@@ -20,6 +21,5 @@ tokio.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
-futures-util = "0.3"
 mercury-gateway-core = { path = "../../gateway/core", features = ["test-support"] }
 tempfile = "3"
