@@ -584,49 +584,7 @@ async fn serve_imap(
                 return;
             }
         } else if upper.starts_with("SELECT ") {
-            if !authed {
-                let _ = conn
-                    .write(format!("{tag} NO not authenticated\r\n").as_bytes())
-                    .await;
-                continue;
-            }
-            if lock(&state).imap_select_fail {
-                let _ = conn
-                    .write(format!("{tag} NO login required\r\n").as_bytes())
-                    .await;
-                continue;
-            }
-            let mailbox = rest
-                .trim()
-                .trim_start_matches("SELECT ")
-                .trim()
-                .trim_matches('"')
-                .to_owned();
-            selected_sent = mailbox.eq_ignore_ascii_case("Sent");
-            if selected_sent && lock(&state).imap_sent_select_fail {
-                let _ = conn
-                    .write(format!("{tag} BAD SELECT failed\r\n").as_bytes())
-                    .await;
-                continue;
-            }
-            let response = {
-                let state = lock(&state);
-                if selected_sent {
-                    format!(
-                        "* {} EXISTS\r\n* OK [UIDVALIDITY 1] UIDVALIDITY\r\n* OK [UIDNEXT {}] UIDNEXT\r\n* FLAGS (\\Seen)\r\n{tag} OK [READ-WRITE] SELECT completed\r\n",
-                        state.sent.len(),
-                        state.sent.len() + 1
-                    )
-                } else {
-                    format!(
-                        "* {} EXISTS\r\n* OK [UIDVALIDITY {}] UIDVALIDITY\r\n* OK [UIDNEXT {}] UIDNEXT\r\n* FLAGS (\\Seen)\r\n{tag} OK [READ-WRITE] SELECT completed\r\n",
-                        state.inbox.len(),
-                        state.uidvalidity,
-                        state.uidnext
-                    )
-                }
-            };
-            let _ = conn.write(response.as_bytes()).await;
+            imap_select(&mut conn, &state, &rest, &tag, authed, &mut selected_sent).await;
         } else if upper.starts_with("UID SEARCH ") {
             imap_search(&mut conn, &state, &rest, &upper, &tag, selected_sent).await;
         } else if upper.starts_with("UID FETCH ") {
@@ -656,6 +614,59 @@ async fn serve_imap(
                 .await;
         }
     }
+}
+
+async fn imap_select(
+    conn: &mut LineConn,
+    state: &Arc<Mutex<State>>,
+    rest: &str,
+    tag: &str,
+    authed: bool,
+    selected_sent: &mut bool,
+) {
+    if !authed {
+        let _ = conn
+            .write(format!("{tag} NO not authenticated\r\n").as_bytes())
+            .await;
+        return;
+    }
+    if lock(state).imap_select_fail {
+        let _ = conn
+            .write(format!("{tag} NO login required\r\n").as_bytes())
+            .await;
+        return;
+    }
+    let mailbox = rest
+        .trim()
+        .trim_start_matches("SELECT ")
+        .trim()
+        .trim_matches('"')
+        .to_owned();
+    *selected_sent = mailbox.eq_ignore_ascii_case("Sent");
+    if *selected_sent && lock(state).imap_sent_select_fail {
+        let _ = conn
+            .write(format!("{tag} BAD SELECT failed\r\n").as_bytes())
+            .await;
+        return;
+    }
+    let response = {
+        let state = lock(state);
+        if *selected_sent {
+            format!(
+                "* {} EXISTS\r\n* OK [UIDVALIDITY 1] UIDVALIDITY\r\n* OK [UIDNEXT {}] UIDNEXT\r\n* FLAGS (\\Seen)\r\n{tag} OK [READ-WRITE] SELECT completed\r\n",
+                state.sent.len(),
+                state.sent.len() + 1
+            )
+        } else {
+            format!(
+                "* {} EXISTS\r\n* OK [UIDVALIDITY {}] UIDVALIDITY\r\n* OK [UIDNEXT {}] UIDNEXT\r\n* FLAGS (\\Seen)\r\n{tag} OK [READ-WRITE] SELECT completed\r\n",
+                state.inbox.len(),
+                state.uidvalidity,
+                state.uidnext
+            )
+        }
+    };
+    let _ = conn.write(response.as_bytes()).await;
 }
 
 async fn serve_smtp(
