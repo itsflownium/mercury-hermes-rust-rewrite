@@ -426,3 +426,60 @@ fn prompt_responses_map_each_verb() {
     assert!(prompt_response("clarify", "").is_none());
     assert!(prompt_response("anything", "").is_none());
 }
+
+#[test]
+fn receipt_candidates_require_full_content_match() {
+    let mut effect = effect_row("text");
+    effect.room = Room {
+        kind: RoomKind::Direct,
+        chat: "7".into(),
+        thread: None,
+    };
+    effect.text = "wanted".to_owned();
+    let item = |id: i64, kind: &str, text: &str| {
+        json!({
+            "meta": {"itemId": id},
+            "chatDir": {"type": "directSnd"},
+            "content": {"type": "sndMsgContent",
+                "msgContent": {"type": kind, "text": text}},
+        })
+    };
+    let response = |items: Vec<Value>| {
+        json!({
+            "chat": {
+                "chatInfo": {"type": "direct", "contact": {"contactId": 7}},
+                "chatItems": items,
+            },
+        })
+    };
+    // Type matches but text differs: not a receipt.
+    assert!(receipt_candidates(&response(vec![item(42, "text", "other")]), &effect).is_empty());
+    // Text matches but type differs: not a receipt.
+    let mut typed = item(42, "file", "wanted");
+    typed["file"] = json!({"fileName": "x.bin"});
+    assert!(receipt_candidates(&response(vec![typed]), &effect).is_empty());
+    // Full match: the item id is a candidate.
+    assert_eq!(
+        receipt_candidates(&response(vec![item(42, "text", "wanted")]), &effect),
+        vec![42]
+    );
+    // File effects need name and caption equality.
+    let mut file_effect = effect.clone();
+    file_effect.kind = "file".to_owned();
+    file_effect.file_name = Some("want.bin".into());
+    let file = |text: &str, name: &str| {
+        let mut it = item(43, "file", text);
+        it["file"] = json!({"fileName": name});
+        it
+    };
+    assert!(
+        receipt_candidates(&response(vec![file("wanted", "other.bin")]), &file_effect).is_empty()
+    );
+    assert!(
+        receipt_candidates(&response(vec![file("other", "want.bin")]), &file_effect).is_empty()
+    );
+    assert_eq!(
+        receipt_candidates(&response(vec![file("wanted", "want.bin")]), &file_effect),
+        vec![43]
+    );
+}

@@ -77,6 +77,7 @@ struct Service {
     socket: Option<mpsc::UnboundedSender<ServerMessage>>,
     connections: usize,
     drop_next_send: Option<bool>,
+    fail_next_send: Option<String>,
 }
 
 enum ServerMessage {
@@ -328,6 +329,14 @@ fn process_command(service: &mut Service, corr: &str, command: &str) -> Outcome 
         if chat_info_for(service, chat_ref).is_none() {
             return Outcome::Reply(chat_cmd_error(corr, &service.user));
         }
+        let fail = service.fail_next_send.take();
+        if let Some(error_type) = fail {
+            return Outcome::Reply(json!({
+                "corrId": corr,
+                "resp": {"type": "chatCmdError", "user": service.user,
+                    "chatError": {"type": error_type}}
+            }));
+        }
         let drop = service.drop_next_send.take();
         if json_keyword != "json" {
             return Outcome::Reply(chat_cmd_error(corr, &service.user));
@@ -456,6 +465,12 @@ impl Fixture {
         }
     }
 
+    fn set_user(&self, user: Value) {
+        let mut service = self.service.lock().unwrap();
+        service.user = user.clone();
+        service.users = vec![user];
+    }
+
     fn add_contact(&self, contact_id: i64, name: &str) {
         self.service.lock().unwrap().contacts.push(json!({
             "contactId": contact_id,
@@ -484,6 +499,10 @@ impl Fixture {
 
     fn drop_next_send(&self, evidence: bool) {
         self.service.lock().unwrap().drop_next_send = Some(evidence);
+    }
+
+    fn fail_next_send(&self, error_type: &str) {
+        self.service.lock().unwrap().fail_next_send = Some(error_type.to_owned());
     }
 
     fn sends(&self) -> Vec<RecordedSend> {

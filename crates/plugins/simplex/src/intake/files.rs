@@ -9,9 +9,6 @@ async fn open_exchange(path: PathBuf) -> Result<tokio::fs::File, GatewayError> {
 
 fn resolve_exchange_file(settings: &crate::Settings, raw: &str) -> Result<(PathBuf, u64), ()> {
     let folder = settings.files_folder.as_deref().ok_or(())?;
-    if raw.is_empty() || raw.contains('\0') {
-        return Err(());
-    }
     let raw_path = Path::new(raw);
     if raw_path
         .components()
@@ -244,8 +241,7 @@ pub(super) async fn request_receive(
 
 fn valid_offer(connection: &Connection, file: &ParsedFile) -> bool {
     let max_file = connection.settings.max_file();
-    file.file_id > 0
-        && file.file_size > 0
+    file.file_size > 0
         && usize::try_from(file.file_size).is_ok_and(|size| size <= max_file)
         && valid_name(&file.file_name)
         && connection

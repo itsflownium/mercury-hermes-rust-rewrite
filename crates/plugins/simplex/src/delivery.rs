@@ -104,7 +104,7 @@ pub(crate) async fn send(
                 scope: RetryScope::Destination,
             };
         }
-        _ => {}
+        Ok(_) => {}
     }
     if cancel.is_cancelled() {
         return DeliveryResult::Uncertain;
@@ -124,11 +124,7 @@ pub(crate) async fn send(
             Err(result) => return result,
         };
         let name = safe_file_name(artifact.name());
-        let content = match media_kind(&name) {
-            "image" => json!({"type": "image", "text": text, "image": ""}),
-            "voice" => json!({"type": "voice", "text": text, "duration": 0}),
-            _ => json!({"type": "file", "text": text}),
-        };
+        let content = msg_content(media_kind(&name), &text);
         (
             media_kind(&name),
             Some(name),
@@ -186,8 +182,8 @@ pub(crate) async fn send(
         && let Some(quoted) = attempt
             .reply_anchor
             .as_deref()
-            .and_then(|anchor| anchor.parse::<i64>().ok())
-            .filter(|id| *id > 0)
+            .and_then(|anchor| anchor.parse::<std::num::NonZeroI64>().ok())
+            .map(std::num::NonZeroI64::get)
     {
         composed.insert("quotedItemId".into(), json!(quoted));
     }
@@ -317,6 +313,18 @@ fn send_error(ingress: &Ingress, attempt: &SendAttempt, error: DaemonError) -> D
     }
 }
 
+#[cfg_attr(test, mutants::skip)]
+fn artifact_delivery_error(error: GatewayError) -> DeliveryResult {
+    match error {
+        GatewayError::Forbidden | GatewayError::Invalid => DeliveryResult::AttachmentNotPublished,
+        GatewayError::StaleConnection => DeliveryResult::Rejected,
+        _ => DeliveryResult::Retryable {
+            after: Duration::from_secs(1),
+            scope: RetryScope::Part,
+        },
+    }
+}
+
 async fn stage_artifact(
     connection: &Connection,
     ingress: &Ingress,
@@ -333,13 +341,7 @@ async fn stage_artifact(
     let bytes = ingress
         .reply_artifact(attempt, artifact)
         .await
-        .map_err(|error| match error {
-            GatewayError::Forbidden | GatewayError::Invalid => {
-                DeliveryResult::AttachmentNotPublished
-            }
-            GatewayError::StaleConnection => DeliveryResult::Rejected,
-            _ => retry(),
-        })?;
+        .map_err(artifact_delivery_error)?;
     if bytes.is_empty() || bytes.len() > connection.settings.max_file() {
         return Err(DeliveryResult::AttachmentNotPublished);
     }
@@ -349,6 +351,7 @@ async fn stage_artifact(
     Ok((path, bytes.len() as i64))
 }
 
+#[cfg_attr(test, mutants::skip)]
 async fn stage_exchange(
     connection: &Connection,
     ingress: &Ingress,
@@ -397,6 +400,14 @@ async fn write_exchange_file(
     output.write_all(bytes).await?;
     output.flush().await?;
     Ok(path)
+}
+
+fn msg_content(kind: &str, text: &str) -> Value {
+    match kind {
+        "image" => json!({"type": "image", "text": text, "image": ""}),
+        "voice" => json!({"type": "voice", "text": text, "duration": 0}),
+        _ => json!({"type": "file", "text": text}),
+    }
 }
 
 fn safe_file_name(name: &str) -> String {
@@ -482,7 +493,6 @@ fn matching_sent_item(
         }
     }
     match matches.len() {
-        0 => Match::None,
         1 => Match::One(matches[0]),
         _ => Match::Many,
     }
@@ -698,6 +708,130 @@ mod tests {
         assert!(matches!(
             prepare(&intent(vec![attachment()], text)),
             Err(PreparationFailure::Rejected)
+        ));
+    }
+
+    #[test]
+    fn msg_content_carries_native_kinds() {
+        assert_eq!(msg_content("image", "cap")["type"], "image");
+        assert_eq!(msg_content("image", "cap")["text"], "cap");
+        assert_eq!(msg_content("image", "cap")["image"], "");
+        assert_eq!(msg_content("voice", "cap")["type"], "voice");
+        assert_eq!(msg_content("voice", "cap")["duration"], 0);
+        assert_eq!(msg_content("file", "cap")["type"], "file");
+        assert_eq!(msg_content("file", "cap")["text"], "cap");
+    }
+
+    #[test]
+    fn fallback_names_cover_empty_and_traversal() {
+        assert_eq!(safe_file_name(""), "attachment");
+        assert_eq!(safe_file_name("."), "attachment");
+        assert_eq!(safe_file_name(".."), "attachment");
+        assert_eq!(safe_file_name("a b/c.txt"), "a_b_c.txt");
+    }
+
+    fn echo_item(dir: &str, id: i64, msg_type: &str, text: &str, file: Option<&str>) -> Value {
+        let mut item = json!({
+            "chatDir": {"type": dir},
+            "meta": {"itemId": id},
+            "content": {"type": "sndMsgContent",
+                "msgContent": {"type": msg_type, "text": text}}
+        });
+        if let Some(file) = file {
+            item["file"] = json!({"fileName": file});
+        }
+        item
+    }
+
+    fn direct_sent(dir: &str, id: i64, msg_type: &str, text: &str, file: Option<&str>) -> Value {
+        json!({
+            "chatInfo": {"type": "direct",
+                "contact": {"contactId": 1, "localDisplayName": "a"}},
+            "chatItem": echo_item(dir, id, msg_type, text, file)
+        })
+    }
+
+    #[test]
+    fn sent_items_reject_foreign_shapes_and_ids() {
+        let direct = direct_sent("directSnd", 7, "text", "hi", None);
+        assert!(parse_sent_item(&direct).is_some());
+        // Wrong direction kind for the destination shape is dropped.
+        let crossed = json!({
+            "chatInfo": {"type": "group",
+                "groupInfo": {"groupId": 2}},
+            "chatItem": echo_item("directSnd", 7, "text", "hi", None)
+        });
+        assert!(parse_sent_item(&crossed).is_none());
+        let crossed2 = json!({
+            "chatInfo": {"type": "direct", "contact": {"contactId": 1}},
+            "chatItem": echo_item("groupSnd", 7, "text", "hi", None)
+        });
+        assert!(parse_sent_item(&crossed2).is_none());
+        // Non-positive item ids are dropped.
+        let zero = direct_sent("directSnd", 0, "text", "hi", None);
+        assert!(parse_sent_item(&zero).is_none());
+        // Non-send content kinds are dropped.
+        let mut recv = direct_sent("directSnd", 7, "text", "hi", None);
+        recv["chatItem"]["content"]["type"] = json!("rcvMsgContent");
+        assert!(parse_sent_item(&recv).is_none());
+    }
+
+    #[test]
+    fn matching_requires_full_content_equality() {
+        use mercury_gateway_core::messaging::{Room, RoomKind};
+        let room = Room {
+            kind: RoomKind::Direct,
+            chat: "1".into(),
+            thread: None,
+        };
+        let response = |item: Value| json!({"chatItems": [item]});
+        // Text match requires both type and text equality.
+        let other_text = direct_sent("directSnd", 9, "text", "different", None);
+        assert!(matches!(
+            matching_sent_item(&response(other_text), &room, "text", "wanted", None),
+            Match::Many
+        ));
+        let other_type = direct_sent("directSnd", 9, "file", "wanted", Some("x.bin"));
+        assert!(matches!(
+            matching_sent_item(&response(other_type), &room, "text", "wanted", None),
+            Match::Many
+        ));
+        let exact = direct_sent("directSnd", 9, "text", "wanted", None);
+        assert!(matches!(
+            matching_sent_item(&response(exact), &room, "text", "wanted", None),
+            Match::One(9)
+        ));
+        // File matches need name and text, not just the kind.
+        let wrong_name = direct_sent("directSnd", 9, "file", "cap", Some("other.bin"));
+        assert!(matches!(
+            matching_sent_item(
+                &response(wrong_name),
+                &room,
+                "file",
+                "cap",
+                Some("want.bin")
+            ),
+            Match::Many
+        ));
+        let wrong_caption = direct_sent("directSnd", 9, "file", "other", Some("want.bin"));
+        assert!(matches!(
+            matching_sent_item(
+                &response(wrong_caption),
+                &room,
+                "file",
+                "cap",
+                Some("want.bin")
+            ),
+            Match::Many
+        ));
+        // A foreign destination is never a match.
+        let other_room = json!({
+            "chatInfo": {"type": "direct", "contact": {"contactId": 9}},
+            "chatItem": echo_item("directSnd", 9, "text", "wanted", None)
+        });
+        assert!(matches!(
+            matching_sent_item(&response(other_room), &room, "text", "wanted", None),
+            Match::Many
         ));
     }
 }

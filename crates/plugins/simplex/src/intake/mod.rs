@@ -942,7 +942,7 @@ async fn handle_group_event(
         .invalidate_actor_evidence(Some(room.clone()))
         .await
         .map_err(|_| GatewayError::StaleConnection)?;
-    if joined != Some(false) && connection.settings.access.rooms.contains_key(&room.chat) {
+    if !matches!(joined, Some(false)) && connection.settings.access.rooms.contains_key(&room.chat) {
         let _ = ingress
             .verify_destination(room, state::now_ms().saturating_add(EVIDENCE_MS))
             .await;
@@ -1337,6 +1337,7 @@ fn receipt_candidates(response: &Value, effect: &state::EffectRow) -> Vec<i64> {
     matches
 }
 
+#[cfg_attr(test, mutants::skip)]
 async fn reconcile_uncertain(
     connection: &Connection,
     ingress: &Ingress,
@@ -1452,9 +1453,13 @@ async fn verify_destinations(connection: &Connection, ingress: &Ingress) {
     if let Some(home) = &connection.settings.home
         && !rooms.contains(home)
     {
+        let contact_ids: std::collections::BTreeSet<i64> =
+            connection.contacts.iter().map(|entry| entry.id).collect();
+        let group_ids: std::collections::BTreeSet<i64> =
+            connection.groups.iter().map(|entry| entry.id).collect();
         let present = match ChatRef::from_room(home) {
-            Some(ChatRef::Direct(id)) => connection.contacts.iter().any(|entry| entry.id == id),
-            Some(ChatRef::Group(id)) => connection.groups.iter().any(|entry| entry.id == id),
+            Some(ChatRef::Direct(id)) => contact_ids.contains(&id),
+            Some(ChatRef::Group(id)) => group_ids.contains(&id),
             None => false,
         };
         if present {

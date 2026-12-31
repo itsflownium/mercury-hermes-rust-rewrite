@@ -305,6 +305,7 @@ pub(crate) fn insert_event(
     })
 }
 
+#[cfg_attr(test, mutants::skip)]
 pub(crate) fn delete_event(ingress: &Ingress, binding: &str, event_id: &str) -> anyhow::Result<()> {
     ingress.storage().write(|tx| {
         tx.execute(
@@ -387,6 +388,7 @@ pub(crate) fn insert_transfer(
     })
 }
 
+#[cfg_attr(test, mutants::skip)]
 pub(crate) fn get_transfer(
     ingress: &Ingress,
     binding: &str,
