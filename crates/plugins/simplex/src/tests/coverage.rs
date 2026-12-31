@@ -1732,3 +1732,137 @@ async fn restart_resume_preserves_the_mention_flag() {
     wait_sends(&fixture, 1).await;
     resumed.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn restart_repairs_from_the_persisted_item_anchor() {
+    let root = tempfile::tempdir().unwrap();
+    let exchange = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = Model::new().await.with_stock_adapter(crate::STOCK_ADAPTER);
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let settings = settings_for(&fixture, Some(exchange.path()), &["1"], &[]);
+    enroll(&gateway, &fixture, "simplex-anchor", settings).await;
+
+    fixture.emit_item(direct_item(1, 25, "hello", None, None));
+    fixture.emit_item(direct_item(1, 26, "world", None, None));
+    wait_sends(&fixture, 2).await;
+    gateway.shutdown().await.unwrap();
+
+    let resumed = model.gateway(root.path(), vec![]).await;
+    wait_status(&resumed, |status| {
+        status["verification"]["simplex-anchor"]["ready"] == true
+    })
+    .await;
+    wait_status(&resumed, |status| status["connections"][0]["gap"] == false).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let commands = fixture.commands();
+    // The last delivered item's anchor drives the repair fetch.
+    assert!(
+        commands.iter().any(|command| command.contains("after=26")),
+        "repair resumes from the persisted item anchor: {commands:?}"
+    );
+    let db = mercury_engine::db::open_current_read_only(root.path())
+        .unwrap()
+        .unwrap();
+    let state: String = db
+        .query_row(
+            "SELECT state FROM messaging_simplex_events WHERE item_id=26",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "done");
+    drop(db);
+    resumed.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn incomplete_files_with_paths_still_take_the_offer_path() {
+    let root = tempfile::tempdir().unwrap();
+    let exchange = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = Model::new().await.with_stock_adapter(crate::STOCK_ADAPTER);
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let settings = settings_for(&fixture, Some(exchange.path()), &["1"], &[]);
+    enroll(&gateway, &fixture, "simplex-pathoffer", settings).await;
+
+    std::fs::write(exchange.path().join("pre.bin"), vec![b'x'; 8]).unwrap();
+    // A present path does not make an invitation an immediate completion.
+    fixture.emit_item(direct_item(
+        1,
+        30,
+        "",
+        Some(file_info(
+            70,
+            "pre.bin",
+            8,
+            "rcvInvitation",
+            Some("pre.bin"),
+        )),
+        None,
+    ));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !fixture.receives().contains(&70) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the offer still requests the file");
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn redeferred_complete_items_finish_their_transfer() {
+    let root = tempfile::tempdir().unwrap();
+    let exchange = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = Model::new().await.with_stock_adapter(crate::STOCK_ADAPTER);
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let settings = settings_for(&fixture, Some(exchange.path()), &["1"], &[]);
+    enroll(&gateway, &fixture, "simplex-redef", settings).await;
+
+    std::fs::write(exchange.path().join("done.bin"), vec![b'd'; 8]).unwrap();
+    fixture.emit_item(direct_item(
+        1,
+        30,
+        "",
+        Some(file_info(70, "done.bin", 8, "rcvInvitation", None)),
+        None,
+    ));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !fixture.receives().contains(&70) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the offer requests the file");
+
+    // The same item redelivered as rcvComplete resumes and finishes the transfer.
+    fixture.emit_item(direct_item(
+        1,
+        30,
+        "",
+        Some(file_info(
+            70,
+            "done.bin",
+            8,
+            "rcvComplete",
+            Some("done.bin"),
+        )),
+        None,
+    ));
+    wait_sends(&fixture, 1).await;
+    let db = mercury_engine::db::open_current_read_only(root.path())
+        .unwrap()
+        .unwrap();
+    let state: String = db
+        .query_row(
+            "SELECT state FROM messaging_simplex_transfers WHERE file_id=70",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "completed");
+    drop(db);
+    gateway.shutdown().await.unwrap();
+}
