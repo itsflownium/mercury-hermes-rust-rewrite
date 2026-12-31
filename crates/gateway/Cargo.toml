@@ -13,6 +13,7 @@ harness = false
 
 [features]
 handoff = ["dep:mercury-handoff-plugin"]
+moa = ["dep:mercury-moa-plugin"]
 prompt-history = ["dep:mercury-local-prompt-history-plugin"]
 openai-server = ["dep:mercury-openai-plugin"]
 a2a = ["dep:mercury-a2a-plugin"]
@@ -21,9 +22,12 @@ codex-runtime = ["dep:mercury-codex-runtime-plugin"]
 subscription-proxy = ["dep:mercury-subscription-proxy-plugin"]
 signal-delivery = ["dep:mercury-signal-plugin"]
 relay = ["dep:mercury-relay-plugin"]
+irc = ["dep:mercury-irc-plugin"]
 signal = ["signal-delivery"]
 feishu = ["dep:mercury-feishu-plugin"]
 qqbot = ["dep:mercury-qqbot-plugin"]
+ntfy = ["dep:mercury-ntfy-plugin"]
+raft = ["dep:mercury-raft-plugin"]
 warlock = ["mercury-gateway-core/warlock"]
 default = ["reliquary", "optimization", "kanban-github", "document", "image-generation"]
 computer-use = ["dep:mercury-computer-use-plugin"]
@@ -41,6 +45,7 @@ google-chat = ["dep:mercury-google-chat-plugin"]
 mercury-claude-api-plugin = { path = "../providers/claude-api" }
 mercury-handoff-plugin = { path = "../plugins/handoff", optional = true }
 mercury-local-prompt-history-plugin = { path = "../plugins/prompt-history", optional = true }
+mercury-moa-plugin = { path = "../plugins/moa", optional = true }
 mercury-openai-plugin = { path = "../plugins/openai", optional = true }
 mercury-a2a-plugin = { path = "../plugins/a2a", optional = true }
 mercury-acp-plugin = { path = "../plugins/acp", optional = true }
@@ -55,9 +60,12 @@ anyhow.workspace = true
 mercury-gateway-core = { path = "core" }
 mercury-discord-plugin = { path = "../plugins/discord" }
 mercury-telegram-plugin = { path = "../plugins/telegram" }
+mercury-irc-plugin = { path = "../plugins/irc", optional = true }
 mercury-signal-plugin = { path = "../plugins/signal", optional = true }
 mercury-feishu-plugin = { path = "../plugins/feishu", optional = true }
 mercury-qqbot-plugin = { path = "../plugins/qqbot", optional = true }
+mercury-ntfy-plugin = { path = "../plugins/ntfy", optional = true }
+mercury-raft-plugin = { path = "../plugins/raft", optional = true }
 mercury-relay-plugin = { path = "../plugins/relay", optional = true }
 mercury-slack-plugin = { path = "../plugins/slack" }
 mercury-teams-plugin = { path = "../plugins/teams" }

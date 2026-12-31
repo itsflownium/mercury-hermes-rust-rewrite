@@ -5874,14 +5874,18 @@ dependencies = [
  "mercury-google-chat-plugin",
  "mercury-handoff-plugin",
  "mercury-image-plugin",
+ "mercury-irc-plugin",
  "mercury-kanban-plugin",
  "mercury-library",
  "mercury-local-prompt-history-plugin",
  "mercury-management-plugin",
+ "mercury-moa-plugin",
+ "mercury-ntfy-plugin",
  "mercury-openai-plugin",
  "mercury-optimization-plugin",
  "mercury-pdf-plugin",
  "mercury-qqbot-plugin",
+ "mercury-raft-plugin",
  "mercury-relay-plugin",
  "mercury-reliquary-plugin",
  "mercury-signal-plugin",
@@ -5989,6 +5993,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-irc-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "flate2",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "mutants",
+ "rcgen",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "webpki-roots 1.0.12",
+]
+
+[[package]]
 name = "mercury-kanban-plugin"
 version = "0.6.0"
 dependencies = [
@@ -6080,6 +6106,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-ntfy-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "flate2",
+ "futures-util",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "mutants",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "mercury-onboarding-plugin"
 version = "0.6.0"
 dependencies = [
@@ -6148,6 +6197,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "tokio-util",
+]
+
+[[package]]
+name = "mercury-raft-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "mercury-gateway-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
  "tokio-util",
 ]
 
