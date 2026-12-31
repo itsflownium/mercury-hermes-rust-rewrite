@@ -217,3 +217,31 @@ fn only_an_exact_bot_address_counts() {
         assert!(!mentions_bot(text, "mercury-bot"));
     }
 }
+
+#[tokio::test]
+async fn sleep_or_cancel_reports_which_side_won() {
+    assert!(sleep_or_cancel(&CancellationToken::new(), Duration::from_millis(1)).await);
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    assert!(!sleep_or_cancel(&cancel, Duration::from_secs(60)).await);
+}
+
+#[test]
+fn posted_objects_parse_the_same_as_encoded_strings() {
+    let value = serde_json::json!({
+        "data": {
+            "post": {
+                "id": "p-1",
+                "user_id": "alice",
+                "channel_id": "dm-1",
+                "message": "hello",
+                "type": "",
+                "root_id": "",
+            },
+            "channel_type": "D",
+            "sender_name": "Alice",
+        }
+    });
+    let event = parse_posted(&value, "bot-user", "bot").expect("posted object");
+    assert_eq!(event.room.chat, "dm-1");
+}

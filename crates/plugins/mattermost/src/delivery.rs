@@ -195,3 +195,70 @@ fn render_model_menu(text: &str, buttons: &[ModelMenuButton]) -> String {
         .join(", ");
     format!("{text}\nModels: {labels}")
 }
+
+#[test]
+fn replies_at_the_part_limit_are_still_sent() {
+    use mercury_gateway_core::messaging::{Room, RoomKind};
+    let intent = |text: String| DeliveryIntent {
+        id: "b-1".into(),
+        room: Room {
+            kind: RoomKind::Direct,
+            chat: "dm-1".into(),
+            thread: None,
+        },
+        reply_anchor: None,
+        edit_target: None,
+        body: DeliveryBody::Reply(Message::text(text)),
+    };
+    assert_eq!(
+        prepare(&intent("a".repeat(MAX_TEXT * 128))).unwrap().len(),
+        128
+    );
+    assert!(matches!(
+        prepare(&intent("a".repeat(MAX_TEXT * 128 + 1))),
+        Err(PreparationFailure::Rejected)
+    ));
+}
+
+#[test]
+fn rendered_text_respects_the_part_limit() {
+    use mercury_gateway_core::messaging::{Room, RoomKind};
+    let make = |body| DeliveryPart {
+        room: Room {
+            kind: RoomKind::Direct,
+            chat: "dm-1".into(),
+            thread: None,
+        },
+        body,
+        effect: Effect::default(),
+        edit_target: None,
+    };
+    assert_eq!(
+        text_parts(&make, "a".repeat(MAX_TEXT * 128)).unwrap().len(),
+        128
+    );
+    assert!(matches!(
+        text_parts(&make, "a".repeat(MAX_TEXT * 128 + 1)),
+        Err(PreparationFailure::Rejected)
+    ));
+}
+
+#[test]
+fn model_menus_render_their_button_labels() {
+    let rendered = render_model_menu(
+        "Pick a model",
+        &[
+            ModelMenuButton {
+                label: "Fast".into(),
+                args: "fast".into(),
+            },
+            ModelMenuButton {
+                label: "Careful".into(),
+                args: "careful".into(),
+            },
+        ],
+    );
+    assert!(rendered.contains("Pick a model"));
+    assert!(rendered.contains("Fast"));
+    assert!(rendered.contains("Careful"));
+}

@@ -168,3 +168,32 @@ fn http_failure(status: StatusCode, retry_after: Option<Duration>) -> ApiError {
         },
     }
 }
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn websocket_url_rewrites_the_tls_scheme() {
+        let api = Api::new("https://mm.example.com".parse().unwrap(), "t".into());
+        assert_eq!(api.websocket_url(None, None).unwrap().scheme(), "wss");
+    }
+
+    #[test]
+    fn websocket_url_rewrites_the_plain_scheme() {
+        let api = Api::new("http://localhost:8065".parse().unwrap(), "t".into());
+        assert_eq!(api.websocket_url(None, None).unwrap().scheme(), "ws");
+    }
+
+    #[test]
+    fn http_failure_only_retries_server_errors() {
+        assert!(matches!(
+            http_failure(StatusCode::BAD_GATEWAY, None),
+            ApiError::Retryable
+        ));
+        match http_failure(StatusCode::BAD_REQUEST, None) {
+            ApiError::Rejected { code, .. } => assert_eq!(code, 400),
+            other => panic!("expected rejection, got {other:?}"),
+        }
+    }
+}

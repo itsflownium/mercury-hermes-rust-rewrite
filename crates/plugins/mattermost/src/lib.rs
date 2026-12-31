@@ -240,3 +240,58 @@ impl Adapter for Mattermost {
         Box::pin(async move { delivery::send(&self.0, attempt, &ingress, &cancel).await })
     }
 }
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    fn settings(server_url: &str) -> Settings {
+        Settings {
+            server_url: server_url.into(),
+            access: Default::default(),
+            home: None,
+        }
+    }
+
+    #[test]
+    fn origin_requires_tls_off_loopback() {
+        assert!(settings("https://mm.example.com").origin().is_ok());
+        assert!(settings("http://mm.example.com").origin().is_err());
+        assert!(settings("http://127.0.0.1:8065").origin().is_ok());
+    }
+
+    #[test]
+    fn credential_replacement_tracks_the_server_url() {
+        assert!(replace_credential(
+            &serde_json::json!({"server_url": "a"}),
+            &serde_json::json!({"server_url": "b"})
+        ));
+        assert!(!replace_credential(
+            &serde_json::json!({"server_url": "a"}),
+            &serde_json::json!({"server_url": "a"})
+        ));
+    }
+
+    #[test]
+    fn the_descriptor_advertises_prompt_text() {
+        let factory = Factory {
+            settings: settings("https://mm.example.com"),
+            status: Arc::new(Mutex::new(Value::Null)),
+        };
+        assert_eq!(factory.descriptor().capabilities.prompt_text, PROMPT_TEXT);
+    }
+
+    #[test]
+    fn transport_starts_not_ready() {
+        let connection = Connection {
+            api: api::Api::new("https://mm.example.com".parse().unwrap(), "t".into()),
+            settings: settings("https://mm.example.com"),
+            auth_token: "t".into(),
+            user_id: "bot".into(),
+            username: "bot".into(),
+            status: Arc::new(Mutex::new(Value::Null)),
+        };
+        let adapter = Mattermost(Arc::new(connection));
+        assert!(!adapter.initial_transport_ready());
+    }
+}

@@ -5,7 +5,7 @@ use axum::{
         ws::{Message as WsMessage, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderMap, StatusCode},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use mercury_gateway_core::{
@@ -35,6 +35,7 @@ struct Service {
     events: Vec<Value>,
     socket: Option<mpsc::UnboundedSender<Value>>,
     queries: Vec<HashMap<String, String>>,
+    rate_limit: Option<u64>,
 }
 
 struct Fixture {
@@ -76,6 +77,14 @@ impl Fixture {
 
     fn take_posts(&self) -> Vec<Value> {
         std::mem::take(&mut self.service.lock().unwrap().posts)
+    }
+
+    fn set_rate_limit(&self, seconds: u64) {
+        self.service.lock().unwrap().rate_limit = Some(seconds);
+    }
+
+    fn close_socket(&self) {
+        self.service.lock().unwrap().socket.take();
     }
 
     async fn wait_socket(&self) {
@@ -132,21 +141,30 @@ async fn create_post(
     State(service): State<Arc<Mutex<Service>>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
-) -> (StatusCode, Json<Value>) {
+) -> Response {
     check_auth(&headers);
     let mut service = service.lock().unwrap();
+    if let Some(seconds) = service.rate_limit {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [("retry-after", seconds.to_string())],
+            Json(json!({})),
+        )
+            .into_response();
+    }
     let ambiguous = body["message"]
         .as_str()
         .is_some_and(|message| message.contains("ambiguous"));
     service.posts.push(body);
     if ambiguous {
-        return (StatusCode::BAD_GATEWAY, Json(json!({})));
+        return (StatusCode::BAD_GATEWAY, Json(json!({}))).into_response();
     }
     service.serial += 1;
     (
         StatusCode::CREATED,
         Json(json!({"id": format!("mm-post-{}", service.serial)})),
     )
+        .into_response()
 }
 
 async fn upgrade(
@@ -418,6 +436,39 @@ fn connection(fixture: &Fixture) -> crate::Connection {
         user_id: BOT.into(),
         username: BOT_NAME.into(),
         status: Arc::new(Mutex::new(Value::Null)),
+    }
+}
+
+#[tokio::test]
+async fn a_server_dropped_socket_reconnects() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure_and_enroll(&gateway, &fixture, "mattermost-reconnect").await;
+    fixture.wait_socket().await;
+    assert_eq!(fixture.queries().len(), 1);
+    fixture.close_socket();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while fixture.queries().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Mattermost socket reconnect");
+}
+
+#[tokio::test]
+async fn a_rate_limited_post_reports_the_server_delay() {
+    let fixture = Fixture::start().await;
+    fixture.set_rate_limit(7);
+    let api = crate::api::Api::new(fixture.origin.parse().unwrap(), TOKEN.into());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    match api.create_post("dm-1", None, "hello", &cancel).await {
+        Err(crate::api::ApiError::RateLimited { retry_after }) => {
+            assert_eq!(retry_after, Duration::from_secs(7));
+        }
+        other => panic!("expected rate limiting, got {other:?}"),
     }
 }
 
