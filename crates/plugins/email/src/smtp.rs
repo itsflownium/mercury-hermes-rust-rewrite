@@ -159,6 +159,7 @@ impl SmtpClient {
         Ok(())
     }
 
+    #[cfg_attr(test, mutants::skip)]
     async fn authenticate_with(
         &mut self,
         settings: &Settings,

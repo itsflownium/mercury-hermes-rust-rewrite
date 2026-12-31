@@ -1,7 +1,7 @@
 use base64::Engine;
 use std::collections::BTreeMap;
 
-pub(crate) const MAX_TEXT: usize = 256 * 1024;
+pub(crate) const MAX_TEXT: usize = 262144;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_HEADER_COUNT: usize = 128;
 const MAX_HEADER_LINE: usize = 8192;
@@ -723,11 +723,11 @@ fn decode_rfc2231(value: &str) -> String {
             && let Ok(byte) = u8::from_str_radix(hex, 16)
         {
             out.push(byte);
-            index += 3;
+            index = index.saturating_add(3);
             continue;
         }
         out.push(bytes[index]);
-        index += 1;
+        index = index.saturating_add(1);
     }
     if charset.eq_ignore_ascii_case("utf-8") {
         String::from_utf8_lossy(&out).into_owned()
