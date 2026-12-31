@@ -285,7 +285,7 @@ pub(crate) async fn send(
                 Ok(bytes) => bytes,
                 Err(_) => return DeliveryResult::AttachmentNotPublished,
             };
-            if bytes.is_empty() || bytes.len() > connection.settings.max_attachment_bytes {
+            if bytes.len() > connection.settings.max_attachment_bytes {
                 return DeliveryResult::AttachmentNotPublished;
             }
             attachments.push(mime::parse_outgoing_attachment(artifact.name(), bytes));

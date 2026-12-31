@@ -774,9 +774,8 @@ async fn submit_mail(
         InboundBody::Message(message) => message.text.len(),
         _ => 0,
     };
-    if text_len > mime::MAX_TEXT
-        || (trimmed.is_empty() && parsed.attachments.is_empty() && is_message)
-    {
+    let oversized = text_len > mime::MAX_TEXT;
+    if oversized || (trimmed.is_empty() && parsed.attachments.is_empty() && is_message) {
         record_local(
             ingress,
             state,
@@ -786,7 +785,7 @@ async fn submit_mail(
             &subject,
             &refs,
             "denied",
-            if text_len > mime::MAX_TEXT {
+            if oversized {
                 "message_too_large"
             } else {
                 "empty_message"

@@ -497,6 +497,20 @@ mod protocol_tests {
     }
 
     #[tokio::test]
+    async fn read_response_inner_accepts_a_bare_three_digit_code() {
+        let (mut client, listener) = scripted_client(&[]).await;
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket.write_all(b"221\r\n").await.unwrap();
+            socket.shutdown().await.unwrap();
+        });
+        let (code, lines) = client.read_response_inner().await.unwrap();
+        assert_eq!(code, 221);
+        assert_eq!(lines, vec![String::new()]);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn authenticate_prefers_plain_when_available() {
         let (mut client, listener) = scripted_client(&["PLAIN", "LOGIN"]).await;
         let server = tokio::spawn(async move {

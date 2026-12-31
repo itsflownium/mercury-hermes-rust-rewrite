@@ -996,10 +996,15 @@ async fn outbox_retry_compares_every_field_and_prompts_clear() {
 
 /// Wait for the session id of the newest input row, then return its
 /// workspace directory.
-async fn turn_workspace(gateway: &RunningGateway, root: &std::path::Path) -> std::path::PathBuf {
+async fn turn_workspace(
+    gateway: &RunningGateway,
+    root: &std::path::Path,
+    inputs: usize,
+) -> std::path::PathBuf {
     let status = wait_status(gateway, |status| {
         status["input"]
             .as_array()
+            .filter(|rows| rows.len() >= inputs)
             .and_then(|rows| rows.last())
             .and_then(|row| row["session"].as_str())
             .is_some()
@@ -1015,8 +1020,8 @@ async fn turn_workspace(gateway: &RunningGateway, root: &std::path::Path) -> std
 }
 
 /// delivery.rs:291,297 — attachment bytes bounds: an artifact exactly at the
-/// limit and a full set of eight attachments are sent; an empty artifact is
-/// refused.
+/// limit and a full set of eight attachments are sent; an artifact one byte
+/// over the limit is refused.
 #[tokio::test]
 async fn send_enforces_attachment_size_and_count_bounds() {
     let root = tempfile::tempdir().unwrap();
@@ -1039,7 +1044,7 @@ async fn send_enforces_attachment_size_and_count_bounds() {
         None,
         "Content-Type: text/plain\r\n\r\nsteer wait",
     ));
-    let workspace = turn_workspace(&gateway, root.path()).await;
+    let workspace = turn_workspace(&gateway, root.path(), 1).await;
     for index in 0..8 {
         std::fs::write(
             workspace.join(format!("file-{index}.txt")),
@@ -1063,8 +1068,8 @@ async fn send_enforces_attachment_size_and_count_bounds() {
     .await;
     sent.expect("eight attachments at the size limit send");
 
-    // Phase 2: an empty artifact must be refused, not sent.
-    model.set_waiting_reply("report\nMEDIA:empty.txt\n");
+    // Phase 2: an artifact one byte over the limit must be refused, not sent.
+    model.set_waiting_reply("report\nMEDIA:over.txt\n");
     fixture.add_raw(raw_mail(
         ALICE,
         "",
@@ -1074,8 +1079,8 @@ async fn send_enforces_attachment_size_and_count_bounds() {
         None,
         "Content-Type: text/plain\r\n\r\nsteer wait",
     ));
-    let workspace = turn_workspace(&gateway, root.path()).await;
-    std::fs::write(workspace.join("empty.txt"), b"").unwrap();
+    let workspace = turn_workspace(&gateway, root.path(), 2).await;
+    std::fs::write(workspace.join("over.txt"), b"x".repeat(15)).unwrap();
     model.release_waiting_turn();
     let status = wait_status(&gateway, |status| {
         status["deliveries"]
@@ -1093,8 +1098,8 @@ async fn send_enforces_attachment_size_and_count_bounds() {
         !fixture
             .smtp_sent()
             .iter()
-            .any(|message| String::from_utf8_lossy(&message.raw).contains("empty.txt")),
-        "empty attachment must not be published"
+            .any(|message| String::from_utf8_lossy(&message.raw).contains("over.txt")),
+        "oversized attachment must not be published"
     );
     let _ = status;
 }

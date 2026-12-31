@@ -1019,3 +1019,12 @@ fn strip_comments_only_treats_backslash_as_escape() {
     // the following comment would never be stripped.
     assert_eq!(strip_comments("\"v\" (note) x"), "\"v\"  x");
 }
+
+/// mime.rs:622 — a multipart/alternative whose children carry no text must
+/// still surface their attachments on the merged part.
+#[test]
+fn parse_multipart_alternative_without_text_keeps_attachments() {
+    let raw = b"Content-Type: multipart/alternative; boundary=\"alt\"\r\n\r\n--alt\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"a.bin\"\r\n\r\nAA\r\n--alt\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"b.bin\"\r\n\r\nBB\r\n--alt--\r\n";
+    let parsed = parse_mail(raw, &MimeLimits::default()).unwrap();
+    assert_eq!(parsed.attachments.len(), 2);
+}
