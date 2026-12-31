@@ -445,3 +445,35 @@ async fn restart_reconciles_completed_and_dead_transfers() {
     );
     resumed.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn rejected_files_without_captions_do_not_count_as_recovered() {
+    let root = tempfile::tempdir().unwrap();
+    let exchange = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = Model::new().await.with_stock_adapter(crate::STOCK_ADAPTER);
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let settings = settings_for(&fixture, Some(exchange.path()), &["1"], &[]);
+    enroll(&gateway, &fixture, "simplex-rrej", settings).await;
+
+    fixture.emit_item(direct_item(1, 20, "seed", None, None));
+    wait_sends(&fixture, 1).await;
+    gateway.shutdown().await.unwrap();
+
+    // The daemon reports a dead file that was never seen before the restart;
+    // refusing it is not recovered work because nothing was deliverable.
+    fixture.add_history(direct_item(
+        1,
+        30,
+        "",
+        Some(file_info(60, "dead.bin", 4, "rcvError", None)),
+        None,
+    ));
+    let resumed = model.gateway(root.path(), vec![]).await;
+    let settled = wait_status(&resumed, |status| {
+        status["verification"]["simplex-rrej"]["ready"] == true
+    })
+    .await;
+    assert_eq!(settled["verification"]["simplex-rrej"]["recovered"], 0);
+    resumed.shutdown().await.unwrap();
+}
