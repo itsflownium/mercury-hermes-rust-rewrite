@@ -97,7 +97,7 @@ async fn activity(
         }
         Err(VerifyError::Unavailable) => return unavailable(),
     };
-    let Ok(value) = serde_json::from_slice::<Value>(&body) else {
+    let Ok(value) = activity_object(&body) else {
         return (StatusCode::BAD_REQUEST, "invalid JSON").into_response();
     };
     let event = match parse_activity(&value, &state.connection.settings, &claims) {
@@ -127,6 +127,27 @@ async fn activity(
         }
         Err(_) => unavailable(),
     }
+}
+
+fn activity_object(body: &[u8]) -> Result<Value, ()> {
+    let Json(fields) = Json::<serde_json::Map<String, Value>>::from_bytes(body).map_err(|_| ())?;
+    for key in ["type", "id", "serviceUrl", "channelId", "replyToId", "text"] {
+        if fields.get(key).is_some_and(|value| !value.is_string()) {
+            return Err(());
+        }
+    }
+    for key in ["from", "recipient", "conversation", "channelData"] {
+        if fields.get(key).is_some_and(|value| !value.is_object()) {
+            return Err(());
+        }
+    }
+    if fields
+        .get("entities")
+        .is_some_and(|value| !value.is_array())
+    {
+        return Err(());
+    }
+    Ok(Value::Object(fields))
 }
 
 fn parse_activity(
@@ -261,4 +282,24 @@ fn unauthorized() -> Response {
 
 fn unavailable() -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, "gateway unavailable").into_response()
+}
+
+#[test]
+fn malformed_activity_objects_are_rejected() {
+    assert!(activity_object(b"[]").is_err());
+    assert!(activity_object(b"not json").is_err());
+    for key in ["type", "id", "serviceUrl", "channelId", "replyToId", "text"] {
+        let mut value = json!({});
+        value[key] = json!(1);
+        assert!(activity_object(&serde_json::to_vec(&value).unwrap()).is_err());
+    }
+    for key in ["from", "recipient", "conversation", "channelData"] {
+        let mut value = json!({});
+        value[key] = json!("wrong");
+        assert!(activity_object(&serde_json::to_vec(&value).unwrap()).is_err());
+    }
+    let mut value = json!({});
+    value["entities"] = json!({});
+    assert!(activity_object(&serde_json::to_vec(&value).unwrap()).is_err());
+    assert!(activity_object(br#"{"type":"message","id":"activity-1"}"#).is_ok());
 }
