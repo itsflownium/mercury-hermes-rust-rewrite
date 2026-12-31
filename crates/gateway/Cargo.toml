@@ -77,7 +77,7 @@ mercury-engine = { path = "../engine" }
 mercury-library = { path = "../library" }
 mercury-timeline-plugin = { path = "../plugins/timeline" }
 rcgen = "0.14"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
 ring = "0.17"
 rusqlite = { version = "0.43", features = ["bundled"] }
 tempfile = "3"
