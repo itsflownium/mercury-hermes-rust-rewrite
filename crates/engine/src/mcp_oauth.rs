@@ -37,6 +37,12 @@ fn client() -> Result<Client> {
         .no_proxy().dns_resolver(std::sync::Arc::new(OAuthDns))
         .user_agent(concat!("Mercury/", env!("CARGO_PKG_VERSION"))).build()?)
 }
+/// A token request asks for JSON. Some providers (GitHub) answer form-encoded
+/// unless the request says `Accept: application/json`, which the JSON reader
+/// then rejects.
+fn token_post(endpoint: &str) -> Result<reqwest::RequestBuilder> {
+    Ok(client()?.post(endpoint).header("Accept", "application/json"))
+}
 fn now() -> i64 { chrono::Utc::now().timestamp() }
 fn expires_at(tokens: &Value) -> Result<i64> {
     now().checked_add(tokens["expires_in"].as_i64().unwrap_or(3600)).context("Invalid OAuth expiry")
@@ -206,7 +212,7 @@ pub async fn sign_in(profile: &(impl crate::profile_home::ProfileTarget + ?Sized
         form.push(("token_endpoint_auth_method", "client_secret_post"));
     }
     let exchange_deadline = std::time::Instant::now() + DISCOVERY_BUDGET;
-    let tokens: Value = json_capped(client.post(token_endpoint.as_str()).timeout(remaining(exchange_deadline)?).form(&form).send().await?.error_for_status().context("Token exchange failed")?).await?;
+    let tokens: Value = json_capped(token_post(token_endpoint.as_str())?.timeout(remaining(exchange_deadline)?).form(&form).send().await?.error_for_status().context("Token exchange failed")?).await?;
     let access = tokens["access_token"].as_str().context("No access token")?;
     let path = token_path(data, server);
     let _authorization = lock_authorization(profile, &path).await?;
@@ -1010,9 +1016,8 @@ async fn exchange_code(
         form.push(("client_secret", secret));
         form.push(("token_endpoint_auth_method", "client_secret_post"));
     }
-    let response = client()
+    let response = token_post(endpoint.as_str())
         .map_err(|_| ())?
-        .post(endpoint.as_str())
         .timeout(remaining(deadline).map_err(|_| ())?)
         .form(&form)
         .send()
@@ -1171,7 +1176,7 @@ pub(crate) async fn authorization(profile: &(impl crate::profile_home::ProfileTa
             "Public OAuth grants cannot refresh through loopback"
         );
     }
-    let response = client()?.post(endpoint.as_str()).form(&[("grant_type", "refresh_token"), ("refresh_token", refresh.as_str()),
+    let response = token_post(endpoint.as_str())?.form(&[("grant_type", "refresh_token"), ("refresh_token", refresh.as_str()),
         ("client_id", state["client_id"].as_str().unwrap_or_default()), ("resource", state["resource"].as_str().unwrap_or_default())]).send().await?;
     if !response.status().is_success() { return Ok(None); }
     let tokens: Value = json_capped(response).await?;
