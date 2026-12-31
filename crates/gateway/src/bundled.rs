@@ -38,6 +38,8 @@ const STOCK_MESSENGERS: &[messaging::StockAdapter] = &[
     mercury_qqbot_plugin::STOCK_ADAPTER,
     #[cfg(feature = "mattermost")]
     mercury_mattermost_plugin::STOCK_ADAPTER,
+    #[cfg(feature = "raft")]
+    mercury_raft_plugin::STOCK_ADAPTER,
 ];
 
 fn configure_optional_plugins(config: &mut GatewayConfig) {
