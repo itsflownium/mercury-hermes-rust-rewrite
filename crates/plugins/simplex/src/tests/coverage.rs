@@ -635,7 +635,7 @@ async fn oversized_frames_still_reach_the_model() {
     let settings = settings_for(&fixture, Some(exchange.path()), &["1"], &[]);
     enroll(&gateway, &fixture, "simplex-one", settings).await;
 
-    let big = "b".repeat(4 * 1024);
+    let big = "b".repeat(64 * 1024);
     fixture.emit_item(direct_item(1, 10, &big, None, None));
     tokio::time::timeout(Duration::from_secs(20), async {
         while model.requests().is_empty() {

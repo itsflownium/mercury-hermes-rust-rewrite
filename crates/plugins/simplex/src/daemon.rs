@@ -33,7 +33,7 @@ use url::Url;
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Sink = futures_util::stream::SplitSink<Socket, Frame>;
 
-const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+const FRAME_LIMIT: usize = 8_388_608;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
