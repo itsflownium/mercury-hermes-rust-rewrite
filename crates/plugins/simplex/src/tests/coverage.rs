@@ -905,7 +905,15 @@ async fn deferred_completions_and_failures_mark_states() {
                         .unwrap()
                         .collect::<Result<_, _>>()
                         .unwrap();
-                    states == ["completed", "failed"]
+                    let refused: bool = db
+                        .query_row(
+                            "SELECT state='refused' AND last_error='attachment_rejected'
+                             FROM messaging_simplex_events WHERE item_id=31",
+                            [],
+                            |row| row.get(0),
+                        )
+                        .unwrap_or(false);
+                    states == ["completed", "failed"] && refused
                 })
                 .unwrap_or(false);
             if done {
@@ -1618,4 +1626,109 @@ async fn deferred_items_ignore_non_complete_paths() {
     assert_eq!(state, "requested");
     drop(db);
     gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn restart_clears_group_membership_until_rejoin() {
+    let root = tempfile::tempdir().unwrap();
+    let exchange = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = Model::new().await.with_stock_adapter(crate::STOCK_ADAPTER);
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let settings = settings_for(&fixture, Some(exchange.path()), &["1", "member-7"], &["5"]);
+    enroll(&gateway, &fixture, "simplex-rejoin", settings).await;
+
+    // Group 5 is joined through an event only; the daemon directory lacks it.
+    fixture.push_group_event("userJoinedGroup", 5, "extra");
+    fixture.emit_item(group_item(5, "member-7", 20, "hello", false, None, None));
+    wait_sends(&fixture, 1).await;
+    gateway.shutdown().await.unwrap();
+
+    let resumed = model.gateway(root.path(), vec![]).await;
+    // Reconnect resets joined state; a group item before a fresh join is
+    // refused at delivery, so no /_send is attempted for it.
+    wait_status(&resumed, |status| {
+        status["verification"]["simplex-rejoin"]["ready"] == true
+    })
+    .await;
+    fixture.emit_item(group_item(
+        5,
+        "member-7",
+        21,
+        "still out",
+        false,
+        None,
+        None,
+    ));
+    wait_status(&resumed, |status| {
+        find_input(status, "-g-5-21").is_some_and(|row| row["state"] == "done")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        fixture.sends().len(),
+        1,
+        "membership reset refuses group items"
+    );
+    resumed.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn restart_resume_preserves_the_mention_flag() {
+    let root = tempfile::tempdir().unwrap();
+    let exchange = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = Model::new().await.with_stock_adapter(crate::STOCK_ADAPTER);
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let mut settings = settings_for(&fixture, Some(exchange.path()), &["1", "member-7"], &["2"]);
+    settings["access"]["rooms"]["2"]["mention_required"] = json!(true);
+    enroll(&gateway, &fixture, "simplex-mresume", settings).await;
+
+    std::fs::write(exchange.path().join("note.txt"), "note body").unwrap();
+    fixture.push_group_event("userJoinedGroup", 2, "team");
+    let offered = || {
+        group_item(
+            2,
+            "member-7",
+            30,
+            "",
+            true,
+            Some(file_info(60, "note.txt", 9, "rcvInvitation", None)),
+            None,
+        )
+    };
+    fixture.emit_item(offered());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !fixture.receives().contains(&60) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    fixture.push_descr_ready(offered());
+    wait_status(&gateway, |status| {
+        status["verification"]["simplex-mresume"]["pending_transfers"] == 1
+    })
+    .await;
+    fixture.update_history(group_item(
+        2,
+        "member-7",
+        30,
+        "",
+        true,
+        Some(file_info(
+            60,
+            "note.txt",
+            9,
+            "rcvComplete",
+            Some("note.txt"),
+        )),
+        None,
+    ));
+    gateway.shutdown().await.unwrap();
+
+    let resumed = model.gateway(root.path(), vec![]).await;
+    // The resumed event keeps mentioned=true, so the mention-required room admits it.
+    wait_sends(&fixture, 1).await;
+    resumed.shutdown().await.unwrap();
 }

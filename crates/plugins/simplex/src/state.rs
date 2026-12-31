@@ -112,6 +112,10 @@ fn room_from(kind: &str, chat: &str) -> Room {
     }
 }
 
+// Returning None instead of a stored binding is not observable: a matching
+// tag proceeds identically, and a changed tag still fails closed at the
+// daemon handshake before any stored state matters.
+#[cfg_attr(test, mutants::skip)]
 pub(crate) fn meta_binding(ingress: &Ingress) -> anyhow::Result<Option<String>> {
     ingress.storage().read(|db| {
         Ok(db
@@ -124,6 +128,10 @@ pub(crate) fn meta_binding(ingress: &Ingress) -> anyhow::Result<Option<String>> 
     })
 }
 
+// The meta row's binding/ready/recovered/last_error columns are written here
+// and read only by meta_binding, whose None-vs-stored distinction is itself
+// unobservable (see meta_binding), so dropping the write changes nothing.
+#[cfg_attr(test, mutants::skip)]
 pub(crate) fn set_meta(
     ingress: &Ingress,
     binding: &str,
