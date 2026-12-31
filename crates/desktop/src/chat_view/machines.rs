@@ -353,7 +353,7 @@ impl Mercury {
     /// Send and its controls are held until the same machine answers again.
     pub(crate) fn connection_lost(&self) -> bool {
         let Some(connection) = &self.chat.connection else { return false };
-        self.chat.offline || matches!(connection.state(), mercury_gateway::client::ConnectionState::Closed | mercury_gateway::client::ConnectionState::Error)
+        self.chat.sign_in.is_some() || self.chat.offline || matches!(connection.state(), mercury_gateway::client::ConnectionState::Closed | mercury_gateway::client::ConnectionState::Error)
     }
     /// Saved name of this chat's machine, when its route names a saved gateway.
     fn chat_machine_name(&self) -> Option<String> {
@@ -366,11 +366,15 @@ impl Mercury {
     }
     /// Compact strip copy while this chat's machine is unreachable; `None` when it can send.
     pub(crate) fn connection_notice(&self) -> Option<String> {
+        if self.chat.sign_in.is_some() {
+            return Some(tr("Sign in again to reconnect. Your chats and settings are safe.").to_owned());
+        }
         self.connection_lost().then(|| machine_unreachable(self.chat_machine_name().as_deref()))
     }
     /// Re-arm the open chat's resume after its machine dropped: one click redials and resumes the
     /// same session. The notice stays until the machine actually answers and sends a snapshot.
     pub(crate) fn retry_chat_connection(&mut self) -> Task<Message> {
+        if self.chat.sign_in.is_some() { return self.sign_in_again(); }
         if !self.connection_lost() { return Task::none(); }
         self.refresh_gateway_chat()
     }
