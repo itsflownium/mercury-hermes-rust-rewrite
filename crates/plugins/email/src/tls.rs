@@ -98,13 +98,12 @@ mod tests {
         assert_eq!(parse_certificates("no pem here").unwrap().len(), 0);
         // Unterminated, empty, and badly-encoded blocks fail.
         assert!(parse_certificates("-----BEGIN CERTIFICATE-----\nQUJD").is_err());
-        assert!(parse_certificates(
-            "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----"
-        )
-        .is_err());
-        assert!(parse_certificates(
-            "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----"
-        )
-        .is_err());
+        assert!(
+            parse_certificates("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----").is_err()
+        );
+        assert!(
+            parse_certificates("-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----")
+                .is_err()
+        );
     }
 }

@@ -482,10 +482,7 @@ pub(crate) fn parse_mail(raw: &[u8], limits: &MimeLimits) -> Result<ParsedMail, 
     }
     let (header_bytes, body) = split_message(raw)?;
     let headers = Headers::parse(header_bytes)?;
-    let mut context = Context {
-        limits,
-        parts: 0,
-    };
+    let mut context = Context { limits, parts: 0 };
     let part = parse_part(&headers, body, 0, &mut context)?;
     let text = if !part.plain.is_empty() {
         part.plain.join("\n\n")
@@ -760,11 +757,7 @@ fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> Result<Vec<&'a [u8]>, 
             let closing = rest.starts_with(b"--");
             let trailing = if closing { &rest[2..] } else { rest };
             if trailing.iter().all(|b| *b == b' ' || *b == b'\t') {
-                let next = if line_end < body.len() {
-                    line_end + 1
-                } else {
-                    body.len()
-                };
+                let next = body.len().min(line_end + 1);
                 markers.push((start, next, closing));
             }
         }
@@ -783,7 +776,7 @@ fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> Result<Vec<&'a [u8]>, 
             let mut end = line_start;
             if end >= 2 && &body[end - 2..end] == b"\r\n" {
                 end -= 2;
-            } else if end >= 1 && body[end - 1] == b'\n' {
+            } else if body[..end].ends_with(b"\n") {
                 end -= 1;
             }
             if end > part_start {
@@ -931,7 +924,7 @@ fn sanitize_filename(raw: Option<&str>, index: usize, kind: &str, subtype: &str)
         })
         .collect();
     name = name.trim().trim_matches('.').to_owned();
-    if name.is_empty() || name == "." || name == ".." {
+    if name.is_empty() {
         let extension = if kind == "application" && subtype == "octet-stream" {
             "bin".to_owned()
         } else {
@@ -1075,13 +1068,16 @@ fn decode_entities(input: &str) -> String {
             "quot" => Some('"'),
             "apos" | "#39" => Some('\''),
             "nbsp" => Some(' '),
-            _ => entity.strip_prefix('#').and_then(|code| {
-                if let Some(hex) = code.strip_prefix('x').or_else(|| code.strip_prefix('X')) {
-                    u32::from_str_radix(hex, 16).ok()
-                } else {
-                    code.parse::<u32>().ok()
-                }
-            }).and_then(char::from_u32),
+            _ => entity
+                .strip_prefix('#')
+                .and_then(|code| {
+                    if let Some(hex) = code.strip_prefix('x').or_else(|| code.strip_prefix('X')) {
+                        u32::from_str_radix(hex, 16).ok()
+                    } else {
+                        code.parse::<u32>().ok()
+                    }
+                })
+                .and_then(char::from_u32),
         };
         if let Some(ch) = replacement {
             out.push(ch);

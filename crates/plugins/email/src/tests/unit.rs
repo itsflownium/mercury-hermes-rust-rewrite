@@ -862,10 +862,7 @@ fn poll_interval_is_clamped_to_the_supported_range() {
     assert_eq!(parse(15_000), std::time::Duration::from_millis(15_000));
     assert_eq!(parse(1), std::time::Duration::from_millis(10));
     assert_eq!(parse(0), std::time::Duration::from_millis(10));
-    assert_eq!(
-        parse(u64::MAX),
-        std::time::Duration::from_millis(3_600_000)
-    );
+    assert_eq!(parse(u64::MAX), std::time::Duration::from_millis(3_600_000));
 }
 
 #[test]
@@ -891,7 +888,10 @@ async fn connect_enrolled_enforces_the_credential_bound() {
         .await
         .err()
         .unwrap();
-    assert_eq!(failure, mercury_gateway_core::messaging::ConnectionFailure::Retryable);
+    assert_eq!(
+        failure,
+        mercury_gateway_core::messaging::ConnectionFailure::Retryable
+    );
 
     // One byte over is a credential failure before any connection attempt.
     let secret = EnrollmentCredential::new("x".repeat(4097)).unwrap();
@@ -943,9 +943,7 @@ async fn adapter_reports_readiness_installation_and_prepares_parts() {
         },
         reply_anchor: None,
         edit_target: None,
-        body: DeliveryBody::Reply(
-            serde_json::from_value(json!({"text": "hi"})).unwrap(),
-        ),
+        body: DeliveryBody::Reply(serde_json::from_value(json!({"text": "hi"})).unwrap()),
     };
     let parts = mercury_gateway_core::messaging::Adapter::prepare(&email, &intent).unwrap();
     assert_eq!(parts.len(), 1);
@@ -966,13 +964,10 @@ async fn wire_read_line_enforces_the_default_line_limit() {
         socket.flush().await.unwrap();
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
     });
-    let mut wire = crate::wire::Wire::connect_plain(
-        "127.0.0.1",
-        port,
-        tls::client_config(None).unwrap(),
-    )
-    .await
-    .unwrap();
+    let mut wire =
+        crate::wire::Wire::connect_plain("127.0.0.1", port, tls::client_config(None).unwrap())
+            .await
+            .unwrap();
     assert_eq!(wire.read_line().await.unwrap().len(), 2000);
     let error = wire.read_line().await.unwrap_err();
     assert!(error.to_string().contains("exceeds"), "{error}");
@@ -995,13 +990,10 @@ async fn wire_read_line_boundary_accepts_exactly_max_line() {
         socket.flush().await.unwrap();
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
     });
-    let mut wire = crate::wire::Wire::connect_plain(
-        "127.0.0.1",
-        port,
-        tls::client_config(None).unwrap(),
-    )
-    .await
-    .unwrap();
+    let mut wire =
+        crate::wire::Wire::connect_plain("127.0.0.1", port, tls::client_config(None).unwrap())
+            .await
+            .unwrap();
     assert_eq!(wire.read_line().await.unwrap().len(), 64 * 1024);
     let error = wire.read_line().await.unwrap_err();
     assert!(error.to_string().contains("exceeds"), "{error}");
@@ -1018,17 +1010,17 @@ async fn wire_read_exact_enforces_the_literal_bound() {
         // then exactly 16MiB, then a short read whose peer closes.
         socket.write_all(&vec![b'x'; 20_000]).await.unwrap();
         socket.write_all(&vec![b'y'; 1_100_000]).await.unwrap();
-        socket.write_all(&vec![b'z'; 16 * 1024 * 1024]).await.unwrap();
+        socket
+            .write_all(&vec![b'z'; 16 * 1024 * 1024])
+            .await
+            .unwrap();
         socket.write_all(&[b'w'; 10]).await.unwrap();
         socket.shutdown().await.unwrap();
     });
-    let mut wire = crate::wire::Wire::connect_plain(
-        "127.0.0.1",
-        port,
-        tls::client_config(None).unwrap(),
-    )
-    .await
-    .unwrap();
+    let mut wire =
+        crate::wire::Wire::connect_plain("127.0.0.1", port, tls::client_config(None).unwrap())
+            .await
+            .unwrap();
     assert_eq!(wire.read_exact(20_000).await.unwrap().len(), 20_000);
     assert_eq!(wire.read_exact(1_100_000).await.unwrap().len(), 1_100_000);
     assert_eq!(
@@ -1097,7 +1089,11 @@ async fn imap_greeting_variants_drive_connection_classification() {
         Err(crate::error::MailError::Protocol)
     ));
     fixture.set_imap_greeting(None);
-    assert!(imap::verify(&settings, PASSWORD, &tls, &cancel).await.is_ok());
+    assert!(
+        imap::verify(&settings, PASSWORD, &tls, &cancel)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -1115,7 +1111,11 @@ async fn imap_starttls_requires_the_capability() {
         Err(crate::error::MailError::Protocol)
     ));
     fixture.set_imap_caps_no_starttls(false);
-    assert!(imap::verify(&settings, PASSWORD, &tls, &cancel).await.is_ok());
+    assert!(
+        imap::verify(&settings, PASSWORD, &tls, &cancel)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -1167,13 +1167,17 @@ async fn smtp_login_path_and_utf8_envelope_are_observable() {
     // LOGIN-only advertisement forces the AUTH LOGIN exchange.
     fixture.set_smtp_auth_list("LOGIN");
     assert_eq!(fixture.smtp_login_attempts(), 0);
-    smtp::verify(&settings, PASSWORD, &tls, &cancel).await.unwrap();
+    smtp::verify(&settings, PASSWORD, &tls, &cancel)
+        .await
+        .unwrap();
     assert_eq!(fixture.smtp_login_attempts(), 1);
 
     // A 504 on AUTH PLAIN falls back to AUTH LOGIN.
     fixture.set_smtp_auth_list("PLAIN LOGIN");
     fixture.set_smtp_plain_504(true);
-    smtp::verify(&settings, PASSWORD, &tls, &cancel).await.unwrap();
+    smtp::verify(&settings, PASSWORD, &tls, &cancel)
+        .await
+        .unwrap();
     assert_eq!(fixture.smtp_login_attempts(), 2);
     fixture.set_smtp_plain_504(false);
 

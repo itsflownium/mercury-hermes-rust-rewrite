@@ -68,6 +68,9 @@ pub(super) struct State {
     pub imap_caps_no_starttls: bool,
     pub imap_select_fail: bool,
     pub imap_search_zero: bool,
+    pub imap_refuse: bool,
+    pub imap_sent_select_fail: bool,
+    pub smtp_quits: u32,
 }
 
 pub(super) struct Fixture {
@@ -251,6 +254,9 @@ impl Fixture {
                     let acceptor = acceptor.clone();
                     let state = state.clone();
                     tokio::spawn(async move {
+                        if lock(&state).imap_refuse {
+                            return;
+                        }
                         let stream = if imap_starttls {
                             ServerStream::Plain(stream)
                         } else {
@@ -440,6 +446,22 @@ impl Fixture {
     pub(super) fn set_imap_search_zero(&self, enabled: bool) {
         lock(&self.state).imap_search_zero = enabled;
     }
+
+    pub(super) fn set_imap_refuse(&self, enabled: bool) {
+        lock(&self.state).imap_refuse = enabled;
+    }
+
+    pub(super) fn set_imap_sent_select_fail(&self, enabled: bool) {
+        lock(&self.state).imap_sent_select_fail = enabled;
+    }
+
+    pub(super) fn set_sent(&self, messages: Vec<Vec<u8>>) {
+        lock(&self.state).sent = messages;
+    }
+
+    pub(super) fn smtp_quits(&self) -> u32 {
+        lock(&self.state).smtp_quits
+    }
 }
 
 pub(super) fn raw_mail(
@@ -581,6 +603,12 @@ async fn serve_imap(
                 .trim_matches('"')
                 .to_owned();
             selected_sent = mailbox.eq_ignore_ascii_case("Sent");
+            if selected_sent && lock(&state).imap_sent_select_fail {
+                let _ = conn
+                    .write(format!("{tag} BAD SELECT failed\r\n").as_bytes())
+                    .await;
+                continue;
+            }
             let response = {
                 let state = lock(&state);
                 if selected_sent {
@@ -712,6 +740,7 @@ async fn serve_smtp(
                 return;
             }
         } else if upper == "QUIT" {
+            lock(&state).smtp_quits += 1;
             let _ = conn.write(b"221 bye\r\n").await;
             return;
         } else {

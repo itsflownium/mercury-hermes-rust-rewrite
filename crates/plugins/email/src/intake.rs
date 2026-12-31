@@ -98,7 +98,7 @@ pub(crate) async fn serve(
     }
 }
 
-fn set_ready(connection: &Connection, ready: bool) {
+pub(crate) fn set_ready(connection: &Connection, ready: bool) {
     set_status(connection, |status| {
         status.insert("ready".into(), json!(ready));
         if !ready {
@@ -122,7 +122,7 @@ async fn open_session(
     Ok((imap, info))
 }
 
-fn prepare_mailbox(
+pub(crate) fn prepare_mailbox(
     connection: &Connection,
     ingress: &Ingress,
     info: &MailboxInfo,
@@ -514,9 +514,11 @@ async fn handle_message(
             Err(GatewayError::StaleConnection) => return Err(PollError::Stopped),
             Err(_) => return Err(PollError::Transient),
         };
+        // `Invalid` is unreachable here: every field the router validates is
+        // already normalized or synthesized by intake, so unauthorized senders
+        // can only be Forbidden.
         let state_name = match receipt.as_ref().map(|receipt| receipt.disposition) {
             Some(mercury_gateway_core::messaging::Disposition::Forbidden) => "forbidden",
-            Some(mercury_gateway_core::messaging::Disposition::Invalid) => "invalid",
             _ => "refused",
         };
         let record = MessageRecord {
@@ -934,10 +936,7 @@ fn reference_chain(headers: &mime::Headers) -> Vec<String> {
             }
         }
     }
-    if out.len() > 24 {
-        let skip = out.len() - 24;
-        out.drain(..skip);
-    }
+    out.drain(..out.len().saturating_sub(24));
     out
 }
 
@@ -983,7 +982,7 @@ async fn build_body(
     if let Some(command) = parse_command(trimmed) {
         return Ok((command, false));
     }
-    let context = !subject.is_empty() || !lookup.is_empty() || !refs.is_empty();
+    let context = !(subject.is_empty() && lookup.is_empty() && refs.is_empty());
     let mut text = String::new();
     if context {
         text.push_str("[Email]\n");
@@ -1077,9 +1076,7 @@ fn parse_command(text: &str) -> Option<InboundBody> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mercury_gateway_core::messaging::{
-        MuteChange, SpokenReplyChange, SpokenReplyMode,
-    };
+    use mercury_gateway_core::messaging::{MuteChange, SpokenReplyChange, SpokenReplyMode};
 
     fn parsed_headers(raw: &str) -> mime::Headers {
         mime::Headers::parse(format!("{raw}\r\n\r\n").as_bytes()).unwrap()
@@ -1088,20 +1085,38 @@ mod tests {
     #[test]
     fn parse_command_recognizes_every_command() {
         let body = |text: &str| parse_command(text);
-        assert!(matches!(body("/status"), Some(InboundBody::Command(Command::Status))));
-        assert!(matches!(body("/queue"), Some(InboundBody::Command(Command::Queue))));
-        assert!(matches!(body("/history"), Some(InboundBody::Command(Command::History))));
+        assert!(matches!(
+            body("/status"),
+            Some(InboundBody::Command(Command::Status))
+        ));
+        assert!(matches!(
+            body("/queue"),
+            Some(InboundBody::Command(Command::Queue))
+        ));
+        assert!(matches!(
+            body("/history"),
+            Some(InboundBody::Command(Command::History))
+        ));
         assert!(matches!(
             body("/cpa run it"),
             Some(InboundBody::Command(Command::Cpa { ref args, private: false })) if args == "run it"
         ));
-        assert!(matches!(body("/new"), Some(InboundBody::Command(Command::Reset))));
-        assert!(matches!(body("/reset"), Some(InboundBody::Command(Command::Reset))));
+        assert!(matches!(
+            body("/new"),
+            Some(InboundBody::Command(Command::Reset))
+        ));
+        assert!(matches!(
+            body("/reset"),
+            Some(InboundBody::Command(Command::Reset))
+        ));
         assert!(matches!(
             body("/model fast"),
             Some(InboundBody::Command(Command::ChannelModel { ref args })) if args == "fast"
         ));
-        assert!(matches!(body("/sethome"), Some(InboundBody::Command(Command::SetHome))));
+        assert!(matches!(
+            body("/sethome"),
+            Some(InboundBody::Command(Command::SetHome))
+        ));
         assert!(matches!(
             body("/bg do it"),
             Some(InboundBody::Command(Command::Background { ref text })) if text == "do it"
@@ -1115,11 +1130,15 @@ mod tests {
         assert!(body("/skill onlyone").is_none());
         assert!(matches!(
             body("/mute"),
-            Some(InboundBody::Command(Command::Mute { change: MuteChange::Toggle }))
+            Some(InboundBody::Command(Command::Mute {
+                change: MuteChange::Toggle
+            }))
         ));
         assert!(matches!(
             body("/mute on"),
-            Some(InboundBody::Command(Command::Mute { change: MuteChange::Indefinite }))
+            Some(InboundBody::Command(Command::Mute {
+                change: MuteChange::Indefinite
+            }))
         ));
         for (arg, expected) in [
             ("on", SpokenReplyChange::Set(SpokenReplyMode::Always)),
@@ -1247,7 +1266,10 @@ mod tests {
         append_reference(&mut chain, "a");
         assert_eq!(chain, vec!["a".to_string(), "b".to_string()]);
         append_reference(&mut chain, "c");
-        assert_eq!(chain, vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+        assert_eq!(
+            chain,
+            vec!["a".to_string(), "b".to_string(), "c".to_string()]
+        );
         let mut chain: Vec<String> = (0..24).map(|i| format!("r{i}")).collect();
         append_reference(&mut chain, "new");
         assert_eq!(chain.len(), 24);
@@ -1268,7 +1290,10 @@ mod tests {
     #[test]
     fn mime_reason_maps_every_error_kind() {
         assert_eq!(mime_reason(&MimeError::Malformed("x")), "malformed_mime");
-        assert_eq!(mime_reason(&MimeError::Unsupported("x")), "unsupported_mime");
+        assert_eq!(
+            mime_reason(&MimeError::Unsupported("x")),
+            "unsupported_mime"
+        );
         assert_eq!(mime_reason(&MimeError::TooLarge("x")), "mime_too_large");
     }
 

@@ -433,10 +433,7 @@ mod tests {
             _ => panic!("expected temporary outcome"),
         }
         // The last line wins and is truncated at 160 chars.
-        let outcome = classify_envelope(
-            451,
-            &["first".to_string(), "x".repeat(200)],
-        );
+        let outcome = classify_envelope(451, &["first".to_string(), "x".repeat(200)]);
         match outcome {
             SendOutcome::Temporary { reason, .. } => assert_eq!(reason.len(), 160),
             _ => panic!("expected temporary outcome"),
@@ -446,7 +443,10 @@ mod tests {
     #[test]
     fn dot_stuff_escapes_leading_dots_and_terminates() {
         assert_eq!(dot_stuff(b"plain"), b"plain\r\n.\r\n");
-        assert_eq!(dot_stuff(b".start\n.mid\nend"), b"..start\n..mid\nend\r\n.\r\n");
+        assert_eq!(
+            dot_stuff(b".start\n.mid\nend"),
+            b"..start\n..mid\nend\r\n.\r\n"
+        );
         assert_eq!(dot_stuff(b"ends\n"), b"ends\n\r\n.\r\n");
         // A dot only doubles at a line start.
         assert_eq!(dot_stuff(b"a.b\nc.d"), b"a.b\nc.d\r\n.\r\n");
@@ -459,18 +459,12 @@ mod protocol_tests {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
 
-    async fn scripted_client(
-        auth: &[&str],
-    ) -> (SmtpClient, TcpListener) {
+    async fn scripted_client(auth: &[&str]) -> (SmtpClient, TcpListener) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let wire = Wire::connect_plain(
-            "127.0.0.1",
-            port,
-            crate::tls::client_config(None).unwrap(),
-        )
-        .await
-        .unwrap();
+        let wire = Wire::connect_plain("127.0.0.1", port, crate::tls::client_config(None).unwrap())
+            .await
+            .unwrap();
         let client = SmtpClient {
             wire,
             cancel: CancellationToken::new(),

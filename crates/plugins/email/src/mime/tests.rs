@@ -164,7 +164,7 @@ fn html_only_input_is_reduced_to_inert_text() {
     let mut context = Context {
         limits: &MimeLimits::default(),
         parts: 0,
-        };
+    };
     let part = parse_part(&headers, body, 0, &mut context).unwrap();
     assert!(part.plain.is_empty());
     let text = part.html.join("\n");
@@ -219,16 +219,10 @@ fn header_parser_enforces_size_count_and_name_limits() {
     // Valid name characters.
     assert!(Headers::parse(b"X_A-9: v\r\n\r\n").is_ok());
     // Duplicate identity headers fail.
-    assert!(
-        Headers::parse(b"From: a@b.test\r\nFrom: c@d.test\r\n\r\n").is_err()
-    );
-    assert!(
-        Headers::parse(b"Message-ID: <a@b>\r\nMessage-ID: <c@d>\r\n\r\n").is_err()
-    );
+    assert!(Headers::parse(b"From: a@b.test\r\nFrom: c@d.test\r\n\r\n").is_err());
+    assert!(Headers::parse(b"Message-ID: <a@b>\r\nMessage-ID: <c@d>\r\n\r\n").is_err());
     // A duplicate *other* header is fine.
-    assert!(
-        Headers::parse(b"X-A: 1\r\nX-A: 2\r\n\r\n").is_ok()
-    );
+    assert!(Headers::parse(b"X-A: 1\r\nX-A: 2\r\n\r\n").is_ok());
     // Continuation folds into the previous value.
     let folded = Headers::parse(b"A: v\r\n\tmore v\r\n\r\n").unwrap();
     assert_eq!(folded.first("a"), Some("v more v"));
@@ -327,13 +321,7 @@ fn normalize_address_enforces_all_shape_rules() {
     ] {
         assert_eq!(normalize_address(bad), None, "{bad}");
     }
-    for good in [
-        "a@c-d.e",
-        "a@c_d.e",
-        "a@c.d.e",
-        "UP@DOM.T",
-        " a@c.d ",
-    ] {
+    for good in ["a@c-d.e", "a@c_d.e", "a@c.d.e", "UP@DOM.T", " a@c.d "] {
         assert!(normalize_address(good).is_some(), "{good}");
     }
     assert_eq!(normalize_address("UP@DOM.T"), Some("up@dom.t".into()));
@@ -364,10 +352,7 @@ fn filter_reason_flags_each_list_marker_independently() {
         filter_reason(&parse("From: a@b.t\r\nX-Autorespond: y"), "bot@b.t"),
         Some("automated")
     );
-    assert_eq!(
-        filter_reason(&parse("From: a@b.t"), "bot@b.t"),
-        None
-    );
+    assert_eq!(filter_reason(&parse("From: a@b.t"), "bot@b.t"), None);
 }
 
 #[test]
@@ -460,7 +445,7 @@ fn parse_part_classifies_text_and_attachment_parts() {
         let mut context = Context {
             limits: &MimeLimits::default(),
             parts: 0,
-                };
+        };
         parse_part(&headers, body, 0, &mut context)
     };
     // Unknown text/* subtypes are attachments, not text.
@@ -468,8 +453,7 @@ fn parse_part_classifies_text_and_attachment_parts() {
     assert_eq!(part.attachments.len(), 1);
     assert!(part.plain.is_empty() && part.html.is_empty());
     // Inline disposition does not force attachment handling.
-    let part =
-        parse(b"Content-Type: text/plain\r\nContent-Disposition: inline\r\n\r\nhi").unwrap();
+    let part = parse(b"Content-Type: text/plain\r\nContent-Disposition: inline\r\n\r\nhi").unwrap();
     assert_eq!(part.plain, vec!["hi".to_string()]);
     // A filename or attachment disposition forces attachment handling.
     for raw in [
@@ -480,10 +464,9 @@ fn parse_part_classifies_text_and_attachment_parts() {
         assert_eq!(part.attachments.len(), 1, "{raw:?}");
     }
     // skip_attachments discards attachments entirely.
-    let (section, body) = split_message(
-        b"Content-Type: text/plain\r\nContent-Disposition: attachment\r\n\r\nhi",
-    )
-    .unwrap();
+    let (section, body) =
+        split_message(b"Content-Type: text/plain\r\nContent-Disposition: attachment\r\n\r\nhi")
+            .unwrap();
     let headers = Headers::parse(section).unwrap();
     let limits = MimeLimits {
         skip_attachments: true,
@@ -492,7 +475,7 @@ fn parse_part_classifies_text_and_attachment_parts() {
     let mut context = Context {
         limits: &limits,
         parts: 0,
-        };
+    };
     let part = parse_part(&headers, body, 0, &mut context).unwrap();
     assert!(part.attachments.is_empty() && part.plain.is_empty());
 }
@@ -502,10 +485,9 @@ fn multipart_parsing_enforces_depth_boundary_and_alternative_choice() {
     // Depth boundary: 8 levels of nesting parse, 9 fail.
     let mut raw = b"A: 1\r\n\r\nleaf".to_vec();
     for level in 0..9 {
-        let mut next = format!(
-            "Content-Type: multipart/mixed; boundary=\"B{level}\"\r\n\r\n--B{level}\r\n"
-        )
-        .into_bytes();
+        let mut next =
+            format!("Content-Type: multipart/mixed; boundary=\"B{level}\"\r\n\r\n--B{level}\r\n")
+                .into_bytes();
         next.extend_from_slice(&raw);
         next.extend_from_slice(format!("\r\n--B{level}--\r\n").as_bytes());
         raw = next;
@@ -526,10 +508,7 @@ fn multipart_parsing_enforces_depth_boundary_and_alternative_choice() {
         if depth <= 8 {
             assert!(result.is_ok(), "depth {depth}");
         } else {
-            assert!(matches!(
-                result,
-                Err(MimeError::TooLarge("mime nesting"))
-            ));
+            assert!(matches!(result, Err(MimeError::TooLarge("mime nesting"))));
         }
     }
 
@@ -545,17 +524,21 @@ fn multipart_parsing_enforces_depth_boundary_and_alternative_choice() {
     );
     assert!(parse_mail(over.as_bytes(), &MimeLimits::default()).is_err());
     // Missing boundary parameter.
-    assert!(parse_mail(
-        b"Content-Type: multipart/mixed\r\n\r\n--B\r\n\r\n",
-        &MimeLimits::default()
-    )
-    .is_err());
+    assert!(
+        parse_mail(
+            b"Content-Type: multipart/mixed\r\n\r\n--B\r\n\r\n",
+            &MimeLimits::default()
+        )
+        .is_err()
+    );
     // Missing boundary in the body.
-    assert!(parse_mail(
-        b"Content-Type: multipart/mixed; boundary=\"Z\"\r\n\r\nno markers",
-        &MimeLimits::default()
-    )
-    .is_err());
+    assert!(
+        parse_mail(
+            b"Content-Type: multipart/mixed; boundary=\"Z\"\r\n\r\nno markers",
+            &MimeLimits::default()
+        )
+        .is_err()
+    );
 
     // Part count boundary.
     let mut many = b"Content-Type: multipart/mixed; boundary=\"B\"\r\n\r\n".to_vec();
@@ -623,12 +606,10 @@ fn split_multipart_handles_line_endings_and_edges() {
     assert_eq!(parts[0], b"A: 1\r\n\r\nt1");
     assert_eq!(parts[1], b"A: 2\n\nt2");
     // Boundary lines with trailing whitespace still count.
-    let parts =
-        split_multipart(b"--B \t\r\nA: 1\r\n\r\nx\r\n--B--\r\n", "B").unwrap();
+    let parts = split_multipart(b"--B \t\r\nA: 1\r\n\r\nx\r\n--B--\r\n", "B").unwrap();
     assert_eq!(parts.len(), 1);
     // An empty part is skipped.
-    let parts =
-        split_multipart(b"--B\r\n\r\n--B\r\nA: 1\r\n\r\nx\r\n--B--\r\n", "B").unwrap();
+    let parts = split_multipart(b"--B\r\n\r\n--B\r\nA: 1\r\n\r\nx\r\n--B--\r\n", "B").unwrap();
     assert_eq!(parts.len(), 1);
     // No boundary at all errors.
     assert!(split_multipart(b"nothing", "B").is_err());
@@ -654,9 +635,7 @@ fn transfer_decoding_covers_base64_qp_and_plain() {
         decode_transfer(b"QUJDQUJDQUJDQUJDA", "base64", 4),
         Err(MimeError::TooLarge("base64 attachment"))
     ));
-    assert!(
-        decode_transfer(b"QUJD", "base64", 3).unwrap().len() == 3
-    );
+    assert!(decode_transfer(b"QUJD", "base64", 3).unwrap().len() == 3);
     assert!(matches!(
         decode_transfer(b"QUJD", "base64", 2),
         Err(MimeError::TooLarge("decoded attachment"))
@@ -711,7 +690,10 @@ fn hex_and_charset_helpers_cover_all_digits_and_charsets() {
 
 #[test]
 fn sanitize_filename_strips_traversal_and_specials() {
-    assert_eq!(sanitize_filename(Some("a:b.txt"), 1, "application", "octet-stream"), "a_b.txt");
+    assert_eq!(
+        sanitize_filename(Some("a:b.txt"), 1, "application", "octet-stream"),
+        "a_b.txt"
+    );
     assert_eq!(
         sanitize_filename(Some("../x/y.pdf"), 2, "application", "pdf"),
         "y.pdf"
@@ -830,7 +812,10 @@ fn fold_wraps_long_header_lines_at_word_boundaries() {
 fn format_address_encodes_special_display_names() {
     assert_eq!(format_address(None, "a@b.t").unwrap(), "<a@b.t>");
     assert_eq!(format_address(Some(""), "a@b.t").unwrap(), "<a@b.t>");
-    assert_eq!(format_address(Some("Alice"), "a@b.t").unwrap(), "Alice <a@b.t>");
+    assert_eq!(
+        format_address(Some("Alice"), "a@b.t").unwrap(),
+        "Alice <a@b.t>"
+    );
     assert!(format_address(Some("a\tb"), "a@b.t").is_err());
     let encoded = format_address(Some("Doe, John"), "a@b.t").unwrap();
     assert_eq!(encoded, "\"Doe, John\" <a@b.t>");
@@ -883,9 +868,7 @@ fn build_reply_validates_every_header_field() {
     assert!(build_reply(&long, "text", &[]).is_ok());
     // Reply text bound.
     assert!(build_reply(&meta("id"), &"x".repeat(64 * 1024), &[]).is_ok());
-    assert!(
-        build_reply(&meta("id"), &"x".repeat(64 * 1024 + 1), &[]).is_err()
-    );
+    assert!(build_reply(&meta("id"), &"x".repeat(64 * 1024 + 1), &[]).is_err());
     // Attachment count bound.
     let attachments = |count: usize| {
         (0..count)
@@ -952,4 +935,87 @@ fn build_reply_validates_every_header_field() {
     assert!(text.contains("multipart/mixed"));
     assert!(text.contains("filename=\"f.txt\""));
     assert!(text.contains("Content-Type: text/plain; charset=utf-8; name=\"f.txt\""));
+}
+
+// --- Mutation-coverage boundary tests ----------------------------------------
+
+fn multipart_mail(parts: usize) -> Vec<u8> {
+    let mut raw = b"Content-Type: multipart/mixed; boundary=\"B\"\r\n\r\n".to_vec();
+    for index in 0..parts {
+        raw.extend_from_slice(
+            format!("--B\r\nContent-Type: text/plain\r\n\r\npart {index}\r\n").as_bytes(),
+        );
+    }
+    raw.extend_from_slice(b"--B--\r\n");
+    raw
+}
+
+/// mime.rs:598 — `context.parts > max_parts`: exactly the limit parses.
+#[test]
+fn parse_multipart_part_count_boundary() {
+    let limits = MimeLimits {
+        max_parts: 2,
+        ..MimeLimits::default()
+    };
+    assert!(parse_mail(&multipart_mail(2), &limits).is_ok());
+    assert!(parse_mail(&multipart_mail(3), &limits).is_err());
+}
+
+/// mime.rs:786 — a part terminated by a bare LF keeps its last content byte.
+#[test]
+fn split_multipart_lf_only_part_keeps_last_byte() {
+    let body = b"--B\r\nh1: v\r\n\r\nab\n--B--\r\n";
+    let parts = split_multipart(body, "B").unwrap();
+    assert_eq!(parts, vec![b"h1: v\r\n\r\nab".as_slice()]);
+}
+
+/// mime.rs:844,863 — a trailing partial escape stays literal and output at
+/// exactly the limit is accepted.
+#[test]
+fn decode_quoted_printable_truncated_escape_and_limit() {
+    assert_eq!(decode_quoted_printable(b"x=4", 16).unwrap(), b"x=4");
+    assert_eq!(decode_quoted_printable(b"x=\r", 16).unwrap(), b"x=\r");
+    assert_eq!(decode_quoted_printable(b"abc", 3).unwrap(), b"abc");
+    assert!(decode_quoted_printable(b"abcd", 3).is_err());
+}
+
+/// mime.rs:934 — dot-only filenames fall back to the extension-derived name.
+#[test]
+fn sanitize_filename_rejects_dot_names() {
+    assert_eq!(
+        sanitize_filename(Some("."), 0, "application", "octet-stream"),
+        "attachment-0.bin"
+    );
+    assert_eq!(
+        sanitize_filename(Some(".."), 1, "application", "octet-stream"),
+        "attachment-1.bin"
+    );
+    assert_eq!(
+        sanitize_filename(Some("report.txt"), 0, "image", "png"),
+        "report.txt"
+    );
+    assert_eq!(
+        sanitize_filename(Some("a/b/c.txt"), 3, "text", "plain"),
+        "c.txt"
+    );
+}
+
+/// mime.rs:1184,1188 — folded line length bookkeeping at the fold boundary.
+#[test]
+fn fold_resets_and_accumulates_line_lengths() {
+    // "de" lands exactly on the limit under the original accounting.
+    assert_eq!(fold("ab c de", 6), "ab c\r\n de");
+    // After a fold the running length restarts at `1 + word.len()`.
+    assert_eq!(fold("ab cd efg hi", 6), "ab cd\r\n efg\r\n hi");
+}
+
+/// mime.rs:153 — a backslash is the only escape inside quotes; every other
+/// character must leave `escaped` clear so the next `"` still unquotes.
+#[test]
+fn strip_comments_only_treats_backslash_as_escape() {
+    assert_eq!(strip_comments("plain value"), "plain value");
+    assert_eq!(strip_comments("a (c) b"), "a  b");
+    // If `ch != '\'` set `escaped`, the closing quote would be swallowed and
+    // the following comment would never be stripped.
+    assert_eq!(strip_comments("\"v\" (note) x"), "\"v\"  x");
 }

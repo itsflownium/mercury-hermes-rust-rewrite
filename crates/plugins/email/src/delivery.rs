@@ -13,7 +13,7 @@ use mercury_gateway_core::messaging::{
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-const MAX_REPLY_TEXT: usize = 64 * 1024;
+const MAX_REPLY_TEXT: usize = 65536;
 const MAX_ATTACHMENTS: usize = 8;
 
 fn validate_recipient(
@@ -175,10 +175,7 @@ fn build_outbox(
     {
         references.push(anchor.clone());
     }
-    if references.len() > 24 {
-        let skip = references.len() - 24;
-        references.drain(..skip);
-    }
+    references.drain(..references.len().saturating_sub(24));
     let message_id = stable_message_id(connection, &intent.id, part);
     Ok(OutboxRow {
         message_id,
@@ -439,10 +436,7 @@ fn record_outbound(
     if !references.iter().any(|id| id == &row.message_id) {
         references.push(row.message_id.clone());
     }
-    if references.len() > 24 {
-        let skip = references.len() - 24;
-        references.drain(..skip);
-    }
+    references.drain(..references.len().saturating_sub(24));
     let thread_key = match &room.thread {
         Some(key) if !key.is_empty() => key.clone(),
         _ => crate::intake::thread_key(
@@ -640,7 +634,10 @@ mod tests {
             allow_persistent: true,
             deny_only: true,
         };
-        assert_eq!(render_prompt(&deny_only), "hidden\n\nReply with one of: deny");
+        assert_eq!(
+            render_prompt(&deny_only),
+            "hidden\n\nReply with one of: deny"
+        );
         let clarify = Prompt::Clarification {
             question: "which?".into(),
             choices: vec!["a".into(), "b".into()],
@@ -668,7 +665,10 @@ mod tests {
                 args: "s".into(),
             },
         ];
-        assert_eq!(render_model_menu("pick:", &buttons), "pick:\n\n1. fast\n2. smart\n");
+        assert_eq!(
+            render_model_menu("pick:", &buttons),
+            "pick:\n\n1. fast\n2. smart\n"
+        );
         assert_eq!(render_model_menu("pick:", &[]), "pick:");
     }
 

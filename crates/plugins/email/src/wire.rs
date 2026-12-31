@@ -91,7 +91,7 @@ impl Wire {
             buf: Vec::new(),
             host: host.to_owned(),
             tls,
-            max_line: 64 * 1024,
+            max_line: 65536,
         })
     }
 

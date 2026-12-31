@@ -62,3 +62,4 @@ pub(super) fn install_email_package(root: &Path) {
     )
     .unwrap();
 }
+mod kills;
