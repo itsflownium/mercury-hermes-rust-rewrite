@@ -1616,3 +1616,74 @@ async fn singular_newchatitem_frames_deliver() {
     );
     gateway.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn batched_completions_mark_every_transfer_completed() {
+    let root = tempfile::tempdir().unwrap();
+    let exchange = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start().await;
+    let model = Model::new().await.with_stock_adapter(crate::STOCK_ADAPTER);
+    let gateway = model.gateway(root.path(), vec![]).await;
+    let settings = settings_for(&fixture, Some(exchange.path()), &["1"], &[]);
+    enroll(&gateway, &fixture, "simplex-batch", settings).await;
+
+    std::fs::write(exchange.path().join("a.bin"), vec![b'a'; 4]).unwrap();
+    std::fs::write(exchange.path().join("b.bin"), vec![b'b'; 4]).unwrap();
+    for (item_id, file_id, name) in [(30_i64, 70_i64, "a.bin"), (31, 71, "b.bin")] {
+        fixture.emit_item(direct_item(
+            1,
+            item_id,
+            "",
+            Some(file_info(file_id, name, 4, "rcvInvitation", None)),
+            None,
+        ));
+    }
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !(fixture.receives().contains(&70) && fixture.receives().contains(&71)) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Both deferred items complete in the same burst; the engine may coalesce
+    // the second completion into the first delivery.
+    for (item_id, file_id, name) in [(30_i64, 70_i64, "a.bin"), (31, 71, "b.bin")] {
+        fixture.emit_item(direct_item(
+            1,
+            item_id,
+            "",
+            Some(file_info(file_id, name, 4, "rcvComplete", Some(name))),
+            None,
+        ));
+    }
+    let db = mercury_engine::db::open_current_read_only(root.path())
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let rows: Vec<String> = db
+                .prepare("SELECT state FROM messaging_simplex_transfers ORDER BY file_id")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            if rows.len() == 2 && rows.iter().all(|state| state == "completed") {
+                break;
+            }
+            if rows.len() == 2
+                && rows
+                    .iter()
+                    .all(|state| state != "requested" && state != "pending" && state != "receiving")
+            {
+                panic!("transfers settled without completing: {rows:?}");
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .expect("both transfers complete");
+    drop(db);
+    gateway.shutdown().await.unwrap();
+}

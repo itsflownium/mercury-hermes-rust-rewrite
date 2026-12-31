@@ -469,9 +469,10 @@ pub(super) async fn complete_transfer(
                 &binding.tag,
                 &transfer.room,
                 transfer.file_id,
-                if receipt.disposition == Disposition::Accepted
-                    || receipt.disposition == Disposition::Coalesced
-                {
+                if matches!(
+                    receipt.disposition,
+                    Disposition::Accepted | Disposition::Coalesced
+                ) {
                     "completed"
                 } else {
                     "failed"
