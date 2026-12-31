@@ -444,4 +444,64 @@ mod tests {
         assert!(!levels.can_send("@bot:example.org", "m.room.encrypted"));
         assert!(!levels.can_send("@alice:example.org", "m.room.encrypted"));
     }
+
+    #[test]
+    fn event_accessors_report_only_present_and_valid_fields() {
+        let bare = json!({"type": "m.room.message"});
+        assert_eq!(event_id(&bare), None);
+        assert_eq!(event_id(&json!({"event_id": ""})), None);
+        assert_eq!(event_id(&json!({"event_id": "$e9"})), Some("$e9"));
+        assert_eq!(sender(&bare), None);
+        assert_eq!(sender(&json!({"sender": ""})), None);
+        assert_eq!(sender(&json!({"sender": "@a:b"})), Some("@a:b"));
+        assert_eq!(origin_server_ts(&bare), None);
+        assert_eq!(origin_server_ts(&json!({"origin_server_ts": 42})), Some(42));
+        assert_eq!(event_room_id(&bare), None);
+        assert_eq!(event_room_id(&json!({"room_id": "!r:s"})), Some("!r:s"));
+        assert!(!is_redacted(&bare));
+        assert!(!is_redacted(&json!({"unsigned": {"redacted_because": "x"}})));
+        assert!(is_redacted(&json!({"unsigned": {"redacted_because": {}}})));
+
+        let relation_event = json!({
+            "content": {"m.relates_to": {"rel_type": "m.replace", "event_id": ""}}
+        });
+        assert!(relation(content(&relation_event)).unwrap().event_id.is_none());
+        assert!(is_annotation(&json!({
+            "content": {"m.relates_to": {"rel_type": "m.annotation", "event_id": "$a"}}
+        })));
+        assert!(!is_annotation(&json!({
+            "content": {"m.relates_to": {"rel_type": "m.replace", "event_id": "$a"}}
+        })));
+        assert!(!mentions_bot(&json!({"m.mentions": {"user_ids": ["@a:b"]}}), "@bot:s"));
+        assert!(mentions_bot(&json!({"m.mentions": {"user_ids": ["@bot:s"]}}), "@bot:s"));
+
+        let member = json!({"type": "m.room.member", "state_key": "@b:s",
+            "content": {"membership": "join", "is_direct": true}});
+        assert_eq!(member_membership(&member), Some("join"));
+        assert_eq!(member_membership(&json!({"type": "m.room.message"})), None);
+        assert!(member_is_direct(&member));
+        assert!(!member_is_direct(&json!({"content": {}})));
+        assert_eq!(member_user_id(&member), Some("@b:s"));
+        assert_eq!(member_user_id(&json!({"state_key": "bad"})), None);
+
+        let enc = json!({"type": "m.room.encryption", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+        assert_eq!(encryption_algorithm(&enc), Some("m.megolm.v1.aes-sha2"));
+        assert_eq!(encryption_algorithm(&json!({"type": "m.room.member"})), None);
+
+        let direct = json!({
+            "@a:s": ["!r1:s", "bad room", "!r2:s"],
+            "bad user": ["!r3:s"],
+            "@b:s": []
+        });
+        let rooms = direct_rooms(&direct);
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(
+            rooms["@a:s"],
+            BTreeSet::from_iter(["!r1:s".to_owned(), "!r2:s".to_owned()])
+        );
+
+        let wrong_type = json!({"msgtype": "m.custom", "body": "x"});
+        assert!(message_content(&wrong_type).is_none());
+        assert!(message_content(&json!({"body": "x"})).is_none());
+    }
 }
