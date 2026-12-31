@@ -142,7 +142,13 @@ fn connection_evidence_is_scoped_and_expires() {
     lock(&c.shared).history_pending = true;
     handle_batch(&c, &parse_line("BATCH +id other #mercury").unwrap());
     assert!(lock(&c.shared).history.is_none());
-    handle_isupport(&c,&parse_line(":server 005 mercury CASEMAPPING=ascii CHANTYPES=! LINELEN=768 PREFIX=(v)+ :supported").unwrap());
+    handle_isupport(
+        &c,
+        &parse_line(
+            ":server 005 mercury CASEMAPPING=ascii CHANTYPES=! LINELEN=768 PREFIX=(v)+ :supported",
+        )
+        .unwrap(),
+    );
     {
         let state = lock(&c.shared);
         assert_eq!(state.line_limit, 768);
@@ -294,7 +300,6 @@ async fn cap_ls_waits_for_last_fragment_before_requesting_sasl() {
     assert!(sent.starts_with("CAP REQ :"), "{sent}");
     assert!(sent.split_whitespace().any(|cap| cap == "sasl"), "{sent}");
 }
-
 
 #[cfg(test)]
 #[tokio::test]

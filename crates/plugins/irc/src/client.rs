@@ -77,7 +77,7 @@ impl LineReader {
                 break;
             }
         }
-        while line.last() == Some(&b'\r') {
+        while let Some(&b'\r') = line.last() {
             line.pop();
         }
         String::from_utf8(line).map(Some).map_err(|_| ())
@@ -420,6 +420,30 @@ fn nickserv_requires_positive_confirmation_for_the_expected_account() {
         Ok(true)
     ));
     assert!(matches!(nickserv_verified("Welcome!", "Bob"), Ok(false)));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn send_line_writes_the_line_with_crlf() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let connect = tokio::spawn(async move { TcpStream::connect(addr).await.unwrap() });
+    let (mut server, _) = listener.accept().await.unwrap();
+    let client = connect.await.unwrap();
+    let stream: crate::BoxStream = Box::new(client);
+    let (read, mut write) = tokio::io::split(stream);
+    send_line(&mut write, "NICK mercury").await.unwrap();
+    drop(write);
+    drop(read);
+    let mut buf = vec![0u8; 14];
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::io::AsyncReadExt::read_exact(&mut server, &mut buf),
+    )
+    .await
+    .expect("send_line must write the framed line")
+    .unwrap();
+    assert_eq!(&buf, b"NICK mercury\r\n");
 }
 
 async fn identify(
@@ -1430,7 +1454,14 @@ async fn handle_privmsg(
         .filter(|value| valid_msgid(value))
         .map(str::to_owned);
     if case.eq(nick, &our_nick) {
-        record_self_echo(connection, line, target, text, msgid.as_deref(), supports_echo);
+        record_self_echo(
+            connection,
+            line,
+            target,
+            text,
+            msgid.as_deref(),
+            supports_echo,
+        );
         return Ok(());
     }
     // Replayed messages describe the sender at the time of the message.

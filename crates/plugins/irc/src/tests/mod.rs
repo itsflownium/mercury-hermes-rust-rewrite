@@ -547,7 +547,7 @@ async fn handle_connection(stream: BoxStream, state: Arc<Mutex<ServerState>>) {
                     let (case_mapping, notice) = {
                         let mut s = state.lock().unwrap();
                         s.registered_nick = Some(nick.clone());
-                        (s.case_mapping.clone(), s.early_notice.take())
+                        (s.case_mapping.clone(), s.early_notice.clone())
                     };
                     if let Some(notice) = notice {
                         let _ = send(&mut write, &notice).await;
@@ -1886,6 +1886,7 @@ fn identity_fences_and_irc_syntax() {
     let installation = Irc(c.clone()).verified_installation().unwrap();
     assert_eq!(installation.installation, "irc:127.0.0.1:6667");
     assert_eq!(irc::split_text("aébc", 3), vec!["aé", "bc"]);
+    assert_eq!(irc::split_text("xyz€w", 6), vec!["xyz€", "w"]);
     assert!(is_private_host("169.254.1.1"));
     assert!(is_private_host("0.0.0.0"));
     for host in ["::1", "[fd12::1]", "fc00::1", "fe80::1", "febf::1"] {

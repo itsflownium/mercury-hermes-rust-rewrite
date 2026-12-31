@@ -27,7 +27,6 @@ async fn quit_and_logout_invalidate_nick_identity_before_reuse() {
     gateway.shutdown().await.unwrap();
 }
 
-
 #[tokio::test]
 async fn whois_end_resolves_pending_probe() {
     let connection = test_connection(Default::default());
@@ -78,10 +77,7 @@ async fn registration_learns_isupport_before_nickserv_notice() {
         .await
         .unwrap();
     let status = wait_ready(&gateway, "irc-isup").await;
-    assert_eq!(
-        status["verification"]["irc-isup"]["casemapping"],
-        "ascii"
-    );
+    assert_eq!(status["verification"]["irc-isup"]["casemapping"], "ascii");
     assert!(
         fixture
             .state
@@ -108,9 +104,10 @@ async fn alt_nick_exhaustion_stops_the_connection() {
     settings["alt_nicks"] = json!(["mercury2"]);
     configure(&gateway, "irc-alts", settings).await;
     wait_status(&gateway, |status| {
-        status["connections"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["name"] == "irc-alts" && row["health"] == "configuration"))
+        status["connections"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["name"] == "irc-alts" && row["health"] == "configuration")
+        })
     })
     .await;
     assert!(
@@ -137,7 +134,11 @@ async fn account_lines_update_identity_and_reconnect_on_self_change() {
 
     fixture.push(":mercury!u@h ACCOUNT *");
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(fixture.connections(), 1, "clearing an unset account is a no-op");
+    assert_eq!(
+        fixture.connections(),
+        1,
+        "clearing an unset account is a no-op"
+    );
 
     fixture.push(":mercury!u@h ACCOUNT staff");
     fixture.wait_connections(2).await;
@@ -186,11 +187,26 @@ async fn error_and_auth_numerics_drive_reconnects() {
     fixture.push(":server ERROR :closing");
     fixture.wait_connections(2).await;
     wait_status(&gateway, |status| {
-        status["connections"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["name"] == "irc-err" && row["health"] == "credentials"))
+        status["connections"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["name"] == "irc-err" && row["health"] == "credentials")
+        })
     })
     .await;
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn session_auth_numerics_force_reconnect() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start(|_| {}).await;
+    let model = model().await;
+    let gateway = model.gateway(root.path(), vec![]).await;
+    configure(&gateway, "irc-authnum", plaintext_settings(fixture.port())).await;
+    wait_ready(&gateway, "irc-authnum").await;
+
+    fixture.push(":server 464 mercury :Password incorrect");
+    fixture.wait_connections(2).await;
     gateway.shutdown().await.unwrap();
 }
 
@@ -231,10 +247,7 @@ async fn rate_limit_numeric_defers_sends() {
     fixture.push(":server 439 mercury :Please wait");
     fixture.push("@account=alice;msgid=r1 :alice!u@h PRIVMSG mercury :later");
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(
-        fixture.sends().is_empty(),
-        "439 must defer outbound sends"
-    );
+    assert!(fixture.sends().is_empty(), "439 must defer outbound sends");
     let sends = wait_sends(&fixture, 1).await;
     assert_eq!(sends[0].text, "answer later");
     gateway.shutdown().await.unwrap();
@@ -252,8 +265,7 @@ async fn names_end_confirms_join_without_self_echo() {
     configure(&gateway, "irc-names", plaintext_settings(fixture.port())).await;
     let status = wait_ready(&gateway, "irc-names").await;
     assert_eq!(
-        status["verification"]["irc-names"]["channels"]["#mercury"],
-        true,
+        status["verification"]["irc-names"]["channels"]["#mercury"], true,
         "366 must confirm the join when the server skips the echo"
     );
     gateway.shutdown().await.unwrap();
@@ -303,12 +315,10 @@ async fn stop_and_steer_controls_dispatch() {
 
     fixture.push("@account=alice;msgid=steerg :alice!u@h PRIVMSG #mercury :mercury: /steer go");
     wait_status(&gateway, |status| {
-        status["input"]
-            .as_array()
-            .is_some_and(|rows| {
-                rows.iter()
-                    .any(|row| row["id"] == "irc:fixture:steerg" && row["reason"] == "applied")
-            })
+        status["input"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["id"] == "irc:fixture:steerg" && row["reason"] == "applied")
+        })
     })
     .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
