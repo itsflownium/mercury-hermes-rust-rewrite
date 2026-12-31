@@ -41,8 +41,11 @@ impl KeyType for KeyLen {
     }
 }
 
-pub fn derive_key(secret: &[u8], salt: &[u8], info: &[u8]) -> [u8; KEY_LEN] {
-    let salt = Salt::new(HKDF_SHA256, salt);
+/// Derives a fixture key with HKDF-SHA256.
+///
+/// `domain` is a public domain-separation label, never secret key material.
+pub fn derive_key(secret: &[u8], domain: &[u8], info: &[u8]) -> [u8; KEY_LEN] {
+    let salt = Salt::new(HKDF_SHA256, domain);
     let prk = salt.extract(secret);
     let mut key = [0u8; KEY_LEN];
     prk.expand(&[info], KeyLen)
@@ -80,8 +83,9 @@ pub fn derived_room_session(
     (key, session_id)
 }
 
+/// Fills a fresh buffer with OS randomness.
 pub fn random_bytes<const N: usize>() -> [u8; N] {
-    let mut bytes = [0u8; N];
+    let mut bytes = std::array::from_fn(|_| 0u8);
     SystemRandom::new().fill(&mut bytes).expect("OS randomness");
     bytes
 }
@@ -352,5 +356,57 @@ mod tests {
         };
         assert_eq!(device_fingerprint(&keys), device_fingerprint(&keys.clone()));
         assert_eq!(device_fingerprint(&keys).len(), 64);
+    }
+
+    #[test]
+    fn connection_and_room_keys_are_stable_and_domain_separated() {
+        let key = connection_key(
+            "token",
+            "https://matrix.example.org",
+            "@bot:example.org",
+            "DEV",
+        );
+        assert_eq!(
+            key,
+            connection_key(
+                "token",
+                "https://matrix.example.org",
+                "@bot:example.org",
+                "DEV"
+            )
+        );
+        assert_ne!(
+            key,
+            connection_key(
+                "token",
+                "https://other.example.org",
+                "@bot:example.org",
+                "DEV"
+            )
+        );
+        assert_ne!(
+            key,
+            connection_key(
+                "token",
+                "https://matrix.example.org",
+                "@other:example.org",
+                "DEV"
+            )
+        );
+        assert_ne!(
+            key,
+            connection_key(
+                "token",
+                "https://matrix.example.org",
+                "@bot:example.org",
+                "OTHER"
+            )
+        );
+        let (room, session) = derived_room_session(&key, "!room:example.org");
+        let (other_room, other_session) = derived_room_session(&key, "!other:example.org");
+        assert_ne!(room, other_room);
+        assert_ne!(session, other_session);
+        assert!(session.starts_with("fx-"));
+        assert_eq!(session, derived_room_session(&key, "!room:example.org").1);
     }
 }

@@ -253,27 +253,132 @@ fn room_state_retry(connection: &Connection, reason: &'static str) -> DeliveryRe
     }
 }
 
-pub(crate) async fn send(
-    connection: &Connection,
-    attempt: SendAttempt,
-    ingress: &Ingress,
-    cancel: &CancellationToken,
-) -> DeliveryResult {
-    let room = attempt.payload.room.clone();
+fn send_target(attempt: &SendAttempt) -> Result<(&Room, &Message), DeliveryResult> {
+    let room = &attempt.payload.room;
     if !valid_room_id(&room.chat)
         || room
             .thread
             .as_deref()
             .is_some_and(|thread| !valid_event_id(thread))
     {
-        return DeliveryResult::Rejected;
+        return Err(DeliveryResult::Rejected);
     }
     let DeliveryBody::Reply(message) = &attempt.payload.body else {
-        return DeliveryResult::Rejected;
+        return Err(DeliveryResult::Rejected);
     };
     if message.attachments.len() > 1 {
-        return DeliveryResult::Rejected;
+        return Err(DeliveryResult::Rejected);
     }
+    Ok((room, message))
+}
+
+async fn ensure_joined(
+    connection: &Connection,
+    room_id: &str,
+    cancel: &CancellationToken,
+) -> Result<(), DeliveryResult> {
+    match connection
+        .api
+        .member(room_id, &connection.settings.user_id, cancel)
+        .await
+    {
+        Ok(Some(membership)) if membership == "join" => Ok(()),
+        Ok(_) => {
+            set_refusal(connection, Some("bot_not_joined"));
+            Err(DeliveryResult::Rejected)
+        }
+        Err(ApiError::RateLimited { retry_after }) => Err(DeliveryResult::Retryable {
+            after: retry_after,
+            scope: RetryScope::Destination,
+        }),
+        Err(ApiError::Retryable | ApiError::Uncertain | ApiError::Cancelled) => {
+            Err(DeliveryResult::Retryable {
+                after: Duration::from_millis(500),
+                scope: RetryScope::Part,
+            })
+        }
+        Err(_) => {
+            set_refusal(connection, Some("membership_recheck_failed"));
+            Err(DeliveryResult::Rejected)
+        }
+    }
+}
+
+fn event_content(
+    connection: &Connection,
+    ingress: &Ingress,
+    room: &Room,
+    inner: Value,
+    encrypted: bool,
+) -> Result<(&'static str, Value), DeliveryResult> {
+    if !encrypted {
+        return Ok(("m.room.message", inner));
+    }
+    let Some(sender_key) = connection.device_curve25519.as_deref() else {
+        return Err(DeliveryResult::Rejected);
+    };
+    let (key, session_id) = match state::latest_room_key(ingress, &room.chat)
+        .ok()
+        .flatten()
+        .and_then(|(session_id, key_b64)| crypto::key_bytes(&key_b64).map(|key| (key, session_id)))
+    {
+        Some((key, session_id)) => (key, session_id),
+        None => crypto::derived_key(connection, &room.chat),
+    };
+    match crypto::encrypt_content(
+        &key,
+        &session_id,
+        sender_key,
+        &connection.settings.device_id,
+        &inner,
+    ) {
+        Ok(sealed) => Ok(("m.room.encrypted", sealed)),
+        Err(_) => Err(DeliveryResult::Rejected),
+    }
+}
+
+fn ensure_transaction_recorded(
+    ingress: &Ingress,
+    txn_id: &str,
+    room_id: &str,
+    event_type: &str,
+    request_hash: &str,
+) -> Result<Option<String>, DeliveryResult> {
+    match state::transaction(ingress, txn_id) {
+        Ok(Some((stored_room, stored_hash, stored_event_id))) => {
+            if stored_room != room_id || stored_hash != request_hash {
+                return Err(DeliveryResult::Uncertain);
+            }
+            Ok(stored_event_id)
+        }
+        Ok(None) => {
+            if state::record_transaction(ingress, txn_id, room_id, event_type, request_hash, None)
+                .is_err()
+            {
+                return Err(DeliveryResult::Retryable {
+                    after: Duration::from_millis(500),
+                    scope: RetryScope::Part,
+                });
+            }
+            Ok(None)
+        }
+        Err(_) => Err(DeliveryResult::Retryable {
+            after: Duration::from_millis(500),
+            scope: RetryScope::Part,
+        }),
+    }
+}
+
+pub(crate) async fn send(
+    connection: &Connection,
+    attempt: SendAttempt,
+    ingress: &Ingress,
+    cancel: &CancellationToken,
+) -> DeliveryResult {
+    let (room, message) = match send_target(&attempt) {
+        Ok(target) => target,
+        Err(result) => return result,
+    };
     #[cfg(test)]
     crate::tests::delivery_gate(&room.chat).await;
     let encrypted = match load_room_encryption(ingress, &room.chat) {
@@ -284,45 +389,18 @@ pub(crate) async fn send(
         set_refusal(connection, Some("crypto_unavailable"));
         return DeliveryResult::Rejected;
     }
-    match connection
-        .api
-        .member(&room.chat, &connection.settings.user_id, cancel)
-        .await
-    {
-        Ok(Some(membership)) if membership == "join" => {}
-        Ok(_) => {
-            set_refusal(connection, Some("bot_not_joined"));
-            return DeliveryResult::Rejected;
-        }
-        Err(ApiError::RateLimited { retry_after }) => {
-            return DeliveryResult::Retryable {
-                after: retry_after,
-                scope: RetryScope::Destination,
-            };
-        }
-        Err(ApiError::Retryable | ApiError::Uncertain | ApiError::Cancelled) => {
-            return DeliveryResult::Retryable {
-                after: Duration::from_millis(500),
-                scope: RetryScope::Part,
-            };
-        }
-        Err(_) => {
-            set_refusal(connection, Some("membership_recheck_failed"));
-            return DeliveryResult::Rejected;
-        }
+    if let Err(result) = ensure_joined(connection, &room.chat, cancel).await {
+        return result;
     }
     let anchor = attempt.reply_anchor.as_deref();
     let inner = if let Some(file) = message.attachments.first() {
-        match upload_attachment(
-            connection, &attempt, ingress, &room, file, encrypted, cancel,
-        )
-        .await
+        match upload_attachment(connection, &attempt, ingress, room, file, encrypted, cancel).await
         {
             Ok(content) => content,
             Err(result) => return result,
         }
     } else {
-        text_content(&room, anchor, &message.text)
+        text_content(room, anchor, &message.text)
     };
     let current_encrypted = match load_room_encryption(ingress, &room.chat) {
         Ok(encrypted) => encrypted,
@@ -339,69 +417,22 @@ pub(crate) async fn send(
         set_refusal(connection, Some("crypto_unavailable"));
         return DeliveryResult::Rejected;
     }
-    let (event_type, content) = if current_encrypted {
-        let Some(sender_key) = connection.device_curve25519.as_deref() else {
-            return DeliveryResult::Rejected;
+    let (event_type, content) =
+        match event_content(connection, ingress, room, inner, current_encrypted) {
+            Ok(content) => content,
+            Err(result) => return result,
         };
-        let (key, session_id) = match state::latest_room_key(ingress, &room.chat)
-            .ok()
-            .flatten()
-            .and_then(|(session_id, key_b64)| {
-                crypto::key_bytes(&key_b64).map(|key| (key, session_id))
-            }) {
-            Some((key, session_id)) => (key, session_id),
-            None => crypto::derived_key(connection, &room.chat),
-        };
-        match crypto::encrypt_content(
-            &key,
-            &session_id,
-            sender_key,
-            &connection.settings.device_id,
-            &inner,
-        ) {
-            Ok(sealed) => ("m.room.encrypted", sealed),
-            Err(_) => return DeliveryResult::Rejected,
-        }
-    } else {
-        ("m.room.message", inner)
-    };
     let txn_id = stable_txn_id(&attempt.delivery_id, attempt.part);
     let request_hash = crypto::request_hash(&room.chat, event_type, &content);
-    match state::transaction(ingress, &txn_id) {
-        Ok(Some((stored_room, stored_hash, stored_event_id))) => {
-            if stored_room != room.chat || stored_hash != request_hash {
-                return DeliveryResult::Uncertain;
-            }
-            if let Some(event_id) = stored_event_id {
-                return DeliveryResult::Confirmed {
-                    receipt: event_id,
-                    editable_message: None,
-                };
-            }
-        }
-        Ok(None) => {
-            if state::record_transaction(
-                ingress,
-                &txn_id,
-                &room.chat,
-                event_type,
-                &request_hash,
-                None,
-            )
-            .is_err()
-            {
-                return DeliveryResult::Retryable {
-                    after: Duration::from_millis(500),
-                    scope: RetryScope::Part,
-                };
-            }
-        }
-        Err(_) => {
-            return DeliveryResult::Retryable {
-                after: Duration::from_millis(500),
-                scope: RetryScope::Part,
+    match ensure_transaction_recorded(ingress, &txn_id, &room.chat, event_type, &request_hash) {
+        Ok(Some(event_id)) => {
+            return DeliveryResult::Confirmed {
+                receipt: event_id,
+                editable_message: None,
             };
         }
+        Ok(None) => {}
+        Err(result) => return result,
     }
     match connection
         .api

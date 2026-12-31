@@ -295,52 +295,63 @@ fn body_mentions_bot(body: &str, bot: &str) -> bool {
     .any(|token| token.trim_end_matches(['.', '!', '?', ',', ';', ')', ']']) == bot)
 }
 
-pub(crate) async fn prepare_event(
-    connection: &Connection,
-    ingress: &Ingress,
-    runtime: &RoomRuntime,
-    event: &Value,
-    cancel: &CancellationToken,
-) -> Prepared {
+fn validate_event_id<'a>(runtime: &RoomRuntime, event: &'a Value) -> Result<&'a str, Prepared> {
     let Some(event_id) = events::event_id(event) else {
-        return Prepared::Refused("invalid_event");
+        return Err(Prepared::Refused("invalid_event"));
     };
     if !valid_event_id(event_id) {
-        return Prepared::Refused("invalid_event");
+        return Err(Prepared::Refused("invalid_event"));
     }
     if let Some(room_id) = events::event_room_id(event)
         && room_id != runtime.room_id
     {
-        return Prepared::Refused("room_mismatch");
+        return Err(Prepared::Refused("room_mismatch"));
     }
+    Ok(event_id)
+}
+
+fn validate_sender<'a>(
+    connection: &Connection,
+    runtime: &RoomRuntime,
+    event: &'a Value,
+) -> Result<&'a str, Prepared> {
     let Some(sender) = events::sender(event) else {
-        return Prepared::Refused("invalid_sender");
+        return Err(Prepared::Refused("invalid_sender"));
     };
     if !valid_user_id(sender) {
-        return Prepared::Refused("invalid_sender");
+        return Err(Prepared::Refused("invalid_sender"));
     }
     if sender == connection.settings.user_id {
-        return Prepared::Ignored("self");
+        return Err(Prepared::Ignored("self"));
     }
     if connection.settings.ignored_users.contains(sender) {
-        return Prepared::Ignored("ignored_actor");
+        return Err(Prepared::Ignored("ignored_actor"));
     }
     if !runtime.bot_joined(&connection.settings.user_id) {
-        return Prepared::Refused("bot_not_joined");
+        return Err(Prepared::Refused("bot_not_joined"));
     }
     if !runtime.sender_joined(sender) {
-        return Prepared::Refused("sender_not_joined");
+        return Err(Prepared::Refused("sender_not_joined"));
     }
+    Ok(sender)
+}
+
+fn validate_event_type<'a>(
+    connection: &Connection,
+    runtime: &RoomRuntime,
+    event: &'a Value,
+    sender: &str,
+) -> Result<&'a str, Prepared> {
     if events::is_redacted(event) {
-        return Prepared::Ignored("redacted");
+        return Err(Prepared::Ignored("redacted"));
     }
     let event_type = events::event_type(event).unwrap_or_default();
     if !matches!(event_type, "m.room.message" | "m.room.encrypted") {
-        return Prepared::Ignored("event_type");
+        return Err(Prepared::Ignored("event_type"));
     }
     if let Some(power) = &runtime.power {
         if !power.can_send(sender, event_type) {
-            return Prepared::Refused("sender_power_insufficient");
+            return Err(Prepared::Refused("sender_power_insufficient"));
         }
         let outgoing = if runtime.row.encrypted {
             "m.room.encrypted"
@@ -348,99 +359,145 @@ pub(crate) async fn prepare_event(
             "m.room.message"
         };
         if !power.can_send(&connection.settings.user_id, outgoing) {
-            return Prepared::Refused("bot_power_insufficient");
+            return Err(Prepared::Refused("bot_power_insufficient"));
         }
     }
-    let (content, encrypted) = if event_type == "m.room.encrypted" {
-        if !runtime.row.encrypted {
-            return Prepared::Refused("unexpected_encryption");
-        }
-        if connection.settings.encryption == crate::EncryptionMode::Off {
-            return Prepared::Refused("encryption_disabled");
-        }
-        if !connection.crypto_ready {
-            return Prepared::Refused("crypto_unavailable");
-        }
-        let key = match crypto::resolve_event_key(
-            connection,
-            ingress,
-            &runtime.room_id,
-            sender,
-            events::content(event),
-            cancel,
-        )
-        .await
-        {
-            crypto::EventKey::Key(key, session_id) => (key, session_id),
-            crypto::EventKey::Missing => return Prepared::Pending("missing_key"),
-            crypto::EventKey::UntrustedDevice(reason) => return Prepared::Refused(reason),
-        };
-        let decrypted = match crypto::decrypt_content(&key.0, &key.1, events::content(event)) {
-            Ok(content) if content.is_object() => content,
-            Ok(_) => return Prepared::Refused("invalid_ciphertext"),
-            Err(_) => return Prepared::Refused("corrupt_ciphertext"),
-        };
-        (decrypted, true)
-    } else {
+    Ok(event_type)
+}
+
+async fn event_content(
+    connection: &Connection,
+    ingress: &Ingress,
+    runtime: &RoomRuntime,
+    event: &Value,
+    sender: &str,
+    event_type: &str,
+    cancel: &CancellationToken,
+) -> Result<(Value, bool), Prepared> {
+    if event_type != "m.room.encrypted" {
         if runtime.row.encrypted {
-            return Prepared::Refused("plaintext_in_encrypted_room");
+            return Err(Prepared::Refused("plaintext_in_encrypted_room"));
         }
-        (events::content(event).clone(), false)
+        return Ok((events::content(event).clone(), false));
+    }
+    if !runtime.row.encrypted {
+        return Err(Prepared::Refused("unexpected_encryption"));
+    }
+    if connection.settings.encryption == crate::EncryptionMode::Off {
+        return Err(Prepared::Refused("encryption_disabled"));
+    }
+    if !connection.crypto_ready {
+        return Err(Prepared::Refused("crypto_unavailable"));
+    }
+    let (key, session_id) = match crypto::resolve_event_key(
+        connection,
+        ingress,
+        &runtime.room_id,
+        sender,
+        events::content(event),
+        cancel,
+    )
+    .await
+    {
+        crypto::EventKey::Key(key, session_id) => (key, session_id),
+        crypto::EventKey::Missing => return Err(Prepared::Pending("missing_key")),
+        crypto::EventKey::UntrustedDevice(reason) => return Err(Prepared::Refused(reason)),
     };
-    let relation = events::relation(&content);
+    let decrypted = match crypto::decrypt_content(&key, &session_id, events::content(event)) {
+        Ok(content) if content.is_object() => content,
+        Ok(_) => return Err(Prepared::Refused("invalid_ciphertext")),
+        Err(_) => return Err(Prepared::Refused("corrupt_ciphertext")),
+    };
+    Ok((decrypted, true))
+}
+
+fn parse_message(
+    connection: &Connection,
+    content: &Value,
+    relation: Option<&events::Relation>,
+) -> Result<events::ParsedMessage, Prepared> {
     if relation
-        .as_ref()
         .and_then(|relation| relation.rel_type.as_deref())
         .is_some_and(|kind| matches!(kind, "m.replace" | "m.annotation"))
     {
-        return Prepared::Ignored("relation");
+        return Err(Prepared::Ignored("relation"));
     }
-    let Some(parsed) = events::message_content(&content) else {
-        return Prepared::Ignored("unsupported_message");
+    let Some(parsed) = events::message_content(content) else {
+        return Err(Prepared::Ignored("unsupported_message"));
     };
     if parsed.msgtype == "m.notice" && !connection.settings.allow_notices {
-        return Prepared::Ignored("notice");
+        return Err(Prepared::Ignored("notice"));
     }
-    let is_direct = runtime.effective_direct(&connection.settings);
+    Ok(parsed)
+}
+
+fn room_kind(runtime: &RoomRuntime, settings: &crate::Settings) -> (bool, RoomKind) {
+    let is_direct = runtime.effective_direct(settings);
     let kind = if is_direct {
         RoomKind::Direct
     } else {
         RoomKind::Group
     };
+    (is_direct, kind)
+}
+
+fn resolve_thread(
+    connection: &Connection,
+    event_id: &str,
+    room_id: &str,
+    kind: RoomKind,
+    relation: Option<&events::Relation>,
+) -> Result<Option<String>, Prepared> {
     let mut thread = None;
-    if let Some(relation) = &relation
+    if let Some(relation) = relation
         && relation.rel_type.as_deref() == Some("m.thread")
     {
         let Some(root) = relation.event_id.as_deref() else {
-            return Prepared::Refused("invalid_thread");
+            return Err(Prepared::Refused("invalid_thread"));
         };
         if !valid_event_id(root) {
-            return Prepared::Refused("invalid_thread");
+            return Err(Prepared::Refused("invalid_thread"));
         }
         thread = Some(root.to_owned());
     }
-    if thread.is_none() && connection.settings.auto_thread(&runtime.room_id, kind) {
+    if thread.is_none() && connection.settings.auto_thread(room_id, kind) {
         thread = Some(event_id.to_owned());
     }
+    Ok(thread)
+}
+
+fn mentions(
+    connection: &Connection,
+    ingress: &Ingress,
+    room_id: &str,
+    content: &Value,
+    parsed: &events::ParsedMessage,
+    is_direct: bool,
+    thread: Option<&str>,
+) -> bool {
     let mut mentioned = is_direct
-        || events::mentions_bot(&content, &connection.settings.user_id)
+        || events::mentions_bot(content, &connection.settings.user_id)
         || body_mentions_bot(&parsed.body, &connection.settings.user_id);
     if !mentioned
         && !connection.settings.thread_mention_required
-        && let Some(root) = thread.as_deref()
-        && state::bot_participated(ingress, &runtime.room_id, root).unwrap_or(false)
+        && let Some(root) = thread
+        && state::bot_participated(ingress, room_id, root).unwrap_or(false)
     {
         mentioned = true;
     }
-    let room = Room {
-        kind,
-        chat: runtime.room_id.clone(),
-        thread,
-    };
-    let sender_ref = Sender {
-        id: sender.to_owned(),
-        roles: Default::default(),
-    };
+    mentioned
+}
+
+async fn stage_attachments(
+    connection: &Connection,
+    ingress: &Ingress,
+    event_id: &str,
+    room: &Room,
+    sender: &Sender,
+    mentioned: bool,
+    parsed: &events::ParsedMessage,
+    cancel: &CancellationToken,
+) -> Result<Vec<AttachmentRef>, Prepared> {
     let mut attachments = Vec::new();
     if let Some(media) = &parsed.media {
         let name = parsed
@@ -454,14 +511,93 @@ pub(crate) async fn prepare_event(
         let source = MediaSource {
             event_id: event_id.to_owned(),
             room: room.clone(),
-            sender: sender_ref.clone(),
+            sender: sender.clone(),
             mentioned,
         };
         match stage_media(connection, ingress, source, name, media, cancel).await {
             Ok(attachment) => attachments.push(attachment),
-            Err(reason) => return Prepared::Refused(reason),
+            Err(reason) => return Err(Prepared::Refused(reason)),
         }
     }
+    Ok(attachments)
+}
+
+pub(crate) async fn prepare_event(
+    connection: &Connection,
+    ingress: &Ingress,
+    runtime: &RoomRuntime,
+    event: &Value,
+    cancel: &CancellationToken,
+) -> Prepared {
+    let event_id = match validate_event_id(runtime, event) {
+        Ok(event_id) => event_id,
+        Err(prepared) => return prepared,
+    };
+    let sender = match validate_sender(connection, runtime, event) {
+        Ok(sender) => sender,
+        Err(prepared) => return prepared,
+    };
+    let event_type = match validate_event_type(connection, runtime, event, sender) {
+        Ok(event_type) => event_type,
+        Err(prepared) => return prepared,
+    };
+    let (content, encrypted) = match event_content(
+        connection, ingress, runtime, event, sender, event_type, cancel,
+    )
+    .await
+    {
+        Ok(content) => content,
+        Err(prepared) => return prepared,
+    };
+    let relation = events::relation(&content);
+    let parsed = match parse_message(connection, &content, relation.as_ref()) {
+        Ok(parsed) => parsed,
+        Err(prepared) => return prepared,
+    };
+    let (is_direct, kind) = room_kind(runtime, &connection.settings);
+    let thread = match resolve_thread(
+        connection,
+        event_id,
+        &runtime.room_id,
+        kind,
+        relation.as_ref(),
+    ) {
+        Ok(thread) => thread,
+        Err(prepared) => return prepared,
+    };
+    let mentioned = mentions(
+        connection,
+        ingress,
+        &runtime.room_id,
+        &content,
+        &parsed,
+        is_direct,
+        thread.as_deref(),
+    );
+    let room = Room {
+        kind,
+        chat: runtime.room_id.clone(),
+        thread,
+    };
+    let sender_ref = Sender {
+        id: sender.to_owned(),
+        roles: Default::default(),
+    };
+    let attachments = match stage_attachments(
+        connection,
+        ingress,
+        event_id,
+        &room,
+        &sender_ref,
+        mentioned,
+        &parsed,
+        cancel,
+    )
+    .await
+    {
+        Ok(attachments) => attachments,
+        Err(prepared) => return prepared,
+    };
     let message = Message {
         text: parsed.text,
         attachments,
@@ -536,5 +672,35 @@ mod tests {
             reader.read_to_end(&mut out).await.unwrap();
             assert_eq!(out, b"hello");
         });
+    }
+
+    #[test]
+    fn event_validation_rejects_bad_ids_and_room_mismatches() {
+        let runtime = RoomRuntime {
+            room_id: "!room:example.org".into(),
+            row: Default::default(),
+            members: Default::default(),
+            power: None,
+        };
+        let event = |id: &str, room: &str| serde_json::json!({"event_id": id, "room_id": room});
+        assert!(matches!(
+            validate_event_id(&runtime, &event("$event", "!room:example.org")),
+            Ok("$event")
+        ));
+        assert!(matches!(
+            validate_event_id(&runtime, &event("event", "!room:example.org")),
+            Err(Prepared::Refused("invalid_event"))
+        ));
+        assert!(matches!(
+            validate_event_id(&runtime, &event("$event", "!other:example.org")),
+            Err(Prepared::Refused("room_mismatch"))
+        ));
+        assert!(matches!(
+            validate_event_id(
+                &runtime,
+                &serde_json::json!({"room_id": "!room:example.org"})
+            ),
+            Err(Prepared::Refused("invalid_event"))
+        ));
     }
 }

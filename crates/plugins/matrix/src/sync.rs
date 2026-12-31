@@ -25,13 +25,9 @@ struct Plan {
     joined: BTreeSet<String>,
 }
 
-pub(crate) async fn serve(
-    connection: Arc<Connection>,
-    ingress: Ingress,
-    cancel: CancellationToken,
-) -> ConnectionFailure {
+fn verify_scope(connection: &Connection, ingress: &Ingress) -> Result<(), ConnectionFailure> {
     let scope = state::open_scope(
-        &ingress,
+        ingress,
         &connection.settings.homeserver_scope(),
         &connection.settings.user_id,
         &connection.settings.device_id,
@@ -39,17 +35,35 @@ pub(crate) async fn serve(
     );
     match scope {
         Ok(state::ScopeCheck::FingerprintMismatch { .. }) => {
-            set_ready(&connection, &ingress, false);
-            set_status(&connection, |status| {
+            set_ready(connection, ingress, false);
+            set_status(connection, |status| {
                 status["crypto"]["recovery"] = serde_json::json!("device_key_mismatch");
                 status["sync"]["continuity"] = serde_json::json!("stopped");
             });
-            set_refusal(&connection, Some("device_key_mismatch"));
-            return ConnectionFailure::Credentials;
+            set_refusal(connection, Some("device_key_mismatch"));
+            Err(ConnectionFailure::Credentials)
         }
-        Ok(state::ScopeCheck::Fresh | state::ScopeCheck::Resumed { .. }) => {}
-        Err(_) => return ConnectionFailure::Configuration,
+        Ok(state::ScopeCheck::Fresh | state::ScopeCheck::Resumed { .. }) => Ok(()),
+        Err(_) => Err(ConnectionFailure::Configuration),
     }
+}
+
+pub(crate) async fn serve(
+    connection: Arc<Connection>,
+    ingress: Ingress,
+    cancel: CancellationToken,
+) -> ConnectionFailure {
+    if let Err(failure) = verify_scope(&connection, &ingress) {
+        return failure;
+    }
+    serve_loop(connection, ingress, cancel).await
+}
+
+async fn serve_loop(
+    connection: Arc<Connection>,
+    ingress: Ingress,
+    cancel: CancellationToken,
+) -> ConnectionFailure {
     let mut delay = Duration::from_millis(250);
     loop {
         tokio::select! {
@@ -186,27 +200,43 @@ pub(crate) async fn serve(
             next_batch: response.next_batch,
             payload,
         };
-        match commit_batch(&connection, &ingress, row, &cancel).await {
-            Ok(()) => {
-                delay = Duration::from_millis(250);
-                set_ready(&connection, &ingress, true);
+        if let Err(failure) =
+            commit_and_backoff(&connection, &ingress, row, &cancel, &mut delay).await
+        {
+            return failure;
+        }
+    }
+}
+
+async fn commit_and_backoff(
+    connection: &Connection,
+    ingress: &Ingress,
+    row: state::BatchRow,
+    cancel: &CancellationToken,
+    delay: &mut Duration,
+) -> Result<(), ConnectionFailure> {
+    match commit_batch(connection, ingress, row, cancel).await {
+        Ok(()) => {
+            *delay = Duration::from_millis(250);
+            set_ready(connection, ingress, true);
+            Ok(())
+        }
+        Err(ConnectionFailure::Stopped) => {
+            set_ready(connection, ingress, false);
+            Err(ConnectionFailure::Stopped)
+        }
+        Err(ConnectionFailure::Credentials) => {
+            set_ready(connection, ingress, false);
+            set_refusal(connection, Some("credentials"));
+            Err(ConnectionFailure::Credentials)
+        }
+        Err(_) => {
+            set_ready(connection, ingress, false);
+            if !sleep(cancel, *delay).await {
+                return Err(ConnectionFailure::Stopped);
             }
-            Err(ConnectionFailure::Stopped) => {
-                set_ready(&connection, &ingress, false);
-                return ConnectionFailure::Stopped;
-            }
-            Err(ConnectionFailure::Credentials) => {
-                set_ready(&connection, &ingress, false);
-                set_refusal(&connection, Some("credentials"));
-                return ConnectionFailure::Credentials;
-            }
-            Err(_) => {
-                set_ready(&connection, &ingress, false);
-                if !sleep(&cancel, delay).await {
-                    return ConnectionFailure::Stopped;
-                }
-                delay = (delay * 2).min(Duration::from_secs(5));
-            }
+            *delay = (*delay * 2).min(Duration::from_secs(5));
+            Ok(())
         }
     }
 }
@@ -245,15 +275,7 @@ fn gateway_failure(error: GatewayError) -> ConnectionFailure {
     }
 }
 
-async fn commit_batch(
-    connection: &Connection,
-    ingress: &Ingress,
-    row: state::BatchRow,
-    cancel: &CancellationToken,
-) -> Result<(), ConnectionFailure> {
-    let sync: SyncResponse =
-        serde_json::from_str(&row.payload).map_err(|_| ConnectionFailure::Configuration)?;
-    apply_account_data(ingress, &sync)?;
+fn apply_device_lists(ingress: &Ingress, sync: &SyncResponse) {
     for user in sync
         .device_lists
         .changed
@@ -264,6 +286,14 @@ async fn commit_batch(
             let _ = state::forget_devices(ingress, user);
         }
     }
+}
+
+async fn process_to_device(
+    connection: &Connection,
+    ingress: &Ingress,
+    sync: &SyncResponse,
+    cancel: &CancellationToken,
+) -> Result<(), ConnectionFailure> {
     let mut affected_rooms = BTreeSet::new();
     for event in &sync.to_device.events {
         if let Some(room_id) = store_to_device_key(connection, ingress, event)? {
@@ -273,156 +303,192 @@ async fn commit_batch(
     for room_id in &affected_rooms {
         retry_pending(connection, ingress, Some(room_id), cancel).await?;
     }
+    Ok(())
+}
+
+async fn process_rooms(
+    connection: &Connection,
+    ingress: &Ingress,
+    sync: &SyncResponse,
+    plan: &mut Plan,
+    cancel: &CancellationToken,
+) -> Result<(), ConnectionFailure> {
     for (room_id, invite) in &sync.rooms.invite {
         join_invite(connection, ingress, room_id, invite, cancel).await?;
     }
-    let mut plan = Plan::default();
     for (room_id, joined) in &sync.rooms.join {
-        process_room(connection, ingress, room_id, joined, &mut plan, cancel).await?;
+        process_room(connection, ingress, room_id, joined, plan, cancel).await?;
     }
-    apply_protection(connection, ingress, &plan).await?;
-    if plan.items.is_empty() {
-        let advance = Advance {
+    apply_protection(connection, ingress, plan).await?;
+    Ok(())
+}
+
+async fn verify_checkpoint(ingress: &Ingress, next_batch: &str) -> Result<(), ConnectionFailure> {
+    let current = ingress
+        .checkpoint("matrix-sync".into())
+        .await
+        .map_err(gateway_failure)?;
+    if current.as_deref() != Some(next_batch) {
+        return Err(ConnectionFailure::Retryable);
+    }
+    Ok(())
+}
+
+async fn advance_empty(ingress: &Ingress, row: &state::BatchRow) -> Result<(), ConnectionFailure> {
+    let advance = Advance {
+        stream: "matrix-sync".into(),
+        previous: row.previous.clone(),
+        checkpoint: row.next_batch.clone(),
+    };
+    match ingress.submit(Vec::new(), Some(advance)).await {
+        Ok(_) => Ok(()),
+        Err(GatewayError::CheckpointChanged) => verify_checkpoint(ingress, &row.next_batch).await,
+        Err(error) => Err(gateway_failure(error)),
+    }
+}
+
+fn handoff_for(row: &state::BatchRow, plan: &Plan) -> Handoff {
+    Handoff {
+        id: row.batch_id.clone(),
+        items: plan.items.clone(),
+        advance: Some(Advance {
             stream: "matrix-sync".into(),
             previous: row.previous.clone(),
             checkpoint: row.next_batch.clone(),
-        };
-        match ingress.submit(Vec::new(), Some(advance)).await {
-            Ok(_) => {}
-            Err(GatewayError::CheckpointChanged) => {
-                let current = ingress
-                    .checkpoint("matrix-sync".into())
-                    .await
-                    .map_err(gateway_failure)?;
-                if current.as_deref() != Some(row.next_batch.as_str()) {
-                    return Err(ConnectionFailure::Retryable);
-                }
+        }),
+    }
+}
+
+fn record_invalid_items(ingress: &Ingress, plan: &Plan) {
+    for item in &plan.items {
+        let _ = state::record_event(
+            ingress,
+            &item.event.id,
+            &item.event.room.chat,
+            "refused",
+            Some("invalid_intake"),
+            None,
+            Some(&item.event.sender.id),
+            Some(&item.event.room),
+            item.event.mentioned,
+        );
+    }
+}
+
+async fn stage_plan(
+    ingress: &Ingress,
+    row: &state::BatchRow,
+    plan: &Plan,
+) -> Result<std::collections::BTreeMap<String, Disposition>, ConnectionFailure> {
+    let mut receipts = std::collections::BTreeMap::new();
+    match ingress.stage_handoff(handoff_for(row, plan)).await {
+        Ok(result) => {
+            for receipt in result.receipts {
+                receipts.insert(receipt.id, receipt.disposition);
             }
-            Err(error) => return Err(gateway_failure(error)),
         }
-    } else {
-        let handoff = Handoff {
-            id: row.batch_id.clone(),
-            items: plan.items.clone(),
-            advance: Some(Advance {
+        Err(GatewayError::CheckpointChanged) => {
+            verify_checkpoint(ingress, &row.next_batch).await?;
+        }
+        Err(GatewayError::Invalid) => {
+            record_invalid_items(ingress, plan);
+            let advance = Advance {
                 stream: "matrix-sync".into(),
                 previous: row.previous.clone(),
                 checkpoint: row.next_batch.clone(),
-            }),
-        };
-        let mut receipts = std::collections::BTreeMap::new();
-        match ingress.stage_handoff(handoff).await {
-            Ok(result) => {
-                for receipt in result.receipts {
-                    receipts.insert(receipt.id, receipt.disposition);
-                }
-            }
-            Err(GatewayError::CheckpointChanged) => {
-                let current = ingress
-                    .checkpoint("matrix-sync".into())
-                    .await
-                    .map_err(gateway_failure)?;
-                if current.as_deref() != Some(row.next_batch.as_str()) {
-                    return Err(ConnectionFailure::Retryable);
-                }
-            }
-            Err(GatewayError::Invalid) => {
-                for item in &plan.items {
-                    let _ = state::record_event(
-                        ingress,
-                        &item.event.id,
-                        &item.event.room.chat,
-                        "refused",
-                        Some("invalid_intake"),
-                        None,
-                        Some(&item.event.sender.id),
-                        Some(&item.event.room),
-                        item.event.mentioned,
-                    );
-                }
-                let advance = Advance {
-                    stream: "matrix-sync".into(),
-                    previous: row.previous.clone(),
-                    checkpoint: row.next_batch.clone(),
+            };
+            ingress
+                .submit(Vec::new(), Some(advance))
+                .await
+                .map_err(gateway_failure)?;
+        }
+        Err(error) => return Err(gateway_failure(error)),
+    }
+    Ok(receipts)
+}
+
+async fn complete_preparations(
+    connection: &Connection,
+    ingress: &Ingress,
+    plan: &Plan,
+) -> Result<(), ConnectionFailure> {
+    for (event_id, token, message) in &plan.completions {
+        match ingress
+            .complete_preparation(event_id.clone(), token.clone(), message.clone())
+            .await
+        {
+            Ok(receipt) => {
+                let state = if receipt.disposition == Disposition::Accepted {
+                    "submitted"
+                } else {
+                    "refused"
                 };
-                if let Err(error) = ingress.submit(Vec::new(), Some(advance)).await {
-                    return Err(gateway_failure(error));
-                }
+                let reason = (state == "refused").then_some("gateway_refused");
+                let item = plan.items.iter().find(|item| &item.event.id == event_id);
+                let _ = state::record_event(
+                    ingress,
+                    event_id,
+                    item.map(|item| item.event.room.chat.as_str())
+                        .unwrap_or_default(),
+                    state,
+                    reason,
+                    None,
+                    item.map(|item| item.event.sender.id.as_str()),
+                    item.map(|item| &item.event.room),
+                    item.is_some_and(|item| item.event.mentioned),
+                );
+            }
+            Err(GatewayError::ProtectionUnavailable) => {
+                set_refusal(connection, Some("protection_unavailable"));
+                let _ = state::record_event(
+                    ingress,
+                    event_id,
+                    "",
+                    "refused",
+                    Some("protection_unavailable"),
+                    None,
+                    None,
+                    None,
+                    false,
+                );
             }
             Err(error) => return Err(gateway_failure(error)),
         }
-        for (event_id, token, message) in &plan.completions {
-            match ingress
-                .complete_preparation(event_id.clone(), token.clone(), message.clone())
-                .await
-            {
-                Ok(receipt) => {
-                    let state = if receipt.disposition == Disposition::Accepted {
-                        "submitted"
-                    } else {
-                        "refused"
-                    };
-                    let reason = (state == "refused").then_some("gateway_refused");
-                    let item = plan.items.iter().find(|item| &item.event.id == event_id);
-                    let _ = state::record_event(
-                        ingress,
-                        event_id,
-                        item.map(|item| item.event.room.chat.as_str())
-                            .unwrap_or_default(),
-                        state,
-                        reason,
-                        None,
-                        item.map(|item| item.event.sender.id.as_str()),
-                        item.map(|item| &item.event.room),
-                        item.is_some_and(|item| item.event.mentioned),
-                    );
-                }
-                Err(GatewayError::ProtectionUnavailable) => {
-                    set_refusal(connection, Some("protection_unavailable"));
-                    let _ = state::record_event(
-                        ingress,
-                        event_id,
-                        "",
-                        "refused",
-                        Some("protection_unavailable"),
-                        None,
-                        None,
-                        None,
-                        false,
-                    );
-                }
-                Err(error) => return Err(gateway_failure(error)),
-            }
-        }
-        for item in &plan.items {
-            if plan
-                .completions
-                .iter()
-                .any(|(event_id, _, _)| event_id == &item.event.id)
-            {
-                continue;
-            }
-            let accepted = receipts
-                .get(&item.event.id)
-                .is_some_and(|disposition| *disposition == Disposition::Accepted);
-            let _ = state::record_event(
-                ingress,
-                &item.event.id,
-                &item.event.room.chat,
-                if accepted { "submitted" } else { "refused" },
-                (!accepted).then_some("gateway_refused"),
-                None,
-                Some(&item.event.sender.id),
-                Some(&item.event.room),
-                item.event.mentioned,
-            );
-        }
     }
-    state::save_sync_token(ingress, &row.next_batch)
-        .map_err(|_| ConnectionFailure::Configuration)?;
-    state::mark_batch_committed(ingress, &row.batch_id)
-        .map_err(|_| ConnectionFailure::Configuration)?;
-    let _ = state::prune_batches(ingress);
+    Ok(())
+}
+
+fn record_staged_items(
+    ingress: &Ingress,
+    plan: &Plan,
+    receipts: &std::collections::BTreeMap<String, Disposition>,
+) {
+    for item in &plan.items {
+        if plan
+            .completions
+            .iter()
+            .any(|(event_id, _, _)| event_id == &item.event.id)
+        {
+            continue;
+        }
+        let accepted = receipts
+            .get(&item.event.id)
+            .is_some_and(|disposition| *disposition == Disposition::Accepted);
+        let _ = state::record_event(
+            ingress,
+            &item.event.id,
+            &item.event.room.chat,
+            if accepted { "submitted" } else { "refused" },
+            (!accepted).then_some("gateway_refused"),
+            None,
+            Some(&item.event.sender.id),
+            Some(&item.event.room),
+            item.event.mentioned,
+        );
+    }
+}
+
+fn update_commit_status(connection: &Connection, ingress: &Ingress) {
     let pending = state::pending_count(ingress).unwrap_or(0);
     let gap = state::state(ingress)
         .map(|state| state.gap)
@@ -433,6 +499,34 @@ async fn commit_batch(
         status["sync"]["pending"] = serde_json::json!(pending);
         status["sync"]["staged_batches"] = serde_json::json!(0);
     });
+}
+
+async fn commit_batch(
+    connection: &Connection,
+    ingress: &Ingress,
+    row: state::BatchRow,
+    cancel: &CancellationToken,
+) -> Result<(), ConnectionFailure> {
+    let sync: SyncResponse =
+        serde_json::from_str(&row.payload).map_err(|_| ConnectionFailure::Configuration)?;
+    apply_account_data(ingress, &sync)?;
+    apply_device_lists(ingress, &sync);
+    process_to_device(connection, ingress, &sync, cancel).await?;
+    let mut plan = Plan::default();
+    process_rooms(connection, ingress, &sync, &mut plan, cancel).await?;
+    if plan.items.is_empty() {
+        advance_empty(ingress, &row).await?;
+    } else {
+        let receipts = stage_plan(ingress, &row, &plan).await?;
+        complete_preparations(connection, ingress, &plan).await?;
+        record_staged_items(ingress, &plan, &receipts);
+    }
+    state::save_sync_token(ingress, &row.next_batch)
+        .map_err(|_| ConnectionFailure::Configuration)?;
+    state::mark_batch_committed(ingress, &row.batch_id)
+        .map_err(|_| ConnectionFailure::Configuration)?;
+    let _ = state::prune_batches(ingress);
+    update_commit_status(connection, ingress);
     Ok(())
 }
 
@@ -552,6 +646,222 @@ async fn join_invite(
     }
 }
 
+fn apply_baseline(
+    ingress: &Ingress,
+    runtime: &mut intake::RoomRuntime,
+    room_id: &str,
+    joined: &mercury_matrix_protocol::sync::JoinedRoom,
+    plan: &mut Plan,
+) -> Result<bool, ConnectionFailure> {
+    if runtime.row.baseline {
+        return Ok(false);
+    }
+    let last = joined
+        .timeline
+        .events
+        .iter()
+        .filter_map(events::event_id)
+        .rfind(|id| valid_event_id(id))
+        .map(str::to_owned);
+    runtime.row.baseline = true;
+    runtime.row.last_event_id = last.or(runtime.row.last_event_id.clone());
+    if runtime.row.joined {
+        plan.joined.insert(room_id.to_owned());
+    }
+    state::upsert_room(ingress, &runtime.row).map_err(|_| ConnectionFailure::Configuration)?;
+    Ok(true)
+}
+
+fn update_unjoined(
+    runtime: &mut intake::RoomRuntime,
+    joined: &mercury_matrix_protocol::sync::JoinedRoom,
+) {
+    runtime.row.last_event_id = joined
+        .timeline
+        .events
+        .iter()
+        .filter_map(events::event_id)
+        .rfind(|id| valid_event_id(id))
+        .map(str::to_owned)
+        .or(runtime.row.last_event_id.clone());
+}
+
+async fn timeline_batch(
+    connection: &Connection,
+    runtime: &intake::RoomRuntime,
+    joined: &mercury_matrix_protocol::sync::JoinedRoom,
+    cancel: &CancellationToken,
+) -> Result<(Vec<Value>, bool), ConnectionFailure> {
+    let mut events_to_process = Vec::new();
+    let mut gap = runtime.row.gap;
+    if joined.timeline.limited {
+        match joined.timeline.prev_batch.as_deref() {
+            Some(prev_batch) if runtime.row.last_event_id.is_some() => {
+                let (backfill, backfill_gap) =
+                    backfill(connection, runtime, prev_batch, cancel).await?;
+                gap |= backfill_gap;
+                events_to_process.extend(backfill);
+            }
+            _ => gap = true,
+        }
+    }
+    events_to_process.extend(joined.timeline.events.iter().cloned());
+    Ok((events_to_process, gap))
+}
+
+fn is_state_event(event: &Value) -> bool {
+    matches!(
+        events::event_type(event),
+        Some(
+            "m.room.member"
+                | "m.room.power_levels"
+                | "m.room.encryption"
+                | "m.room.create"
+                | "m.room.topic"
+                | "m.room.name"
+                | "m.room.canonical_alias"
+        )
+    )
+}
+
+fn accept_prepared(plan: &mut Plan, input: intake::PreparedInput) {
+    let event_id = input.event.id.clone();
+    let room = input.event.room.clone();
+    let preparation = match (input.token.clone(), input.completion.clone()) {
+        (Some(token), Some(completion)) => {
+            plan.completions
+                .push((event_id.clone(), token.clone(), completion));
+            plan.protected_rooms
+                .insert((room.chat.clone(), room.thread.clone()));
+            Some(Preparation {
+                token,
+                purpose: PreparationPurpose::ProtectedContent,
+                expires_ms: state::now_ms() + 60_000,
+                protection: input.protection.clone(),
+            })
+        }
+        _ => None,
+    };
+    if input.protection.is_some() {
+        plan.protected_rooms
+            .insert((room.chat.clone(), room.thread.clone()));
+    }
+    plan.items.push(HandoffItem {
+        event: input.event,
+        preparation,
+    });
+}
+
+async fn process_event(
+    connection: &Connection,
+    ingress: &Ingress,
+    runtime: &intake::RoomRuntime,
+    room_id: &str,
+    event: &Value,
+    event_id: &str,
+    sender: Option<&str>,
+    cancel: &CancellationToken,
+    plan: &mut Plan,
+) -> Result<(), ConnectionFailure> {
+    match intake::prepare_event(connection, ingress, runtime, event, cancel).await {
+        intake::Prepared::Ready(input) => accept_prepared(plan, *input),
+        intake::Prepared::Pending(reason) => {
+            let _ = state::record_event(
+                ingress,
+                event_id,
+                room_id,
+                "pending",
+                Some(reason),
+                Some(&event.to_string()),
+                sender,
+                None,
+                false,
+            );
+            set_refusal(connection, Some(reason));
+        }
+        intake::Prepared::Refused(reason) => {
+            let _ = state::record_event(
+                ingress,
+                event_id,
+                room_id,
+                "refused",
+                Some(reason),
+                None,
+                sender,
+                None,
+                false,
+            );
+            set_refusal(connection, Some(reason));
+        }
+        intake::Prepared::Ignored(reason) => {
+            let _ = state::record_event(
+                ingress,
+                event_id,
+                room_id,
+                "ignored",
+                Some(reason),
+                None,
+                sender,
+                None,
+                false,
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn process_timeline(
+    connection: &Connection,
+    ingress: &Ingress,
+    runtime: &mut intake::RoomRuntime,
+    room_id: &str,
+    events_to_process: Vec<Value>,
+    cancel: &CancellationToken,
+    plan: &mut Plan,
+) -> Result<(), ConnectionFailure> {
+    let mut seen = HashSet::new();
+    let mut last_seen = runtime.row.last_event_id.clone();
+    for event in events_to_process {
+        let Some(event_id) = events::event_id(&event).map(str::to_owned) else {
+            continue;
+        };
+        if !valid_event_id(&event_id) || !seen.insert(event_id.clone()) {
+            continue;
+        }
+        if runtime.row.last_event_id.as_deref() == Some(event_id.as_str()) {
+            continue;
+        }
+        last_seen = Some(event_id.clone());
+        if is_state_event(&event) {
+            let _ = runtime.apply_state(ingress, &event, &connection.settings.user_id);
+            runtime.row.joined = runtime.bot_joined(&connection.settings.user_id);
+            continue;
+        }
+        if state::event_state(ingress, &event_id)
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            continue;
+        }
+        let sender = events::sender(&event).map(str::to_owned);
+        process_event(
+            connection,
+            ingress,
+            runtime,
+            room_id,
+            &event,
+            &event_id,
+            sender.as_deref(),
+            cancel,
+            plan,
+        )
+        .await?;
+    }
+    runtime.row.last_event_id = last_seen.or(runtime.row.last_event_id.clone());
+    Ok(())
+}
+
 async fn process_room(
     connection: &Connection,
     ingress: &Ingress,
@@ -569,156 +879,25 @@ async fn process_room(
         let _ = runtime.apply_state(ingress, event, &connection.settings.user_id);
     }
     runtime.row.joined = runtime.bot_joined(&connection.settings.user_id);
-    let baseline_pending = !runtime.row.baseline;
-    if baseline_pending {
-        let last = joined
-            .timeline
-            .events
-            .iter()
-            .filter_map(events::event_id)
-            .rfind(|id| valid_event_id(id))
-            .map(str::to_owned);
-        runtime.row.baseline = true;
-        runtime.row.last_event_id = last.or(runtime.row.last_event_id.clone());
-        if runtime.row.joined {
-            plan.joined.insert(room_id.to_owned());
-        }
-        state::upsert_room(ingress, &runtime.row).map_err(|_| ConnectionFailure::Configuration)?;
+    if apply_baseline(ingress, &mut runtime, room_id, joined, plan)? {
         return Ok(());
     }
     if !runtime.row.joined {
-        runtime.row.last_event_id = joined
-            .timeline
-            .events
-            .iter()
-            .filter_map(events::event_id)
-            .rfind(|id| valid_event_id(id))
-            .map(str::to_owned)
-            .or(runtime.row.last_event_id.clone());
+        update_unjoined(&mut runtime, joined);
         state::upsert_room(ingress, &runtime.row).map_err(|_| ConnectionFailure::Configuration)?;
         return Ok(());
     }
-    let mut events_to_process = Vec::new();
-    let mut gap = runtime.row.gap;
-    if joined.timeline.limited {
-        match joined.timeline.prev_batch.as_deref() {
-            Some(prev_batch) if runtime.row.last_event_id.is_some() => {
-                let (backfill, backfill_gap) =
-                    backfill(connection, &runtime, prev_batch, cancel).await?;
-                gap |= backfill_gap;
-                events_to_process.extend(backfill);
-            }
-            _ => gap = true,
-        }
-    }
-    events_to_process.extend(joined.timeline.events.iter().cloned());
-    let mut seen = HashSet::new();
-    let mut last_seen = runtime.row.last_event_id.clone();
-    for event in events_to_process {
-        let Some(event_id) = events::event_id(&event).map(str::to_owned) else {
-            continue;
-        };
-        if !valid_event_id(&event_id) || !seen.insert(event_id.clone()) {
-            continue;
-        }
-        if runtime.row.last_event_id.as_deref() == Some(event_id.as_str()) {
-            continue;
-        }
-        last_seen = Some(event_id.clone());
-        if let Some(
-            "m.room.member"
-            | "m.room.power_levels"
-            | "m.room.encryption"
-            | "m.room.create"
-            | "m.room.topic"
-            | "m.room.name"
-            | "m.room.canonical_alias",
-        ) = events::event_type(&event)
-        {
-            let _ = runtime.apply_state(ingress, &event, &connection.settings.user_id);
-            runtime.row.joined = runtime.bot_joined(&connection.settings.user_id);
-            continue;
-        }
-        if state::event_state(ingress, &event_id)
-            .ok()
-            .flatten()
-            .is_some()
-        {
-            continue;
-        }
-        let sender = events::sender(&event).map(str::to_owned);
-        match intake::prepare_event(connection, ingress, &runtime, &event, cancel).await {
-            intake::Prepared::Ready(input) => {
-                let event_id = input.event.id.clone();
-                let room = input.event.room.clone();
-                let preparation = match (input.token.clone(), input.completion.clone()) {
-                    (Some(token), Some(completion)) => {
-                        plan.completions
-                            .push((event_id.clone(), token.clone(), completion));
-                        plan.protected_rooms
-                            .insert((room.chat.clone(), room.thread.clone()));
-                        Some(Preparation {
-                            token,
-                            purpose: PreparationPurpose::ProtectedContent,
-                            expires_ms: state::now_ms() + 60_000,
-                            protection: input.protection.clone(),
-                        })
-                    }
-                    _ => None,
-                };
-                if input.protection.is_some() {
-                    plan.protected_rooms
-                        .insert((room.chat.clone(), room.thread.clone()));
-                }
-                plan.items.push(HandoffItem {
-                    event: input.event,
-                    preparation,
-                });
-            }
-            intake::Prepared::Pending(reason) => {
-                let _ = state::record_event(
-                    ingress,
-                    &event_id,
-                    room_id,
-                    "pending",
-                    Some(reason),
-                    Some(&event.to_string()),
-                    sender.as_deref(),
-                    None,
-                    false,
-                );
-                set_refusal(connection, Some(reason));
-            }
-            intake::Prepared::Refused(reason) => {
-                let _ = state::record_event(
-                    ingress,
-                    &event_id,
-                    room_id,
-                    "refused",
-                    Some(reason),
-                    None,
-                    sender.as_deref(),
-                    None,
-                    false,
-                );
-                set_refusal(connection, Some(reason));
-            }
-            intake::Prepared::Ignored(reason) => {
-                let _ = state::record_event(
-                    ingress,
-                    &event_id,
-                    room_id,
-                    "ignored",
-                    Some(reason),
-                    None,
-                    sender.as_deref(),
-                    None,
-                    false,
-                );
-            }
-        }
-    }
-    runtime.row.last_event_id = last_seen.or(runtime.row.last_event_id);
+    let (events_to_process, gap) = timeline_batch(connection, &runtime, joined, cancel).await?;
+    process_timeline(
+        connection,
+        ingress,
+        &mut runtime,
+        room_id,
+        events_to_process,
+        cancel,
+        plan,
+    )
+    .await?;
     runtime.row.joined = runtime.bot_joined(&connection.settings.user_id);
     runtime.row.gap = gap;
     state::upsert_room(ingress, &runtime.row).map_err(|_| ConnectionFailure::Configuration)?;
@@ -842,6 +1021,30 @@ async fn apply_protection(
             .map_err(gateway_failure)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_events_are_classified_for_timeline_application() {
+        for kind in [
+            "m.room.member",
+            "m.room.power_levels",
+            "m.room.encryption",
+            "m.room.create",
+            "m.room.topic",
+            "m.room.name",
+            "m.room.canonical_alias",
+        ] {
+            assert!(is_state_event(&serde_json::json!({"type": kind})));
+        }
+        assert!(!is_state_event(
+            &serde_json::json!({"type": "m.room.message"})
+        ));
+        assert!(!is_state_event(&serde_json::json!({})));
+    }
 }
 
 async fn retry_pending(
