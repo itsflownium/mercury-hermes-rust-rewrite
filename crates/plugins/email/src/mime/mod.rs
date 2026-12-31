@@ -764,7 +764,7 @@ fn split_multipart<'a>(body: &'a [u8], boundary: &str) -> Result<Vec<&'a [u8]>, 
         if line_end == body.len() {
             break;
         }
-        start = line_end + 1;
+        start = line_end.saturating_add(1);
     }
     if markers.is_empty() {
         return Err(MimeError::Malformed("multipart boundary not found"));
