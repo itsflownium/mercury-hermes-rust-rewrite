@@ -433,23 +433,26 @@ fn open_input(
         || host.default_input_device(),
         || endpoints(host.input_devices()),
     )?;
-    let name = device.name().unwrap_or_else(|_| selected.to_string());
+    let name = device
+        .description()
+        .map(|description| description.name().to_string())
+        .unwrap_or_else(|_| selected.to_string());
     let config = device
         .default_input_config()
         .map_err(|error| format!("The microphone could not be opened: {error}"))?;
     let (rate, channels) = (
-        config.sample_rate().0,
+        config.sample_rate(),
         usize::from(config.channels()).max(1),
     );
     let failed = captured.clone();
-    let on_error = move |error: cpal::StreamError| {
+    let on_error = move |error: cpal::Error| {
         failed.lock().unwrap().failure = Some(format!("The microphone stopped: {error}"))
     };
     let wake = wake_sample_rate(mode, rate);
     let stream = match config.sample_format() {
         cpal::SampleFormat::F32 => stream::<f32>(
             &device,
-            &config.into(),
+            config.into(),
             channels,
             captured.clone(),
             on_error,
@@ -457,7 +460,7 @@ fn open_input(
         ),
         cpal::SampleFormat::I16 => stream::<i16>(
             &device,
-            &config.into(),
+            config.into(),
             channels,
             captured.clone(),
             on_error,
@@ -465,7 +468,7 @@ fn open_input(
         ),
         cpal::SampleFormat::U16 => stream::<u16>(
             &device,
-            &config.into(),
+            config.into(),
             channels,
             captured.clone(),
             on_error,
@@ -473,7 +476,7 @@ fn open_input(
         ),
         cpal::SampleFormat::I32 => stream::<i32>(
             &device,
-            &config.into(),
+            config.into(),
             channels,
             captured.clone(),
             on_error,
@@ -528,10 +531,10 @@ where
 
 fn stream<T>(
     device: &cpal::Device,
-    config: &cpal::StreamConfig,
+    config: cpal::StreamConfig,
     channels: usize,
     captured: Arc<Mutex<Captured>>,
-    on_error: impl FnMut(cpal::StreamError) + Send + 'static,
+    on_error: impl FnMut(cpal::Error) + Send + 'static,
     wake: Option<usize>,
 ) -> Result<cpal::Stream, String>
 where

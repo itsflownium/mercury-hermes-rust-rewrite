@@ -146,7 +146,7 @@ impl Route {
     ) -> Result<Self, String> {
         let input = input.ok_or(FAILED)?;
         let config = device.default_output_config().map_err(|_| FAILED)?;
-        let target = config.sample_rate().0;
+        let target = config.sample_rate();
         let channels = usize::from(config.channels());
         let format = output_format(channels, config.sample_format())?;
         let status = Arc::new(Status::default());
@@ -163,7 +163,7 @@ impl Route {
         macro_rules! stream {
             ($ty:ty) => {
                 device.build_output_stream(
-                    &audio,
+                    audio,
                     move |data: &mut [$ty], _| queue.fill(data, channels),
                     on_error,
                     None,

@@ -213,12 +213,16 @@ impl Devices {
 }
 
 pub(super) fn endpoints(
-    result: Result<impl Iterator<Item = cpal::Device>, cpal::DevicesError>,
+    result: Result<impl Iterator<Item = cpal::Device>, cpal::Error>,
 ) -> Result<Vec<(String, cpal::Device)>, String> {
     result
         .map_err(|_| LIST_ERROR)?
         .map(|device| {
-            let name = device.name().map_err(|_| LIST_ERROR)?;
+            let name = device
+                .description()
+                .map_err(|_| LIST_ERROR)?
+                .name()
+                .to_string();
             Ok((name, device))
         })
         .collect()
