@@ -864,7 +864,11 @@ fn profile_router(shared: Arc<Shared>, adapter: Option<rest::inbound::Adapter>) 
     #[cfg(feature = "teams-meetings")]
     let router = router.route(
         "/msgraph/webhook",
-        get(meetings::webhook_validation).post(meetings::webhook_notification),
+        get(meetings::webhook_validation)
+            .post(meetings::webhook_notification)
+            .layer(axum::extract::DefaultBodyLimit::max(
+                meetings::MAX_WEBHOOK_BODY,
+            )),
     );
     router
             .layer(axum::middleware::from_fn(restore_authority_host))

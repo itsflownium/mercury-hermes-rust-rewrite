@@ -54,6 +54,7 @@ struct Service {
     send_gate: Option<Arc<Notify>>,
     drop_send: bool,
     missing_receipt: bool,
+    server_error: bool,
 }
 
 struct Fixture {
@@ -143,6 +144,10 @@ impl Fixture {
 
     fn set_missing_receipt(&self, missing: bool) {
         self.service.lock().unwrap().missing_receipt = missing;
+    }
+
+    fn set_server_error(&self, server_error: bool) {
+        self.service.lock().unwrap().server_error = server_error;
     }
 }
 
@@ -378,7 +383,7 @@ async fn send_inner(
     body: Value,
     authorized: bool,
 ) -> Response {
-    let (id, block, gate, drop, missing) = {
+    let (id, block, gate, drop, missing, server_error) = {
         let mut service = service.lock().unwrap();
         service.serial += 1;
         let id = format!("msg-{}", service.serial);
@@ -401,6 +406,7 @@ async fn send_inner(
             service.send_gate.clone(),
             service.drop_send,
             service.missing_receipt,
+            service.server_error,
         )
     };
     if block && let Some(gate) = gate {
@@ -418,6 +424,9 @@ async fn send_inner(
     }
     if missing {
         return Json(json!({})).into_response();
+    }
+    if server_error {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     if authorized {
         Json(json!({"id": id})).into_response()
@@ -717,6 +726,25 @@ async fn graph_notifications_are_admitted_deduped_and_revoked() {
         client.get(&base).send().await.unwrap().status(),
         StatusCode::BAD_REQUEST
     );
+    let post_validation = client
+        .post(&base)
+        .query(&[("validationToken", "post-handshake-token")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(post_validation.status(), StatusCode::OK);
+    assert_eq!(
+        post_validation.text().await.unwrap(),
+        "post-handshake-token"
+    );
+    let invalid = client
+        .post(&base)
+        .header("content-type", "application/json")
+        .body("{")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
 
     assert_eq!(
         post_notification(
@@ -1167,12 +1195,36 @@ async fn ambiguous_graph_send_outcomes_are_not_retried() {
     assert_eq!(fixture.sends().len(), 2);
 
     fixture.set_missing_receipt(false);
+    fixture.set_server_error(true);
+    assert_eq!(
+        post_notification(
+            &gateway,
+            &notification("notif-server-error", MEETING_TRANSCRIPT, TENANT, "sub-1")
+        )
+        .await,
+        StatusCode::ACCEPTED
+    );
+    let server_error = wait_job(&gateway, "notif-server-error", |job| {
+        job["status"] == "delivery_unknown"
+    })
+    .await;
+    assert_eq!(server_error["delivery"]["state"], "unknown");
+    assert_eq!(server_error["delivery"]["attempt"], 1);
+    assert!(
+        server_error["delivery"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("HTTP 500")
+    );
+    assert_eq!(fixture.sends().len(), 3);
+
+    fixture.set_server_error(false);
     gateway.shutdown().await.unwrap();
     let gateway = start_gateway(root.path()).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(fixture.sends().len(), 2);
+    assert_eq!(fixture.sends().len(), 3);
     let list = jobs(&gateway).await;
-    assert_eq!(list.len(), 2);
+    assert_eq!(list.len(), 3);
     assert!(list.iter().all(|job| job["status"] == "delivery_unknown"));
     gateway.shutdown().await.unwrap();
 }

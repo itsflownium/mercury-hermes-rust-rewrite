@@ -2,14 +2,14 @@ use super::Meetings;
 use super::store::{self, AdmissionError};
 use crate::stock_plugins::{MeetingPolicy, MeetingRejectionKind, TeamsMeetingsPlugin};
 use axum::{
-    body::Bytes,
+    Json,
+    extract::rejection::JsonRejection,
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::Value;
 use std::{collections::HashMap, path::Path};
 
-const MAX_BODY: usize = 1024 * 1024;
 const MAX_VALIDATION_TOKEN: usize = 1024;
 
 struct Active {
@@ -65,11 +65,13 @@ pub(super) fn notification(
     root: &Path,
     meetings: &Meetings,
     query: HashMap<String, String>,
-    body: Bytes,
+    payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    if body.len() > MAX_BODY {
-        return plain(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
-    }
+    let payload = match payload {
+        Ok(Json(payload)) => Some(payload),
+        Err(JsonRejection::BytesRejection(rejection)) => return rejection.into_response(),
+        Err(_) => None,
+    };
     let Some(active) = active(root, meetings) else {
         return plain(StatusCode::NOT_FOUND, "meeting integration inactive");
     };
@@ -87,9 +89,8 @@ pub(super) fn notification(
         }
         return plain(StatusCode::BAD_REQUEST, "invalid validationToken");
     }
-    let payload: Value = match serde_json::from_slice(&body) {
-        Ok(value) => value,
-        Err(_) => return plain(StatusCode::BAD_REQUEST, "invalid json"),
+    let Some(payload) = payload else {
+        return plain(StatusCode::BAD_REQUEST, "invalid json");
     };
     let Some(items) = payload.get("value").and_then(Value::as_array) else {
         return plain(StatusCode::BAD_REQUEST, "missing notification value array");

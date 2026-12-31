@@ -41,7 +41,7 @@ The focused fixture suite is in [tests.rs](../plugins/teams-meetings/src/tests.r
 - authorized admission, wrong tenant and client state refusal, revoked subscription refusal, redelivery after restart and one durable job;
 - transcript selection, recording fallback through local transcription, explicit missing-artifact failure and no transcript fetch after a recording path;
 - a delivery held between summary commit and send, one confirmed send after restart, an interrupted send reconciled as unknown with no duplicate send, and a revoked pending delivery blocked;
-- a fixture that records a message POST then drops the connection, and a successful response without a usable receipt, both reconciled as unknown with no retry after restart;
+- a fixture that records a message POST then drops the connection, returns HTTP 500, or returns a successful response without a usable receipt, all reconciled as unknown with no retry after restart;
 - two incoming webhook paths on the same host, proving the destination identifier changes and a pending delivery is blocked;
 - client-state rotation with a notification lacking an `id`, proving the stored notification has no client-state credential and the redelivery dedupes to one job;
 - the default gateway build has no `/msgraph/webhook` route, meeting methods or `meeting_*` tables.

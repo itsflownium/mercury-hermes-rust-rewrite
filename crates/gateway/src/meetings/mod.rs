@@ -7,8 +7,8 @@ mod webhook;
 mod worker;
 
 use axum::{
-    body::Bytes,
-    extract::{Query, State},
+    Json,
+    extract::{Query, State, rejection::JsonRejection},
     response::Response,
 };
 use std::collections::HashMap;
@@ -18,6 +18,8 @@ use serde_json::Value;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::AtomicBool;
 use std::{path::Path, sync::Arc};
+
+pub(crate) const MAX_WEBHOOK_BODY: usize = 1024 * 1024;
 
 pub(super) const METHODS: &[&str] = &[
     "meetings.status",
@@ -115,7 +117,7 @@ pub(crate) async fn webhook_validation(
 pub(crate) async fn webhook_notification(
     State(shared): State<Arc<Shared>>,
     Query(query): Query<HashMap<String, String>>,
-    body: Bytes,
+    payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    webhook::notification(shared.library.root(), &shared.meetings, query, body)
+    webhook::notification(shared.library.root(), &shared.meetings, query, payload)
 }
