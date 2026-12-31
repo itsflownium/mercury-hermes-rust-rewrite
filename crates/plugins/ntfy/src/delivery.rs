@@ -42,17 +42,17 @@ pub(crate) fn truncate(text: &str, max_bytes: usize) -> String {
     }
     const SUFFIX: &str = "\n[truncated]";
     if max_bytes <= SUFFIX.len() {
-        let mut end = max_bytes;
-        while !text.is_char_boundary(end) {
-            end = end.saturating_sub(1);
-        }
+        let end = (0..=max_bytes)
+            .rev()
+            .find(|&index| text.is_char_boundary(index))
+            .unwrap_or(0);
         return text[..end].to_owned();
     }
     let limit = max_bytes - SUFFIX.len();
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
-        end = end.saturating_sub(1);
-    }
+    let end = (0..=limit)
+        .rev()
+        .find(|&index| text.is_char_boundary(index))
+        .unwrap_or(0);
     format!("{}{SUFFIX}", &text[..end])
 }
 
