@@ -5,7 +5,7 @@ use axum::{
     routing::{get, post},
 };
 use base64::Engine;
-use cbc::cipher::{BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
+use cbc::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 use mercury_gateway_core::{
     RunningGateway,
     messaging::{
@@ -388,7 +388,7 @@ pub(super) fn encrypt_payload(payload: &Value, encrypt_key: &str) -> Vec<u8> {
     let mut buffer = plaintext;
     buffer.resize(message_len + 16, 0);
     let ciphertext = encryptor
-        .encrypt_padded_mut::<Pkcs7>(&mut buffer, message_len)
+        .encrypt_padded::<Pkcs7>(&mut buffer, message_len)
         .unwrap()
         .to_vec();
     let mut combined = iv.to_vec();

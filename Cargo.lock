@@ -5859,11 +5859,11 @@ dependencies = [
 name = "mercury-feishu-plugin"
 version = "0.6.0"
 dependencies = [
- "aes 0.8.4",
+ "aes 0.9.4",
  "anyhow",
  "axum",
  "base64 0.22.1",
- "cbc 0.1.2",
+ "cbc 0.2.1",
  "mercury-engine",
  "mercury-gateway-core",
  "mercury-library",

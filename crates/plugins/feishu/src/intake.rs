@@ -8,7 +8,7 @@ use axum::{
     routing::post,
 };
 use base64::Engine;
-use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
+use cbc::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
 use mercury_gateway_core::messaging::{
     Command, ConnectionFailure, Control, GatewayError, InboundBody, InboundEvent, Ingress, Message,
     Response as PromptResponse, Room, RoomKind, Sender,
@@ -268,7 +268,7 @@ fn decrypt_body(encoded: &str, encrypt_key: &str) -> Result<Value, ()> {
     let decryptor =
         cbc::Decryptor::<aes::Aes256>::new_from_slices(key.as_ref(), iv).map_err(|_| ())?;
     let plaintext = decryptor
-        .decrypt_padded_mut::<Pkcs7>(&mut buffer)
+        .decrypt_padded::<Pkcs7>(&mut buffer)
         .map_err(|_| ())?;
     webhook_object(plaintext)
 }
