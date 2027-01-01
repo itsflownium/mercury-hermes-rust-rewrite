@@ -459,21 +459,34 @@ mod tests {
         assert_eq!(event_room_id(&bare), None);
         assert_eq!(event_room_id(&json!({"room_id": "!r:s"})), Some("!r:s"));
         assert!(!is_redacted(&bare));
-        assert!(!is_redacted(&json!({"unsigned": {"redacted_because": "x"}})));
+        assert!(!is_redacted(
+            &json!({"unsigned": {"redacted_because": "x"}})
+        ));
         assert!(is_redacted(&json!({"unsigned": {"redacted_because": {}}})));
 
         let relation_event = json!({
             "content": {"m.relates_to": {"rel_type": "m.replace", "event_id": ""}}
         });
-        assert!(relation(content(&relation_event)).unwrap().event_id.is_none());
+        assert!(
+            relation(content(&relation_event))
+                .unwrap()
+                .event_id
+                .is_none()
+        );
         assert!(is_annotation(&json!({
             "content": {"m.relates_to": {"rel_type": "m.annotation", "event_id": "$a"}}
         })));
         assert!(!is_annotation(&json!({
             "content": {"m.relates_to": {"rel_type": "m.replace", "event_id": "$a"}}
         })));
-        assert!(!mentions_bot(&json!({"m.mentions": {"user_ids": ["@a:b"]}}), "@bot:s"));
-        assert!(mentions_bot(&json!({"m.mentions": {"user_ids": ["@bot:s"]}}), "@bot:s"));
+        assert!(!mentions_bot(
+            &json!({"m.mentions": {"user_ids": ["@a:b"]}}),
+            "@bot:s"
+        ));
+        assert!(mentions_bot(
+            &json!({"m.mentions": {"user_ids": ["@bot:s"]}}),
+            "@bot:s"
+        ));
 
         let member = json!({"type": "m.room.member", "state_key": "@b:s",
             "content": {"membership": "join", "is_direct": true}});
@@ -484,9 +497,13 @@ mod tests {
         assert_eq!(member_user_id(&member), Some("@b:s"));
         assert_eq!(member_user_id(&json!({"state_key": "bad"})), None);
 
-        let enc = json!({"type": "m.room.encryption", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+        let enc =
+            json!({"type": "m.room.encryption", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
         assert_eq!(encryption_algorithm(&enc), Some("m.megolm.v1.aes-sha2"));
-        assert_eq!(encryption_algorithm(&json!({"type": "m.room.member"})), None);
+        assert_eq!(
+            encryption_algorithm(&json!({"type": "m.room.member"})),
+            None
+        );
 
         let direct = json!({
             "@a:s": ["!r1:s", "bad room", "!r2:s"],
