@@ -179,6 +179,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -864,6 +879,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
 dependencies = [
  "objc2 0.6.5",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "6.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
 ]
 
 [[package]]
@@ -5498,7 +5523,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-a2a-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "a2a-lf",
  "anyhow",
@@ -5517,7 +5542,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-acp-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -5534,7 +5559,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-claude-api-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "mercury-engine",
@@ -5542,7 +5567,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5569,7 +5594,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-cliproxyapi-launcher"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "mercury-cliproxyapi-plugin",
@@ -5583,7 +5608,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-cliproxyapi-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -5612,7 +5637,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-codex-runtime-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5625,7 +5650,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-computer-use-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5642,7 +5667,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-desktop"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -5719,7 +5744,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-discord-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -5749,7 +5774,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-document-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "tempfile",
@@ -5757,14 +5782,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-email-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "flate2",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "mutants",
+ "rcgen",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "webpki-roots 1.0.12",
+]
+
+[[package]]
 name = "mercury-engine"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-channel",
  "axum",
  "axum-server",
  "base64 0.22.1",
+ "brotli-decompressor",
  "cap-std",
  "chrono",
  "chrono-tz",
@@ -5807,7 +5857,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-feishu-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "aes 0.8.4",
  "anyhow",
@@ -5829,7 +5879,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-gateway"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5842,22 +5892,29 @@ dependencies = [
  "mercury-codex-runtime-plugin",
  "mercury-computer-use-plugin",
  "mercury-discord-plugin",
+ "mercury-email-plugin",
  "mercury-engine",
  "mercury-feishu-plugin",
  "mercury-gateway-core",
  "mercury-handoff-plugin",
  "mercury-image-plugin",
+ "mercury-irc-plugin",
  "mercury-kanban-plugin",
  "mercury-library",
  "mercury-local-prompt-history-plugin",
  "mercury-management-plugin",
+ "mercury-mattermost-plugin",
+ "mercury-moa-plugin",
+ "mercury-ntfy-plugin",
  "mercury-openai-plugin",
  "mercury-optimization-plugin",
  "mercury-pdf-plugin",
  "mercury-qqbot-plugin",
+ "mercury-raft-plugin",
  "mercury-relay-plugin",
  "mercury-reliquary-plugin",
  "mercury-signal-plugin",
+ "mercury-simplex-plugin",
  "mercury-slack-plugin",
  "mercury-subscription-proxy-plugin",
  "mercury-teams-plugin",
@@ -5877,7 +5934,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-gateway-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -5924,7 +5981,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-handoff-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "mercury-engine",
@@ -5937,15 +5994,37 @@ dependencies = [
 
 [[package]]
 name = "mercury-image-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
 ]
 
 [[package]]
+name = "mercury-irc-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "flate2",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "mutants",
+ "rcgen",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "webpki-roots 1.0.12",
+]
+
+[[package]]
 name = "mercury-kanban-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "mercury-gateway-core",
@@ -5959,7 +6038,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-library"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5982,7 +6061,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-local-prompt-history-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "fs2",
@@ -5996,7 +6075,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-management-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "mercury-engine",
@@ -6008,8 +6087,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-mattermost-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures-util",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tokio-util",
+]
+
+[[package]]
 name = "mercury-moa-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -6023,7 +6121,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-native-speech"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "candle-core",
@@ -6035,8 +6133,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-ntfy-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "flate2",
+ "futures-util",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "mutants",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "mercury-onboarding-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6045,7 +6166,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-openai-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -6062,22 +6183,22 @@ dependencies = [
 
 [[package]]
 name = "mercury-optimization-plugin"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "mercury-pdf-plugin"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "mercury-portal-billing-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "mercury-python-host"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "libc",
  "pyo3",
@@ -6088,7 +6209,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-qqbot-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -6103,6 +6224,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "tokio-util",
+]
+
+[[package]]
+name = "mercury-raft-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "mercury-gateway-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
  "tokio-util",
 ]
 
@@ -6128,7 +6264,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-reliquary-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6147,7 +6283,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-signal-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -6164,8 +6300,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-simplex-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "flate2",
+ "futures-util",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "mutants",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tokio-util",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "mercury-slack-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -6188,7 +6346,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-subscription-proxy-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -6203,7 +6361,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-teams-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "reliquary-governance",
@@ -6212,7 +6370,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-telegram"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "fs2",
  "futures-util",
@@ -6230,7 +6388,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-telegram-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -6252,7 +6410,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-timeline-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6260,7 +6418,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-video-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "image",
@@ -6271,7 +6429,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-warlock-tools"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "process-wrap",
@@ -6284,7 +6442,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-whatsapp-plugin"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",

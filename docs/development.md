@@ -123,6 +123,12 @@ cargo test --locked --workspace --features mercury-cliproxyapi-launcher/gateway 
   --no-fail-fast --test cli_admin --test provider --test session_loop --test skill_curator
 ```
 
+## Verify the packaged OpenAI adapter
+
+The three Desktop package scripts compile the optional inbound adapter and run [the loopback check](../scripts/smoke-openai-server.py) against the staged launcher. Run it again after extracting a package with `python3 scripts/smoke-openai-server.py /path/to/mercury`. Use the executable inside the app bundle on macOS or `Mercury.exe` on Windows. Add `--expect-version` with the expected gateway version to detect a mismatch.
+
+The check uses a temporary profile and a local provider. It requires working health checks with the adapter disabled and a successful authenticated response with it enabled. It restarts both ways and retrieves the same response without repeating the provider call. See [the integration guide](../crates/plugins/openai/README.md) for availability and setup.
+
 ## Refresh the gateway inventory
 
 The [Rust inventory test](../crates/gateway/src/gateway_inventory.rs) compares the [method table](../FEATURE_PARITY.md#gateway-contract-inventory) and [counts](../API_PARITY_REPORT.md#advertised-methods) with the compiled registrations used by `rpc.discover`. The default gateway enables Reliquary. The inventory excludes runtime adapter registrations and caller-specific filters. A matching name still needs a client test for its request, response and effects.
@@ -140,7 +146,9 @@ MERCURY_UPDATE_GATEWAY_REPORTS=1 cargo test --locked -p mercury-gateway-core --f
 git diff -- API_PARITY_REPORT.md FEATURE_PARITY.md
 ```
 
-The test checks a digest of the [pinned method names](../crates/gateway/src/gateway_inventory/pinned.rs) offline. To verify them against the [original OpenRPC file](https://github.com/NousResearch/hermes-agent/blob/a428f5344f777ccafe389c79d5b09384abef1437/apps/shared/src/gateway-contract.openrpc.json), set `MERCURY_OPENRPC` to the file's absolute path before running the check.
+The offline check verifies separate digests of the four sorted name lists in [both pins](../crates/gateway/src/gateway_inventory/pinned.rs). For an upstream comparison, set `MERCURY_OPENRPC_100` to the absolute path of the [1.0.0 contract](https://github.com/NousResearch/hermes-agent/blob/2e0157dd930767521e3f9ed1a7f61a7b59a0576d/apps/shared/src/gateway-contract.openrpc.json) and `MERCURY_OPENRPC` to the [1.1.2 contract](https://github.com/NousResearch/hermes-agent/blob/d8778557d325ba4ad5c7da02ec9717c7e7b72e66/apps/shared/src/gateway-contract.openrpc.json). Run the same inventory test. Review the differences for each list separately. Only the regular and canonical client methods count towards static matches.
+
+At release time, rerun the check for the tagged source and record the package digest, OS, architecture, role, client revision, enabled adapters, provider, observed discovery and recovery outcome in the [client checks](../API_PARITY_REPORT.md#versioned-gateway-support-matrix). Keep source-only comparisons separate from package and live runs. Link [performance results](https://github.com/itsflownium/mercury-hermes-rust-rewrite/issues/1033) for the same build when available.
 
 ## Cut a named release
 
@@ -149,6 +157,52 @@ Update the workspace version in `Cargo.toml`, the workspace packages in `Cargo.l
 Put the release title on the first line of `releases/v<version>.md` as `# <name>` and the release notes below it. A tag without a notes file gets GitHub's generated notes. The [Build workflow](../.github/workflows/build.yml) uses the full Rust diff against the merge commit's first parent. A version-only PR with no Rust changes produces an empty mutation matrix. The platform builds and other required checks still run.
 
 After the version PR merges, tag its merge commit `v<version>` and push the tag to build and publish the packages. Stable installs check GitHub’s latest stable release. Builds of main also check scheduled builds and rank `v<version>-main.<run>` after `v<version>`. Tag right after the version bump merges.
+
+## Measure release executable size
+
+The shipped desktop executable is `mercury-cliproxyapi-desktop` from `mercury-cliproxyapi-launcher` built with `--features embedded-herdr` and the workspace release profile. The release profile strips symbols and optimizes for size (`opt-level = "z"`). The `mercury-native-speech` crate keeps speed optimization (`opt-level = 3`). Panic unwinding and existing error behavior stay unchanged. Compare builds with the same commit, lockfile, target and features, each in a clean `CARGO_TARGET_DIR`.
+
+```sh
+export CARGO_TARGET_DIR="$(mktemp -d)"
+cargo build --locked --release -p mercury-cliproxyapi-launcher \
+  --features embedded-herdr --bin mercury-cliproxyapi-desktop --timings
+```
+
+On Windows x64 at `d989ea7d`, rustc 1.100.1, with Zig 0.16.0 and Visual Studio 2022's CMake generator, clean builds measured:
+
+| Release profile | Stripped bytes | `.text` | `.rdata` | Clean build | Final launcher compile and link |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| baseline (`strip = true`) | 197,624,320 | 131,472,384 | 59,914,240 | 405 s | 6.85 s |
+| `lto = "thin"` | 200,764,416 | 134,454,272 | 60,103,168 | 780 s | 505.66 s |
+| `opt-level = "s"` | 154,199,552 | 89,926,656 | 58,041,856 | 383 s | 11.33 s |
+| `opt-level = "z"` | 146,806,784 | 83,177,472 | 57,057,792 | 284 s | 6.81 s |
+
+A clean rebuild with the uniform `z` profile measured 262 s and produced the same 146,806,784 bytes. Build times vary with machine load; thin LTO's final link and code generation step alone took over eight minutes and produced a larger executable, so it is not used. Full LTO and reduced codegen units were not tried after that cost. On the same machine, startup and first-response medians stayed within a few milliseconds; median interactive completion over 60 turns was 24.25 ms for the old profile, 25.96 ms for `s` and 26.00 ms for `z`. The local fixture measures gateway overhead with an immediate mock provider, not CPU-bound desktop or speech work; record the same machine, commit, lockfile digest, target, toolchain and feature list with each comparison.
+
+The table predates the speech exception. On Windows x64 with rustc 1.100.0 and rustfft 6.4.1, an isolated run of the speech front end on 30 seconds of 16 kHz audio took a median 7.63 ms at level 3, 12.33 ms at `z`, and 7.22 ms with only the calling crate restored to level 3 (60 interleaved samples each). This measures log-mel preprocessing before tensor construction. Rebuild the launcher to measure the final packaged size.
+
+A linker map from the same link attributes baseline bytes to archives. The largest archives at `d989ea7d` were `mercury_desktop` (39.7 MB), `mercury_gateway_core` (33.0 MB), `mercury_engine` (24.5 MB), `reliquary_owner_session` (13.4 MB), `herdr_core` (7.6 MB), `reliquary_runtime_gateway` (4.5 MB), `mercury_discord_plugin` (4.0 MB) and `songbird` (2.8 MB). Unwind data (`.pdata`, 5.7 MB) has no linker-map symbols and stays unattributed. Linker-map ranges approximate symbol ownership and folded aliases are attributed once.
+
+`Cargo.lock` contains tungstenite 0.26.2 (through vendored songbird 0.6.1), 0.29.0 (through axum 0.8.9) and 0.30.0. Their linked map attribution was about 165 KB total (0.08% of the executable), so deduplicating them is not material. Both pinning crates are already at their latest release; removing the extra versions would require patching axum and vendored songbird.
+
+## Compare matched launcher variants
+
+Run [the launcher comparison](../scripts/measure-launcher-variants.py) from the repository root. It resolves the locked production and build dependency graphs for one target without compiling any variant. Add `--offline` when those dependencies are already cached.
+
+```sh
+python scripts/test_measure_launcher_variants.py
+python scripts/measure-launcher-variants.py --target aarch64-apple-darwin --output work/launcher-comparison.json
+```
+
+The `packaged` reference reads the same selection from the Linux, macOS and Windows package scripts. It recognizes `embedded-herdr` alone or with the opt-in OpenAI adapter. It rejects other combinations or a disagreement between platforms. All three matched variants use the same gateway and gateway-core features. Desktop disables the gateway defaults while the headless launcher enables them, so the matched Desktop variants explicitly enable `mercury-gateway/default`. The report lists remaining dependency and feature differences, including Desktop-only onboarding and portal billing. The graphs alone cannot establish a size saving or equivalent runtime behavior.
+
+At revision `27ab3ca9cb0a0d28a03c71d3eb87a9468c9c8554`, Rust 1.100.1 on `aarch64-apple-darwin` resolved 750 distinct package/version pairs for the packaged reference, 752 for matched terminal Desktop, 728 for matched Desktop and 566 for matched headless. Aligning gateway capabilities adds the optimization and PDF plugins and enables the kanban GitHub checks. Removing the terminal removes 24 pairs; removing Desktop removes another 162, including its onboarding and billing integrations. These are graph counts, not executable bytes or runtime savings. Both GPU and software rendering remain in the supported Desktop selection.
+
+The JSON contains exact build commands and `build_receipts` recording the revision, lockfile digest, Rust compiler, target, profile, features and profile/flag environment overrides. Build each variant sequentially using those commands, retaining its executable before another command replaces the same output name. Keep the release profile, target and toolchain unchanged. Use the existing platform staging layout, Python runtime, bridge and notices when preparing payloads; include shared components and additional downloads in the totals. This measurement does not introduce a headless installer or change the CLI distribution.
+
+For actual bytes, supply a JSON object with one entry for each variant. Each entry contains `build` copied from that variant's receipt, `executable` naming its stripped binary, `installed_tree` naming its complete staged payload, and `downloads` listing all distribution files. Paths may be relative to the repository root. Run the comparison again with `--artifacts work/launcher-artifacts.json`. It rejects missing variants, empty download lists, changed tracked sources and receipts that differ from the current comparison. It records executable/download bytes and SHA-256 digests, installed regular-file bytes and counts, and symlink counts. Receipts are operator declarations rather than authenticated binary provenance; verify the build logs when reviewing a result. Regular-file totals count logical file lengths, not filesystem allocation or symlink targets.
+
+Measure loaded libraries, idle memory, first response, cold/warm startup and client behavior separately using the existing Desktop journey and gateway checks. Keep renderer, hardware, profile, provider and workload fixed, and record the remaining UI integration differences before drawing a packaging recommendation. No renderer, accessibility, terminal capability or release default changes are made by this comparison.
 
 ## Measure Desktop startup and a streaming cancellation
 
@@ -211,6 +265,27 @@ Each turn records milliseconds from input submission to acceptance, provider arr
 
 Set `MERCURY_STAGE_TIMINGS=1` for the gateway to print one aggregate `MERCURY_STAGE_TIMINGS` JSON line to stderr when it drains; the harness sets it for its gateway. The line carries a count, total and maximum in microseconds for `admission.hooks`, `admission`, `admission.lock`, `catalog.wait`, `database.wait`, `persistence`, `history.prepare` and `delivery`. Only stage names and durations are kept: prompts, credentials and paths never enter the summary. Disabled, a sample reads no clock and takes no lock.
 
+## Measure macOS executable contributors
+
+Use [the Mach-O report](../scripts/measure-link-map.py) on a thin arm64 or x86_64 executable. Without a map it reports the SHA-256 digest, file size and file-backed sections. Keep the map private because it contains paths and symbol names. The report excludes these and checks that architecture, section addresses and sizes agree. Only use the map created by the same link. Layout checks cannot prove provenance.
+
+Use a clean output directory for each build. Record the revision, lockfile digest, target, `rustc -Vv`, Xcode version and feature list from [the package script](../scripts/package-macos.sh). Run from the same checkout and packaging environment, keeping the same features for all three runs.
+
+```sh
+python3 scripts/test_measure_link_map.py
+export CARGO_TARGET_DIR="$(mktemp -d)"
+features=embedded-herdr
+time cargo rustc --locked --release -p mercury-cliproxyapi-launcher \
+  --features "$features" --bin mercury-cliproxyapi-desktop -- \
+  -C "link-arg=-Wl,-map,$CARGO_TARGET_DIR/desktop.map"
+python3 scripts/measure-link-map.py "$CARGO_TARGET_DIR/release/mercury-cliproxyapi-desktop" \
+  --map "$CARGO_TARGET_DIR/desktop.map" > "$CARGO_TARGET_DIR/contributors.json"
+```
+
+Start with the repository release settings, then repeat in separate shells with only `CARGO_PROFILE_RELEASE_LTO=thin` or only `CARGO_PROFILE_RELEASE_OPT_LEVEL=s`. Leave stripping and panic behavior unchanged. Compare the stripped executables and staged packages. Record clean build and final link times separately, then repeat startup, first response, throughput and tail latency measurements on the same profile before adopting a change.
+
+The ranked rows charge each live range to the object that emitted it. The archive suffix distinguishes builds of the same crate. Zero-fill, zero-length aliases and dead symbols contribute nothing. Bytes without a named range and bytes outside sections are reported separately. Inlining, generic instantiations and LTO can move code between owners. A row alone cannot establish how many bytes removing a dependency would save.
+
 ## Refresh the desktop guide captures
 
 For Chinese captures, start with a separate empty `MERCURY_DATA_DIR` for each script. Put `{"language":"zh-Hans"}` or `{"language":"zh-Hant"}` in its `appearance-preferences.json`, set `MERCURY_SHOTS` to an empty output directory and `HERMES_HOME` to a disposable upstream home. Run `cargo test --locked -p mercury-desktop --lib -- screens::capture_screens --exact --ignored`. Compare the welcome screen, model setup, command picker and compact settings layout in both sets.
@@ -222,6 +297,8 @@ Run `python3 scripts/check-zh-catalog.py` to check literal lookups and format ar
 Run the desktop with a disposable profile and a test provider. Follow [the first-chat guide](first-chat.md) and capture the welcome screen, a chat reply, a pending tool approval, and **Settings → Keyboard Shortcuts**. Use a scratch workspace for the approval example. Replace the matching PNGs in [the documentation assets](../assets/docs) after checking that the captures show no credentials or personal data.
 
 ## Publish and verify a package
+
+Windows staging keeps the Python and Visual C++ runtime DLLs beside `mercury-python-host.exe`. [The DLL inventory check](../scripts/deduplicate-windows-python.py) removes nested copies of `python3.dll`, `python313.dll`, `vcruntime140.dll` and `vcruntime140_1.dll` only when their bytes match the root copies; a mismatch or missing root copy stops packaging. It prints the removed files and installed bytes. The packaging probe then uses a PATH limited to Windows System32 to check the bundled prefix, native standard-library modules, subprocesses, spawned multiprocessing workers and offline installation of a local test wheel. Run `python scripts/test_deduplicate_windows_python.py` for the inventory fixtures. The installer already replaces the old `python` directory on upgrade. Before release, separately qualify the ZIP and installer on a clean Windows host and upgrade an older duplicated layout; record signed download sizes and installed bytes with the results.
 
 Check the Windows installer with `/LANG=zhHans` and `/LANG=zhHant` in a clean test environment. Verify shortcut and launch choices and the uninstall dialog. Untranslated installer diagnostics use the English defaults. On macOS, verify the localized microphone and speech permission prompts under both system languages. On Linux, check the launcher description. These follow operating system settings independently of the in-app picker.
 

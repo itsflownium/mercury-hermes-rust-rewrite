@@ -10,6 +10,72 @@ Identify the process, account settings and profile files relevant to a local cha
 
 Run the app using [the platform instructions](../README.md#build-from-source). The desktop selects a profile and discovers or starts its local gateway. Use [the gateway guide](../crates/gateway/README.md#run) for a headless owner and [connection instructions](../crates/gateway/README.md#connect) for client authentication. Start a test owner with a disposable data directory when trying changes.
 
+## Check a packaged service role
+
+The macOS arm64 app executable can run the local gateway role directly. The
+[package check](../scripts/smoke-service.py) below exercises that role without opening a desktop window or
+registering a service. It uses Python 3 and the macOS `otool` utility as test
+harness dependencies; the child process receives a private home, profile and
+temporary directory, a system-only `PATH`, and a local unused provider endpoint.
+It submits no model turn, tool, messaging action or speech request.
+
+```sh
+python3 scripts/smoke-service.py /absolute/path/to/Mercury.app/Contents/MacOS/mercury \
+  --report /absolute/path/to/new-service-report.json
+```
+
+Use an unpacked package whose digest and platform signature you have verified.
+The report must be a new file. It is created with owner-only permissions and
+records the executable version, SHA-256, OS/CPU, linked libraries and each check.
+The check uses a short private directory under `/tmp` and deletes it after
+teardown. It never reads the current home or profile, inherits account settings,
+or invokes `launchctl`, `systemctl`, an installer or a compiler.
+
+The check renders and parses the package's launchd definition, then runs its
+exact argument vector in a detached process. It checks readiness against that
+PID, reconnects from another client process, refuses a duplicate owner, drains,
+starts a replacement on the same profile and checks the local token, and verifies SIGTERM
+teardown. The harness controls these processes; it does not prove launchd itself
+will relaunch them. Nonzero exit means a command or assertion failed. The JSON
+report names the last stage and completed checks. All test owners are stopped
+before cleanup, including after failure.
+
+| Package and host | Evidence | Support boundary |
+| --- | --- | --- |
+| `v0.5.0`, macOS arm64 app executable | Fails while rendering the definition: `Unknown option: service. Use --help`. No lifecycle checks run. Executable SHA-256: `b4425a13b6f04859be81a89fb212bb8210fa98f29e93d89553faf85b7b0a25e9`. | The stable package does not expose this service helper. Do not apply the generated-definition instructions to it. |
+| `v0.5.0-main.2811`, macOS arm64 app executable | Six service-role checks passed. Executable SHA-256: `ac9ce01823a5da6aa7ff173df2afd0fe1df14147180202feb2701c22c1b5c615`. | Existing app bundle on a configured macOS host, using a short explicit private profile path. |
+| `v0.5.0-main.2860`, macOS arm64 app executable | Six service-role checks passed at the same bundle location type. Executable SHA-256: `94a9559f3c2c9960fc5749010ff289d999e9fced5a18223bc633305ca700383f`. | Same limited service-role scope; a newer main build does not establish clean-host or unattended support. |
+| macOS launchd user session | [Existing lifecycle commands](../crates/gateway/README.md#run-a-supervised-profile) generate a definition and check private readiness. | A user-session service depends on login. Clean boot, logout continuity and a system daemon remain unqualified. |
+| Linux systemd and Windows packages | Existing deployment paths remain available. | This macOS harness provides no package-level evidence for either host. |
+
+All three checks used `Mercury-macOS.zip`, the bundle-relative executable
+`Mercury.app/Contents/MacOS/mercury`, macOS 27.0.1 and arm64. The stable archive
+SHA-256 is `f5e1abe90f609ceb1fb3624f41a85e082643914664a1de7e59779abb5fd80bb3`;
+the verified `v0.5.0-main.2811` archive SHA-256 is
+`20c0fb4b730149f7c5ebb346ffd545449a7647d9c75c96927c955eed3728a08b`;
+the `v0.5.0-main.2860` archive SHA-256 is
+`9bb0b80cc6caea6a41945e968475bd882a4070019460a14eac70b6bc9d867744`.
+The stable and 2860 archive digests match their respective release metadata; the executable
+digests above identify the extracted binaries used by the check. The comparison
+isolates a missing stable command from the passing main-build service role.
+None of these results qualifies a dedicated headless distribution.
+
+The app executable links macOS frameworks including AppKit, WebKit and Metal;
+keep the full library list from the report. The check does not establish that
+these dependencies are available without a graphical session or on a clean
+machine. It does not install or test the terminal archives being developed in
+[the CLI distribution work](https://github.com/itsflownium/mercury-hermes-rust-rewrite/pull/991).
+Provider availability, optional runtime dependencies and first-use downloads
+require separate checks with the intended configuration.
+
+For an upgrade, stop the old owner, retain its profile and a verified backup,
+replace the package, start one owner and check its PID and readiness. Record
+history continuity, provider availability and recovery of interrupted work
+separately. Restarting the same executable in this smoke check proves profile
+release and reacquisition; it does not qualify an in-place version upgrade or
+rollback. Keep [unattended deployment](https://github.com/itsflownium/mercury-hermes-rust-rewrite/issues/1055)
+open until the clean-host, login/session and upgrade evidence is available.
+
 ## Configuration and data
 
 | Surface | How to find it |
@@ -59,6 +125,61 @@ If migration stops, keep both directories and the pending copy. Resolve the repo
 
 Mercury saves a custom SSH executable path in `connection.json` as `ssh.agent_path` and reads the previous `ssh.hermes_path` field. A remote stock installation still uses its own `hermes` command and `HERMES_HOME`.
 
+### Rehearse sequential package swaps on an isolated profile
+
+Use the [profile continuity check](../scripts/smoke-profile-swaps.py) with three
+verified, already extracted package executables in stable-to-candidate order:
+
+```sh
+python3 scripts/smoke-profile-swaps.py \
+  /packages/stable/Mercury.app/Contents/MacOS/mercury \
+  /packages/first/Mercury.app/Contents/MacOS/mercury \
+  /packages/second/Mercury.app/Contents/MacOS/mercury \
+  --report /absolute/path/to/new-profile-swap-report.json
+```
+
+The harness requires Python 3 and uses a private short directory under `/tmp`.
+Every child has an isolated home, data and temporary directory and an allowlisted
+environment. A local HTTP fixture emits one fixed model reply per submitted
+turn. No external provider, installer, updater, service registration, existing
+home or personal profile is used. The JSON report records the actual package
+versions, executable SHA-256 digests, OS/CPU and completed checks; it is created
+with owner-only permissions at a new path.
+
+The stable package creates a completed chat through its HTTP run API. After
+SIGTERM and exit, the harness copies the entire isolated profile as a backup.
+The first and second packages each reopen that chat and append a turn using the
+same session ID. The main packages also import a separate synthetic history,
+append another source turn, and verify one stored copy containing each imported
+user row once. The source database bytes remain unchanged by each import. Stable
+`v0.5.0` has no `import-sessions` command, so initial population uses the local
+model fixture instead of assuming that helper exists.
+
+After stopping the second package, the harness retains that candidate profile
+separately and restores the original backup to the original path. It checks
+byte-for-byte file equality before reopening the restored chat with stable.
+The original turn is present and both later turns are absent. The retained
+candidate copy and the backup remain unchanged through that check. All test
+processes and temporary fixture data are removed after the run. With real data,
+retain the candidate copy separately: restoring an earlier backup does not
+recover turns created after it.
+
+| Executable sequence tested on macOS 27.0.1 arm64 | Executable SHA-256 |
+| --- | --- |
+| `v0.5.0` | `b4425a13b6f04859be81a89fb212bb8210fa98f29e93d89553faf85b7b0a25e9` |
+| `v0.5.0-main.2811` | `ac9ce01823a5da6aa7ff173df2afd0fe1df14147180202feb2701c22c1b5c615` |
+| `v0.5.0-main.2860` | `94a9559f3c2c9960fc5749010ff289d999e9fced5a18223bc633305ca700383f` |
+
+All four checks passed with exactly three localhost model requests. These are
+sequential selections of existing app-bundle executables, using the same profile;
+they do not install or replace an application. They provide no evidence for
+updater download/channel filtering, interrupted installation, automatic relaunch,
+clean boot, real providers, attachments, cross-client approvals, cancellation or
+other operating systems. Keep [the upgrade rehearsal](https://github.com/itsflownium/mercury-hermes-rust-rewrite/issues/1077)
+open for those remaining checks. Never open a newer live profile with an older
+package based solely on this result; the rollback here uses its stopped-profile
+backup.
+
 ### Restore an export
 
 For native backups, open the backup screen, choose the JSON file and review the preview before restoring. New files end in `.mercury-native.json` and use `mercury.native.profile-backup` version 1. Existing `.hermes-native.json` files with the old format ID still open. For a profile archive, use the profile importer with either `.mercury-profile.tar.gz` or `.hermes-profile.tar.gz`. Keep the original export until you have checked the restored profile.
@@ -77,7 +198,7 @@ If the destination folder moves or is replaced during an inspection or import, t
 
 Keep the original profile and its reviewed snapshot intact. Pause work on the
 source before switching to Mercury. If importing stops, reopen the same Mercury
-profile and [retry the unchanged snapshot from its original folder](../crates/library/README.md#resume-an-interrupted-profile-import).
+profile and [retry the unchanged snapshot from its original folder](../crates/library/README.md#resume-an-interrupted-profile-import). With the [installed CLI](../crates/gateway/README.md#import-a-reviewed-hermes-profile), repeat `import-profile apply` with the same review file, review ID and explicit destination. A changed source requires a new preview.
 Check the imported chats, attachments and workspace paths before activating any
 routine. Run a schedule on only one side.
 

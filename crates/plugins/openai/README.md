@@ -16,6 +16,29 @@ A new chat saves the provider group with its named endpoint. Reopening that chat
 
 System instructions become part of the stored prompt. User images must be supported base64 data URLs. The server uses profile generation settings and ignores client sampling overrides. Both protocols reject client tool definitions, tool results and tool history.
 
+### Enable serving in a packaged application
+
+The Windows, macOS and Linux package scripts select the native adapter when they build the Desktop launcher. The flag is per listener. An ordinary Desktop session or gateway start leaves the routes disabled. Existing packages built without this feature still require a replacement executable. A catalog install or a profile setting cannot add compiled code.
+
+| State | How to check it |
+| --- | --- |
+| Unavailable | `mercury gateway --openai-server --version` rejects the option. Check the download and release digest. |
+| Included | The command prints the gateway version and exits. Compare it with the intended package and digest before opening a profile. |
+| Configured | Set the profile's outbound model and provider in the usual way. The server plugin needs no separate interpreter, download or catalog registration. Inference still requires the configured provider. |
+| Enabled | Start the listener with the flag and verify the model ID through authenticated `GET /v1/models`. The same request without a token must fail. |
+| Disabled | Stop the listener and restart without the flag. The base gateway remains available and the model route returns 404. |
+
+Use the executable in the extracted package. On macOS it is `Mercury.app/Contents/MacOS/mercury`, on Linux `bin/mercury`, and on Windows `Mercury.exe`. Keep the flag immediately after `gateway`. Stop the current profile owner first.
+
+```sh
+mercury gateway --openai-server --version
+mercury gateway --openai-server --host 127.0.0.1 --port 8765 --data-dir /path/to/profile
+```
+
+The application keeps its existing gateway authentication and profile ownership checks. Store the bearer token privately and give it only to trusted clients. [Operator instructions](../../gateway/README.md#optional-inbound-chat-completions-and-responses) cover source builds and client behavior. Standalone gateway builds still require explicit feature selection. ACP and A2A remain separate source options.
+
+Run `python3 scripts/smoke-openai-server.py /path/to/mercury --expect-version 0.5.0` with the intended version. The [package check](../../../scripts/smoke-openai-server.py) uses a temporary profile and local provider. It tests disabled routes, authentication, model discovery, a Responses turn, disablement and recovery of the stored response after re-enabling. Use `--gateway-binary` only for the standalone gateway entry point. A version string alone cannot distinguish two prereleases of the same version.
+
 ## Streaming and retries
 
 Each Chat or Responses admission has its own execution, answer and usage, even when several requests wait behind a busy turn. A full replay buffer from an earlier turn does not delay new text. If the current turn loses events, the observer waits for the committed result before adding more text. If Chat has only sent part of a tool update when the turn ends, it finishes that update from the receipt and then sends the final answer in full.
@@ -46,7 +69,11 @@ Chat declines commands that need manual approval. A separate test verifies that 
 
 The completed stream, lookup and keyed replay use the same output items. Assistant text spoken before a tool call has its own message ID. The final answer keeps its subsequent ID, including after a restart.
 
-Send `POST /v1/responses` with `input` as text or a list of messages. Supported content includes text and user images in data URLs. The optional `instructions` field forms part of the stored prompt. Use `X-Hermes-Session-Id` and the next user input for continuation. The server rejects `previous_response_id`, `store: false`, client tool calls and unsupported output formats before submitting the turn.
+Send `POST /v1/responses` with `input` as text or a list of messages. Supported content includes text and user images in data URLs. The optional `instructions` field forms part of the stored prompt. Use `X-Hermes-Session-Id` and the next user input for continuation. The server rejects `previous_response_id`, `store: false`, client tool calls and unsupported output formats before submitting the turn. Model discovery explicitly reports `mercury_capabilities.previous_response_id:false` and names the `continuation_header`.
+
+A response ID locates one retained admission for lookup or cancellation; it does not select a conversation snapshot. Every non-null `previous_response_id` returns HTTP 400 with `error.code: "unsupported_parameter"` and `error.param: "previous_response_id"`, including a known completed response, a running response, an unknown or expired response, an older branch point, or an ID sent alongside a session header. The server does not resolve the ID or admit another prompt. A null field is treated as omitted. Clients that automatically set a previous response ID must be configured to use the session header; an unmodified ID-only Responses client cannot continue a Mercury conversation.
+
+To continue, save `X-Hermes-Session-Id` from the first HTTP response and send it with only the next user input, omitting `previous_response_id`. This resumes the current saved history, including committed assistant messages and Mercury-owned tool results; it does not branch from the first response's historical position. Use a new `Idempotency-Key` for the next logical turn and reuse that same key and payload when retrying. The deterministic continuation fixture checks JSON and streaming, a rejected ID-based continuation with no new provider request, header-based history, keyed replay and owner restart. These fixtures do not qualify a particular unmodified SDK release.
 
 ```json
 {"input":"Describe the current workspace","background":true}

@@ -23,7 +23,7 @@ try {
     $null = New-Item -ItemType Directory -Path $Destination -Force
     # mercury-python-host embeds this exact CPython; it ships in python\ with its DLLs beside the host.
     if (!$env:PYO3_PYTHON) { $env:PYO3_PYTHON = & (Join-Path $PSScriptRoot "python-runtime.ps1") }
-    cargo build --locked --release -p mercury-cliproxyapi-launcher --features embedded-herdr --bin mercury-cliproxyapi-desktop
+    cargo build --locked --release -p mercury-cliproxyapi-launcher --features "embedded-herdr,openai-server" --bin mercury-cliproxyapi-desktop
     if ($LASTEXITCODE -ne 0) { throw "Cargo build failed ($LASTEXITCODE)" }
     cargo build --locked --release -p mercury-python-host
     if ($LASTEXITCODE -ne 0) { throw "Cargo build failed ($LASTEXITCODE)" }
@@ -43,6 +43,8 @@ try {
     $global:LASTEXITCODE = 0
     # The loader finds python3XX.dll and the VC runtime next to the executable.
     Get-ChildItem $prefix -File | Where-Object { $_.Name -match '^(python3\d*|vcruntime140(_1)?)\.dll$' } | Copy-Item -Destination $root
+    & $env:PYO3_PYTHON "scripts/deduplicate-windows-python.py" $root --verify-runtime
+    if ($LASTEXITCODE -ne 0) { throw "Bundled Python DLL inventory or runtime probe failed ($LASTEXITCODE)" }
     $reported = & (Join-Path $root "mercury-python-host.exe") --version
     if ($LASTEXITCODE -ne 0 -or $reported -notmatch '\\Mercury\\python$') { throw "mercury-python-host does not run the bundled Python: $reported" }
     Copy-Item "assets/icon.ico" "$root/Mercury.ico"
@@ -51,6 +53,8 @@ try {
     & $env:PYO3_PYTHON "scripts/stage-whatsapp-bridge.py" "$root/whatsapp-bridge"
     if ($LASTEXITCODE -ne 0) { throw "Could not stage the WhatsApp bridge ($LASTEXITCODE)" }
     Get-ChildItem "crates/desktop/assets/fonts" -File | Where-Object { $_.Name -match '(NOTICE|LICENSE).*\.txt$' } | Copy-Item -Destination "$root/Notices"
+    & $env:PYO3_PYTHON "scripts/smoke-openai-server.py" "$root/Mercury.exe"
+    if ($LASTEXITCODE -ne 0) { throw "The packaged OpenAI adapter check failed ($LASTEXITCODE)" }
     # Authenticode, when a certificate is given (a .pfx path and its password).
     if ($env:WINDOWS_CERTIFICATE) {
         $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1

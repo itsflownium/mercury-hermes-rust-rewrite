@@ -12,6 +12,7 @@ members = [
     "crates/plugins/discord",
     "crates/plugins/telegram",
     "crates/plugins/slack",
+    "crates/plugins/irc",
     "crates/plugins/whatsapp",
     "crates/telegram",
     "crates/python-host",
@@ -32,6 +33,11 @@ members = [
     "crates/plugins/management",
     "crates/plugins/feishu",
     "crates/plugins/qqbot",
+    "crates/plugins/simplex",
+    "crates/plugins/mattermost",
+    "crates/plugins/email",
+    "crates/plugins/ntfy",
+    "crates/plugins/raft",
 ]
 default-members = ["crates/desktop"]
 exclude = ["vendor"]
@@ -39,7 +45,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "0.5.0"
+version = "0.6.0"
 
 [workspace.dependencies]
 reliquary-memory = { git = "https://github.com/Lokee86/Reliquary.git", rev = "1a18e743c86e4b3ce139af8cf2adf2d04bc7479e" }
@@ -77,8 +83,14 @@ opt-level = 2
 [profile.mutants.package.rustfft]
 opt-level = 2
 
+# Keep the shipped desktop executable small; panic unwinding stays the default.
 [profile.release]
 strip = true
+opt-level = "z"
+
+# Size optimization slows the speech front end, including the FFT code it instantiates.
+[profile.release.package.mercury-native-speech]
+opt-level = 3
 
 # Reliquary without its optional Lore project history, which Mercury does not use and which would
 # bring in a QUIC and telemetry stack.
