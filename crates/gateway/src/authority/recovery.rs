@@ -73,7 +73,7 @@ impl Shared {
                 Err(error) => Err(error),
             };
             if let Err(error) = result {
-                self.readiness.record_degradation(
+                self.degrade(
                     "storage",
                     "session_recovery_failed",
                     "Review the saved sessions that could not be recovered.",
@@ -120,11 +120,7 @@ fn needs_recovery(
     let Some(head) = authority.next_receipt() else {
         return Ok(false);
     };
-    if authority
-        .route
-        .check_hosted_execution(hosted_rooms)
-        .is_err()
-    {
+    if authority.hosted_execution_blocked(hosted_rooms) {
         return Ok(true);
     }
     if head.status != "queued" {

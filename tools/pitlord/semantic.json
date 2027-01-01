@@ -33,6 +33,7 @@
       ],
       "exclude_paths": [
         "crates/gateway/src/bundled.rs",
+        "crates/gateway/src/bundled",
         "crates/gateway/src/media_plugins.rs",
         "crates/gateway/src/main.rs"
       ]
@@ -41,6 +42,7 @@
       "id": "gateway-assembly",
       "paths": [
         "crates/gateway/src/bundled.rs",
+        "crates/gateway/src/bundled",
         "crates/gateway/src/media_plugins.rs",
         "crates/gateway/src/main.rs",
         "crates/gateway/tests"
@@ -182,6 +184,7 @@
         "crates/gateway/src/authority.rs",
         "crates/gateway/src/owner",
         "crates/gateway/src/bundled.rs",
+        "crates/gateway/src/bundled",
         "crates/gateway/src/media_plugins.rs",
         "crates/gateway/src/main.rs",
         "crates/providers"
