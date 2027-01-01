@@ -69,6 +69,26 @@ fn omit_profile_archive_member(member: &Path) -> bool {
         }))
 }
 
+/// A plugin install, update or removal works in a temporary folder beside `plugins/` and
+/// deletes it when it finishes. An export that reads that folder fails if it goes away
+/// mid-copy, so every whole-profile copy leaves those folders out. A vanished entry is
+/// still a staging folder; an ordinary file sharing the prefix is not.
+pub(crate) fn plugin_staging_entry(profile: &Path, member: &Path) -> bool {
+    if member.parent() != Some(Path::new("plugins")) {
+        return false;
+    }
+    let Some(name) = member.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if !(name.starts_with(".checkout-") || name.starts_with(".previous-")) {
+        return false;
+    }
+    match fs::symlink_metadata(profile.join(member)) {
+        Ok(metadata) => metadata.file_type().is_dir(),
+        Err(_) => true,
+    }
+}
+
 fn map_profile_create_error(error: std::io::Error) -> anyhow::Error {
     if error.kind() == std::io::ErrorKind::AlreadyExists {
         anyhow::anyhow!("A profile with that name already exists")
@@ -427,7 +447,9 @@ impl Library {
         let archive = Library::open_holding(&profile, locks.last())?.holding_catalog(|| {
             let _copy = archive::snapshot(&profile, &copy)?;
             let protected = [LIVE_DATABASE_FILES.as_slice(), archive::RESTART_FILES.as_slice()].concat();
-            backup_archive::write(&profile, name, dest, &protected, omit_profile_archive_member)
+            backup_archive::write(&profile, name, dest, &protected, |member| {
+                plugin_staging_entry(&profile, member) || omit_profile_archive_member(member)
+            })
         })?;
         archive.persist(dest).context("Could not write the profile archive")?;
         Ok(())
