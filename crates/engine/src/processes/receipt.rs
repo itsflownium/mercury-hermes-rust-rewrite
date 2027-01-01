@@ -71,16 +71,20 @@ impl Receipt {
                 File::open(&claims)?.sync_all()?;
                 (proposed, true)
             }
-            Err(e) if e.error.kind() == ErrorKind::AlreadyExists => {
-                (serde_json::from_reader(BufReader::new(File::open(path)?))?, false)
-            }
-            Err(e) => return Err(e.error.into()),
+            Err(e) => (Self::existing_claim(&path, e.error)?, false),
         };
         ensure!(
             saved.fingerprint == fingerprint,
             "Conflicting arguments for an existing terminal launch"
         );
         Ok((Self::for_id(dir, &saved.process)?, new))
+    }
+
+    fn existing_claim(path: &Path, error: std::io::Error) -> Result<Claim> {
+        if error.kind() != ErrorKind::AlreadyExists {
+            return Err(error.into());
+        }
+        Ok(serde_json::from_reader(BufReader::new(File::open(path)?))?)
     }
 
     pub fn for_id(dir: &Path, id: &str) -> Result<Self> {
@@ -129,6 +133,19 @@ impl Receipt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_readable_claim_does_not_mask_a_failed_publish() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("claim.json");
+        fs::write(&path, br#"{"fingerprint":"saved","process":"original"}"#)?;
+        let saved = Receipt::existing_claim(&path, ErrorKind::AlreadyExists.into())?;
+        assert_eq!(saved.process, "original");
+        let failure = Receipt::existing_claim(&path, ErrorKind::PermissionDenied.into());
+        let error = failure.err().expect("permission failure must survive");
+        assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().kind(), ErrorKind::PermissionDenied);
+        Ok(())
+    }
 
     #[test]
     fn process_receipt_decodes_output_in_blocks() -> Result<()> {
