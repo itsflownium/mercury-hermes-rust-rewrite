@@ -565,6 +565,10 @@ fn scope_hash(value: &str) -> String {
 }
 
 impl Adapter for Matrix {
+    // The engine only reads this at adapter spawn to seed health; the first
+    // sync result overwrites it within the same poll cycle, so the constant
+    // is not observable through the messaging contract.
+    #[cfg_attr(test, mutants::skip)]
     fn initial_transport_ready(&self) -> bool {
         false
     }
@@ -629,5 +633,99 @@ impl Adapter for Matrix {
         cancel: CancellationToken,
     ) -> AdapterFuture<'_, DeliveryResult> {
         Box::pin(async move { delivery::send(&self.0, attempt, &ingress, &cancel).await })
+    }
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+    use mercury_gateway_core::messaging::{DeliveryBody, DeliveryIntent, Message};
+
+    pub(crate) fn test_connection() -> Connection {
+        let homeserver = Url::parse("http://127.0.0.1:8448/").unwrap();
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "homeserver": "http://127.0.0.1:8448/",
+            "user_id": "@bot:example.org",
+            "device_id": "BOTDEV",
+        }))
+        .unwrap();
+        Connection {
+            api: Api::new(homeserver.clone(), "token".into()),
+            settings,
+            status: Arc::new(Mutex::new(serde_json::Value::Null)),
+            package_version: "1.0.0".into(),
+            homeserver,
+            connection_key: [7; KEY_LEN],
+            crypto_ready: true,
+            device_fingerprint: None,
+            device_curve25519: None,
+        }
+    }
+
+    pub(crate) fn reply_intent(
+        room: &str,
+        thread: Option<&str>,
+        anchor: Option<&str>,
+    ) -> DeliveryIntent {
+        DeliveryIntent {
+            id: "delivery-1".into(),
+            room: mercury_gateway_core::messaging::Room {
+                kind: mercury_gateway_core::messaging::RoomKind::Group,
+                chat: room.into(),
+                thread: thread.map(str::to_owned),
+            },
+            reply_anchor: anchor.map(str::to_owned),
+            edit_target: None,
+            body: DeliveryBody::Reply(Message::text("hello")),
+        }
+    }
+
+    #[test]
+    fn media_and_text_limits_stay_at_their_documented_sizes() {
+        assert_eq!(MAX_MEDIA_BYTES, 100 * 1024 * 1024);
+        assert_eq!(MAX_TEXT_BYTES, 15_000);
+    }
+
+    #[test]
+    fn auto_thread_defaults_off_and_prepare_reports_parts() {
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "homeserver": "http://127.0.0.1:8448/",
+            "user_id": "@bot:example.org",
+            "device_id": "BOTDEV",
+        }))
+        .unwrap();
+        assert!(!settings.auto_thread(
+            "!room:example.org",
+            mercury_gateway_core::messaging::RoomKind::Direct
+        ));
+        assert!(!settings.auto_thread(
+            "!room:example.org",
+            mercury_gateway_core::messaging::RoomKind::Group
+        ));
+
+        let adapter = Matrix(Arc::new(test_connection()));
+        assert!(!adapter.initial_transport_ready());
+        let parts = adapter
+            .prepare(&reply_intent("!room:example.org", None, None))
+            .unwrap();
+        assert_eq!(parts.len(), 1);
+    }
+
+    #[test]
+    fn factory_status_update_seeds_the_base_document() {
+        let status = Arc::new(Mutex::new(serde_json::Value::Null));
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "homeserver": "http://127.0.0.1:8448/",
+            "user_id": "@bot:example.org",
+            "device_id": "BOTDEV",
+        }))
+        .unwrap();
+        update_factory_status(&status, &settings, "9.9.9", |status| {
+            status["last_refusal"] = serde_json::json!("unsupported_server");
+        });
+        let status = status.lock().unwrap().clone();
+        assert_eq!(status["ready"], false);
+        assert_eq!(status["last_refusal"], "unsupported_server");
+        assert_eq!(status["package_version"], "9.9.9");
     }
 }

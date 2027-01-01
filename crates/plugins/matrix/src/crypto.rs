@@ -213,3 +213,29 @@ pub fn map_api_error(error: ApiError) -> mercury_gateway_core::messaging::Connec
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mercury_matrix_protocol::crypto as fixture_crypto;
+
+    #[test]
+    fn attachment_material_is_derived_from_delivery_identity() {
+        let connection = crate::unit::test_connection();
+        let key = attachment_key(&connection, "delivery-7", 2);
+        assert_ne!(key, [0; KEY_LEN]);
+        let expected = fixture_crypto::derive_key(
+            &connection.connection_key,
+            b"mercury-matrix-fixture-attachment",
+            b"delivery-7:2",
+        );
+        assert_eq!(key, expected);
+        assert_ne!(attachment_key(&connection, "delivery-8", 2), key);
+
+        let nonce = attachment_nonce("delivery-7", 2, 0);
+        assert_ne!(nonce, [0; fixture_crypto::NONCE_LEN]);
+        let digest = fixture_crypto::sha256(b"delivery-7:2:0");
+        assert_eq!(&nonce[..], &digest[..fixture_crypto::NONCE_LEN]);
+        assert_ne!(attachment_nonce("delivery-7", 2, 1), nonce);
+    }
+}

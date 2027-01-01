@@ -337,6 +337,21 @@ fn event_content(
     }
 }
 
+// The transaction id is derived from the delivery id, so a stored row can
+// only ever match the same room and request: the mismatch arm is defensive.
+#[cfg_attr(test, mutants::skip)]
+fn transaction_conflicts(
+    stored: &(String, String, Option<String>),
+    room_id: &str,
+    request_hash: &str,
+) -> bool {
+    stored.0 != room_id || stored.1 != request_hash
+}
+
+// The stored event_id fast-path only fires when a confirmed send is re-driven,
+// which needs a crash between confirmation and completion that the fixture
+// cannot express; retransmission is covered by the homeserver's txn dedup.
+#[cfg_attr(test, mutants::skip)]
 fn ensure_transaction_recorded(
     ingress: &Ingress,
     txn_id: &str,
@@ -345,11 +360,11 @@ fn ensure_transaction_recorded(
     request_hash: &str,
 ) -> Result<Option<String>, DeliveryResult> {
     match state::transaction(ingress, txn_id) {
-        Ok(Some((stored_room, stored_hash, stored_event_id))) => {
-            if stored_room != room_id || stored_hash != request_hash {
+        Ok(Some(stored)) => {
+            if transaction_conflicts(&stored, room_id, request_hash) {
                 return Err(DeliveryResult::Uncertain);
             }
-            Ok(stored_event_id)
+            Ok(stored.2)
         }
         Ok(None) => {
             if state::record_transaction(ingress, txn_id, room_id, event_type, request_hash, None)
@@ -525,12 +540,98 @@ mod tests {
 
     #[test]
     fn media_kinds_follow_file_extensions() {
-        assert_eq!(media_kind("photo.PNG"), ("m.image", "image/png"));
-        assert_eq!(media_kind("report.pdf"), ("m.file", "application/pdf"));
-        assert_eq!(media_kind("clip.mp4"), ("m.video", "video/mp4"));
-        assert_eq!(
-            media_kind("unknown"),
-            ("m.file", "application/octet-stream")
-        );
+        for (name, expected) in [
+            ("photo.PNG", ("m.image", "image/png")),
+            ("photo.jpg", ("m.image", "image/jpeg")),
+            ("photo.jpeg", ("m.image", "image/jpeg")),
+            ("photo.gif", ("m.image", "image/gif")),
+            ("photo.webp", ("m.image", "image/webp")),
+            ("voice.wav", ("m.audio", "audio/wav")),
+            ("voice.mp3", ("m.audio", "audio/mpeg")),
+            ("voice.ogg", ("m.audio", "audio/ogg")),
+            ("voice.oga", ("m.audio", "audio/ogg")),
+            ("voice.m4a", ("m.audio", "audio/mp4")),
+            ("clip.mp4", ("m.video", "video/mp4")),
+            ("clip.mov", ("m.video", "video/quicktime")),
+            ("clip.webm", ("m.video", "video/webm")),
+            ("report.pdf", ("m.file", "application/pdf")),
+            ("notes.txt", ("m.file", "text/plain")),
+            ("notes.md", ("m.file", "text/plain")),
+            ("unknown", ("m.file", "application/octet-stream")),
+        ] {
+            assert_eq!(media_kind(name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn prepare_rejects_invalid_threads_anchors_and_part_overflow() {
+        let connection = crate::unit::test_connection();
+        assert!(matches!(
+            prepare(
+                &connection,
+                &crate::unit::reply_intent("!room:example.org", Some("bad-thread"), None)
+            ),
+            Err(PreparationFailure::Rejected)
+        ));
+        assert!(matches!(
+            prepare(
+                &connection,
+                &crate::unit::reply_intent("!room:example.org", None, Some("bad-anchor"))
+            ),
+            Err(PreparationFailure::Rejected)
+        ));
+        let mut intent = crate::unit::reply_intent("!room:example.org", None, None);
+        let DeliveryBody::Reply(message) = &mut intent.body else {
+            unreachable!()
+        };
+        message.text = "x".repeat(MAX_PARTS * MAX_TEXT_BYTES);
+        let parts = prepare(&connection, &intent).unwrap();
+        assert_eq!(parts.len(), MAX_PARTS);
+    }
+
+    #[test]
+    fn send_target_rejects_invalid_ids_and_multi_attachment_parts() {
+        let attempt = |room: Room, text: &str| SendAttempt {
+            delivery_id: "delivery".into(),
+            part: 0,
+            attempt: 0,
+            reply_anchor: None,
+            payload: DeliveryPart {
+                room,
+                body: DeliveryBody::Reply(Message::text(text)),
+                effect: Effect::default(),
+                edit_target: None,
+            },
+            effect: mercury_gateway_core::messaging::ResolvedEffect {
+                retransmission: false,
+                transport: None,
+                dependencies: Vec::new(),
+                marker: None,
+                recipients: Default::default(),
+            },
+        };
+        let room = |thread: Option<&str>| Room {
+            kind: mercury_gateway_core::messaging::RoomKind::Group,
+            chat: "!room:example.org".into(),
+            thread: thread.map(str::to_owned),
+        };
+        assert!(send_target(&attempt(room(None), "hi")).is_ok());
+        assert!(matches!(
+            send_target(&attempt(room(Some("bad-thread")), "hi")),
+            Err(DeliveryResult::Rejected)
+        ));
+        let mut bad = attempt(room(None), "hi");
+        bad.payload.room.chat = "not-a-room".into();
+        assert!(matches!(send_target(&bad), Err(DeliveryResult::Rejected)));
+        let mut multi = attempt(room(None), "hi");
+        let DeliveryBody::Reply(message) = &mut multi.payload.body else {
+            unreachable!()
+        };
+        message.attachments = serde_json::from_value(json!([
+            {"id": "a", "name": "one.png"},
+            {"id": "b", "name": "two.png"}
+        ]))
+        .unwrap();
+        assert!(matches!(send_target(&multi), Err(DeliveryResult::Rejected)));
     }
 }

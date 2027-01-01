@@ -22,6 +22,7 @@ async fn late_key_recovers_pending_ciphertext_and_refuses_corrupt_or_untrusted()
     fixture.push_timeline(room, vec![late.clone()]);
     wait_status(&gateway, |status| {
         status["verification"]["matrix-late"]["last_refusal"] == "missing_key"
+            && status["verification"]["matrix-late"]["sync"]["pending"] == 1
     })
     .await;
     assert!(model.requests().is_empty());
@@ -669,7 +670,7 @@ async fn transition_into_encrypted_room_without_crypto_refuses_plaintext_upload_
     let fixture = Fixture::start().await;
     let bot = fixture.user_id.clone();
     let alice = "@alice:example.org";
-    let room = "!transition:example.org";
+    let room = "!transition-nocrypto:example.org";
     fixture.add_room(room, false, true, &[(&bot, "join"), (alice, "join")]);
     fixture.add_device(alice, "ALICEDEV", true);
     set_crypto_unsupported(&fixture.scope, true);

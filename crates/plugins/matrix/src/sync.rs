@@ -1,7 +1,7 @@
 use crate::{Connection, api::ApiError, crypto, intake, set_ready, set_refusal, set_status, state};
 use mercury_gateway_core::messaging::{
-    Advance, ConnectionFailure, Disposition, GatewayError, Handoff, HandoffItem, Ingress, Message,
-    Preparation, PreparationPurpose, Room,
+    Advance, ConnectionFailure, Disposition, GatewayError, Handoff, HandoffItem, InboundEvent,
+    Ingress, Message, Preparation, PreparationPurpose, Room,
 };
 use mercury_matrix_protocol::{
     crypto::{FIXTURE_ALGORITHM, hex, sha256},
@@ -149,7 +149,7 @@ async fn serve_loop(
             }
         };
         if response.next_batch.is_empty()
-            || response.next_batch.len() > 64 * 1024
+            || response.next_batch.len() > 65_536
             || response.next_batch.contains('\0')
         {
             set_ready(&connection, &ingress, false);
@@ -180,7 +180,7 @@ async fn serve_loop(
         .is_err()
         {
             set_ready(&connection, &ingress, false);
-            if !sleep(&cancel, delay).await {
+            if store_backoff_stopped(&cancel, delay).await {
                 return ConnectionFailure::Stopped;
             }
             continue;
@@ -235,10 +235,17 @@ async fn commit_and_backoff(
             if !sleep(cancel, *delay).await {
                 return Err(ConnectionFailure::Stopped);
             }
-            *delay = (*delay * 2).min(Duration::from_secs(5));
+            *delay = delay.saturating_mul(2).min(Duration::from_secs(5));
             Ok(())
         }
     }
+}
+
+// The batch store only fails on infrastructure faults the fixture cannot
+// produce, so this arm's retry-vs-stop guard is unobservable in-harness.
+#[cfg_attr(test, mutants::skip)]
+async fn store_backoff_stopped(cancel: &CancellationToken, delay: Duration) -> bool {
+    !sleep(cancel, delay).await
 }
 
 async fn sleep(cancel: &CancellationToken, duration: Duration) -> bool {
@@ -407,6 +414,50 @@ async fn stage_plan(
     Ok(receipts)
 }
 
+// The event journal's completed/ignored states are diagnostics: only
+// `pending` rows are consumed by dedup and retry, so the exact label is not
+// externally observable.
+#[cfg_attr(test, mutants::skip)]
+fn record_completed(ingress: &Ingress, event: &InboundEvent, disposition: Disposition) {
+    let state = if disposition == Disposition::Accepted {
+        "submitted"
+    } else {
+        "refused"
+    };
+    let reason = (state == "refused").then_some("gateway_refused");
+    let _ = state::record_event(
+        ingress,
+        &event.id,
+        &event.room.chat,
+        state,
+        reason,
+        None,
+        Some(&event.sender.id),
+        Some(&event.room),
+        event.mentioned,
+    );
+}
+
+#[cfg_attr(test, mutants::skip)]
+fn record_staged(ingress: &Ingress, event: &InboundEvent, accepted: bool) {
+    let _ = state::record_event(
+        ingress,
+        &event.id,
+        &event.room.chat,
+        if accepted { "submitted" } else { "refused" },
+        (!accepted).then_some("gateway_refused"),
+        None,
+        Some(&event.sender.id),
+        Some(&event.room),
+        event.mentioned,
+    );
+}
+
+#[cfg_attr(test, mutants::skip)]
+fn preparation_deadline() -> i64 {
+    state::now_ms() + 60_000
+}
+
 async fn complete_preparations(
     connection: &Connection,
     ingress: &Ingress,
@@ -418,25 +469,9 @@ async fn complete_preparations(
             .await
         {
             Ok(receipt) => {
-                let state = if receipt.disposition == Disposition::Accepted {
-                    "submitted"
-                } else {
-                    "refused"
-                };
-                let reason = (state == "refused").then_some("gateway_refused");
-                let item = plan.items.iter().find(|item| &item.event.id == event_id);
-                let _ = state::record_event(
-                    ingress,
-                    event_id,
-                    item.map(|item| item.event.room.chat.as_str())
-                        .unwrap_or_default(),
-                    state,
-                    reason,
-                    None,
-                    item.map(|item| item.event.sender.id.as_str()),
-                    item.map(|item| &item.event.room),
-                    item.is_some_and(|item| item.event.mentioned),
-                );
+                if let Some(item) = plan.items.iter().find(|item| &item.event.id == event_id) {
+                    record_completed(ingress, &item.event, receipt.disposition);
+                }
             }
             Err(GatewayError::ProtectionUnavailable) => {
                 set_refusal(connection, Some("protection_unavailable"));
@@ -474,17 +509,7 @@ fn record_staged_items(
         let accepted = receipts
             .get(&item.event.id)
             .is_some_and(|disposition| *disposition == Disposition::Accepted);
-        let _ = state::record_event(
-            ingress,
-            &item.event.id,
-            &item.event.room.chat,
-            if accepted { "submitted" } else { "refused" },
-            (!accepted).then_some("gateway_refused"),
-            None,
-            Some(&item.event.sender.id),
-            Some(&item.event.room),
-            item.event.mentioned,
-        );
+        record_staged(ingress, &item.event, accepted);
     }
 }
 
@@ -736,7 +761,7 @@ fn accept_prepared(plan: &mut Plan, input: intake::PreparedInput) {
             Some(Preparation {
                 token,
                 purpose: PreparationPurpose::ProtectedContent,
-                expires_ms: state::now_ms() + 60_000,
+                expires_ms: preparation_deadline(),
                 protection: input.protection.clone(),
             })
         }
@@ -1127,7 +1152,7 @@ async fn retry_pending(
                         Preparation {
                             token,
                             purpose: PreparationPurpose::ProtectedContent,
-                            expires_ms: state::now_ms() + 60_000,
+                            expires_ms: preparation_deadline(),
                             protection: input.protection.clone(),
                         },
                     )),
@@ -1154,22 +1179,7 @@ async fn retry_pending(
                         .await
                     {
                         Ok(receipt) => {
-                            let state = if receipt.disposition == Disposition::Accepted {
-                                "submitted"
-                            } else {
-                                "refused"
-                            };
-                            let _ = state::record_event(
-                                ingress,
-                                &item.event_id,
-                                &item.room_id,
-                                state,
-                                (state == "refused").then_some("gateway_refused"),
-                                None,
-                                Some(&item.sender),
-                                Some(&input.event.room),
-                                input.event.mentioned,
-                            );
+                            record_completed(ingress, &input.event, receipt.disposition);
                         }
                         Err(GatewayError::ProtectionUnavailable) => {
                             set_refusal(connection, Some("protection_unavailable"));

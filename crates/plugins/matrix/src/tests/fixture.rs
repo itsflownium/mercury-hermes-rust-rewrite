@@ -55,6 +55,7 @@ pub(super) enum SendFailure {
     RateLimit(u64),
     ServerError,
     Forbidden,
+    Status(StatusCode, &'static str),
 }
 
 #[derive(Clone, Default)]
@@ -102,6 +103,10 @@ struct Service {
     txn: BTreeMap<(String, String, String), (String, String, String)>,
     send_failures: VecDeque<SendFailure>,
     send_attempts: usize,
+    sync_failures: VecDeque<(StatusCode, String)>,
+    join_failures: VecDeque<(StatusCode, String)>,
+    join_attempts: usize,
+    messages_calls: usize,
     deny_join: bool,
     omit_keys: bool,
     versions: Vec<String>,
@@ -148,6 +153,10 @@ impl Service {
             txn: BTreeMap::new(),
             send_failures: VecDeque::new(),
             send_attempts: 0,
+            sync_failures: VecDeque::new(),
+            join_failures: VecDeque::new(),
+            join_attempts: 0,
+            messages_calls: 0,
             deny_join: false,
             omit_keys: false,
             versions: vec!["r0.6.1".into(), "v1.1".into(), "v1.11".into()],
@@ -466,6 +475,43 @@ impl Fixture {
         self.service().send_failures.push_back(failure);
     }
 
+    pub fn push_sync_failure(&self, status: StatusCode, errcode: &str) {
+        self.service()
+            .sync_failures
+            .push_back((status, errcode.into()));
+    }
+
+    pub fn push_join_failure(&self, status: StatusCode, errcode: &str) {
+        self.service()
+            .join_failures
+            .push_back((status, errcode.into()));
+    }
+
+    pub fn push_custom_batch(&self, response: Value) -> String {
+        let mut service = self.service();
+        let previous = service.tail_token.clone();
+        let next = response["next_batch"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        // Only advance the tail for tokens the plugin would commit; rejected
+        // tokens leave the connection polling from the same position.
+        if !next.is_empty() && next.len() <= 64 * 1024 && !next.contains('\0') {
+            service.tail_token = next.clone();
+        }
+        service.queued.push_back(QueuedBatch {
+            previous: Some(previous),
+            response,
+        });
+        drop(service);
+        self.state.notify.notify_waiters();
+        next
+    }
+
+    pub fn messages_calls(&self) -> usize {
+        self.service().messages_calls
+    }
+
     pub fn sync_sinces(&self) -> Vec<Option<String>> {
         self.service().sync_sinces.clone()
     }
@@ -500,6 +546,10 @@ impl Fixture {
 
     pub fn send_attempts(&self) -> usize {
         self.service().send_attempts
+    }
+
+    pub fn join_attempts(&self) -> usize {
+        self.service().join_attempts
     }
 
     pub fn add_media(&self, bytes: &[u8], content_type: &str) -> String {
@@ -825,6 +875,9 @@ async fn sync(
             );
         }
         service.sync_sinces.push(since.clone());
+        if let Some((status, code)) = service.sync_failures.pop_front() {
+            return error(status, &code, "fixture sync failure");
+        }
         if since.is_none() {
             if let Some(response) = service.delivered.get(&None) {
                 return Json(response.clone()).into_response();
@@ -879,6 +932,10 @@ async fn join(
             "Invalid access token",
         );
     }
+    service.join_attempts += 1;
+    if let Some((status, code)) = service.join_failures.pop_front() {
+        return error(status, &code, "fixture join failure");
+    }
     if service.deny_join {
         return error(StatusCode::FORBIDDEN, "M_FORBIDDEN", "Join refused");
     }
@@ -905,7 +962,7 @@ async fn messages(
     Query(query): Query<BTreeMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let service = state.service.lock().unwrap();
+    let mut service = state.service.lock().unwrap();
     if !authorized(&headers, &service) {
         return error(
             StatusCode::UNAUTHORIZED,
@@ -913,6 +970,7 @@ async fn messages(
             "Invalid access token",
         );
     }
+    service.messages_calls += 1;
     let from = query.get("from").cloned().unwrap_or_default();
     let Some((chunk, end)) = service.backfill.get(&(room_id.clone(), from.clone())) else {
         return error(StatusCode::FORBIDDEN, "M_FORBIDDEN", "History unavailable");
@@ -979,6 +1037,9 @@ async fn send_event(
                 return error(StatusCode::FORBIDDEN, "M_FORBIDDEN", "fixture refusal");
             }
             SendFailure::AcceptThenServerError => lose_response = true,
+            SendFailure::Status(status, code) => {
+                return error(status, code, "fixture send failure");
+            }
         }
     }
     let membership = service

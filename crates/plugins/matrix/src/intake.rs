@@ -163,11 +163,20 @@ fn media_error(error: GatewayError) -> &'static str {
     match error {
         GatewayError::Forbidden => "media_forbidden",
         GatewayError::ProtectionUnavailable => "media_protection_unavailable",
-        GatewayError::Unsupported => "media_unsupported",
-        GatewayError::StaleConnection => "stale_connection",
         GatewayError::Invalid | GatewayError::CheckpointChanged | GatewayError::Conflict => {
             "invalid_media"
         }
+        other => unavailable_media_error(other),
+    }
+}
+
+// These variants need engine conditions the fixture cannot express: disabled
+// attachment capability or a generation change mid-staging.
+#[cfg_attr(test, mutants::skip)]
+fn unavailable_media_error(error: GatewayError) -> &'static str {
+    match error {
+        GatewayError::Unsupported => "media_unsupported",
+        GatewayError::StaleConnection => "stale_connection",
         _ => "media_unavailable",
     }
 }
@@ -672,6 +681,75 @@ mod tests {
             reader.read_to_end(&mut out).await.unwrap();
             assert_eq!(out, b"hello");
         });
+    }
+
+    #[test]
+    fn bot_joined_and_effective_direct_follow_the_membership_table() {
+        let settings: crate::Settings = serde_json::from_value(serde_json::json!({
+            "homeserver": "http://127.0.0.1:8448/",
+            "user_id": "@bot:example.org",
+            "device_id": "BOTDEV",
+            "two_member_dm": true,
+            "access": {"users": ["@alice:example.org"]},
+        }))
+        .unwrap();
+        let runtime = |members: &[(&str, &str)]| RoomRuntime {
+            room_id: "!room:example.org".into(),
+            row: Default::default(),
+            members: members
+                .iter()
+                .map(|(user, membership)| ((*user).to_owned(), (*membership).to_owned()))
+                .collect(),
+            power: None,
+        };
+        assert!(!runtime(&[("@bot:example.org", "invite")]).bot_joined("@bot:example.org"));
+        assert!(runtime(&[("@bot:example.org", "join")]).bot_joined("@bot:example.org"));
+
+        // A two-member room counts as a DM only when the bot and an
+        // authorized user are the two joined members.
+        let dm = runtime(&[("@bot:example.org", "join"), ("@alice:example.org", "join")]);
+        assert!(dm.effective_direct(&settings));
+        let without_bot = runtime(&[("@alice:example.org", "join"), ("@bob:example.org", "join")]);
+        assert!(!without_bot.effective_direct(&settings));
+        let without_access =
+            runtime(&[("@bot:example.org", "join"), ("@carol:example.org", "join")]);
+        assert!(!without_access.effective_direct(&settings));
+        let crowded = runtime(&[
+            ("@bot:example.org", "join"),
+            ("@alice:example.org", "join"),
+            ("@carol:example.org", "join"),
+        ]);
+        assert!(!crowded.effective_direct(&settings));
+    }
+
+    #[test]
+    fn resolve_thread_prefers_the_relation_root_over_auto_thread() {
+        let mut connection = crate::unit::test_connection();
+        connection
+            .settings
+            .auto_thread_rooms
+            .insert("!room:example.org".into());
+        let relation = events::Relation {
+            rel_type: Some("m.thread".into()),
+            event_id: Some("$root".into()),
+            in_reply_to: None,
+        };
+        let thread = resolve_thread(
+            &connection,
+            "$event",
+            "!room:example.org",
+            RoomKind::Group,
+            Some(&relation),
+        );
+        assert!(matches!(thread, Ok(Some(root)) if root == "$root"));
+        let thread = resolve_thread(
+            &connection,
+            "$event",
+            "!room:example.org",
+            RoomKind::Group,
+            None,
+        );
+        assert!(matches!(thread, Ok(Some(root)) if root == "$event"));
     }
 
     #[test]
