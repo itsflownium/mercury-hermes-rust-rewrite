@@ -49,7 +49,9 @@ deleted. It is readable only by the user's account.
 
 A follow-up turn's chat lookup, folder lookup, workspace lookup and activity update read or rewrite
 only that chat's own catalog record and check only its own folder. They do not decode, validate or
-check every other chat. A profile whose catalog is still `library.json` uses the full catalog path.
+check every other chat. `Library::project(id)` likewise reads only that project's record, without
+decoding chats or checking their folders. A profile whose catalog is still `library.json` uses the
+full catalog path.
 An update advances the catalog revision and keeps record positions, pins, archives and unavailable
 chats untouched, so another window still sees its concurrent moves and a restart sees the same list.
 
@@ -123,7 +125,8 @@ Version-one catalogs written before these fields existed upgrade additively.
 `Library::catalog_snapshot()` reads and validates the catalog once for related
 views. A snapshot owns its metadata and releases the catalog lock before
 filtering or sorting. Use `has_sessions` for an existence check, `list_sessions`
-for ordered results, `session` for a specific ID, `authority_sessions` for every
+for ordered results, `session` for a specific ID, `discovered_repos` for client-recorded
+repo roots, `authority_sessions` for every
 validated chat and `pending_memory_deletions`/`memory_deletion_source` for the
 memory deletion journal. A new refresh takes a new snapshot so another window's
 changes become visible. Writes and recovery still go through the live library.
@@ -135,6 +138,10 @@ summary that may be stale.
 `origin`'s project, bot and roster scope in the same order as `sessions`. It reads
 only the catalog head, matching session records and their folders, so a prompt
 hook candidate lookup does not decode, validate or check unrelated chats.
+
+Opening a profile reads and validates the catalog once. Pending session deletion
+cleanup runs only when the catalog journal has entries, so an ordinary open does
+not read and validate the catalog a second time.
 
 Run `cargo test --locked -p mercury-library --lib catalog_snapshot::tests`
 for selection, filter and missing-folder checks. To compare six separate
@@ -153,6 +160,10 @@ Metadata alone cannot detect every change on coarse timestamp filesystems. Run
 `cargo test --locked -p mercury-library --lib storage_probe::tests`, and
 `cargo test --locked -p mercury-library --lib measure_readiness_store_probe -- --ignored --nocapture`
 to print catalog reads, directory checks, lock time and latency at 1, 100 and 500 chats.
+
+The `test-support` feature exposes `catalog_read_count(root)` and
+`reset_catalog_read_count(root)` for tests that count full catalog reads per
+profile, including calls made on blocking worker threads.
 
 An original one-conversation Rust `conversation.json` at the library root is
 copied into the catalog once. Its source file is retained unchanged.
@@ -420,7 +431,11 @@ so callers can show the operator what stayed behind.
 | Source | Review in the destination profile |
 | --- | --- |
 | Feishu/Lark (`feishu`), Weixin (`weixin`), QQ Bot (`qqbot`) | Check catalog availability and the installed package's pin, provenance and enablement. Review the account and routing before reauthorizing. The default gateway build has no live transport for these packages; the optional `feishu` plugin feature provides a native Feishu/Lark transport. The optional `qqbot` plugin feature provides a native QQ Bot transport. |
+| SimpleX (`simplex`) | A bundled stock adapter built with the gateway's optional `simplex` feature, not an upstream catalog package. Upstream SimpleX platform bindings stay behind with the other inactive bindings; configure SimpleX in the destination profile. |
 | DingTalk, WeCom including callback mode, Yuanbao | Unsupported upstream Labs integrations. Leave them inactive. |
+| IRC (`irc`) | A bundled stock adapter built with the gateway's optional `irc` feature, not an upstream catalog package. Upstream IRC platform bindings stay behind with the other inactive bindings; configure IRC in the destination profile. |
+
+The optional ntfy plugin checks its own `ntfy` catalog package in the profile; it is not part of the library import rows above.
 
 The preview checks platform sections in `config.yaml` and legacy
 `gateway.json`, plugin enablement lists, known package directories and
