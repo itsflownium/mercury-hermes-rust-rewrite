@@ -847,6 +847,29 @@ async fn wait_status(gateway: &RunningGateway, predicate: impl Fn(&Value) -> boo
     }
 }
 
+// A full repair can take longer than a single gateway operation on Windows.
+// Keep the same stall limit. Only new inputs and completed turns count as
+// progress, so repeating the same status cannot keep the test alive.
+async fn wait_repair_status(gateway: &RunningGateway, complete: impl Fn(&Value) -> bool) {
+    let progress = |status: &Value| {
+        status["input"].as_array().map_or(0, |rows| {
+            rows.len() + rows.iter().filter(|row| row["state"] == "done").count()
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(180), async {
+        let mut best = 0;
+        loop {
+            let status = wait_status(gateway, |status| complete(status) || progress(status) > best).await;
+            if complete(&status) {
+                return;
+            }
+            best = progress(&status);
+        }
+    })
+    .await
+    .expect("history repair exceeded its overall deadline");
+}
+
 async fn wait_sends(fixture: &Fixture, count: usize) {
     tokio::time::timeout(Duration::from_secs(20), async {
         while fixture.sends().len() < count {
