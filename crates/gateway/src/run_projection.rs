@@ -64,11 +64,31 @@ impl Shared {
         last_sequence: u64,
         replay_epoch: Option<&str>,
     ) -> RpcResult {
+        let (snapshot, ()) = self
+            .http_run_snapshot_with(
+                session_id,
+                admission_id,
+                last_sequence,
+                replay_epoch,
+                |_| (),
+            )
+            .await?;
+        Ok(snapshot)
+    }
+
+    async fn http_run_snapshot_with<T>(
+        &self,
+        session_id: &str,
+        admission_id: &str,
+        last_sequence: u64,
+        replay_epoch: Option<&str>,
+        observe: impl FnOnce(&mut View) -> T,
+    ) -> Result<(Value, T), RpcError> {
         let session = self.session(session_id).await?;
         let provider = self.provider();
         let mut protected: Vec<_> = provider.credential_values().collect();
         protected.push(&self.token);
-        let view = lock(&session.view);
+        let mut view = lock(&session.view);
         let receipt = view
             .authority
             .receipts
@@ -121,7 +141,9 @@ impl Shared {
                 );
             }
         }
-        Ok(snapshot)
+        // Register the SSE observer under the same lock as its replay cursor.
+        let changes = observe(&mut view);
+        Ok((snapshot, changes))
     }
 
     fn http_run_replay(
@@ -204,6 +226,21 @@ impl Run {
             .await
     }
 
+    pub(super) async fn observed_snapshot(
+        &self,
+        shared: &Shared,
+        sequence: u64,
+        epoch: Option<&str>,
+    ) -> Result<(Value, Option<tokio::sync::watch::Receiver<()>>), RpcError> {
+        shared
+            .http_run_snapshot_with(&self.session, &self.admission, sequence, epoch, |view| {
+                let running = view.running
+                    && view.current_admission.as_deref() == Some(self.admission.as_str());
+                running.then(|| view.observe_run())
+            })
+            .await
+    }
+
     pub(super) async fn cancel(&self, shared: &Arc<Shared>, access: &auth::Access) -> RpcResult {
         let session = shared.session(&self.session).await?;
         {
@@ -242,6 +279,8 @@ pub(super) struct RunInput {
     pub(super) session_id: Option<String>,
     #[serde(default)]
     queued: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    if_busy: Option<String>,
 }
 
 fn unavailable() -> RpcError {
@@ -381,7 +420,7 @@ pub(super) async fn admit(
     let receipt = shared
         .submit_http(
             &json!({"session_id":id,"submission_id":submission,
-        "text":input.input,"queued":input.queued}),
+        "text":input.input,"queued":input.queued || input.if_busy.as_deref() == Some("queue")}),
             access.verified_identity().cloned(),
         )
         .await?;
@@ -397,6 +436,23 @@ pub(super) async fn admit(
 
 impl RunInput {
     pub(super) fn validate(&self) -> Result<(), RpcError> {
+        match self.if_busy.as_deref() {
+            None | Some("queue") => {}
+            Some("steer" | "interrupt") => {
+                return Err(RpcError::new(
+                    -32602,
+                    "unsupported_if_busy",
+                    "Only if_busy=queue is supported; stop an exact run separately to interrupt it",
+                ));
+            }
+            Some(_) => {
+                return Err(RpcError::new(
+                    -32602,
+                    "invalid_if_busy",
+                    "if_busy must be queue, steer or interrupt",
+                ));
+            }
+        }
         if self.input.trim().is_empty() || self.input.len() > MAX_PROMPT_BYTES {
             return Err(RpcError::invalid(
                 "Provide a non-empty input within the prompt limit",
