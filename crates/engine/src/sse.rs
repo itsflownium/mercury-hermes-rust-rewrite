@@ -10,7 +10,7 @@ pub(crate) struct Event {
 pub(crate) struct Events<S, B> {
     chunks: S,
     pending: Option<B>,
-    position: usize,
+    unread: std::ops::Range<usize>,
     first_line: bool,
     after_cr: bool,
 }
@@ -23,7 +23,7 @@ where
         Self {
             chunks,
             pending: None,
-            position: 0,
+            unread: 0..0,
             first_line: true,
             after_cr: false,
         }
@@ -35,8 +35,9 @@ where
         let mut line = Vec::new();
         loop {
             let pending = self.pending.as_ref().map(AsRef::as_ref).unwrap_or_default();
-            for byte in pending[self.position..].iter().copied() {
-                self.position += 1;
+            // The iterator advances before a frame can return to the caller.
+            for index in self.unread.by_ref() {
+                let byte = pending[index];
                 if std::mem::take(&mut self.after_cr) && byte == b'\n' {
                     continue;
                 }
@@ -71,13 +72,14 @@ where
                 line.clear();
             }
             self.pending = None;
-            self.position = 0;
             let Some(chunk) = self.chunks.next().await else {
                 // Never dispatch a partial event when the connection closes.
                 decode(&line)?;
                 return Ok(None);
             };
-            self.pending = Some(chunk?);
+            let chunk = chunk?;
+            self.unread = 0..chunk.as_ref().len();
+            self.pending = Some(chunk);
         }
     }
 }
@@ -105,6 +107,16 @@ mod tests {
             assert_eq!(events.next().await.unwrap().unwrap().data, "\u{feff}end");
             assert!(events.next().await.unwrap().is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn consecutive_frames_advance_past_empty_chunks_and_split_crlf() {
+        let chunks = ["", "data: a\r\n\r", "", "\ndata: b\n\ndata: c\n\n", ""];
+        let mut events = Events::new(stream::iter(chunks.map(Ok)));
+        for expected in ["a", "b", "c"] {
+            assert_eq!(events.next().await.unwrap().unwrap().data, expected);
+        }
+        assert!(events.next().await.unwrap().is_none());
     }
 
     #[tokio::test]
