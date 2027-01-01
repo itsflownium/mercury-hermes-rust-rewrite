@@ -2,7 +2,7 @@
 //! run. Mercury shows such a part as a page; the other places stock Desktop lets a plugin draw
 //! into (the composer, status bar, title bar, palette and the like) it cannot show.
 use regex::Regex;
-use std::{collections::BTreeSet, fs, io::Read, path::Path, sync::LazyLock};
+use std::{collections::BTreeSet, io::Read, path::Path, sync::LazyLock};
 
 const MAX_SOURCE: u64 = 4 * 1024 * 1024;
 /// Areas Mercury shows as a page of their own.
@@ -30,7 +30,7 @@ impl DesktopParts {
 /// The desktop part of the package at `root`, if it has one.
 pub(crate) fn parts(root: &Path) -> Option<DesktopParts> {
     let mut source = String::new();
-    fs::File::open(root.join("desktop/plugin.js"))
+    super::regular_file(&root.join("desktop/plugin.js"))
         .ok()?
         .take(MAX_SOURCE)
         .read_to_string(&mut source)
@@ -79,6 +79,7 @@ fn scan(source: &str) -> DesktopParts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn areas_are_read_from_literals_constants_and_settings_pages() {
