@@ -119,14 +119,19 @@ impl Transcript {
         if extra > 0 && width > 3 {
             let thumb = (rows * rows / total).max(1);
             let start = first * (rows - thumb) / extra;
+            let handle = theme.accent("┃");
+            let mut track = None;
             for (i, line) in result.iter_mut().enumerate() {
                 let padding = width.saturating_sub(super::super::display_width(line));
-                line.push_str(&" ".repeat(padding));
-                line.push_str(&if (start..start + thumb).contains(&i) {
-                    theme.accent("┃")
+                let marker = if (start..start + thumb).contains(&i) {
+                    &handle
                 } else {
-                    theme.muted("│")
-                });
+                    track.get_or_insert_with(|| theme.muted("│"))
+                };
+                line.reserve(padding);
+                line.reserve(marker.len());
+                line.extend(std::iter::repeat_n(' ', padding));
+                line.push_str(marker);
             }
         }
         result
@@ -334,6 +339,37 @@ mod tests {
         assert_ne!(log.layout.as_ref().unwrap().1.as_ptr(), light_skin);
         assert_eq!(log.layout.as_ref().unwrap(), &(8, "light".to_owned()));
         assert_eq!(narrow, render("Mercury: a wrapped reply", false, 8, &light));
+    }
+
+    #[test]
+    fn scrollbar_keeps_padding_and_styles_at_both_scroll_limits() {
+        let theme = Theme { skin: "light" };
+        let header = [theme.code("👩‍💻ab"), theme.error("12345678")];
+        let mut log = Transcript::default();
+        log.append("You: test\n");
+        log.scroll_by(1);
+        assert_eq!(
+            log.window(&header, 8, 3, &theme),
+            [
+                format!("{}    {}", header[0], theme.accent("┃")),
+                format!("{}{}", header[1], theme.accent("┃")),
+                format!("        {}", theme.muted("│")),
+            ]
+        );
+        log.scroll_by(-1);
+        assert_eq!(
+            log.window(&header, 8, 3, &theme),
+            [
+                format!("{}{}", header[1], theme.muted("│")),
+                format!("        {}", theme.accent("┃")),
+                format!(
+                    "{}{}  {}",
+                    theme.text("❯ "),
+                    theme.text("test"),
+                    theme.accent("┃")
+                ),
+            ]
+        );
     }
 
     #[test]
