@@ -370,7 +370,7 @@ impl PluginRuntime {
                 .then(|| provenance.reason.unwrap_or_else(|| "Plugin provenance could not be verified".into()));
             let plugin_root = dir(&self.root).join(&id);
             let manifest = policy_issue.is_none().then(|| ["plugin.yaml", "plugin.yml"].iter().find_map(|file| {
-                fs::read_to_string(plugin_root.join(file)).ok()
+                super::read_regular_text(&plugin_root.join(file), super::MAX_MANIFEST_BYTES).ok()
             })).flatten().unwrap_or_default();
             let policy_issue = policy_issue.or_else(|| model_provider_issue(&manifest));
             if policy_issue.is_some() {

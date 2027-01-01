@@ -265,6 +265,58 @@ fn python_updates_stage_a_new_package_generation_without_touching_loaded_files()
     assert!(python_packages::selected(&data, Some("generation-0000000000000000")).is_err());
 }
 
+#[cfg(unix)]
+fn special_entry(path: &Path, kind: &str) -> bool {
+    use std::os::unix::fs::symlink;
+    if kind == "fifo" {
+        std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .is_ok_and(|status| status.success())
+    } else {
+        symlink("/dev/zero", path).is_ok()
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn named_pipe_or_device_manifests_are_skipped_and_siblings_still_load() {
+    for kind in ["fifo", "dev_zero"] {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path().join("pkg");
+        fs::create_dir_all(pkg.join("skills/good")).unwrap();
+        fs::create_dir_all(pkg.join("skills/bad")).unwrap();
+        fs::write(pkg.join("skills/good/SKILL.md"), "---\nname: good\n---\nbody\n").unwrap();
+        assert!(special_entry(&pkg.join("skills/bad/SKILL.md"), kind));
+        fs::write(pkg.join("plugin.json"), format!(r#"{{"$schema":"{PLUGIN_SCHEMA}","name":"good-kit","version":"1.0.0"}}"#)).unwrap();
+        assert!(special_entry(&pkg.join("mcp.json"), kind));
+        let package = read_package(&pkg).unwrap();
+        assert_eq!(package.name, "good-kit");
+        assert_eq!(package.skills.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["good"]);
+        assert!(package.servers.is_empty(), "the special mcp.json is skipped like an unreadable manifest");
+
+        for (folder, manifest) in [("bad-json", "plugin.json"), ("bad-yaml", "plugin.yaml")] {
+            let root = dir.path().join(folder);
+            fs::create_dir_all(&root).unwrap();
+            assert!(special_entry(&root.join(manifest), kind));
+            let error = format!("{:#}", read_package(&root).err().unwrap());
+            assert!(error.contains("no plugin.json or plugin.yaml"), "{error}");
+        }
+
+        let page = dir.path().join("page");
+        fs::create_dir_all(page.join("desktop")).unwrap();
+        fs::write(page.join("plugin.yaml"), "name: page-kit\nversion: 1.0.0\n").unwrap();
+        assert!(special_entry(&page.join("desktop/plugin.js"), kind));
+        assert!(format!("{:#}", read_package(&page).err().unwrap()).contains("__init__.py"));
+
+        let profile = dir.path().join("profile");
+        let installed = profile.join("plugins/kit");
+        fs::create_dir_all(&installed).unwrap();
+        assert!(special_entry(&installed.join("plugin.json"), kind));
+        assert!(config_schema(&profile, "kit").is_empty());
+    }
+}
+
 #[test]
 fn reads_agent_plugin_packages_and_python_ones() {
     let dir = tempfile::tempdir().unwrap();
