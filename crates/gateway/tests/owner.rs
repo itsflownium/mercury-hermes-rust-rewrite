@@ -294,6 +294,8 @@ async fn bundled_gateway_registers_discord_for_the_profile_owner() {
         assert_eq!(
             methods.contains(&json!(format!("messaging.profile.matrix.{method}"))),
             cfg!(feature = "matrix")
+        );
+        assert_eq!(
             methods.contains(&json!(format!("messaging.profile.simplex.{method}"))),
             cfg!(feature = "simplex")
         );
