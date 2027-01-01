@@ -296,6 +296,18 @@ async fn bundled_gateway_registers_discord_for_the_profile_owner() {
             cfg!(feature = "google-chat")
         );
         assert_eq!(
+            methods.contains(&json!(format!("messaging.profile.simplex.{method}"))),
+            cfg!(feature = "simplex")
+        );
+        assert_eq!(
+            methods.contains(&json!(format!("messaging.profile.mattermost.{method}"))),
+            cfg!(feature = "mattermost")
+        );
+        assert_eq!(
+            methods.contains(&json!(format!("messaging.profile.email.{method}"))),
+            cfg!(feature = "email")
+        );
+        assert_eq!(
             methods.contains(&json!(format!("messaging.profile.ntfy.{method}"))),
             cfg!(feature = "ntfy")
         );
