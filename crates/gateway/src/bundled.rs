@@ -40,6 +40,10 @@ const STOCK_MESSENGERS: &[messaging::StockAdapter] = &[
     mercury_qqbot_plugin::STOCK_ADAPTER,
     #[cfg(feature = "teams-messaging")]
     mercury_teams_messaging_plugin::STOCK_ADAPTER,
+    #[cfg(feature = "simplex")]
+    mercury_simplex_plugin::STOCK_ADAPTER,
+    #[cfg(feature = "mattermost")]
+    mercury_mattermost_plugin::STOCK_ADAPTER,
     #[cfg(feature = "email")]
     mercury_email_plugin::STOCK_ADAPTER,
     #[cfg(feature = "ntfy")]
