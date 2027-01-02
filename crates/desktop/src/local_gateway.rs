@@ -14,6 +14,14 @@ use iced::{
 use serde_json::{Value, json};
 use std::{fmt, path::PathBuf, time::Duration};
 
+/// What precedes a `mercury gateway` error. Only a command that starts the gateway can fail to start it.
+pub(super) fn failure_prefix(command: Option<&str>) -> &'static str {
+    if !mercury_gateway::owner::starts_gateway(command) {
+        return "";
+    }
+    mercury_engine::language::Language::detect().select("Gateway startup failed: ", "网关启动失败：", "閘道啟動失敗：")
+}
+
 #[cfg(any(windows, test))]
 pub(super) fn attach_cli_console(
     role: Option<&str>, action: Option<&std::ffi::OsStr>,

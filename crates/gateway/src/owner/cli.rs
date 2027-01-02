@@ -158,6 +158,19 @@ impl Module {
     }
 }
 
+/// A one-word command addressed to the gateway that already owns the profile.
+fn is_control(argument: &str) -> bool {
+    matches!(argument, "status" | "drain" | "restart" | "restart-result")
+}
+
+/// Whether `serve` starts a gateway for this first argument, rather than running one command and
+/// returning. A launcher uses it to word a failure.
+pub fn starts_gateway(argument: Option<&str>) -> bool {
+    !argument.is_some_and(|argument| {
+        operator::Command::parse(argument).is_some() || Module::parse(argument).is_some() || is_control(argument)
+    })
+}
+
 pub async fn serve(
     args: impl IntoIterator<Item = String>,
     configure_stock_plugins: impl FnOnce(&mut GatewayConfig),
@@ -186,7 +199,7 @@ pub async fn serve(
         args.next();
         return serve_host(args, configure_stock_plugins).await;
     }
-    if args.peek().is_some_and(|argument| matches!(argument.as_str(), "status" | "drain" | "restart" | "restart-result")) {
+    if args.peek().is_some_and(|argument| is_control(argument)) {
         let command = args.next().expect("matched a command");
         return control(&command, args).await;
     }
@@ -881,6 +894,19 @@ mod tests {
 
     fn some_env(value: &str) -> Option<String> {
         Some(value.to_string())
+    }
+
+    #[test]
+    fn only_server_commands_start_a_gateway() {
+        for argument in [None, Some("run"), Some("host"), Some("--port"), Some("unknown")] {
+            assert!(starts_gateway(argument), "{argument:?}");
+        }
+        for argument in [
+            "chat", "admin", "client", "import-sessions", "import-profile", "password", "skills", "service",
+            "profile", "telegram", "status", "drain", "restart", "restart-result",
+        ] {
+            assert!(!starts_gateway(Some(argument)), "{argument}");
+        }
     }
 
     #[test]
