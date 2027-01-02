@@ -12,6 +12,34 @@ use tokio::sync::Notify;
 
 pub(crate) mod client_mcp;
 
+// A single publication can have both audiences. Never reuse the owner's
+// unprojected frame for a scoped peer, even when that peer subscribes last.
+pub(super) struct EventFrames<'a> {
+    params: &'a serde_json::Value,
+    project: fn(&serde_json::Value, bool) -> serde_json::Value,
+    owner: Option<Arc<str>>,
+    scoped: Option<Arc<str>>,
+}
+
+impl<'a> EventFrames<'a> {
+    pub(super) fn new(params: &'a serde_json::Value, project: fn(&serde_json::Value, bool) -> serde_json::Value) -> Self {
+        Self { params, project, owner: None, scoped: None }
+    }
+
+    pub(super) fn for_peer(&mut self, scoped: bool) -> Arc<str> {
+        let params = self.params;
+        if scoped {
+            self.scoped.get_or_insert_with(|| Self::encode(&(self.project)(params, true))).clone()
+        } else {
+            self.owner.get_or_insert_with(|| Self::encode(params)).clone()
+        }
+    }
+
+    fn encode(params: &serde_json::Value) -> Arc<str> {
+        serde_json::json!({"jsonrpc":"2.0","method":"event","params":params}).to_string().into()
+    }
+}
+
 const MAX_PENDING_EVENTS: usize = 256;
 const MAX_PENDING_BYTES: usize = 512 * 1024;
 const MAX_REPLAY_POSITIONS: usize = 256;
@@ -297,6 +325,30 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_frames_are_lazy_and_never_share_private_payloads_across_scopes() {
+        let params = serde_json::json!({
+            "type":"approval.request", "seq":5, "payload":{"identity_draft":"private"}
+        });
+        for first in [true, false] {
+            let mut frames = EventFrames::new(&params, super::super::project_event);
+            assert!(frames.owner.is_none() && frames.scoped.is_none());
+            let first_frame = frames.for_peer(first);
+            assert_eq!(frames.owner.is_none(), first);
+            assert_eq!(frames.scoped.is_some(), first);
+            assert!(Arc::ptr_eq(&first_frame, &frames.for_peer(first)));
+            let owner = frames.for_peer(false);
+            let scoped = frames.for_peer(true);
+            assert!(!Arc::ptr_eq(&owner, &scoped));
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&owner).unwrap()["params"], params);
+            let visible = serde_json::from_str::<serde_json::Value>(&scoped).unwrap();
+            assert_eq!(visible["params"]["type"], "event.redacted");
+            assert_eq!(visible["params"]["seq"], 5);
+            assert!(visible["params"]["payload"].is_null());
+            assert!(!scoped.contains("private"));
+        }
+    }
 
     fn frame(value: &str) -> Arc<str> {
         Arc::from(value)
