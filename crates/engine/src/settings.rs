@@ -299,7 +299,7 @@ impl ProfileSettings {
     pub(crate) fn saved_document(root:&Path)->Result<Option<serde_json::Value>>{
         match fs::File::open(root.join("agent-settings.json")) {
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),
-            file=>Ok(Some(serde_json::from_reader(file?)?)),
+            file=>Ok(Some(crate::json_file::read(file?)?)),
         }
     }
     pub fn validate(&self)->Result<()>{

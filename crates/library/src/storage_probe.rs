@@ -34,7 +34,7 @@ impl Library {
 
     /// The catalog revision, lock file access and chat directory listing are
     /// constant work, independent of how many chats the profile holds.
-    fn storage_mark(&self) -> Result<StorageMark> {
+    pub fn storage_mark(&self) -> Result<StorageMark> {
         OpenOptions::new().read(true).write(true).create(true).truncate(false).open(self.root.join("library.lock"))?;
         let revision = db::document_revision(&self.root, CATALOG)?
             .context("The native conversation catalog is missing")?;

@@ -725,8 +725,8 @@ impl Gateway {
             mcp_oauth_flows: Arc::new(mercury_engine::mcp_oauth::Flows::default()),
         });
         let restored: Result<()> = async {
-            shared.recover_queued().await?;
-            shared.start_python_memory();
+            let python = shared.recover_queued().await?;
+            shared.start_python_memory(python);
             webhooks::recover(&shared).await?;
             shared.telegram.restore(Some(Arc::downgrade(&shared)));
             for adapter in config.adapters {

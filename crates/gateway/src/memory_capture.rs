@@ -6,6 +6,16 @@ use mercury_library::{
     memory_plugin::{MemorySources, MemoryStore},
 };
 
+/// Every chat is read again after this long, in case a file system reports no change for a save.
+const FULL_PASS: Duration = Duration::from_secs(60);
+
+/// Where the profile's saved data stood when a pass found no memory work in it.
+struct SettledPass {
+    mark: mercury_library::StorageMark,
+    since: std::time::Instant,
+    projects: Vec<mercury_library::Project>,
+}
+
 #[derive(Deserialize)]
 pub(super) struct CommittedRecord {
     #[serde(flatten)]
@@ -589,25 +599,46 @@ impl Shared {
     pub(super) async fn run_memory_capture(self: Arc<Self>) {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut settled = None;
         loop {
-            tokio::select! {
+            let polled = tokio::select! {
                 biased;
                 _ = self.shutdown.cancelled() => break,
-                _ = self.memory.wake.notified() => {},
-                _ = interval.tick() => {},
-            }
-            self.memory_capture_pass().await;
+                _ = self.memory.wake.notified() => false,
+                _ = interval.tick() => true,
+            };
+            settled = self.memory_capture_pass(settled.filter(|_| polled)).await;
         }
         let slot = self.memory.clone();
         let _ = tokio::task::spawn_blocking(move || slot.shutdown()).await;
     }
 
-    async fn memory_capture_pass(self: &Arc<Self>) {
+    /// The earlier result, when nothing was saved since and no removal is left to finish.
+    fn still_settled(
+        &self, settled: Option<SettledPass>, mark: Option<&mercury_library::StorageMark>,
+    ) -> Result<Option<SettledPass>> {
+        let current = settled.filter(|pass| pass.since.elapsed() < FULL_PASS && mark == Some(&pass.mark));
+        let Some(settled) = current else { return Ok(None) };
+        // The memory choice is saved outside the database, so follow it on every pass.
+        self.memory.refresh_projects_from(false, || Ok(settled.projects.clone()))?;
+        let unfinished = self.memory.with_selected(|memory| memory.unfinished_removals());
+        Ok(unfinished.transpose()?.is_none_or(|ids| ids.is_empty()).then_some(settled))
+    }
+
+    /// Pass what an earlier pass returned to skip reading every chat when nothing was saved since.
+    /// Returns a value only when this pass found no work, so unfinished work is always retried.
+    async fn memory_capture_pass(self: &Arc<Self>, settled: Option<SettledPass>) -> Option<SettledPass> {
         let owner = self.clone();
-        let summaries = match tokio::task::spawn_blocking(move || -> Result<_> {
+        let (summaries, settled) = match tokio::task::spawn_blocking(move || -> Result<_> {
             let governed = owner.requires_governed_memory()?;
+            // Taken before the catalog is read: a save during this pass is seen by the next one.
+            let mark = owner.library.storage_mark().ok();
+            if !governed && let Some(settled) = owner.still_settled(settled, mark.as_ref())? {
+                return Ok((Vec::new(), Some(settled)));
+            }
             let snapshot = owner.library.catalog_snapshot()?;
             let pending = snapshot.pending_memory_deletions().to_vec();
+            let mut idle = !governed && pending.is_empty();
             if governed {
                 if owner.memory.any_active() { owner.memory.shutdown(); }
             } else {
@@ -625,7 +656,9 @@ impl Shared {
             if !governed {
                 // Chats deleted before deletions were journaled have only their fence.
                 let unfinished = owner.memory.with_selected(|memory| memory.unfinished_removals());
-                for id in unfinished.transpose()?.unwrap_or_default() {
+                let unfinished = unfinished.transpose()?.unwrap_or_default();
+                idle &= unfinished.is_empty();
+                for id in unfinished {
                     if !pending.contains(&id) && snapshot.session(&id).is_none() {
                         let _ = owner
                             .memory
@@ -633,19 +666,24 @@ impl Shared {
                     }
                 }
             }
-            Ok(snapshot.authority_sessions_matching(|directory| match Settings::read(directory) {
+            let summaries = snapshot.authority_sessions_matching(|directory| match Settings::read(directory) {
                 Ok(settings) => settings.memory_binding.is_some() || settings.governed_memory.is_some(),
                 Err(_error) => {
                     #[cfg(test)]
                     eprintln!("Could not advance test memory capture: {_error:#}");
+                    // A chat whose settings could not be read may still hold work.
+                    idle = false;
                     false
                 }
-            }))
+            });
+            let settled = mark.filter(|_| idle && summaries.is_empty())
+                .map(|mark| SettledPass { mark, since: std::time::Instant::now(), projects: snapshot.projects().to_vec() });
+            Ok((summaries, settled))
         })
         .await
         {
-            Ok(Ok(summaries)) => summaries,
-            _ => return,
+            Ok(Ok(pass)) => pass,
+            _ => return None,
         };
         for summary in summaries {
             if self.shutdown.is_cancelled() {
@@ -653,6 +691,7 @@ impl Shared {
             }
             self.process_memory_summary(summary).await;
         }
+        settled
     }
 
     async fn process_memory_summary(self: &Arc<Self>, summary: SessionSummary) {

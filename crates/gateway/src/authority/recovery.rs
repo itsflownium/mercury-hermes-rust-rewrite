@@ -61,15 +61,30 @@ impl Authority {
     }
 }
 
+/// What one startup read of every saved chat found.
+pub(crate) struct Inspection {
+    pub(crate) queues: Vec<(String, Result<bool>)>,
+    pub(crate) python: python_memory::SavedWork,
+    /// Where the store stood before this read validated the catalog and every chat folder.
+    pub(crate) validated: Option<mercury_library::StorageMark>,
+}
+
 impl Shared {
-    pub(crate) async fn recover_queued(self: &Arc<Self>) -> Result<()> {
-        for (id, inspection) in inspect_queues(self.library.clone(), self.hosted_rooms).await? {
+    /// Returns the Python memory work seen along the way, so it does not read every chat again.
+    pub(crate) async fn recover_queued(self: &Arc<Self>) -> Result<python_memory::SavedWork> {
+        let Inspection { queues, mut python, validated } =
+            inspect_queues(self.library.clone(), self.hosted_rooms).await?;
+        self.readiness.accept_validated_store(validated);
+        for (id, inspection) in queues {
             let result = match inspection {
                 Ok(false) => continue,
-                Ok(true) => match self.session(&id).await {
-                    Ok(session) => self.start_next(session),
-                    Err(error) => Err(anyhow::anyhow!(error.message)),
-                },
+                Ok(true) => {
+                    python.reopened(&id);
+                    match self.session(&id).await {
+                        Ok(session) => self.start_next(session),
+                        Err(error) => Err(anyhow::anyhow!(error.message)),
+                    }
+                }
                 Err(error) => Err(error),
             };
             if let Err(error) = result {
@@ -81,32 +96,34 @@ impl Shared {
                 eprintln!("Skipped the queue of conversation {id}: {error:#}");
             }
         }
-        Ok(())
+        Ok(python)
     }
 }
 
-async fn inspect_queues(
-    library: Library,
-    hosted_rooms: bool,
-) -> Result<Vec<(String, Result<bool>)>> {
+pub(crate) async fn inspect_queues(library: Library, hosted_rooms: bool) -> Result<Inspection> {
     tokio::task::spawn_blocking(move || {
+        let validated = library.storage_mark().ok();
         let summaries = library.authority_sessions()?;
         let mut authorities = mercury_engine::AuthorityReader::open(library.root());
-        Ok(summaries
+        let mut python = python_memory::SavedWork::default();
+        let queues = summaries
             .into_iter()
             .map(|summary| {
-                let authority = authorities.read(&summary.directory);
+                let authority = authorities.read(&summary.directory)
+                    .and_then(|saved| Ok(saved.map(serde_json::from_value::<Authority>).transpose()?));
+                python.note(&summary, authority.as_ref().ok().and_then(Option::as_ref));
                 let queued = needs_recovery(&summary.directory, authority, hosted_rooms);
                 (summary.id, queued)
             })
-            .collect())
+            .collect();
+        Ok(Inspection { queues, python, validated })
     })
     .await?
 }
 
 fn needs_recovery(
     directory: &Path,
-    authority: Result<Option<Value>>,
+    authority: Result<Option<Authority>>,
     hosted_rooms: bool,
 ) -> Result<bool> {
     let settings = Settings::read(directory)?;
@@ -116,7 +133,6 @@ fn needs_recovery(
     let Some(authority) = authority? else {
         return Ok(false);
     };
-    let authority: Authority = serde_json::from_value(authority)?;
     let Some(head) = authority.next_receipt() else {
         return Ok(false);
     };
@@ -244,6 +260,7 @@ mod tests {
         let rows: std::collections::HashMap<_, _> = inspect_queues(library, false)
             .await
             .unwrap()
+            .queues
             .into_iter()
             .collect();
         for summary in [&normal, &hidden, &bot, &group_chat, &hosted] {
@@ -263,6 +280,24 @@ mod tests {
         }
         assert!(matches!(rows.get(&damaged.id), Some(Err(_))));
         assert!(matches!(rows.get(&obsolete.id), Some(Err(_))));
+    }
+
+    #[tokio::test]
+    async fn readiness_accepts_the_catalog_startup_already_validated() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::open(root.path()).unwrap();
+        for title in ["One", "Two"] {
+            library.create_session(None, Some(title)).unwrap();
+        }
+        mercury_library::reset_catalog_read_count(library.root());
+        let mut validated = inspect_queues(library.clone(), false).await.unwrap().validated;
+        assert_eq!(mercury_library::catalog_read_count(library.root()), 1);
+        library.probe_storage(&mut validated).unwrap();
+        assert_eq!(mercury_library::catalog_read_count(library.root()), 1, "nothing was saved since");
+        library.create_session(None, Some("Three")).unwrap();
+        mercury_library::reset_catalog_read_count(library.root());
+        library.probe_storage(&mut validated).unwrap();
+        assert_eq!(mercury_library::catalog_read_count(library.root()), 1, "a save is validated again");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -288,7 +323,7 @@ mod tests {
             holder.join().unwrap(),
             "the scan blocked the only runtime thread"
         );
-        assert!(rows.unwrap().is_empty());
+        assert!(rows.unwrap().queues.is_empty());
     }
 }
 

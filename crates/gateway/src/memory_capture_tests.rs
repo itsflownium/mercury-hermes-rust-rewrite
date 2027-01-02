@@ -171,6 +171,7 @@ struct TestMemoryStore {
     staged: StdMutex<Vec<PendingMemoryCapture>>,
     ensured: StdMutex<Vec<mercury_engine::memory_capture::CaptureReceipt>>,
     terminated: StdMutex<Vec<String>>,
+    unfinished: StdMutex<Vec<String>>,
 }
 
 impl TestMemoryStore {
@@ -180,6 +181,7 @@ impl TestMemoryStore {
             staged: StdMutex::new(Vec::new()),
             ensured: StdMutex::new(Vec::new()),
             terminated: StdMutex::new(Vec::new()),
+            unfinished: StdMutex::new(Vec::new()),
         })
     }
 }
@@ -213,7 +215,7 @@ impl MemoryStore for TestMemoryStore {
         self.terminated.lock().unwrap().push(session_id.to_owned());
         Ok(true)
     }
-    fn unfinished_removals(&self) -> Result<Vec<String>> { Ok(Vec::new()) }
+    fn unfinished_removals(&self) -> Result<Vec<String>> { Ok(self.unfinished.lock().unwrap().clone()) }
     fn rewind_source(&self, _: &CaptureBinding, _: &str, _: &str, _: [u8; 32], _: Option<&str>, _: &Config) -> Result<[u8; 32]> { Ok([0; 32]) }
     fn search_user_archive(&self, _: &dyn MemorySources, _: &[mercury_library::Project], _: Option<&str>, _: bool, _: &str, _: &Config) -> Result<Vec<mercury_library::memory_plugin::UserArchiveHit>> { Ok(Vec::new()) }
     fn query(self: Arc<Self>, _: Arc<dyn MemorySources>, _: CaptureBinding, _: mercury_library::memory_plugin::MemoryTurn) -> Arc<dyn mercury_engine::native_memory::MemoryQuery> {
@@ -256,11 +258,74 @@ async fn settled_memory_pass_reads_catalog_once_for_unbound_sessions() {
         let gateway = start_memory_test_gateway(directory.path(), "http://127.0.0.1:1/v1").await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         mercury_library::reset_catalog_read_count(gateway.shared.library.root());
-        gateway.shared.memory_capture_pass().await;
+        gateway.shared.memory_capture_pass(None).await;
         let reads = mercury_library::catalog_read_count(gateway.shared.library.root());
         gateway.shutdown().await.unwrap();
         assert_eq!(reads, 1, "{count} unbound chats should share one catalog pass");
     }
+}
+
+#[tokio::test]
+async fn a_poll_skips_the_catalog_until_any_process_saves_something() {
+    for count in [1, 100, 500] {
+        let directory = tempfile::tempdir().unwrap();
+        write_unbound_profile(directory.path(), count);
+        let gateway = start_memory_test_gateway(directory.path(), "http://127.0.0.1:1/v1").await;
+        let shared = &gateway.shared;
+        let store = TestMemoryStore::new(false);
+        install_test_memory(shared, &store);
+        let root = shared.library.root();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut settled = shared.memory_capture_pass(None).await;
+        assert!(settled.is_some(), "no chat has memory work");
+
+        mercury_library::reset_catalog_read_count(root);
+        for _ in 0..3 { settled = shared.memory_capture_pass(settled).await; }
+        assert_eq!(mercury_library::catalog_read_count(root), 0, "{count} unchanged chats");
+
+        // Another window opens the same profile and makes a chat.
+        let other = Library::open(directory.path()).unwrap();
+        other.create_session(None, Some("Made elsewhere")).unwrap();
+        mercury_library::reset_catalog_read_count(root);
+        settled = shared.memory_capture_pass(settled).await;
+        assert_eq!(mercury_library::catalog_read_count(root), 1);
+        settled = shared.memory_capture_pass(settled).await;
+        assert_eq!(mercury_library::catalog_read_count(root), 1);
+
+        // An old result is not trusted, even when nothing looks changed.
+        let old = settled.map(|pass| SettledPass { since: pass.since - FULL_PASS, ..pass });
+        settled = shared.memory_capture_pass(old).await;
+        assert_eq!(mercury_library::catalog_read_count(root), 2);
+
+        // A removal the memory store has not finished is looked at on every pass.
+        store.unfinished.lock().unwrap().push("removed-chat".into());
+        settled = shared.memory_capture_pass(settled).await;
+        assert!(settled.is_none());
+        assert_eq!(store.terminated.lock().unwrap().as_slice(), ["removed-chat"]);
+        gateway.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_chat_with_saved_memory_is_read_on_every_poll() {
+    let (base_url, server) = start_loopback_memory_provider().await;
+    let directory = tempfile::tempdir().unwrap();
+    let gateway = start_memory_test_gateway(directory.path(), &base_url).await;
+    let shared = &gateway.shared;
+    let store = TestMemoryStore::new(true);
+    install_test_memory(shared, &store);
+    let settled = shared.memory_capture_pass(None).await;
+    assert!(settled.is_some());
+    // The turn saves its capture marker, so the poll after it finds the work without a wake.
+    create_and_submit_turn(shared, &memory_test_peer(), "remember this").await;
+    let mut settled = shared.memory_capture_pass(settled).await;
+    for _ in 0..2 {
+        assert!(settled.is_none());
+        settled = shared.memory_capture_pass(settled).await;
+    }
+    assert_eq!(store.ensured.lock().unwrap().len(), 1);
+    gateway.shutdown().await.unwrap();
+    server.abort();
 }
 
 #[tokio::test]
@@ -278,7 +343,7 @@ async fn newly_eligible_chat_progresses_and_records_one_receipt() {
     let unbound = created["session_id"].as_str().unwrap().to_owned();
     tokio::time::sleep(Duration::from_millis(100)).await;
     mercury_library::reset_catalog_read_count(shared.library.root());
-    shared.memory_capture_pass().await;
+    shared.memory_capture_pass(None).await;
     assert_eq!(mercury_library::catalog_read_count(shared.library.root()), 1);
     assert!(store.staged.lock().unwrap().is_empty());
     assert_eq!(Settings::read(&shared.library.session(&unbound).unwrap().directory).unwrap().memory_binding, None);
@@ -290,26 +355,26 @@ async fn newly_eligible_chat_progresses_and_records_one_receipt() {
     assert_ne!(sid, unbound);
 
     mercury_library::reset_catalog_read_count(shared.library.root());
-    shared.memory_capture_pass().await;
+    shared.memory_capture_pass(None).await;
     assert_eq!(mercury_library::catalog_read_count(shared.library.root()), 1);
     assert!(store.staged.lock().unwrap().is_empty());
     let staging = read_record(&session.dir).unwrap().authority.unwrap().receipts.back().unwrap().capture.clone().unwrap();
     assert!(staging.staging && staging.receipt.is_none());
 
-    shared.memory_capture_pass().await;
+    shared.memory_capture_pass(None).await;
     assert_eq!(store.staged.lock().unwrap().len(), 1);
     let staged = read_record(&session.dir).unwrap().authority.unwrap().receipts.back().unwrap().capture.clone().unwrap();
     assert!(!staged.staging && staged.receipt.is_some() && !staged.settled);
 
-    shared.memory_capture_pass().await;
+    shared.memory_capture_pass(None).await;
     assert_eq!(store.ensured.lock().unwrap().len(), 1);
     let settled = read_record(&session.dir).unwrap().authority.unwrap().receipts.back().unwrap().capture.clone().unwrap();
     assert!(settled.settled);
     assert_eq!(store.staged.lock().unwrap()[0].admission_id, marker.admission_id);
     assert_eq!(store.ensured.lock().unwrap()[0], settled.receipt.clone().unwrap());
 
-    shared.memory_capture_pass().await;
-    shared.memory_capture_pass().await;
+    shared.memory_capture_pass(None).await;
+    shared.memory_capture_pass(None).await;
     assert_eq!(store.staged.lock().unwrap().len(), 1);
     assert_eq!(store.ensured.lock().unwrap().len(), 1);
     assert_eq!(Settings::read(&shared.library.session(&unbound).unwrap().directory).unwrap().memory_binding, None);
@@ -345,12 +410,12 @@ async fn removed_chat_is_rechecked_before_staging() {
     restarted.shared.process_memory_summary(stale).await;
     assert!(store.staged.lock().unwrap().is_empty());
     assert!(store.ensured.lock().unwrap().is_empty());
-    restarted.shared.memory_capture_pass().await;
+    restarted.shared.memory_capture_pass(None).await;
     assert_eq!(store.terminated.lock().unwrap().as_slice(), [sid.as_str()]);
     assert!(restarted.shared.library.pending_memory_deletions().unwrap().is_empty());
     let profile = restarted.shared.library.root();
     mercury_library::reset_catalog_read_count(profile);
-    restarted.shared.memory_capture_pass().await;
+    restarted.shared.memory_capture_pass(None).await;
     assert_eq!(mercury_library::catalog_read_count(profile), 1);
     assert_eq!(store.terminated.lock().unwrap().len(), 1);
     restarted.shutdown().await.unwrap();
@@ -385,20 +450,20 @@ async fn interrupted_staging_resumes_with_one_receipt_after_restart() {
     let store = TestMemoryStore::new(true);
     install_test_memory(&restarted.shared, &store);
     mercury_library::reset_catalog_read_count(restarted.shared.library.root());
-    restarted.shared.memory_capture_pass().await;
+    restarted.shared.memory_capture_pass(None).await;
     assert_eq!(mercury_library::catalog_read_count(restarted.shared.library.root()), 1);
     assert_eq!(store.staged.lock().unwrap().len(), 1);
     let staged = read_record(&dir).unwrap().authority.unwrap().receipts.back().unwrap().capture.clone().unwrap();
     assert!(!staged.staging && staged.receipt.is_some() && !staged.settled);
 
-    restarted.shared.memory_capture_pass().await;
+    restarted.shared.memory_capture_pass(None).await;
     assert_eq!(store.ensured.lock().unwrap().len(), 1);
     let settled = read_record(&dir).unwrap().authority.unwrap().receipts.back().unwrap().capture.clone().unwrap();
     assert!(settled.settled);
     assert_eq!(store.staged.lock().unwrap()[0].session_id, sid);
     assert_eq!(store.ensured.lock().unwrap()[0], settled.receipt.clone().unwrap());
 
-    restarted.shared.memory_capture_pass().await;
+    restarted.shared.memory_capture_pass(None).await;
     assert_eq!(store.staged.lock().unwrap().len(), 1);
     assert_eq!(store.ensured.lock().unwrap().len(), 1);
     restarted.shutdown().await.unwrap();

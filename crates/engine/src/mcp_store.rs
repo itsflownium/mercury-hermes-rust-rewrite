@@ -467,7 +467,7 @@ pub(crate) fn tombstone_names(root: &Path) -> Result<Vec<String>> {
         return Ok(Vec::new());
     };
     let file: TombstoneFile =
-        serde_json::from_reader(store_file).context("Invalid MCP servers file")?;
+        crate::json_file::read(store_file).context("Invalid MCP servers file")?;
     Ok(file.cleared_by)
 }
 
@@ -481,7 +481,7 @@ pub fn read(root: &Path) -> Result<Vec<Server>> {
         return Ok(Vec::new());
     };
     let file: StoreFile =
-        serde_json::from_reader(store_file).context("Invalid MCP servers file")?;
+        crate::json_file::read(store_file).context("Invalid MCP servers file")?;
     ensure!(file.servers.len() <= MAX_SERVERS, "Too many MCP servers");
     let mut seen = std::collections::BTreeSet::new();
     for server in &file.servers {

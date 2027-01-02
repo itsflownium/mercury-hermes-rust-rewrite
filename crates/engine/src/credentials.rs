@@ -546,7 +546,7 @@ impl EndpointStore {
                     file.metadata()?.len() <= 1_048_576,
                     "Provider credential file is too large"
                 );
-                serde_json::from_reader(file).context(
+                crate::json_file::read(file).context(
                     "Saved provider credentials could not be read; the file was left unchanged",
                 )
             }
