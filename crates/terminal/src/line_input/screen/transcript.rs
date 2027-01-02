@@ -78,13 +78,16 @@ impl Transcript {
         if rows == 0 {
             return vec![];
         }
-        let layout = (width, theme.skin.to_owned());
-        if self.layout.as_ref() != Some(&layout) {
+        if self
+            .layout
+            .as_ref()
+            .is_none_or(|(columns, skin)| *columns != width || skin != theme.skin)
+        {
             self.cache.clear();
             self.tail_cache = None;
             self.height = 0;
             self.last_height = 0;
-            self.layout = Some(layout);
+            self.layout = Some((width, theme.skin.to_owned()));
         }
         for line in self.lines.iter().skip(self.cache.len()) {
             let rendered = render(&line.raw, line.code, width, theme);
@@ -434,6 +437,29 @@ mod tests {
         let rows = log.window(&[], 6, 4, &DARK);
         assert_eq!(log.scroll, 1);
         assert!(rows[0].contains('e'));
+    }
+
+    #[test]
+    fn cached_layout_retains_its_skin_until_width_or_theme_changes() {
+        let mut log = Transcript::default();
+        log.append("Mercury: a wrapped reply\n");
+        let original = log.window(&[], 24, 100, &DARK);
+        let original_skin = log.layout.as_ref().unwrap().1.as_ptr();
+        assert_eq!(log.window(&[], 24, 100, &DARK), original);
+        assert_eq!(log.layout.as_ref().unwrap().1.as_ptr(), original_skin);
+        let light = Theme { skin: "light" };
+        let changed = log.window(&[], 24, 100, &light);
+        let light_skin = log.layout.as_ref().unwrap().1.as_ptr();
+        assert_eq!(
+            changed,
+            render("Mercury: a wrapped reply", false, 24, &light)
+        );
+        assert_ne!(light_skin, original_skin);
+        assert_eq!(log.layout.as_ref().unwrap(), &(24, "light".to_owned()));
+        let narrow = log.window(&[], 8, 100, &light);
+        assert_ne!(log.layout.as_ref().unwrap().1.as_ptr(), light_skin);
+        assert_eq!(log.layout.as_ref().unwrap(), &(8, "light".to_owned()));
+        assert_eq!(narrow, render("Mercury: a wrapped reply", false, 8, &light));
     }
 
     #[test]
