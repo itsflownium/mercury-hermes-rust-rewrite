@@ -1,6 +1,6 @@
 //! Bounded, reflowable display history. The profile gateway owns the durable transcript.
 use super::{Theme, clip};
-use std::collections::VecDeque;
+use std::{borrow::Cow, collections::VecDeque};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -179,7 +179,11 @@ fn render(raw: &str, code: bool, width: usize, theme: &Theme) -> Vec<String> {
         return vec![clip(raw, width)];
     }
     let (marker, text) = body(raw);
-    let text = text.replace('\t', "    ");
+    let text = if text.contains('\t') {
+        Cow::Owned(text.replace('\t', "    "))
+    } else {
+        Cow::Borrowed(text)
+    };
     let fence = text.trim_start().strip_prefix("```");
     let mut output = Vec::new();
     let prefix = match marker {
@@ -379,6 +383,25 @@ mod tests {
         assert_eq!(rows[1], format!("{}{}", DARK.text("❯ "), DARK.text("a")));
         assert_eq!(rows[2], format!("  {}", DARK.text("界")));
         assert_eq!(rows[3], format!("  {}", DARK.text("b")));
+    }
+
+    #[test]
+    fn tabs_keep_the_same_layout_as_four_spaces_in_styled_text() {
+        for raw in [
+            "Mercury: 界\tvalue",
+            "\t# heading",
+            "\t```rs",
+            "\tlet a\t= 42;",
+        ] {
+            for width in [4, 8, 24] {
+                for code in [false, true] {
+                    assert_eq!(
+                        render(raw, code, width, &DARK),
+                        render(&raw.replace('\t', "    "), code, width, &DARK)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
