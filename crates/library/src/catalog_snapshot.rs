@@ -30,6 +30,10 @@ impl CatalogSnapshot {
         &self.catalog.projects
     }
 
+    pub fn discovered_repos(&self) -> &[DiscoveredRepo] {
+        &self.catalog.discovered_repos
+    }
+
     pub fn selected_project(&self) -> Option<&Project> {
         let id = self.catalog.selected_project.as_deref()?;
         self.catalog
@@ -55,6 +59,15 @@ impl CatalogSnapshot {
             .iter()
             .map(|record| self.library.summary(record))
             .collect()
+    }
+
+    /// Filter validated conversation directories before cloning catalog summaries.
+    /// The predicate sees every catalog chat, including archived and roster chats.
+    pub fn authority_sessions_matching(&self, mut include: impl FnMut(&Path) -> bool) -> Vec<SessionSummary> {
+        self.catalog.sessions.iter().filter_map(|record| {
+            let directory = self.library.root.join("sessions").join(&record.id);
+            include(&directory).then(|| self.library.summary_in(record, directory))
+        }).collect()
     }
 
     /// Chat removals whose memory fence has not been acknowledged yet.
