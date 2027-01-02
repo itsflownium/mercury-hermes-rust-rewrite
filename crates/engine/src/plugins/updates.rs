@@ -532,6 +532,18 @@ mod tests {
         assert!(parse(include_bytes!("../../assets/catalog/plugins.json.br")).is_err());
     }
 
+    #[test]
+    fn bundled_catalog_rejects_one_extra_byte_even_after_valid_json() {
+        use std::io::Write;
+        let mut json = b"[]".to_vec();
+        json.resize(MAX_CATALOG_BYTES + 1, b' ');
+        let mut encoder = brotli::CompressorWriter::new(Vec::new(), 4096, 1, 22);
+        encoder.write_all(&json).unwrap();
+        let result = bundled_table(&encoder.into_inner());
+        let error = result.err().expect("oversized catalog accepted");
+        assert_eq!(error.to_string(), "The plugin catalog is too large");
+    }
+
     fn encode_bundled(rows: &[Row]) -> Vec<u8> {
         let gz = encode(rows).unwrap();
         let mut encoder = brotli::CompressorWriter::new(Vec::new(), 4096, 11, 22);
