@@ -1,11 +1,11 @@
 //! Choose a model for this computer, plus the smaller setups to fall back to under pressure.
 use crate::{
-    catalog::{KV_BYTES_PER_TOKEN, MODELS, Model},
-    hardware::{Hardware, Pool},
-    offload::{CONTEXTS, Memory, Plan, place},
+    catalog::{MODELS, Model},
+    hardware::{Backend, Hardware, Pool},
+    offload::{CONTEXTS, Memory, Plan, RAM_RESERVE, place},
     policy::Level,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -35,49 +35,68 @@ impl Rung {
     }
 }
 
-/// Best setup first. Later entries need less GPU memory, and the same model is kept for as long
-/// as possible: context shrinks before the model does.
+/// Best setup first. Later entries need less memory, and the same model is kept for as long as
+/// possible: context shrinks before the model does.
 pub fn ladder(hardware: &Hardware) -> Result<Vec<Rung>> {
     let memory = budget(hardware);
-    let mut rungs: Vec<Rung> = Vec::new();
     let Some(best) = best(memory) else {
-        anyhow::bail!(
-            "None of the supported models fits this computer. The smallest needs about 27 GB of free memory"
-        )
+        bail!(too_small())
     };
+    let mut rungs: Vec<Rung> = Vec::new();
     for model in MODELS.iter().skip_while(|model| model.id != best.model.id) {
-        for context in CONTEXTS
-            .into_iter()
-            .filter(|context| *context <= best.plan.context)
-        {
-            let Some(plan) = place(&model.footprint, KV_BYTES_PER_TOKEN, context, memory) else {
-                continue;
-            };
-            let smaller = rungs
+        for plan in plans(model, memory).filter(|plan| plan.context <= best.plan.context) {
+            if rungs
                 .last()
-                .is_none_or(|last| load(&plan) < load(&last.plan));
-            if smaller {
+                .is_none_or(|last| load(&plan) < load(&last.plan))
+            {
                 rungs.push(Rung { model, plan });
             }
         }
     }
-    ensure!(!rungs.is_empty(), "No setup fits this computer");
     Ok(rungs)
 }
 
-/// Running entirely on the GPU is much faster, so it beats a larger model that has to be split.
-fn best(memory: Memory) -> Option<Rung> {
-    let plans = || {
-        MODELS.iter().filter_map(move |model| {
-            let plan = CONTEXTS
-                .into_iter()
-                .find_map(|context| place(&model.footprint, KV_BYTES_PER_TOKEN, context, memory))?;
-            Some(Rung { model, plan })
+/// Every context size that fits, largest first.
+fn plans(model: &'static Model, memory: Memory) -> impl Iterator<Item = Plan> {
+    CONTEXTS
+        .into_iter()
+        .filter(|context| *context <= model.max_context)
+        .filter_map(move |context| {
+            place(&model.footprint, model.kv_bytes_per_token, context, memory)
         })
-    };
-    plans()
-        .find(|rung| rung.plan.cpu_expert_layers == 0)
-        .or_else(|| plans().min_by_key(|rung| rung.plan.cpu_expert_layers))
+}
+
+/// Within one model family, running entirely on the GPU beats a larger file that has to be split.
+/// The smaller family is only for computers that cannot run the better one at all.
+fn best(memory: Memory) -> Option<Rung> {
+    MODELS
+        .chunk_by(|a, b| a.repository == b.repository)
+        .find_map(|family| {
+            let fits = || {
+                family.iter().filter_map(move |model| {
+                    Some(Rung {
+                        model,
+                        plan: plans(model, memory).next()?,
+                    })
+                })
+            };
+            fits()
+                .find(|rung| rung.plan.cpu_expert_layers == 0)
+                .or_else(|| fits().min_by_key(|rung| rung.plan.cpu_expert_layers))
+        })
+}
+
+fn too_small() -> String {
+    let floor = CONTEXTS.into_iter().min().unwrap_or_default();
+    let needed = MODELS
+        .iter()
+        .map(|model| model.footprint.total_bytes + model.kv_bytes_per_token * u64::from(floor))
+        .min()
+        .unwrap_or_default();
+    format!(
+        "This computer has too little memory. The smallest model needs about {} GB for itself",
+        needed.div_ceil(1_000_000_000)
+    )
 }
 
 /// The memory a yield has to free: the GPU's, or the shared pool's.
@@ -105,10 +124,25 @@ fn budget(hardware: &Hardware) -> Memory {
                 ram,
             }
         }
+        // The size reported for Apple silicon already leaves 8 GB for the system.
+        Pool::Unified
+            if hardware
+                .devices
+                .iter()
+                .all(|device| device.backend == Backend::Metal) =>
+        {
+            Memory::Shared {
+                bytes: hardware.vram_mb() * MIB,
+            }
+        }
         Pool::Unified => Memory::Shared {
-            bytes: ram.min(hardware.vram_mb() * MIB),
+            bytes: ram
+                .min(hardware.vram_mb() * MIB)
+                .saturating_sub(RAM_RESERVE),
         },
-        Pool::Cpu => Memory::Shared { bytes: ram },
+        Pool::Cpu => Memory::Shared {
+            bytes: ram.saturating_sub(RAM_RESERVE),
+        },
     }
 }
 
@@ -167,14 +201,44 @@ mod tests {
         }
     }
 
+    fn mac(ram_gb: u64) -> Hardware {
+        let mut mac = computer(ram_gb, ram_gb - 8);
+        (mac.devices[0].backend, mac.devices[0].uuid) =
+            (Backend::Metal, "apple-unified-memory".into());
+        mac.devices[0].name = "Apple Silicon Unified Memory".into();
+        mac
+    }
+
     #[test]
-    fn a_small_computer_gets_a_clear_refusal() {
+    fn a_16_gb_mac_and_an_8_gb_card_get_the_small_model() {
+        for hardware in [mac(16), computer(16, 8), computer(64, 8), computer(16, 0)] {
+            let rungs = ladder(&hardware).unwrap();
+            assert!(
+                rungs
+                    .iter()
+                    .all(|rung| rung.model.id == "maple-preview-tq2")
+            );
+            assert_eq!(rungs[0].plan.context, 131_072);
+        }
+    }
+
+    #[test]
+    fn larger_computers_keep_the_small_model_as_the_last_fallback() {
+        for hardware in [mac(64), computer(64, 24), computer(128, 32)] {
+            let rungs = ladder(&hardware).unwrap();
+            assert!(
+                rungs[0].model.id.starts_with("qwen4")
+                    && rungs.last().unwrap().model.id.starts_with("maple")
+            );
+        }
+    }
+
+    #[test]
+    fn a_very_small_computer_gets_a_clear_refusal() {
+        let error = ladder(&computer(8, 0)).err().unwrap().to_string();
         assert!(
-            ladder(&computer(16, 0))
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("fits this computer")
+            error.contains("too little memory") && error.contains("7 GB"),
+            "{error}"
         );
     }
 }

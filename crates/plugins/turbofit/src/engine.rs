@@ -1,5 +1,8 @@
 //! Run llama.cpp's server as a child process. Only the process started here is ever stopped.
-use crate::offload::Plan;
+use crate::{
+    hardware::{Backend, Device},
+    offload::Plan,
+};
 use anyhow::{Context, Result, bail};
 use std::{
     ffi::OsString,
@@ -18,6 +21,8 @@ pub struct Launch {
     pub alias: String,
     pub plan: Plan,
     pub gpu: bool,
+    /// The one card to use when the computer has separate GPU memory.
+    pub card: Option<Device>,
 }
 
 impl Launch {
@@ -53,6 +58,18 @@ impl Launch {
                 self.plan.cpu_expert_layers.to_string().into(),
             ]);
         }
+        if let Some(card) = self
+            .card
+            .as_ref()
+            .filter(|card| card.backend != Backend::Cuda)
+        {
+            args.extend([
+                "--split-mode".into(),
+                "none".into(),
+                "--main-gpu".into(),
+                card.index.to_string().into(),
+            ]);
+        }
         if let Some(projector) = &self.projector {
             args.extend(["--mmproj".into(), projector.clone().into()]);
         }
@@ -77,6 +94,13 @@ impl Engine {
             .stdout(output.try_clone()?)
             .stderr(output)
             .kill_on_drop(true);
+        if let Some(card) = launch
+            .card
+            .as_ref()
+            .filter(|card| card.backend == Backend::Cuda)
+        {
+            command.env("CUDA_VISIBLE_DEVICES", &card.uuid);
+        }
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let child = command.spawn().context("Start llama.cpp")?;
@@ -95,6 +119,10 @@ impl Engine {
                 )
             }
         }
+    }
+
+    pub fn running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
     }
 
     pub fn pid(&self) -> Option<u32> {
@@ -156,6 +184,7 @@ mod tests {
                 ram_bytes: 0,
             },
             gpu,
+            card: None,
         }
     }
 

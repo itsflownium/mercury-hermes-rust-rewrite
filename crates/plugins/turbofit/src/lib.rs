@@ -2,6 +2,8 @@
 //! (<https://github.com/SouthpawIN/turbofit>, MIT, see `LICENSE-TURBOFIT`).
 pub mod catalog;
 pub mod choose;
+pub mod cli;
+mod control;
 pub mod download;
 pub mod engine;
 pub mod gguf;

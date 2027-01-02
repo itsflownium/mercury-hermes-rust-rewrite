@@ -5920,6 +5920,7 @@ dependencies = [
  "mercury-teams-plugin",
  "mercury-telegram-plugin",
  "mercury-timeline-plugin",
+ "mercury-turbofit-plugin",
  "mercury-whatsapp-plugin",
  "rcgen",
  "reqwest",

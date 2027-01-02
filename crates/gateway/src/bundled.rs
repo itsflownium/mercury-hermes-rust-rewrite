@@ -244,6 +244,14 @@ pub mod owner {
     }
 
     pub async fn serve(args: impl IntoIterator<Item = String>) -> anyhow::Result<()> {
+        #[cfg(feature = "turbofit")]
+        let args = {
+            let mut args = args.into_iter().peekable();
+            if args.next_if_eq("turbofit").is_some() {
+                return mercury_turbofit_plugin::cli::run(args).await;
+            }
+            args
+        };
         super::register_model_providers()?;
         #[cfg(feature = "openai-server")]
         let mut args = args.into_iter().peekable();

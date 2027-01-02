@@ -9,8 +9,15 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use futures_util::StreamExt;
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{net::TcpListener, sync::watch};
 
 /// Images are sent inline, so requests can be large.
@@ -29,13 +36,35 @@ pub enum Status {
     Failed(String),
 }
 
-#[derive(Clone)]
+/// Counts replies in progress, so a better model is never loaded in the middle of a chat.
+#[derive(Clone, Default)]
+pub struct Active(Arc<AtomicUsize>);
+
+impl Active {
+    pub fn busy(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
+    fn begin(&self) -> Busy {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Busy(self.0.clone())
+    }
+}
+
+struct Busy(Arc<AtomicUsize>);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 struct App {
+    active: Active,
     status: watch::Receiver<Status>,
     client: reqwest::Client,
 }
 
-pub fn router(status: watch::Receiver<Status>) -> Result<Router> {
+pub fn router(status: watch::Receiver<Status>, active: Active) -> Result<Router> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -47,15 +76,20 @@ pub fn router(status: watch::Receiver<Status>) -> Result<Router> {
         .route("/v1/chat/completions", post(chat))
         .layer(axum::middleware::from_fn(local_only))
         .layer(DefaultBodyLimit::max(MAX_REQUEST))
-        .with_state(Arc::new(App { status, client })))
+        .with_state(Arc::new(App {
+            active,
+            status,
+            client,
+        })))
 }
 
 pub async fn serve(
     listener: TcpListener,
     status: watch::Receiver<Status>,
+    active: Active,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
-    Ok(axum::serve(listener, router(status)?)
+    Ok(axum::serve(listener, router(status, active)?)
         .with_graceful_shutdown(stop)
         .await?)
 }
@@ -120,6 +154,7 @@ async fn chat(State(app): State<Arc<App>>, body: Bytes) -> Response {
         Ok(body) => body,
         Err(problem) => return error(StatusCode::BAD_REQUEST, &problem.to_string()),
     };
+    let busy = app.active.begin();
     let sent = app
         .client
         .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
@@ -128,18 +163,21 @@ async fn chat(State(app): State<Arc<App>>, body: Bytes) -> Response {
         .send()
         .await;
     match sent {
-        Ok(reply) => relay(reply),
+        Ok(reply) => relay(reply, busy),
         Err(_) => unavailable("The local model stopped responding"),
     }
 }
 
 /// Pass the reply on piece by piece. Dropping it, when the chat is cancelled, stops the model too.
-fn relay(reply: reqwest::Response) -> Response {
+fn relay(reply: reqwest::Response, busy: Busy) -> Response {
     let (status, kind) = (
         reply.status(),
         reply.headers().get(header::CONTENT_TYPE).cloned(),
     );
-    let mut response = Response::new(Body::from_stream(reply.bytes_stream()));
+    let mut response = Response::new(Body::from_stream(reply.bytes_stream().map(move |piece| {
+        let _ = &busy;
+        piece
+    })));
     *response.status_mut() = status;
     if let Some(kind) = kind {
         response.headers_mut().insert(header::CONTENT_TYPE, kind);
@@ -192,7 +230,7 @@ mod tests {
         (
             format!(
                 "http://127.0.0.1:{}",
-                listen(router(receiver).unwrap()).await
+                listen(router(receiver, Active::default()).unwrap()).await
             ),
             sender,
         )

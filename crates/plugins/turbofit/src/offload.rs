@@ -12,7 +12,7 @@ pub const CONTEXTS: [u32; 4] = [1_048_576, 262_144, 131_072, 65_536];
 pub enum Memory {
     /// Separate GPU memory, with system memory available for experts.
     Dedicated { vram: u64, ram: u64 },
-    /// One pool for everything: a shared-memory GPU or no GPU.
+    /// One pool for everything: a shared-memory GPU or no GPU. The system's share is already left out.
     Shared { bytes: u64 },
 }
 
@@ -48,8 +48,7 @@ pub fn place(
     let total = model.total_bytes.checked_add(kv)?;
     let (vram, ram) = match memory {
         Memory::Shared { bytes } => {
-            let fits = total <= bytes.saturating_sub(RAM_RESERVE);
-            return fits.then_some(Plan {
+            return (total <= bytes).then_some(Plan {
                 context,
                 cpu_expert_layers: 0,
                 vram_bytes: 0,
@@ -137,15 +136,7 @@ mod tests {
     #[test]
     fn context_shrinks_to_fit_but_never_below_64k() {
         let kv = 64 * 1024; // 4 GiB at 64K, 8 GiB at 128K, 16 GiB at 256K
-        let shared = |gib: u64| {
-            plan(
-                &moe(),
-                kv,
-                Memory::Shared {
-                    bytes: gib * GIB + RAM_RESERVE,
-                },
-            )
-        };
+        let shared = |gib: u64| plan(&moe(), kv, Memory::Shared { bytes: gib * GIB });
         assert_eq!(shared(36).unwrap().context, 262_144);
         assert_eq!(shared(28).unwrap().context, 131_072);
         assert_eq!(shared(24).unwrap().context, 65_536);
