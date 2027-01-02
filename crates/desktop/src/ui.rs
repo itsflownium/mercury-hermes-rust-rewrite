@@ -1285,14 +1285,14 @@ impl Mercury {
                     Entry::Tool { id, name, approved, result, .. } => {
                         // The run's summary is computed once, at its first call; the rest follow its fold.
                         if super::tool_summary::starts_run(&turn.entries, entry_index) {
-                            let run = super::tool_summary::Run::of(turn, entry_index);
+                            let run = super::tool_summary::Run::with(turn, entry_index, |at, name, result| self.tools.failed((turn_index - visible_turns.start, at), name, result));
                             // A failed run starts open unless the user chose otherwise.
                             run_open = self.tool_runs_open.get(&(self.run_id, turn_index, entry_index)).copied().unwrap_or_else(|| run.starts_open());
                             let toggle = Message::ToggleToolRun(self.run_id, turn_index, entry_index, !run_open);
                             turn_block = turn_block.push(container(super::tool_summary::pill(&run, run.label(tool_label), run_open, toggle, p)).padding([0, 12]));
                         }
                         if !run_open { continue; }
-                        let failed = tool_failed(name, result);
+                        let failed = self.tools.failed((turn_index - visible_turns.start, entry_index), name, result);
                         let state = if failed && *approved { tr("Failed") } else if *approved { "" } else if imported { "Historical record" } else { "Denied / not run" };
                         let mut header = row![icon("chevron-right", 11, p.muted), icon(if *approved { "check" } else { "close" }, 11, p.muted),
                             text(tool_label(name)).size(11).color(p.muted), text(state).size(10).color(p.muted), Space::new().width(Fill),
@@ -1303,7 +1303,7 @@ impl Mercury {
                             }
                         }
                         turn_block = turn_block.push(container(column![header,
-                            selection::plain(text(short(&super::tool_summary::readable(result), 1600)).size(11).font(Font::MONOSPACE).color(p.muted)).map(selection_message)].spacing(5)).padding([4, 12]));
+                            selection::plain(text(self.tools.text((turn_index - visible_turns.start, entry_index), result)).size(11).font(Font::MONOSPACE).color(p.muted)).map(selection_message)].spacing(5)).padding([4, 12]));
                     }
                 }
             }

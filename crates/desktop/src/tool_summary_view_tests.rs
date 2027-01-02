@@ -92,3 +92,78 @@ fn the_transcript_uses_readable_tool_labels_and_keeps_exact_length_text() {
     assert_eq!(super::short("éab", 3), "éab");
     assert_eq!(super::short("éabc", 3), "éa…");
 }
+
+fn history(bodies: &[&str], status: Status) -> mercury_engine::History {
+    let mut history = mercury_engine::History::default();
+    history.turns = vec![turn(bodies.iter().map(|body| result("read_file", body)).collect(), status)];
+    history
+}
+
+#[test]
+fn a_mounted_result_is_parsed_once_and_again_only_when_it_is_replaced() {
+    use std::borrow::Cow;
+    let (found, missing, broken) = (r#"{"output":"found"}"#, r#"{"output":"other"}"#, r#"{"error":"broken"}"#);
+    assert!(found.len() == missing.len() && found.len() == broken.len(), "a replacement of the same length");
+    let first = history(&[found, found], Status::Running);
+    let mut tools = crate::tool_summary::Mounted::default();
+    tools.mount(0, &first, 0..1, &first);
+    let shown = |tools: &crate::tool_summary::Mounted, at, body| {
+        let Cow::Borrowed(text) = tools.text((0, at), body) else { panic!("parsed again") };
+        (text.as_ptr(), text.to_owned(), tools.failed((0, at), "read_file", body))
+    };
+    let before = shown(&tools, 0, found);
+    assert_eq!(before.1, "found");
+    assert_eq!(shown(&tools, 0, found), before, "a redraw reuses the text");
+
+    // Another call finishes, and the second result is replaced by one of the same length.
+    let next = history(&[found, broken, missing], Status::Running);
+    tools.mount(0, &first, 0..1, &next);
+    assert_eq!(shown(&tools, 0, found), before, "an unchanged result keeps its text");
+    let (_, text, failed) = shown(&tools, 1, broken);
+    assert!(failed && text.contains("broken"), "{text}");
+    assert_eq!(shown(&tools, 2, missing).1, "other");
+
+    // A result nobody mounted is read where it stands.
+    assert!(matches!(tools.text((0, 0), "longer than before"), Cow::Owned(text) if text == "longer than before"));
+    assert!(tools.failed((7, 0), "read_file", broken) && !tools.failed((7, 0), "read_file", found));
+    assert!(matches!(tools.text((7, 0), found), Cow::Owned(text) if text == "found"));
+}
+
+#[test]
+fn paging_keeps_each_result_with_its_own_call() {
+    isolated_ui_test(|| {
+        let (mut app, _) = Mercury::new();
+        let mut history = mercury_engine::History::default();
+        history.turns = (0..25).map(|index| turn(vec![result("mcp_fixture__read",
+            &format!(r#"{{"content":["server says {index}."],"isError":{}}}"#, index % 2 == 0))], Status::Complete)).collect();
+        app.accept_snapshot(history);
+        let check = |app: &Mercury| {
+            let shown = texts(app);
+            for index in 0..25 {
+                let listed = shown.iter().any(|text| text.contains(&format!("server says {index}.")));
+                assert_eq!(listed, index % 2 == 0 && app.visible_turns().contains(&index), "{index}: {shown:?}");
+            }
+        };
+        check(&app);
+        for direction in [crate::chat_scroll::Direction::Earlier, crate::chat_scroll::Direction::Earlier, crate::chat_scroll::Direction::Newer] {
+            let _ = app.show_page(app.run_id, direction);
+            check(&app);
+        }
+
+        // The last turn's call succeeds after all, in the same place and with the same length.
+        let _ = app.jump_to_latest();
+        let mut corrected = app.history.clone();
+        corrected.turns[24].entries = vec![result("mcp_fixture__read", r#"{"content":["server says 24."],"isError":null}"#)];
+        app.accept_snapshot(corrected);
+        assert!(!texts(&app).iter().any(|text| text.contains("server says 24.")), "the failure is gone, so the run folds");
+    });
+}
+
+#[test]
+fn only_the_start_of_a_long_result_is_kept() {
+    let long = "a".repeat(5000);
+    let history = history(&[&long], Status::Complete);
+    let mut tools = crate::tool_summary::Mounted::default();
+    tools.mount(0, &history, 0..1, &history);
+    assert_eq!(tools.text((0, 0), &long), super::short(&long, 1600));
+}
