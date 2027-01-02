@@ -190,82 +190,16 @@ pub use error::{Error, Result};
 pub mod mock;
 
 //
-// can't use both sync and async secret service
-//
-#[cfg(any(
-    all(feature = "sync-secret-service", feature = "async-secret-service"),
-    all(
-        feature = "linux-native-sync-persistent",
-        feature = "linux-native-async-persistent",
-    )
-))]
-compile_error!("This crate cannot use both the sync and async versions of any credential store");
-
-//
 // pick the *nix keystore
 //
-#[cfg(all(target_os = "linux", feature = "linux-native"))]
+#[cfg(all(target_os = "linux", feature = "async-secret-service"))]
 #[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
-pub mod keyutils;
-#[cfg(all(
-    target_os = "linux",
-    feature = "linux-native",
-    not(feature = "sync-secret-service"),
-    not(feature = "async-secret-service"),
-))]
-pub use keyutils as default;
-
-#[cfg(all(
-    any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"),
-    any(feature = "sync-secret-service", feature = "async-secret-service"),
-))]
-#[cfg_attr(
-    docsrs,
-    doc(cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd")))
-)]
 pub mod secret_service;
-#[cfg(all(
-    any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"),
-    any(feature = "sync-secret-service", feature = "async-secret-service"),
-    not(any(
-        feature = "linux-native-sync-persistent",
-        feature = "linux-native-async-persistent",
-    )),
-))]
+#[cfg(all(target_os = "linux", feature = "async-secret-service"))]
 pub use secret_service as default;
 
-#[cfg(all(
-    target_os = "linux",
-    any(
-        feature = "linux-native-sync-persistent",
-        feature = "linux-native-async-persistent",
-    )
-))]
-#[cfg_attr(docsrs, doc(cfg(target_os = "linux")))]
-pub mod keyutils_persistent;
-#[cfg(all(
-    target_os = "linux",
-    any(
-        feature = "linux-native-sync-persistent",
-        feature = "linux-native-async-persistent",
-    ),
-))]
-pub use keyutils_persistent as default;
-
-// fallback to mock if neither keyutils nor secret service is available
-#[cfg(any(
-    all(
-        target_os = "linux",
-        not(feature = "linux-native"),
-        not(feature = "sync-secret-service"),
-        not(feature = "async-secret-service"),
-    ),
-    all(
-        any(target_os = "freebsd", target_os = "openbsd"),
-        not(feature = "sync-secret-service"),
-        not(feature = "async-secret-service"),
-    )
-))]
+// fallback to mock if secret service is not available
+#[cfg(all(target_os = "linux", not(feature = "async-secret-service")))]
 pub use mock as default;
 
 //
@@ -277,14 +211,6 @@ pub mod macos;
 #[cfg(all(target_os = "macos", feature = "apple-native"))]
 pub use macos as default;
 #[cfg(all(target_os = "macos", not(feature = "apple-native")))]
-pub use mock as default;
-
-#[cfg(all(target_os = "ios", feature = "apple-native"))]
-#[cfg_attr(docsrs, doc(cfg(target_os = "ios")))]
-pub mod ios;
-#[cfg(all(target_os = "ios", feature = "apple-native"))]
-pub use ios as default;
-#[cfg(all(target_os = "ios", not(feature = "apple-native")))]
 pub use mock as default;
 
 //
@@ -300,10 +226,7 @@ pub use windows as default;
 
 #[cfg(not(any(
     target_os = "linux",
-    target_os = "freebsd",
-    target_os = "openbsd",
     target_os = "macos",
-    target_os = "ios",
     target_os = "windows",
 )))]
 pub use mock as default;

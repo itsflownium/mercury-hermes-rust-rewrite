@@ -43,7 +43,6 @@ default = [
     "driver",
     "gateway",
     "rustls",
-    "serenity",
     "tungstenite",
 ]
 driver = [
@@ -70,7 +69,6 @@ driver = [
     "dep:socket2",
     "dep:stream_lib",
     "dep:streamcatcher",
-    "dep:symphonia",
     "dep:symphonia-core",
     "dep:tokio",
     "dep:tokio-util",
@@ -89,7 +87,6 @@ driver = [
 full-doc = [
     "default",
     "tungstenite",
-    "twilight",
     "builtin-queue",
     "receive",
 ]
@@ -107,8 +104,6 @@ native = [
     "reqwest?/native-tls",
     "stream_lib?/native-tls",
     "tokio-tungstenite?/native-tls",
-    "tokio-websockets?/native-tls",
-    "twilight-gateway?/native-tls",
 ]
 receive = [
     "dep:bytes",
@@ -119,17 +114,8 @@ rustls = [
     "reqwest?/rustls-tls",
     "stream_lib?/rustls-tls",
     "tokio-tungstenite?/rustls-tls-webpki-roots",
-    "tokio-websockets?/ring",
-    "tokio-websockets?/rustls-native-roots",
-    "twilight-gateway?/rustls-native-roots",
 ]
-serenity = ["dep:serenity", "serenity/rustls_backend"]
 tungstenite = ["dep:tokio-tungstenite"]
-twilight = [
-    "dep:twilight-gateway",
-    "dep:twilight-model",
-]
-tws = ["dep:tokio-websockets"]
 
 [lib]
 name = "songbird"
@@ -185,9 +171,6 @@ features = [
 ]
 optional = true
 default-features = false
-
-[dependencies.either]
-version = "1.9.0"
 
 [dependencies.enum-map]
 version = "2.7.3"
@@ -250,15 +233,6 @@ optional = true
 [dependencies.serde_json]
 version = "1"
 
-[dependencies.serenity]
-version = "0.12.0"
-features = [
-    "voice",
-    "gateway",
-]
-optional = true
-default-features = false
-
 [dependencies.serenity-voice-model]
 version = "0.3"
 optional = true
@@ -275,11 +249,6 @@ default-features = false
 [dependencies.streamcatcher]
 version = "1"
 optional = true
-
-[dependencies.symphonia]
-version = "0.5.2"
-optional = true
-default-features = false
 
 [dependencies.symphonia-core]
 version = "0.5.2"
@@ -300,32 +269,9 @@ version = "0.7"
 features = ["io"]
 optional = true
 
-[dependencies.tokio-websockets]
-version = "0.11"
-features = [
-    "client",
-    "fastrand",
-    "sha1_smol",
-    "simd",
-]
-optional = true
-
 [dependencies.tracing]
 version = "0.1"
 features = ["log"]
-
-[dependencies.tracing-futures]
-version = "0.2"
-
-[dependencies.twilight-gateway]
-version = ">= 0.16.0, <= 0.17"
-optional = true
-default-features = false
-
-[dependencies.twilight-model]
-version = ">= 0.16.0, <= 0.17"
-optional = true
-default-features = false
 
 [dependencies.typenum]
 version = "1.17.0"

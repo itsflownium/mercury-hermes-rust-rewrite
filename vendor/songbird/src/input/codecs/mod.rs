@@ -7,17 +7,13 @@ mod raw;
 use std::sync::OnceLock;
 
 pub use self::{dca::DcaReader, opus::OpusDecoder, raw::*};
-use symphonia::{
-    core::{codecs::CodecRegistry, probe::Probe},
-    default::*,
-};
+use symphonia_core::{codecs::CodecRegistry, probe::Probe};
 
 /// Default Symphonia [`CodecRegistry`], including the (opus2-backed) Opus codec.
 pub fn get_codec_registry() -> &'static CodecRegistry {
     static CODEC_REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
     CODEC_REGISTRY.get_or_init(|| {
         let mut registry = CodecRegistry::new();
-        register_enabled_codecs(&mut registry);
         registry.register_all::<OpusDecoder>();
         registry
     })
@@ -30,7 +26,6 @@ pub fn get_probe() -> &'static Probe {
         let mut probe = Probe::default();
         probe.register_all::<DcaReader>();
         probe.register_all::<RawReader>();
-        register_enabled_formats(&mut probe);
         probe
     })
 }

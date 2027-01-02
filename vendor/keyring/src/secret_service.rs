@@ -89,9 +89,6 @@ issue for more details and possible workarounds.
  */
 use std::collections::HashMap;
 
-#[cfg(not(feature = "async-secret-service"))]
-use dbus_secret_service::{Collection, EncryptionType, Error, Item, SecretService};
-#[cfg(feature = "async-secret-service")]
 use secret_service::{
     blocking::{Collection, Item, SecretService},
     EncryptionType, Error,
@@ -137,9 +134,9 @@ impl CredentialApi for SsCredential {
     /// When creating, the item is put into a collection named by the credential's `target`
     /// attribute.
     fn set_secret(&self, secret: &[u8]) -> Result<()> {
-        #[cfg(any(feature = "crypto-rust", feature = "crypto-openssl"))]
+        #[cfg(feature = "crypto-rust")]
         let session_type = EncryptionType::Dh;
-        #[cfg(not(any(feature = "crypto-rust", feature = "crypto-openssl")))]
+        #[cfg(not(feature = "crypto-rust"))]
         let session_type = EncryptionType::Plain;
         let ss = SecretService::connect(session_type).map_err(platform_failure)?;
         // first try to find a unique, existing, matching item and set its password
@@ -330,9 +327,9 @@ impl SsCredential {
         F: Fn(&Item) -> Result<T>,
         T: Sized,
     {
-        #[cfg(any(feature = "crypto-rust", feature = "crypto-openssl"))]
+        #[cfg(feature = "crypto-rust")]
         let session_type = EncryptionType::Dh;
-        #[cfg(not(any(feature = "crypto-rust", feature = "crypto-openssl")))]
+        #[cfg(not(feature = "crypto-rust"))]
         let session_type = EncryptionType::Plain;
         let ss = SecretService::connect(session_type).map_err(platform_failure)?;
         let attributes: HashMap<&str, &str> = self.search_attributes(false).into_iter().collect();
@@ -845,9 +842,6 @@ mod tests {
     }
 
     fn delete_collection(name: &str) {
-        #[cfg(not(feature = "async-secret-service"))]
-        use dbus_secret_service::{EncryptionType, SecretService};
-        #[cfg(feature = "async-secret-service")]
         use secret_service::{blocking::SecretService, EncryptionType};
 
         let ss =
@@ -857,9 +851,6 @@ mod tests {
     }
 
     fn create_v1_entry(name: &str, password: &str) {
-        #[cfg(not(feature = "async-secret-service"))]
-        use dbus_secret_service::{EncryptionType, SecretService};
-        #[cfg(feature = "async-secret-service")]
         use secret_service::{blocking::SecretService, EncryptionType};
 
         let cred = SsCredential::new_with_no_target(name, name)

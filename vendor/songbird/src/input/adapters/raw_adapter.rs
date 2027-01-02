@@ -1,7 +1,7 @@
 use crate::input::{AudioStream, Input, LiveInput};
 use byteorder::{LittleEndian, WriteBytesExt};
 use std::io::{ErrorKind as IoErrorKind, Read, Result as IoResult, Seek, SeekFrom, Write};
-use symphonia::core::io::MediaSource;
+use symphonia_core::io::MediaSource;
 
 // format header is a magic string, followed by two LE u32s (sample rate, channel count)
 const FMT_HEADER: &[u8; 16] = b"SbirdRaw\0\0\0\0\0\0\0\0";
