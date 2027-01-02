@@ -29,7 +29,8 @@ impl ProviderContinuation {
     pub(crate) fn clear_reasoning(continuation: &mut Option<Self>, keep_timing: bool) {
         use crate::provider::ResponsePart;
         if let Some(saved) = continuation {
-            saved.reasoning_content.clear();
+            // Retained timing or message parts may keep this continuation alive.
+            saved.reasoning_content = String::new();
             saved.call_extra_content.clear();
             saved.parts.retain(|part| match part {
                 ResponsePart::Reasoning { .. } | ResponsePart::Checkpoint { .. } => false,
@@ -896,6 +897,26 @@ mod storage_tests {
         assert_eq!(read_history(temporary.path()).unwrap(), history);
         history.rewind(1);
         assert_eq!(history.turns[0].message_times, vec![Some(1), Some(2), Some(4), Some(5)]);
+    }
+
+    #[test]
+    fn clearing_reasoning_releases_capacity_when_timing_survives() {
+        use crate::provider::ResponsePart;
+        let timing = ResponsePart::Timing { item: json!({"deadline": 123}) };
+        let mut saved = Some(ProviderContinuation {
+            route: "test".into(),
+            reasoning_content: "x".repeat(64 * 1024),
+            parts: vec![ResponsePart::Reasoning { item: json!({}) }, timing.clone()],
+            call_extra_content: BTreeMap::from([("call".into(), json!("removed"))]),
+        });
+        ProviderContinuation::clear_reasoning(&mut saved, true);
+        let retained = saved.as_ref().unwrap();
+        assert_eq!(retained.reasoning_content.capacity(), 0);
+        assert_eq!(retained.parts, [timing]);
+        assert_eq!(retained.route, "test");
+        assert!(retained.call_extra_content.is_empty());
+        ProviderContinuation::clear_reasoning(&mut saved, false);
+        assert!(saved.is_none());
     }
 
     #[test]
