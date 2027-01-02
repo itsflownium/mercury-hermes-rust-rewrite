@@ -28,6 +28,8 @@ if let Some(chosen) = available.first() {
 
 ## Storage and concurrency
 
+`CatalogSnapshot::authority_sessions_matching` applies a directory predicate before copying summary metadata. It includes hidden, archived and roster chats, preserves catalog order and holds no catalog lock while the predicate runs. Gateway capture uses it to avoid copying metadata for unbound chats while still rereading their settings on each pass.
+
 The default root is `mercury_engine::Session::default_dir()` and can be overridden
 with `MERCURY_DATA_DIR`. Tests pass private temporary directories explicitly.
 

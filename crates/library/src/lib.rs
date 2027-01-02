@@ -1055,11 +1055,17 @@ impl Library {
     }
 
     fn summary(&self, record: &SessionRecord) -> SessionSummary {
+        self.summary_in(record, self.root.join("sessions").join(&record.id))
+    }
+
+    fn summary_in(&self, record: &SessionRecord, directory: PathBuf) -> SessionSummary {
+        #[cfg(test)]
+        catalog_probe::bump(&catalog_probe::SUMMARY_CLONES);
         SessionSummary {
             id: record.id.clone(),
             title: record.title.clone(),
             project_id: record.project_id.clone(),
-            directory: self.root.join("sessions").join(&record.id),
+            directory,
             created_at: record.created_at.clone(),
             updated_at: record.updated_at.clone(),
             last_active: record.last_active.clone(),
@@ -1444,6 +1450,7 @@ pub(crate) mod catalog_probe {
     use std::cell::Cell;
     thread_local! {
         pub(crate) static RECORD_LOADS: Cell<usize> = const { Cell::new(0) };
+        pub(crate) static SUMMARY_CLONES: Cell<usize> = const { Cell::new(0) };
         pub(crate) static DIRECTORY_CHECKS: Cell<usize> = const { Cell::new(0) };
         pub(crate) static DB_OPENS: Cell<usize> = const { Cell::new(0) };
         pub(crate) static ROWS_SAVED: Cell<usize> = const { Cell::new(0) };
@@ -1453,6 +1460,7 @@ pub(crate) mod catalog_probe {
     }
     pub(crate) fn reset() {
         RECORD_LOADS.with(|c| c.set(0));
+        SUMMARY_CLONES.with(|c| c.set(0));
         DIRECTORY_CHECKS.with(|c| c.set(0));
         DB_OPENS.with(|c| c.set(0));
         ROWS_SAVED.with(|c| c.set(0));

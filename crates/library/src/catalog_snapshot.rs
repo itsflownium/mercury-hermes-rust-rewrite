@@ -61,6 +61,15 @@ impl CatalogSnapshot {
             .collect()
     }
 
+    /// Filter validated conversation directories before cloning catalog summaries.
+    /// The predicate sees every catalog chat, including archived and roster chats.
+    pub fn authority_sessions_matching(&self, mut include: impl FnMut(&Path) -> bool) -> Vec<SessionSummary> {
+        self.catalog.sessions.iter().filter_map(|record| {
+            let directory = self.library.root.join("sessions").join(&record.id);
+            include(&directory).then(|| self.library.summary_in(record, directory))
+        }).collect()
+    }
+
     /// Chat removals whose memory fence has not been acknowledged yet.
     pub fn pending_memory_deletions(&self) -> &[String] {
         &self.catalog.pending_memory_deletions

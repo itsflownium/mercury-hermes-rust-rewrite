@@ -1125,6 +1125,8 @@ Choose `--resolution delivered` after confirming the reply in Telegram, or `--re
 
 ## Profile memory provider
 
+Each native capture pass reads fresh settings from every validated conversation directory. It constructs catalog summaries only for chats with a capture binding or governed memory route. Pending deletions and interrupted memory moves are reconciled independently of that filter.
+
 Choose a provider in Desktop under **Settings → Memory & Context**, or set `memory_provider` in the profile's `agent-settings.json`. The setting applies to subsequent chat turns.
 
 | Setting | Behavior |
