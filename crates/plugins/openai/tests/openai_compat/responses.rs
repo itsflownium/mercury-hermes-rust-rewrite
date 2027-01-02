@@ -257,6 +257,15 @@ async fn responses_bind_session_payload_and_profile_across_restart() {
         let error = send(request, StatusCode::NOT_FOUND).await;
         assert_eq!(error["error"]["code"], "response_not_found");
     }
+    let cross_profile = send(
+        post(&other_gateway, "/v1/responses")
+            .json(&json!({"input":"cross profile","previous_response_id":id})),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert_eq!(cross_profile["error"]["code"], "previous_response_not_found");
+    assert_eq!(cross_profile["error"]["param"], "previous_response_id");
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 2);
     other_gateway.shutdown().await.unwrap();
 }
 
@@ -391,7 +400,8 @@ async fn bad_capabilities_models_and_anonymous_requests_never_reach_inference() 
         ("store", json!(false)),
         ("background", json!("false")),
         ("stream", json!(1)),
-        ("previous_response_id", json!("resp_hidden")),
+        ("previous_response_id", json!(1)),
+        ("previous_response_id", json!("")),
         ("temperature", json!(0.1)),
         ("text", json!({"format":{"type":"json_schema"}})),
         (
@@ -409,6 +419,18 @@ async fn bad_capabilities_models_and_anonymous_requests_never_reach_inference() 
         assert_eq!(result["error"]["param"], key, "{result}");
         assert!(!result.to_string().contains("secret"));
     }
+    let missing_previous = send(
+        post(&gateway, "/v1/responses")
+            .json(&json!({"input":"answer","previous_response_id":"resp_hidden"})),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert_eq!(
+        missing_previous["error"]["code"],
+        "previous_response_not_found"
+    );
+    assert_eq!(missing_previous["error"]["param"], "previous_response_id");
+    assert!(!missing_previous.to_string().contains("resp_hidden"));
     let wrong = send(
         post(&gateway, "/v1/responses").json(&json!({"input":"answer","model":"unknown"})),
         StatusCode::NOT_FOUND,
@@ -987,77 +1009,136 @@ async fn chat_stream_reconnect_during_tool_execution_has_one_workspace_effect() 
 }
 
 #[tokio::test]
-async fn rejected_response_id_continuation_has_a_replayable_session_header_alternative() {
+async fn previous_response_id_continues_json_streaming_and_tool_history_across_restart() {
     for streaming in [false, true] {
         let home = TempDir::new().unwrap();
+        let library = Library::open(home.path()).unwrap();
+        // Only the fixed fixture responder can produce a command in this profile.
+        let changes = json!({"approval_mode":"off", "plugin_auto_update":false});
+        mercury_engine::settings::ProfileSettings::update(&library, changes.as_object().unwrap())
+            .unwrap();
         let provider = Provider::start().await;
         let gateway = launch(home.path(), &provider).await;
         let first = send(
-            post(&gateway, "/v1/responses").json(&json!({"input":"stored question"})),
+            post(&gateway, "/v1/responses").json(&json!({"input":"narrated approval"})),
             StatusCode::OK,
         )
         .await;
-        let session = first["mercury"]["session_id"].as_str().unwrap();
-        let body = json!({"input":"and next","stream":streaming});
-        let mut rejected = body.clone();
-        rejected["previous_response_id"] = first["id"].clone();
-        for request in [
-            post(&gateway, "/v1/responses"),
-            post(&gateway, "/v1/responses").header(SESSION_HEADER, session),
-        ] {
-            let error = send(
-                request
-                    .header("Idempotency-Key", "next-turn")
-                    .json(&rejected),
-                StatusCode::BAD_REQUEST,
-            )
-            .await;
-            assert_eq!(error["error"]["code"], "unsupported_parameter");
-            assert_eq!(error["error"]["param"], "previous_response_id");
-            assert!(
-                error["error"]["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains(SESSION_HEADER)
-            );
-        }
-        assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
-        assert_eq!(Library::open(home.path()).unwrap().sessions(None).unwrap().len(), 1);
+        let first_id = first["id"].as_str().unwrap().to_owned();
+        let session = first["mercury"]["session_id"].as_str().unwrap().to_owned();
+        // Turn 1 ran one tool call plus the follow-up answer (2 provider calls).
+        assert_eq!(provider.requests.load(Ordering::Relaxed), 2);
+        gateway.shutdown().await.unwrap();
+
+        // Continue after a gateway restart using only previous_response_id (no session header).
+        let gateway = launch(home.path(), &provider).await;
+        let body = json!({
+            "input": "and next",
+            "previous_response_id": first_id,
+            "stream": streaming,
+        });
         let request = post(&gateway, "/v1/responses")
-            .header(SESSION_HEADER, session)
             .header("Idempotency-Key", "next-turn")
             .json(&body);
         let next = if streaming {
-            let frames = FixtureStream::open(request).await.finish().await;
+            let stream = FixtureStream::open(request).await;
+            assert_eq!(stream.headers()[SESSION_HEADER], session.as_str());
+            let frames = stream.finish().await;
             let events = data(&frames);
+            assert_eq!(events.last().unwrap()["type"], "response.completed");
             events.last().unwrap()["response"].clone()
         } else {
-            send(request, StatusCode::OK).await
+            let response = request.timeout(HTTP_TIMEOUT).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[SESSION_HEADER], session.as_str());
+            response.json().await.unwrap()
         };
         assert_eq!(next["mercury"]["session_id"], session);
-        assert_ne!(next["id"], first["id"]);
+        assert_ne!(next["id"], first_id);
+        assert_eq!(provider.requests.load(Ordering::Relaxed), 3);
+        assert_eq!(library.sessions(None).unwrap().len(), 1);
         let messages = provider.bodies.lock().unwrap().last().unwrap()["messages"].clone();
         let text = messages.to_string();
-        assert!(text.contains("stored question"), "{messages}");
+        assert!(text.contains("narrated approval"), "{messages}");
+        assert!(text.contains("checking fixture now"), "{messages}");
+        let tool = messages
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|message| message["role"] == "tool")
+            .unwrap_or_else(|| panic!("missing tool output in continued history: {messages}"));
+        let tool_output: Value = serde_json::from_str(tool["content"].as_str().unwrap()).unwrap();
+        assert_eq!(tool_output["exit_code"], 0, "{tool_output}");
         assert!(text.contains(REPLY), "{messages}");
         assert!(text.contains("and next"), "{messages}");
-        let session = session.to_owned();
+        assert_eq!(
+            send(get(&gateway, &format!("/v1/responses/{first_id}")), StatusCode::OK).await,
+            first
+        );
+        let next_id = next["id"].as_str().unwrap().to_owned();
+        assert_eq!(
+            send(get(&gateway, &format!("/v1/responses/{next_id}")), StatusCode::OK).await,
+            next
+        );
+
+        // Turn 3 continues from Turn 2 with a matching session header too.
+        let third = send(
+            post(&gateway, "/v1/responses")
+                .header(SESSION_HEADER, &session)
+                .json(&json!({"input":"turn three","previous_response_id":next_id})),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(third["mercury"]["session_id"], session);
+        assert_ne!(third["id"], next_id);
+        assert_eq!(provider.requests.load(Ordering::Relaxed), 4);
         gateway.shutdown().await.unwrap();
+
+        // After another restart and a newer turn, the same-key retry of Turn 2 still replays.
         let gateway = launch(home.path(), &provider).await;
         let replay = send(
             post(&gateway, "/v1/responses")
-                .header(SESSION_HEADER, &session)
                 .header("Idempotency-Key", "next-turn")
-                .json(&json!({"input":"and next"})),
+                .json(&json!({"input":"and next","previous_response_id":first_id})),
             StatusCode::OK,
         )
         .await;
         assert_eq!(replay, next);
-        assert_eq!(provider.requests.load(Ordering::Relaxed), 2);
+        assert_eq!(provider.requests.load(Ordering::Relaxed), 4);
+
+        // Reusing the same key with changed input, changed parent, or omitted parent conflicts.
+        for conflicting in [
+            post(&gateway, "/v1/responses")
+                .header("Idempotency-Key", "next-turn")
+                .json(&json!({"input":"changed","previous_response_id":first_id})),
+            post(&gateway, "/v1/responses")
+                .header("Idempotency-Key", "next-turn")
+                .json(&json!({"input":"and next","previous_response_id":next_id})),
+            post(&gateway, "/v1/responses")
+                .header("Idempotency-Key", "next-turn")
+                .header(SESSION_HEADER, &session)
+                .json(&json!({"input":"and next"})),
+        ] {
+            let err = send(conflicting, StatusCode::CONFLICT).await;
+            assert_eq!(err["error"]["code"], "admission_conflict");
+            assert_eq!(err["error"]["param"], "Idempotency-Key");
+        }
+        assert_eq!(provider.requests.load(Ordering::Relaxed), 4);
+
+        // Session-header continuation still works and discovery advertises both options.
+        let header_turn = send(
+            post(&gateway, "/v1/responses")
+                .header(SESSION_HEADER, &session)
+                .json(&json!({"input":"header turn"})),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(header_turn["mercury"]["session_id"], session);
+        assert_eq!(provider.requests.load(Ordering::Relaxed), 5);
         let models = send(get(&gateway, "/v1/models"), StatusCode::OK).await;
         assert_eq!(
             models["data"][0]["mercury_capabilities"]["previous_response_id"],
-            false
+            true
         );
         assert_eq!(
             models["data"][0]["mercury_capabilities"]["continuation_header"],
@@ -1065,4 +1146,282 @@ async fn rejected_response_id_continuation_has_a_replayable_session_header_alter
         );
         gateway.shutdown().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn previous_response_id_refuses_unfinished_failed_cancelled_stale_and_header_conflicts() {
+    let home = TempDir::new().unwrap();
+    let release = Arc::new(AtomicBool::new(false));
+    let provider = Provider::start_gated(release.clone()).await;
+    let gateway = launch(home.path(), &provider).await;
+
+    // An in-progress background response cannot be continued, nor after cancellation.
+    let bg = send(
+        post(&gateway, "/v1/responses")
+            .json(&json!({"input":"incremental sentinel","background":true})),
+        StatusCode::OK,
+    )
+    .await;
+    let bg_id = bg["id"].as_str().unwrap().to_owned();
+    let in_progress = send(
+        post(&gateway, "/v1/responses")
+            .json(&json!({"input":"too early","previous_response_id":bg_id})),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(in_progress["error"]["code"], "previous_response_incomplete");
+    assert_eq!(in_progress["error"]["param"], "previous_response_id");
+
+    let cancelled = send(
+        post(&gateway, &format!("/v1/responses/{bg_id}/cancel")),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(cancelled["status"], "cancelled");
+    let after_cancel = send(
+        post(&gateway, "/v1/responses")
+            .json(&json!({"input":"after cancel","previous_response_id":bg_id})),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(after_cancel["error"]["code"], "previous_response_incomplete");
+    assert_eq!(after_cancel["error"]["param"], "previous_response_id");
+
+    release.store(true, Ordering::Release);
+    // A failed response cannot be continued.
+    let failed = send(
+        post(&gateway, "/v1/responses").json(&json!({"input":"declined by fixture"})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(failed["status"], "failed");
+    let after_fail = send(
+        post(&gateway, "/v1/responses")
+            .json(&json!({"input":"after fail","previous_response_id":failed["id"]})),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(after_fail["error"]["code"], "previous_response_incomplete");
+    assert_eq!(after_fail["error"]["param"], "previous_response_id");
+
+    // Two distinct completed sessions to test header conflicts and stale branching.
+    let first_a = send(
+        post(&gateway, "/v1/responses")
+            .header("Idempotency-Key", "turn-1-key")
+            .json(&json!({"input":"chat a"})),
+        StatusCode::OK,
+    )
+    .await;
+    let first_b = send(
+        post(&gateway, "/v1/responses").json(&json!({"input":"chat b"})),
+        StatusCode::OK,
+    )
+    .await;
+    let id_a = first_a["id"].as_str().unwrap();
+    let session_a = first_a["mercury"]["session_id"].as_str().unwrap();
+    let session_b = first_b["mercury"]["session_id"].as_str().unwrap();
+    let calls_before = provider.requests.load(Ordering::Relaxed);
+
+    for conflicting_header in [session_b, "nonexistent-session"] {
+        let conflict = send(
+            post(&gateway, "/v1/responses")
+                .header(SESSION_HEADER, conflicting_header)
+                .json(&json!({"input":"wrong header","previous_response_id":id_a})),
+            StatusCode::CONFLICT,
+        )
+        .await;
+        assert_eq!(conflict["error"]["code"], "previous_response_conflict");
+        assert_eq!(conflict["error"]["param"], "previous_response_id");
+    }
+    let unknown_with_header = send(
+        post(&gateway, "/v1/responses")
+            .header(SESSION_HEADER, session_a)
+            .json(&json!({"input":"missing id","previous_response_id":"resp_unknown"})),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert_eq!(
+        unknown_with_header["error"]["code"],
+        "previous_response_not_found"
+    );
+    assert_eq!(unknown_with_header["error"]["param"], "previous_response_id");
+
+    // Reusing Turn 1's Idempotency-Key for Turn 2 with the same text must conflict, never replay Turn 1.
+    let reused_turn1_key = send(
+        post(&gateway, "/v1/responses")
+            .header("Idempotency-Key", "turn-1-key")
+            .json(&json!({"input":"chat a","previous_response_id":id_a})),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(reused_turn1_key["error"]["code"], "admission_conflict");
+    assert_eq!(reused_turn1_key["error"]["param"], "Idempotency-Key");
+    assert_eq!(provider.requests.load(Ordering::Relaxed), calls_before);
+
+    // Advance session A, then refuse branching from the older first response.
+    let second_a = send(
+        post(&gateway, "/v1/responses")
+            .json(&json!({"input":"second turn","previous_response_id":id_a})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(provider.requests.load(Ordering::Relaxed), calls_before + 1);
+    let stale_after_response = send(
+        post(&gateway, "/v1/responses")
+            .json(&json!({"input":"branch","previous_response_id":id_a})),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        stale_after_response["error"]["code"],
+        "previous_response_stale"
+    );
+    assert_eq!(
+        stale_after_response["error"]["param"],
+        "previous_response_id"
+    );
+
+    // Advance session A through Chat Completions, then refuse continuing the now-older response.
+    send(
+        post(&gateway, "/v1/chat/completions")
+            .header(SESSION_HEADER, session_a)
+            .json(&json!({"messages":[{"role":"user","content":"chat advance"}]})),
+        StatusCode::OK,
+    )
+    .await;
+    let stale_after_chat = send(
+        post(&gateway, "/v1/responses")
+            .json(&json!({"input":"branch after chat","previous_response_id":second_a["id"]})),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(stale_after_chat["error"]["code"], "previous_response_stale");
+    assert_eq!(stale_after_chat["error"]["param"], "previous_response_id");
+    assert_eq!(provider.requests.load(Ordering::Relaxed), calls_before + 2);
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_previous_response_id_continuations_admit_exactly_one_winner() {
+    let home = TempDir::new().unwrap();
+    let release = Arc::new(AtomicBool::new(true));
+    let provider = Provider::start_gated(release.clone()).await;
+    let gateway = launch(home.path(), &provider).await;
+
+    let first = send(
+        post(&gateway, "/v1/responses").json(&json!({"input":"race parent"})),
+        StatusCode::OK,
+    )
+    .await;
+    let first_id = first["id"].as_str().unwrap().to_owned();
+    let session = first["mercury"]["session_id"].as_str().unwrap().to_owned();
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
+
+    // Hold the provider closed so the winner stays in flight while the loser hits the admission lock.
+    release.store(false, Ordering::Release);
+    let url = format!("{}/v1/responses", gateway.http_url());
+    let token = gateway.token().to_owned();
+    let launch_racer = |prompt: &'static str| {
+        let url = url.clone();
+        let token = token.clone();
+        let parent = first_id.clone();
+        tokio::spawn(async move {
+            let response = http()
+                .post(url)
+                .bearer_auth(token)
+                .json(&json!({"input":prompt,"previous_response_id":parent}))
+                .timeout(HTTP_TIMEOUT)
+                .send()
+                .await
+                .unwrap();
+            let status = response.status();
+            let body: Value = response.json().await.unwrap();
+            (status, body)
+        })
+    };
+    let mut racer_a = launch_racer("race alpha");
+    let mut racer_b = launch_racer("race beta");
+
+    let (loser, remaining) = timeout(Duration::from_secs(15), async {
+        tokio::select! {
+            result = &mut racer_a => (result.unwrap(), racer_b),
+            result = &mut racer_b => (result.unwrap(), racer_a),
+        }
+    })
+    .await
+    .expect("one racing continuation must lose immediately while the winner waits on the provider");
+    assert_eq!(loser.0, StatusCode::CONFLICT, "{:?}", loser.1);
+    assert_eq!(loser.1["error"]["code"], "previous_response_stale");
+    assert_eq!(loser.1["error"]["param"], "previous_response_id");
+
+    release.store(true, Ordering::Release);
+    let winner = timeout(Duration::from_secs(15), remaining)
+        .await
+        .expect("winner did not complete after releasing provider")
+        .unwrap();
+    assert_eq!(winner.0, StatusCode::OK, "{:?}", winner.1);
+    assert_eq!(winner.1["mercury"]["session_id"], session);
+    assert_ne!(winner.1["id"], first_id);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        Library::open(home.path()).unwrap().sessions(None).unwrap().len(),
+        1
+    );
+    gateway.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn previous_response_id_stream_disconnect_and_keyed_retry_replays_once() {
+    let home = TempDir::new().unwrap();
+    let release = Arc::new(AtomicBool::new(true));
+    let provider = Provider::start_gated(release.clone()).await;
+    let gateway = launch(home.path(), &provider).await;
+
+    let first = send(
+        post(&gateway, "/v1/responses").json(&json!({"input":"stream parent"})),
+        StatusCode::OK,
+    )
+    .await;
+    let first_id = first["id"].as_str().unwrap().to_owned();
+    let session = first["mercury"]["session_id"].as_str().unwrap().to_owned();
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
+
+    release.store(false, Ordering::Release);
+    let request = || {
+        post(&gateway, "/v1/responses")
+            .header("Idempotency-Key", "resp-disconnect-key")
+            .json(&json!({
+                "input": "incremental sentinel",
+                "previous_response_id": first_id,
+                "stream": true,
+            }))
+    };
+    let mut dropped = FixtureStream::open(request()).await;
+    assert_eq!(dropped.headers()[SESSION_HEADER], session.as_str());
+    let admission = dropped.headers()["x-mercury-admission-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    dropped.expect_text(FIRST).await;
+    drop(dropped);
+
+    let resumed = FixtureStream::open(request()).await;
+    assert_eq!(resumed.headers()[SESSION_HEADER], session.as_str());
+    assert_eq!(
+        resumed.headers()["x-mercury-admission-id"],
+        admission.as_str()
+    );
+    release.store(true, Ordering::Release);
+    let frames = resumed.finish().await;
+    let events = data(&frames);
+    let completed = &events.last().unwrap()["response"];
+    assert_eq!(events.last().unwrap()["type"], "response.completed");
+    assert_eq!(completed["mercury"]["session_id"], session);
+    assert_eq!(completed["mercury"]["admission_id"], admission);
+    assert_eq!(
+        completed["output"][0]["content"][0]["text"],
+        format!("{FIRST}{LAST}")
+    );
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 2);
+    gateway.shutdown().await.unwrap();
 }

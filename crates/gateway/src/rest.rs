@@ -1481,6 +1481,7 @@ pub mod inbound {
 
     pub struct Submission {
         pub session: Option<String>,
+        pub previous_response_id: Option<String>,
         pub key: Option<String>,
         pub requested_model: Option<String>,
         pub prompt: String,
@@ -1719,8 +1720,37 @@ pub mod inbound {
         Ok(session)
     }
 
+    fn previous_response_not_found() -> Failure {
+        Failure::server(
+            StatusCode::NOT_FOUND,
+            "Previous response not found",
+            "previous_response_not_found",
+        )
+    }
+
+    fn submit_error(error: &RpcError) -> Failure {
+        match error.data["reason"].as_str() {
+            Some("previous_response_not_found") => previous_response_not_found(),
+            Some("previous_response_incomplete") => Failure::server(
+                StatusCode::CONFLICT,
+                "previous_response_id must refer to a completed response",
+                "previous_response_incomplete",
+            ),
+            Some("previous_response_stale") => Failure::server(
+                StatusCode::CONFLICT,
+                "previous_response_id is not the latest response in this conversation; branching is unsupported",
+                "previous_response_stale",
+            ),
+            _ => rpc_error(error),
+        }
+    }
+
     impl Service {
-        pub async fn retrieve(&self, caller: Caller, id: &str) -> Result<Ticket, Failure> {
+        async fn resolve_response(
+            &self,
+            caller: &Caller,
+            id: &str,
+        ) -> Result<(Arc<LiveSession>, String, String, Mode), Failure> {
             let run = parse(&self.0.profile_id, id)?;
             let session = continued_session(&self.0, &run.session)
                 .await
@@ -1741,14 +1771,49 @@ pub mod inbound {
                     _ => return Err(unavailable()),
                 }
             };
+            Ok((session, run.session, run.admission, mode))
+        }
+
+        pub async fn retrieve(&self, caller: Caller, id: &str) -> Result<Ticket, Failure> {
+            let (session, session_id, admission, mode) = self.resolve_response(&caller, id).await?;
             Ok(Ticket::new(
                 self.0.clone(),
                 caller,
                 session,
-                run.session,
-                run.admission,
+                session_id,
+                admission,
                 mode,
             ))
+        }
+
+        async fn resolve_target(
+            &self,
+            caller: &Caller,
+            continuation: Option<&str>,
+            previous_response_id: Option<&str>,
+            suffix: &str,
+            requested_model: Option<&str>,
+        ) -> Result<(Arc<LiveSession>, String, Option<String>), Failure> {
+            if let Some(previous) = previous_response_id {
+                let (session, session_id, admission, _) = self
+                    .resolve_response(caller, previous)
+                    .await
+                    .map_err(|_| previous_response_not_found())?;
+                if continuation.is_some_and(|header_sid| header_sid != session_id) {
+                    return Err(Failure::server(
+                        StatusCode::CONFLICT,
+                        "previous_response_id does not belong to the requested session",
+                        "previous_response_conflict",
+                    ));
+                }
+                return Ok((session, session_id, Some(admission)));
+            }
+            let session_id = match continuation {
+                Some(id) => id.to_owned(),
+                None => self.open_chat(&format!("inbound-chat:{suffix}"), requested_model)?,
+            };
+            let session = continued_session(&self.0, &session_id).await?;
+            Ok((session, session_id, None))
         }
 
         pub fn model(&self) -> String {
@@ -1787,6 +1852,7 @@ pub mod inbound {
             let shared = self.0.clone();
             let Submission {
                 session: continuation,
+                previous_response_id,
                 key: idempotency_key,
                 requested_model,
                 prompt: prompt_text,
@@ -1803,22 +1869,32 @@ pub mod inbound {
             }) {
                 return Err(Failure::invalid("Invalid request key", None));
             }
+            if mode == Mode::Chat && previous_response_id.is_some() {
+                return Err(Failure::invalid(
+                    "previous_response_id is only supported for Responses",
+                    None,
+                ));
+            }
             // Serialize preparation only. A duplicate observes the same receipt
             // without holding a lock for the lifetime of a stream or tool.
             let guard = caller.lock(idempotency_key.as_deref()).await;
             let suffix = idempotency_key.as_ref()
                 .map(|key| format!("idem:{key}")).unwrap_or_else(new_id);
             let submission_id = mode.submission_id(&suffix);
-            let session_id = match &continuation {
-                Some(id) => id.clone(),
-                None => self.open_chat(&format!("inbound-chat:{suffix}"), requested_model.as_deref())?,
-            };
-            let session = continued_session(&shared, &session_id).await?;
+            let (session, session_id, parent) = self
+                .resolve_target(
+                    &caller,
+                    continuation.as_deref(),
+                    previous_response_id.as_deref(),
+                    &suffix,
+                    requested_model.as_deref(),
+                )
+                .await?;
             let model = lock(&session.config).model.clone();
             check_model(&model, requested_model.as_deref())?;
             // Reject conflicting retries before writing history or attachment blobs.
             mode.check_retry(&session, &suffix)?;
-            if continuation.is_none() {
+            if continuation.is_none() && parent.is_none() {
                 seed_history(
                     &shared,
                     &session,
@@ -1832,9 +1908,17 @@ pub mod inbound {
             let attachments = capture_images(&session.dir, &images)?;
             drop(images);
             let receipt = shared
-                .submit_inbound(session.clone(), prompt_text, attachments, submission_id,
-                    &run_projection::http_peer(&shared, &caller.access), mode != Mode::Background)
-                .await.map_err(|error| rpc_error(&error))?;
+                .submit_inbound(
+                    session.clone(),
+                    prompt_text,
+                    attachments,
+                    submission_id,
+                    &run_projection::http_peer(&shared, &caller.access),
+                    mode != Mode::Background,
+                    parent,
+                )
+                .await
+                .map_err(|error| submit_error(&error))?;
             let admission = required_string(&receipt, "admission_id")
                 .map_err(|error| rpc_error(&error))?;
             drop(guard);

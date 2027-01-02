@@ -969,7 +969,7 @@ async fn discovery_reports_adapter_capabilities_for_namespaced_models() {
             json!({
                 "chat_completions":true, "responses":true, "streaming":true,
                 "client_tools":false, "response_formats":["text"],
-                "previous_response_id":false,"continuation_header":SESSION_HEADER
+                "previous_response_id":true,"continuation_header":SESSION_HEADER
             })
         );
     }

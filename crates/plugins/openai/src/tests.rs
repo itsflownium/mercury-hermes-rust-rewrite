@@ -347,6 +347,30 @@ fn submission_errors_keep_status_code_and_actionable_parameter() {
             "invalid_request_error",
             Some("Idempotency-Key"),
         ),
+        (
+            StatusCode::NOT_FOUND,
+            "previous_response_not_found",
+            "invalid_request_error",
+            Some("previous_response_id"),
+        ),
+        (
+            StatusCode::CONFLICT,
+            "previous_response_conflict",
+            "invalid_request_error",
+            Some("previous_response_id"),
+        ),
+        (
+            StatusCode::CONFLICT,
+            "previous_response_incomplete",
+            "invalid_request_error",
+            Some("previous_response_id"),
+        ),
+        (
+            StatusCode::CONFLICT,
+            "previous_response_stale",
+            "invalid_request_error",
+            Some("previous_response_id"),
+        ),
     ] {
         let error = ApiError::from(Failure {
             status,

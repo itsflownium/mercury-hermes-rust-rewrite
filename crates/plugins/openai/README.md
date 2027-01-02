@@ -69,11 +69,30 @@ Chat declines commands that need manual approval. A separate test verifies that 
 
 The completed stream, lookup and keyed replay use the same output items. Assistant text spoken before a tool call has its own message ID. The final answer keeps its subsequent ID, including after a restart.
 
-Send `POST /v1/responses` with `input` as text or a list of messages. Supported content includes text and user images in data URLs. The optional `instructions` field forms part of the stored prompt. Use `X-Hermes-Session-Id` and the next user input for continuation. The server rejects `previous_response_id`, `store: false`, client tool calls and unsupported output formats before submitting the turn. Model discovery explicitly reports `mercury_capabilities.previous_response_id:false` and names the `continuation_header`.
+Send `POST /v1/responses` with `input` as text or a list of messages. Supported content includes text and user images in data URLs. The optional `instructions` field forms part of the stored prompt. Continue a completed latest response by passing its `id` in `previous_response_id`, or pass `X-Hermes-Session-Id` with the next user input. The server rejects `store: false`, client tool calls, multi-turn history alongside continuation, and unsupported output formats before submitting the turn. Model discovery reports `mercury_capabilities.previous_response_id:true` and names the `continuation_header`.
 
-A response ID locates one retained admission for lookup or cancellation; it does not select a conversation snapshot. Every non-null `previous_response_id` returns HTTP 400 with `error.code: "unsupported_parameter"` and `error.param: "previous_response_id"`, including a known completed response, a running response, an unknown or expired response, an older branch point, or an ID sent alongside a session header. The server does not resolve the ID or admit another prompt. A null field is treated as omitted. Clients that automatically set a previous response ID must be configured to use the session header; an unmodified ID-only Responses client cannot continue a Mercury conversation.
+A response ID locates one retained Responses admission owned by the current profile and caller. Continuing with `previous_response_id` resumes that response's saved session from the latest completed turn — including committed user messages, assistant replies, and Mercury-owned tool calls and outputs — without requiring `X-Hermes-Session-Id`. Send only the next user input (and optional `instructions`); omitting `model` reuses the saved session model. A `null` `previous_response_id` is treated as omitted.
 
-To continue, save `X-Hermes-Session-Id` from the first HTTP response and send it with only the next user input, omitting `previous_response_id`. This resumes the current saved history, including committed assistant messages and Mercury-owned tool results; it does not branch from the first response's historical position. Use a new `Idempotency-Key` for the next logical turn and reuse that same key and payload when retrying. The deterministic continuation fixture checks JSON and streaming, a rejected ID-based continuation with no new provider request, header-based history, keyed replay and owner restart. These fixtures do not qualify a particular unmodified SDK release.
+```json
+{"input":"Summarize the workspace"}
+```
+
+```json
+{"previous_response_id":"resp_...","input":"List the tests you just checked"}
+```
+
+| `previous_response_id` case | Outcome |
+| --- | --- |
+| Non-string or blank string | HTTP 400 (`invalid_request_error`, `param: "previous_response_id"`) before admission. |
+| Unknown, malformed, expired, other-profile, other-caller, or non-Responses ID | HTTP 404 (`previous_response_not_found`, `param: "previous_response_id"`). Never opens a chat or calls the provider. |
+| Conflicting `X-Hermes-Session-Id` header | HTTP 409 (`previous_response_conflict`, `param: "previous_response_id"`). A header naming the same session is accepted. |
+| Unfinished (`queued`/`in_progress`), cancelled, failed, or rewound response | HTTP 409 (`previous_response_incomplete`, `param: "previous_response_id"`). |
+| Older response after another turn was admitted (or lost concurrent race) | HTTP 409 (`previous_response_stale`, `param: "previous_response_id"`). Branching from an older response is unsupported; never silently continues a different chat. |
+| Multi-turn `input` history sent alongside `previous_response_id` | HTTP 400 (`unsupported_parameter`, `param: "input"`). |
+| Same `Idempotency-Key` retry with identical payload and `previous_response_id` | HTTP 200 replaying the original admission, including across disconnects, later turns, JSON/stream switches, and gateway restarts. |
+| Same `Idempotency-Key` reused with a changed payload, mode, or `previous_response_id` | HTTP 409 (`admission_conflict`, `param: "Idempotency-Key"`). |
+
+Clients that already save `X-Hermes-Session-Id` from the first HTTP response can keep sending it (omitting `previous_response_id`) with only the next user input to resume the session's current saved history or queue behind a busy turn. Use a new `Idempotency-Key` for each logical turn and reuse the same key, payload, and continuation target when retrying. The deterministic continuation fixtures check JSON and streaming `previous_response_id` continuation with Mercury-owned tool history, unknown/other-caller/unfinished/failed/cancelled/stale/header-conflict refusals, concurrent race exclusivity, disconnect recovery, keyed replay, header-based continuation, and owner restart. These fixtures do not qualify a particular unmodified SDK release.
 
 ```json
 {"input":"Describe the current workspace","background":true}

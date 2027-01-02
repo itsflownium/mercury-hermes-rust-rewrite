@@ -72,6 +72,7 @@ mod tests {
             internal_background: false,
             submitter: None,
             routing: None,
+            parent_admission: None,
         }
     }
 

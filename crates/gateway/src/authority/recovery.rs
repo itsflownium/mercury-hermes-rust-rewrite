@@ -9,6 +9,14 @@ impl Receipt {
             && self.input_id.as_deref().is_some_and(|id| id.starts_with("teams:"))
     }
 
+    pub(super) fn matches_delivery(&self, candidate: &Receipt) -> bool {
+        self.unattended == candidate.unattended
+            && self.routing.as_ref().map(|r| &r.from_session_id)
+                == candidate.routing.as_ref().map(|r| &r.from_session_id)
+            && self.replacement == candidate.replacement
+            && self.parent_admission == candidate.parent_admission
+    }
+
     fn restore_workspace(&mut self, dir: &Path, relocated_from: Option<&Path>) -> bool {
         let saved = self.workspace.as_deref().map(Path::new);
         // Before the marker existed, only the old path moved by session settings is evidence.
@@ -367,15 +375,17 @@ impl Shared {
 
     /// Keep the authenticated operator on the native receipt. Only observable
     /// background requests may wait for the operator's native approval.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn submit_inbound(
         self: &Arc<Self>, session: Arc<LiveSession>, text: String, attachments: Vec<Attachment>,
-        submission_id: String, peer: &Peer, unattended: bool,
+        submission_id: String, peer: &Peer, unattended: bool, parent_admission: Option<String>,
     ) -> RpcResult {
         Attachment::validate_set(&attachments).map_err(|error| RpcError::invalid(error.to_string()))?;
         let origin = AdmissionOrigin::Background {
             inbound: true, unattended, scheduled_route: None, submitter: None, client: Some(peer),
         };
-        self.admit(session, text, attachments, Some(submission_id), true, &Default::default(), origin, None, None).await
+        let fence = parent_admission.map(SubmissionFence::Parent);
+        self.admit(session, text, attachments, Some(submission_id), true, &Default::default(), origin, fence, None).await
     }
 
     pub(crate) async fn submit_background_attachments(
@@ -498,15 +508,55 @@ fn copy_attachments(
 }
 
 impl SubmissionFence {
-    pub(super) fn check(&self, owner: &Shared, view: &View) -> Result<(), RpcError> {
-        if self.instance != owner.instance_id {
-            return Err(RpcError::fenced("owner_changed", "The gateway restarted; reconnect before sending", view));
+    pub(super) fn parent_admission(&self) -> Option<String> {
+        match self {
+            Self::Revision { .. } => None,
+            Self::Parent(id) => Some(id.clone()),
         }
-        if self.revision != view.revision || self.generation != view.generation {
-            return Err(RpcError::fenced("revision_conflict", "Session settings changed; reconnect before sending", view));
-        }
-        Ok(())
     }
+
+    pub(super) fn check(&self, owner: &Shared, view: &View) -> Result<(), RpcError> {
+        match self {
+            Self::Revision { instance, revision, generation } => {
+                if *instance != owner.instance_id {
+                    return Err(RpcError::fenced("owner_changed", "The gateway restarted; reconnect before sending", view));
+                }
+                if *revision != view.revision || *generation != view.generation {
+                    return Err(RpcError::fenced("revision_conflict", "Session settings changed; reconnect before sending", view));
+                }
+                Ok(())
+            }
+            Self::Parent(expected) => check_parent_admission(expected, view),
+        }
+    }
+}
+
+fn check_parent_admission(expected: &str, view: &View) -> Result<(), RpcError> {
+    let Some(parent) = view.authority.receipts.iter().find(|r| r.id == expected) else {
+        return Err(RpcError::new(
+            4004,
+            "previous_response_not_found",
+            "Previous response not found",
+        ));
+    };
+    if parent.status != "terminal" || parent.outcome.as_deref() != Some("complete") {
+        return Err(RpcError::fenced(
+            "previous_response_incomplete",
+            "previous_response_id must refer to a completed response",
+            view,
+        ));
+    }
+    let latest = view.authority.receipts.back().is_some_and(|r| r.id == expected)
+        && view.authority.receipts.iter().all(|r| r.status == "terminal")
+        && view.history.turns.len().checked_sub(1) == parent.turn_index;
+    if !latest {
+        return Err(RpcError::fenced(
+            "previous_response_stale",
+            "previous_response_id is not the latest response in this conversation; branching is unsupported",
+            view,
+        ));
+    }
+    Ok(())
 }
 
 impl Shared {

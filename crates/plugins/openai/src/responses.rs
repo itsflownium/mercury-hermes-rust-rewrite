@@ -63,24 +63,10 @@ fn unsupported(param: &str) -> ApiError {
     )
 }
 
-fn parse(headers: &HeaderMap, body: &Value) -> Result<(Submission, Mode, bool), ApiError> {
-    let object = body
-        .as_object()
-        .ok_or_else(|| ApiError::invalid("Expected a JSON object", None))?;
+fn validate_fields(object: &Map<String, Value>) -> Result<(), ApiError> {
     for (key, value) in object.iter().filter(|(_, v)| !v.is_null()) {
         match key.as_str() {
-            "previous_response_id" => {
-                return Err(ApiError::coded(
-                    StatusCode::BAD_REQUEST,
-                    format!(
-                        "previous_response_id continuation and branching are unsupported; return {SESSION_HEADER} from the first response with only the next user input"
-                    ),
-                    "invalid_request_error",
-                    "unsupported_parameter",
-                    Some("previous_response_id"),
-                ));
-            }
-            "input" | "instructions" | "model" => {}
+            "input" | "instructions" | "model" | "previous_response_id" => {}
             "stream" | "background" if value.is_boolean() => {}
             "store" if value == true => {}
             "tools" if value.as_array().is_some_and(Vec::is_empty) => {}
@@ -88,6 +74,26 @@ fn parse(headers: &HeaderMap, body: &Value) -> Result<(Submission, Mode, bool), 
             _ => return Err(unsupported(&key.chars().take(64).collect::<String>())),
         }
     }
+    Ok(())
+}
+
+fn parse_previous_response_id(object: &Map<String, Value>) -> Result<Option<String>, ApiError> {
+    match object.get("previous_response_id") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) if !id.trim().is_empty() => Ok(Some(id.clone())),
+        _ => Err(ApiError::invalid(
+            "previous_response_id must be a non-empty string",
+            Some("previous_response_id"),
+        )),
+    }
+}
+
+fn parse(headers: &HeaderMap, body: &Value) -> Result<(Submission, Mode, bool), ApiError> {
+    let object = body
+        .as_object()
+        .ok_or_else(|| ApiError::invalid("Expected a JSON object", None))?;
+    validate_fields(object)?;
+    let previous_response_id = parse_previous_response_id(object)?;
     let mode = if body["background"] == true {
         Mode::Background
     } else {
@@ -112,8 +118,11 @@ fn parse(headers: &HeaderMap, body: &Value) -> Result<(Submission, Mode, bool), 
     let mut chat = Map::new();
     chat.insert("model".into(), body["model"].clone());
     chat.insert("messages".into(), Value::Array(messages));
-    let input = submission(headers, &chat)?;
-    if input.session.is_some() && !input.history.is_empty() {
+    let mut input = submission(headers, &chat)?;
+    input.previous_response_id = previous_response_id;
+    if (input.session.is_some() || input.previous_response_id.is_some())
+        && !input.history.is_empty()
+    {
         return Err(unsupported("input"));
     }
     Ok((input, mode, body["stream"] == true))
@@ -200,36 +209,55 @@ mod tests {
     }
 
     #[test]
-    fn response_id_continuation_always_names_the_supported_session_header_alternative() {
+    fn previous_response_id_accepts_non_empty_strings_and_rejects_bad_types_or_history() {
         let mut headers = HeaderMap::new();
-        for header in [None, Some("existing-chat")] {
-            if let Some(value) = header {
-                headers.insert(SESSION_HEADER, value.parse().unwrap());
-            }
-            for id in [
-                json!("resp_known"),
-                json!("resp_unknown"),
-                json!(""),
-                json!(42),
-            ] {
-                let error = parse(
-                    &headers,
-                    &json!({"input":"next", "previous_response_id":id}),
-                )
-                .err()
-                .unwrap();
-                assert_eq!(error.status, StatusCode::BAD_REQUEST);
-                assert_eq!(error.code.as_deref(), Some("unsupported_parameter"));
-                assert_eq!(error.param.as_deref(), Some("previous_response_id"));
-                assert!(error.message.contains(SESSION_HEADER));
-            }
+        for bad in [json!(""), json!("   "), json!(42), json!(true), json!([])] {
+            let error = parse(
+                &headers,
+                &json!({"input":"next", "previous_response_id":bad}),
+            )
+            .err()
+            .unwrap();
+            assert_eq!(error.status, StatusCode::BAD_REQUEST);
+            assert_eq!(error.err_type, "invalid_request_error");
+            assert_eq!(error.param.as_deref(), Some("previous_response_id"));
         }
+        let (input, _, _) = parse(
+            &headers,
+            &json!({"input":"next", "previous_response_id":"resp_known"}),
+        )
+        .unwrap();
+        assert_eq!(input.previous_response_id.as_deref(), Some("resp_known"));
+        assert!(input.session.is_none());
+        let with_history = parse(
+            &headers,
+            &json!({
+                "previous_response_id":"resp_known",
+                "input":[
+                    {"role":"user","content":"old"},
+                    {"role":"assistant","content":"reply"},
+                    {"role":"user","content":"next"}
+                ]
+            }),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(with_history.status, StatusCode::BAD_REQUEST);
+        assert_eq!(with_history.code.as_deref(), Some("unsupported_parameter"));
+        assert_eq!(with_history.param.as_deref(), Some("input"));
+        headers.insert(SESSION_HEADER, "existing-chat".parse().unwrap());
         let (input, _, _) = parse(
             &headers,
             &json!({"input":"next", "previous_response_id":null}),
         )
         .unwrap();
         assert_eq!(input.session.as_deref(), Some("existing-chat"));
+        assert!(input.previous_response_id.is_none());
+        let long_key = "x".repeat(80);
+        let long_err = parse(&headers, &json!({"input":"next", long_key: 1}))
+            .err()
+            .unwrap();
+        assert_eq!(long_err.param.as_deref().map(str::len), Some(64));
     }
 
     #[test]

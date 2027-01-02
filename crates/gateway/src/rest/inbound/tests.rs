@@ -307,6 +307,7 @@ async fn retried_modes_check_identity_before_admission_and_observe_a_single_rece
                 }],
                 history: vec![],
                 session: Some(id.clone()),
+                previous_response_id: None,
             };
             let failure = service
                 .begin(caller.clone(), other, retry)
@@ -403,6 +404,7 @@ async fn keyed_chat_recovers_the_pre_upgrade_producer_after_restart() {
         history: vec![],
         key: Some("old-key".into()),
         session: None,
+        previous_response_id: None,
         requested_model: None,
     };
     let mut replay = service
@@ -443,6 +445,245 @@ async fn keyed_chat_recovers_the_pre_upgrade_producer_after_restart() {
     lock(&session.view).authority.receipts[0] = original;
     drop(session);
     drop((replay, service));
+    gateway.shutdown().await.unwrap();
+    server.abort();
+}
+
+#[test]
+fn submit_error_maps_parent_fence_reasons_and_falls_back() {
+    for (reason, expected_status, expected_code) in [
+        (
+            "previous_response_not_found",
+            StatusCode::NOT_FOUND,
+            "previous_response_not_found",
+        ),
+        (
+            "previous_response_incomplete",
+            StatusCode::CONFLICT,
+            "previous_response_incomplete",
+        ),
+        (
+            "previous_response_stale",
+            StatusCode::CONFLICT,
+            "previous_response_stale",
+        ),
+        (
+            "admission_conflict",
+            StatusCode::CONFLICT,
+            "admission_conflict",
+        ),
+    ] {
+        let error = RpcError::new(4001, reason, "detail");
+        let mapped = submit_error(&error);
+        assert_eq!(mapped.status, expected_status, "{reason}");
+        assert_eq!(mapped.code, expected_code, "{reason}");
+    }
+}
+
+#[tokio::test]
+async fn previous_response_continuation_enforces_mode_caller_header_and_skips_seeding() {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let app = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(|| async {
+            let reply = json!({"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]});
+            (
+                [("content-type", "text/event-stream")],
+                format!("data: {reply}\n\ndata: [DONE]\n\n"),
+            )
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let home = tempfile::tempdir().unwrap();
+    let gateway = Gateway::start(GatewayConfig::new(
+        home.path(),
+        Config {
+            base_url,
+            model: "fixture".into(),
+            api_key: "fixture".into(),
+            ..Default::default()
+        },
+    ))
+    .await
+    .unwrap();
+    let shared = &gateway.shared;
+    let service = Service(shared.clone());
+    let caller = owner(shared);
+
+    let mut first = service
+        .begin(
+            caller.clone(),
+            Mode::Response,
+            Submission {
+                session: None,
+                previous_response_id: None,
+                key: None,
+                requested_model: None,
+                prompt: "turn one".into(),
+                images: vec![],
+                history: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.wait().await.unwrap()["status"], "completed");
+    let response_id = format!("resp_{}", first.id());
+    let session_id = first.session_id().to_owned();
+
+    // Mode::Chat refuses previous_response_id directly at the gateway boundary.
+    let chat_err = service
+        .begin(
+            caller.clone(),
+            Mode::Chat,
+            Submission {
+                session: None,
+                previous_response_id: Some(response_id.clone()),
+                key: None,
+                requested_model: None,
+                prompt: "chat".into(),
+                images: vec![],
+                history: vec![],
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(chat_err.status, StatusCode::BAD_REQUEST);
+
+    // Another operator account's response is hidden as previous_response_not_found.
+    let session = continued_session(shared, &session_id).await.unwrap();
+    let missing_admission = format!(
+        "resp_{}",
+        Ticket::new(
+            shared.clone(),
+            caller.clone(),
+            session.clone(),
+            session_id.clone(),
+            "no-such-admission".into(),
+            Mode::Response,
+        )
+        .id()
+    );
+    let missing_err = service
+        .begin(
+            caller.clone(),
+            Mode::Response,
+            Submission {
+                session: None,
+                previous_response_id: Some(missing_admission),
+                key: None,
+                requested_model: None,
+                prompt: "missing".into(),
+                images: vec![],
+                history: vec![],
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(missing_err.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing_err.code, "previous_response_not_found");
+
+    let original_actor = lock(&session.view).authority.receipts[0].actor.clone();
+    lock(&session.view).authority.receipts[0].actor =
+        Some(EffectActor::operator(Some("other-account".into())));
+    let foreign = service
+        .begin(
+            caller.clone(),
+            Mode::Response,
+            Submission {
+                session: None,
+                previous_response_id: Some(response_id.clone()),
+                key: None,
+                requested_model: None,
+                prompt: "foreign".into(),
+                images: vec![],
+                history: vec![],
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(foreign.status, StatusCode::NOT_FOUND);
+    assert_eq!(foreign.code, "previous_response_not_found");
+    lock(&session.view).authority.receipts[0].actor = original_actor;
+
+    // A Chat Completions admission cannot be continued as a Responses parent.
+    let original_input = lock(&session.view).authority.receipts[0].input_id.clone();
+    lock(&session.view).authority.receipts[0].input_id = Some("inbound:chat-only".into());
+    let wrong_mode = service
+        .begin(
+            caller.clone(),
+            Mode::Response,
+            Submission {
+                session: None,
+                previous_response_id: Some(response_id.clone()),
+                key: None,
+                requested_model: None,
+                prompt: "wrong mode".into(),
+                images: vec![],
+                history: vec![],
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(wrong_mode.status, StatusCode::NOT_FOUND);
+    assert_eq!(wrong_mode.code, "previous_response_not_found");
+    lock(&session.view).authority.receipts[0].input_id = original_input;
+
+    // A conflicting session header is rejected with previous_response_conflict.
+    let conflict = service
+        .begin(
+            caller.clone(),
+            Mode::Response,
+            Submission {
+                session: Some("other-session".into()),
+                previous_response_id: Some(response_id.clone()),
+                key: None,
+                requested_model: None,
+                prompt: "conflict".into(),
+                images: vec![],
+                history: vec![],
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(conflict.status, StatusCode::CONFLICT);
+    assert_eq!(conflict.code, "previous_response_conflict");
+
+    // Continuing by previous_response_id without a session header must never seed history.
+    let mut second = service
+        .begin(
+            caller,
+            Mode::Response,
+            Submission {
+                session: None,
+                previous_response_id: Some(response_id),
+                key: None,
+                requested_model: None,
+                prompt: "turn two".into(),
+                images: vec![],
+                history: vec![("must not seed".into(), vec![], "ignored".into())],
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.wait().await.unwrap()["status"], "completed");
+    assert_eq!(second.session_id(), session_id);
+    assert_eq!(lock(&session.view).history.turns.len(), 2);
+    assert!(
+        lock(&session.view)
+            .history
+            .turns
+            .iter()
+            .all(|turn| turn.prompt != "must not seed")
+    );
+    drop((session, first, second, service));
     gateway.shutdown().await.unwrap();
     server.abort();
 }
