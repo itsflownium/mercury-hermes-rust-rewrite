@@ -9,7 +9,7 @@ use mercury_engine::{connector, skill_catalog::{self, Entry}, tools, settings::P
 use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Task,
     widget::{Space, button, column, container, image, pick_list, row, rule, stack, text_input, toggler}};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::LazyLock};
+use std::{cell::{Cell, RefCell}, collections::BTreeSet, rc::Rc, sync::LazyLock};
 
 mod review;
 
@@ -75,7 +75,7 @@ pub(super) struct State {
     page: Page, search: String, loaded: bool, loading: bool, error: Option<String>, notice: Option<String>,
     source: Option<String>, category: Option<String>, installed_only: bool, sort: Sort, limit: usize, hero: usize,
     status: skill_catalog::Status, installing: BTreeSet<String>, detail: Option<String>, document: Option<String>,
-    sources: Vec<Facet>, categories: Vec<Facet>, plugin_category: Option<String>,
+    sources: Vec<Facet>, categories: Vec<Facet>, found: Found, plugin_category: Option<String>,
     plugins_installed: Vec<mercury_engine::plugins::Installed>, plugin_catalog: Vec<Plugin>, plugin_updates: mercury_engine::plugins::updates::Status, plugin_checking: bool, plugin_busy: BTreeSet<String>, plugins_installed_only: bool, plugin_pages: Vec<super::plugin_pages::Page>,
     plugin_detail: Option<String>,
     plugin_review: Option<PluginReview>,
@@ -488,9 +488,26 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
 }
 
 // ---------------------------------------------------------------- queries
-fn featured() -> Vec<&'static Entry> {
-    let mut picks: Vec<_> = skill_catalog::entries().iter().filter(|e| e.featured > 0).collect();
-    picks.sort_by_key(|e| e.featured); picks
+// The catalog holds over 100,000 skills and never changes while Mercury runs, so a redraw must not
+// walk it. The featured skills and the official shelves are picked once.
+fn featured() -> &'static [&'static Entry] {
+    static PICKS: LazyLock<Vec<&'static Entry>> = LazyLock::new(|| {
+        let mut picks: Vec<_> = skill_catalog::entries().iter().filter(|e| e.featured > 0).collect();
+        picks.sort_by_key(|e| e.featured); picks
+    });
+    &PICKS
+}
+/// The official optional skills by category, the fullest first.
+fn shelves() -> &'static [(&'static str, Vec<&'static Entry>)] {
+    static SHELVES: LazyLock<Vec<(&'static str, Vec<&'static Entry>)>> = LazyLock::new(|| {
+        let mut shelves: Vec<(&str, Vec<&Entry>)> = Vec::new();
+        for e in skill_catalog::entries().iter().filter(|e| e.source == "optional") {
+            match shelves.iter_mut().find(|(c, _)| *c == e.category) { Some((_, v)) => v.push(e), None => shelves.push((&e.category, vec![e])) }
+        }
+        shelves.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+        shelves
+    });
+    &SHELVES
 }
 fn installed(state: &State, e: &Entry) -> bool { state.status.installed.contains(&e.id) }
 fn enabled(state: &State, e: &Entry) -> bool { installed(state, e) && !state.status.disabled.contains(&e.id) }
@@ -502,7 +519,7 @@ fn narrowed(state: &State) -> bool {
 }
 fn filtered(state: &State) -> Vec<&'static Entry> {
     let terms: Vec<String> = state.search.to_lowercase().split_whitespace().map(str::to_owned).collect();
-    let mut rows: Vec<&Entry> = skill_catalog::entries().iter().filter(|e| {
+    let mut rows: Vec<&'static Entry> = skill_catalog::entries().iter().filter(|e| {
         (match state.source.as_deref() { None => true, Some("Official") => skill_catalog::is_official(&e.source), Some(s) => e.source == s })
             && state.category.as_deref().is_none_or(|c| e.category == c)
             && (!state.installed_only || installed(state, e))
@@ -511,10 +528,41 @@ fn filtered(state: &State) -> Vec<&'static Entry> {
     let rank = |e: &Entry| (e.featured == 0, !skill_catalog::is_official(&e.source));
     match state.sort {
         Sort::Featured => rows.sort_by_key(|e| rank(e)),
-        Sort::Name => rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+        Sort::Name => rows.sort_by_cached_key(|e| e.name.to_lowercase()),
         Sort::Installed => rows.sort_by_key(|e| (!installed(state, e), rank(e))),
     }
     rows
+}
+
+/// What the flat grid lists, and everything that decided it.
+#[derive(PartialEq)]
+struct Filters { search: String, source: Option<String>, category: Option<String>, installed_only: bool, sort: Sort, installed: BTreeSet<String> }
+
+/// The last answers of the two searches through the whole catalog that a redraw repeats.
+#[derive(Default)]
+struct Found { rows: RefCell<Option<(Filters, Rc<[&'static Entry]>)>>, opened: Cell<Option<&'static Entry>> }
+
+/// `filtered`, searched again only when a filter or an installed skill it depends on changed.
+fn listed(state: &State) -> Rc<[&'static Entry]> {
+    let by_installed = state.installed_only || state.sort == Sort::Installed;
+    let filters = Filters {
+        search: state.search.clone(), source: state.source.clone(), category: state.category.clone(),
+        installed_only: state.installed_only, sort: state.sort,
+        installed: if by_installed { state.status.installed.clone() } else { BTreeSet::new() },
+    };
+    let mut kept = state.found.rows.borrow_mut();
+    if let Some((known, rows)) = &*kept && *known == filters { return rows.clone(); }
+    let rows: Rc<[_]> = filtered(state).into();
+    *kept = Some((filters, rows.clone()));
+    rows
+}
+
+/// The catalog's row for the open skill.
+fn opened(state: &State, id: &str) -> Option<&'static Entry> {
+    if let Some(entry) = state.found.opened.get().filter(|entry| entry.id == id) { return Some(entry); }
+    let entry = skill_catalog::entries().iter().find(|e| e.id == id);
+    state.found.opened.set(entry);
+    entry
 }
 
 // ---------------------------------------------------------------- view
@@ -589,7 +637,7 @@ fn skills(app: &Mercury) -> Element<'_, Message> {
     ].spacing(10).align_y(Alignment::Center);
     col = col.push(filters);
     if narrowed(state) {
-        let rows = filtered(state);
+        let rows = listed(state);
         if rows.is_empty() {
             return col.push(column![text(tr("No skills match")).size(15), text(tr("Try another search or clear the filters.")).size(12).color(p.muted),
                 button(text(tr("Clear filters")).size(12)).on_press(pressed(Action::ClearFilters))].spacing(8).align_x(Alignment::Center).width(Fill).padding(30)).into();
@@ -613,20 +661,15 @@ fn skills(app: &Mercury) -> Element<'_, Message> {
         }
         col = col.push(list);
     }
-    let installed_rows: Vec<&Entry> = skill_catalog::entries().iter().filter(|e| installed(state, e) && e.featured == 0).collect();
+    let installed_rows: Vec<&Entry> = skill_catalog::entries().iter().filter(|e| installed(state, e) && e.featured == 0).take(SHELF).collect();
     if !installed_rows.is_empty() {
         col = col.push(section(tr("Installed"), tr("Skills Mercury can use now. Switch one off to hide it from the agent."), Some(Action::InstalledOnly(true)), p))
-            .push(grid(app, installed_rows.into_iter().take(SHELF).collect()));
+            .push(grid(app, installed_rows));
     }
-    let mut shelves: Vec<(&str, Vec<&Entry>)> = Vec::new();
-    for e in skill_catalog::entries().iter().filter(|e| e.source == "optional") {
-        match shelves.iter_mut().find(|(c, _)| *c == e.category) { Some((_, v)) => v.push(e), None => shelves.push((&e.category, vec![e])) }
-    }
-    shelves.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
-    for (category, items) in shelves.into_iter().take(6) {
+    for (category, items) in shelves().iter().take(6) {
         let facet = facet(category, items.len());
         col = col.push(section(category, &crate::tr_format!("Official skills for {}.", "适用于 {} 的官方技能。", "適用於 {} 的官方技能。", category.to_lowercase()), Some(Action::Category(facet)), p))
-            .push(grid(app, items.into_iter().take(SHELF).collect()));
+            .push(grid(app, items.iter().take(SHELF).copied().collect()));
     }
     col = col.push(container(button(text(crate::tr_format!("Browse all {} skills", "浏览全部 {} 项技能", "瀏覽全部 {} 項技能", fmt_count(skill_catalog::entries().len()))).size(13)).padding([8, 14])
         .on_press(pressed(Action::SortBy(Sort::Name)))).center_x(Fill));
@@ -733,7 +776,7 @@ fn detail<'a>(app: &'a Mercury, id: &'a str) -> Element<'a, Message> {
     let state = &app.capabilities; let p = ui::palette(app.dark);
     let back = button(row![ui::icon("chevron-left", 12, p.muted), text(tr("Skills")).size(12).color(p.muted)].spacing(4).align_y(Alignment::Center))
         .on_press(pressed(Action::CloseDetail)).style(ui::quiet_button);
-    let Some(entry) = skill_catalog::entries().iter().find(|e| e.id == id) else {
+    let Some(entry) = opened(state, id) else {
         return column![back, text(tr("This skill is no longer in the catalog.")).size(13)].spacing(12).into();
     };
     let mut meta = column![].spacing(4);
@@ -1533,6 +1576,64 @@ mod catalog_tests {
         let state = State { sort:Sort::Name, ..Default::default() };
         assert!(narrowed(&state));
         assert_eq!(filtered(&state).len(), skill_catalog::entries().len());
+    }
+
+    fn same(left: &[&Entry], right: &[&Entry]) -> bool {
+        left.len() == right.len() && left.iter().zip(right).all(|(a, b)| std::ptr::eq(*a, *b))
+    }
+
+    #[test]
+    fn a_redraw_reuses_the_skill_list_until_something_it_depends_on_changes() {
+        let mut state = State { search: "apple notes".into(), ..Default::default() };
+        let mut last = listed(&state);
+        assert!(!last.is_empty() && same(&last, &filtered(&state)));
+        assert!(Rc::ptr_eq(&last, &listed(&state)), "a redraw does not search again");
+        state.status.installed.insert(last[0].id.clone());
+        assert!(Rc::ptr_eq(&last, &listed(&state)), "this list does not show what is installed first");
+
+        let mut changes = |why: &str, change: fn(&mut State)| {
+            change(&mut state);
+            let now = listed(&state);
+            assert!(!Rc::ptr_eq(&last, &now), "{why}");
+            assert!(same(&now, &filtered(&state)), "{why}");
+            last = now;
+        };
+        changes("search", |state| state.search = "notes".into());
+        changes("source", |state| state.source = Some("Official".into()));
+        changes("category", |state| state.category = Some("Apple".into()));
+        changes("order", |state| state.sort = Sort::Installed);
+        changes("an installed skill", |state| { state.status.installed.insert("example/another".into()); });
+        changes("only installed", |state| { state.sort = Sort::Featured; state.installed_only = true; });
+        changes("a removed skill", |state| state.status.installed.clear());
+        assert!(last.is_empty(), "nothing is installed now");
+    }
+
+    #[test]
+    fn skills_keep_their_order_by_name_and_on_the_discover_page() {
+        let entries = skill_catalog::entries();
+        let state = State { sort: Sort::Name, category: Some("Apple".into()), ..Default::default() };
+        let mut by_name: Vec<&Entry> = entries.iter().filter(|e| e.category == "Apple").collect();
+        by_name.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        assert!(by_name.len() > 1 && same(&filtered(&state), &by_name));
+
+        assert!(!featured().is_empty() && featured().is_sorted_by_key(|e| e.featured));
+        assert_eq!(featured().len(), entries.iter().filter(|e| e.featured > 0).count());
+        assert!(shelves().len() > 1 && shelves().is_sorted_by_key(|(_, skills)| std::cmp::Reverse(skills.len())));
+        for (category, skills) in shelves() {
+            let official: Vec<&Entry> = entries.iter().filter(|e| e.source == "optional" && e.category == *category).collect();
+            assert!(same(skills, &official), "{category}");
+        }
+        assert_eq!(shelves().iter().map(|(_, skills)| skills.len()).sum::<usize>(), entries.iter().filter(|e| e.source == "optional").count());
+    }
+
+    #[test]
+    fn the_open_skill_is_found_again_when_another_one_opens() {
+        let state = State::default();
+        let (first, last) = (&skill_catalog::entries()[0], skill_catalog::entries().last().unwrap());
+        for entry in [first, last, last, first] {
+            assert!(std::ptr::eq(opened(&state, &entry.id).unwrap(), entry));
+        }
+        assert!(opened(&state, "example/unknown").is_none());
     }
 
     #[test]
