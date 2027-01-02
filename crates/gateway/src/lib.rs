@@ -3458,28 +3458,28 @@ impl Shared {
         if filter.scoped_sessions.is_some() {
             return Ok(Some(json!({"id":summary.id,"session_id":summary.id,"title":summary.title,"archived":summary.archived})));
         }
-        let (history, running, authority) = if let Some(session) = sessions.get(&summary.id) {
+        let project = |history: &History, authority: Option<&Authority>, running| {
+            let preview = history.turns.first().map(|t| shorten(&t.prompt, 160)).unwrap_or_default();
+            let reply = if filter.canonical && !filter.compact {
+                visible_last_reply(history, authority)
+            } else {
+                None
+            };
+            (message_count(history), preview, reply, running)
+        };
+        let (message_count, preview, last_reply, running) = if let Some(session) = sessions.get(&summary.id) {
             let view = lock(&session.view);
-            (view.history.clone(), view.running, Some(view.authority.clone()))
+            project(&view.history, Some(&view.authority), view.running)
         } else {
             match read_record(&summary.directory) {
-                Ok(record) => (record.history, false, record.authority),
+                Ok(record) => project(&record.history, record.authority.as_ref(), false),
                 Err(_) => {
                     eprintln!("Skipped conversation {} with an unreadable transcript", summary.id);
                     return Ok(None);
                 }
             }
         };
-        let message_count = message_count(&history);
-        let model = settings
-            .model
-            .unwrap_or_else(|| self.provider().model.clone());
-        let preview = history
-            .turns
-            .first()
-            .map(|t| shorten(&t.prompt, 160))
-            .unwrap_or_default();
-        let last_reply = visible_last_reply(&history, authority.as_ref());
+        let model = settings.model.unwrap_or_else(|| self.provider().model.clone());
         if filter.compact {
             Ok(Some(json!({"current":false,"id":summary.id,"last_active":epoch_time(&summary.updated_at),
                 "message_count":message_count,"model":model,"preview":preview,"session_key":summary.id,

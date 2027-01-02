@@ -628,6 +628,8 @@ claim.
 
 ## Supported operations
 
+For a live chat, the gateway reads the message count and short previews from one view of the conversation. Compact rows omit the last reply. A session-scoped grant returns only the permitted identifiers, title and archive state.
+
 For saved chats, start with `session.list` and `{"scope":"stored","limit":50}`. Continue on the same profile and account with the same filters. You can change the page size. The cursor follows the last chat on the page, so newer chats inserted above it do not repeat earlier rows. This is a live list. Refresh from the start for recent activity or if the gateway rejects a stale cursor. A pinned chat moving within the visible results can invalidate its cursor, including when another pin starts matching the query. A reconnect to the same owner can reuse a cursor while its anchor is still visible and unchanged.
 
 | Methods | Behavior |
