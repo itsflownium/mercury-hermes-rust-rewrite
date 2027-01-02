@@ -1,0 +1,22 @@
+[package]
+name = "mercury-turbofit-plugin"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+axum = "0.8"
+flate2 = "1"
+fs2 = "0.4"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+ring = "0.17"
+serde_json = "1"
+tar = { version = "0.4.46", default-features = false }
+tokio = { workspace = true, features = ["fs", "net", "signal"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }

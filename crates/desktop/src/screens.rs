@@ -31,6 +31,30 @@ async fn shoot_at_width(
     image::save_buffer(out.join(format!("{name}.png")), &pixels, width, 800, image::ColorType::Rgba8).unwrap();
 }
 
+#[cfg(feature = "turbofit")]
+#[tokio::test]
+#[ignore = "writes PNG captures of the local model controls"]
+async fn capture_local_model() {
+    {
+        let mut fonts = iced::advanced::graphics::text::font_system().write().unwrap();
+        for bytes in std::iter::once(include_bytes!("../assets/fonts/codicon.ttf").as_slice()).chain(appearance::UI_FONT_FILES) {
+            fonts.load_font(std::borrow::Cow::Borrowed(bytes));
+        }
+    }
+    let (mut app, _) = Mercury::new();
+    app.onboarding.open = false;
+    let _ = app.update(Message::Navigate(Screen::Provider));
+    let _ = app.update(Message::SettingsView(settings::View::CustomEndpoints));
+    let mut renderer = <iced::Renderer as Headless>::new(appearance::UI_FONT, 16.into(), None).await.unwrap();
+    for dark in [false, true] {
+        app.dark = dark;
+        for (name, state) in settings::local_model::samples() {
+            app.local_model = state;
+            shoot(&app, &mut renderer, &format!("local-model-{name}{}", if dark { "-dark" } else { "" })).await;
+        }
+    }
+}
+
 #[tokio::test]
 #[ignore = "writes PNG captures of the main screens"]
 async fn capture_screens() {

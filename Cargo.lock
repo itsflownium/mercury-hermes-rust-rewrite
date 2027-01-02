@@ -5703,6 +5703,7 @@ dependencies = [
  "mercury-portal-billing-plugin",
  "mercury-reliquary-plugin",
  "mercury-telegram",
+ "mercury-turbofit-plugin",
  "mercury-video-plugin",
  "mundy",
  "mutants",
@@ -5920,6 +5921,7 @@ dependencies = [
  "mercury-teams-plugin",
  "mercury-telegram-plugin",
  "mercury-timeline-plugin",
+ "mercury-turbofit-plugin",
  "mercury-whatsapp-plugin",
  "rcgen",
  "reqwest",
@@ -6414,6 +6416,24 @@ version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mercury-turbofit-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "flate2",
+ "fs2",
+ "futures-util",
+ "reqwest",
+ "ring",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "tokio",
+ "zip",
 ]
 
 [[package]]
@@ -13922,6 +13942,7 @@ checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
+ "flate2",
  "getrandom 0.4.3",
  "indexmap",
  "libc",

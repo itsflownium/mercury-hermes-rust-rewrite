@@ -42,6 +42,8 @@ pub(super) enum Action {
     Loaded(CatalogRequest, Result<(String, Vec<Model>), String>),
     Select(String, Option<String>),
     CliproxyApi(cliproxyapi::Action),
+    #[cfg(feature = "turbofit")]
+    Local(settings::local_model::Action),
     Fallback(fallbacks::Action),
     Preset(Preset),
     Name(String),
@@ -87,6 +89,7 @@ pub(super) enum Preset {
     LmStudio,
     LlamaCpp,
     Vllm,
+    TurboFit,
     CliProxyApi,
 }
 impl Preset {
@@ -108,7 +111,16 @@ impl Preset {
             Self::LmStudio => "LM Studio",
             Self::LlamaCpp => "llama.cpp",
             Self::Vllm => "vLLM",
+            Self::TurboFit => "TurboFit",
             Self::CliProxyApi => "CLIProxyAPI",
+        }
+    }
+    fn starting_model(self) -> &'static str {
+        match self {
+            Self::Nous => portal::AUTO_MODEL,
+            Self::OpenRouter => mercury_engine::DEFAULT_MODEL,
+            Self::TurboFit => "auto",
+            _ => "",
         }
     }
     /// The settings page a preset is set up on. Servers the user runs or names belong to Custom
@@ -116,7 +128,7 @@ impl Preset {
     fn page(self) -> settings::View {
         match self {
             Self::Nous => settings::View::Accounts,
-            Self::Custom | Self::Ollama | Self::LmStudio | Self::LlamaCpp | Self::Vllm | Self::CliProxyApi => settings::View::CustomEndpoints,
+            Self::Custom | Self::Ollama | Self::LmStudio | Self::LlamaCpp | Self::Vllm | Self::TurboFit | Self::CliProxyApi => settings::View::CustomEndpoints,
             Self::Plugin(_) | Self::OpenRouter | Self::OpenAi | Self::Anthropic | Self::GoogleAiStudio | Self::MartLlm | Self::HaryAi | Self::TrustedRouter | Self::OpenCodeGo | Self::CommandCode => settings::View::ApiKeys,
         }
     }
@@ -148,6 +160,7 @@ impl Preset {
             Self::LmStudio => "http://localhost:1234/v1",
             Self::LlamaCpp => "http://localhost:8080/v1",
             Self::Vllm => "http://localhost:8000/v1",
+            Self::TurboFit => "http://localhost:8091/v1",
             Self::CliProxyApi => CLIPROXYAPI,
         }
     }
@@ -1248,6 +1261,8 @@ impl Mercury {
             Action::CliproxyApi(action) if !self.running && self.config.kind == ProviderKind::CliProxyApi => {
                 cliproxyapi::update(self, action);
             }
+            #[cfg(feature = "turbofit")]
+            Action::Local(action) => return settings::local_model::update(self, action),
             Action::Fallback(action) if !self.running => fallbacks::update(self, action),
             Action::Preset(preset) if !self.running => {
                 self.settings_view = preset.page();
@@ -1257,13 +1272,7 @@ impl Mercury {
                     commandcode_env_zdr: None,
                     cliproxyapi: None,
                     base_url: preset.base().into(),
-                    model: if preset == Preset::Nous {
-                        portal::AUTO_MODEL.into()
-                    } else if preset == Preset::OpenRouter {
-                        mercury_engine::DEFAULT_MODEL.into()
-                    } else {
-                        String::new()
-                    },
+                    model: preset.starting_model().into(),
                     api_key: String::new(),
                 };
                 self.models.selected_endpoint = None;
@@ -2317,6 +2326,8 @@ mod tests {
         assert_eq!((Preset::LmStudio.name(), Preset::LmStudio.base()), ("LM Studio", "http://localhost:1234/v1"));
         assert_eq!((Preset::LlamaCpp.name(), Preset::LlamaCpp.base()), ("llama.cpp", "http://localhost:8080/v1"));
         assert_eq!((Preset::Vllm.name(), Preset::Vllm.base()), ("vLLM", "http://localhost:8000/v1"));
+        assert_eq!((Preset::TurboFit.name(), Preset::TurboFit.base()), ("TurboFit", "http://localhost:8091/v1"));
+        assert_eq!(Preset::TurboFit.page(), settings::View::CustomEndpoints);
         assert_eq!((Preset::CliProxyApi.name(), Preset::CliProxyApi.base()), ("CLIProxyAPI", CLIPROXYAPI));
     }
 
@@ -2978,6 +2989,7 @@ mod tests {
                 (Preset::Custom, ProviderKind::Auto),
                 (Preset::Ollama, ProviderKind::Auto),
                 (Preset::Vllm, ProviderKind::Auto),
+                (Preset::TurboFit, ProviderKind::Auto),
             ] {
                 let (mut app, _) = crate::Mercury::new();
                 let _ = app.update(Message::Models(Action::Preset(preset)));

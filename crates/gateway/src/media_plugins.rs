@@ -57,3 +57,14 @@ fn stock_image_plugin_preserves_inline_bytes_links_and_errors() {
     ));
     assert!(read_image(&reply("data:image/png;base64,%%%")).is_err());
 }
+
+/// Run `gateway turbofit`, or hand back the arguments of any other command.
+#[cfg(feature = "turbofit")]
+pub(super) async fn take_turbofit(args: impl IntoIterator<Item = String>) -> anyhow::Result<Option<impl Iterator<Item = String>>> {
+    let mut args = args.into_iter().peekable();
+    if args.next_if_eq("turbofit").is_none() {
+        return Ok(Some(args));
+    }
+    mercury_turbofit_plugin::cli::run(args).await?;
+    Ok(None)
+}

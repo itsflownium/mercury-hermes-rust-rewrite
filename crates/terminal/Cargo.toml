@@ -15,7 +15,7 @@ futures-util = "0.3"
 mercury-cliproxyapi-plugin = { path = "../providers/cliproxyapi" }
 mercury-engine = { path = "../engine" }
 mercury-library = { path = "../library" }
-mercury-gateway = { path = "../gateway", default-features = false, features = ["reliquary", "image-generation"] }
+mercury-gateway = { path = "../gateway", default-features = false, features = ["reliquary", "image-generation", "turbofit"] }
 serde_json = "1"
 tokio = { workspace = true, features = ["io-std", "signal"] }
 unicode-segmentation = "1"

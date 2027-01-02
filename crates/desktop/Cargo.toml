@@ -13,7 +13,8 @@ openai-server = ["mercury-gateway/openai-server"]
 moa = ["mercury-gateway/moa"]
 prompt-history = ["mercury-gateway/prompt-history", "dep:mercury-local-prompt-history-plugin"]
 warlock = ["mercury-gateway/warlock", "mercury-engine/warlock"]
-default = ["reliquary", "onboarding-guide", "portal-billing", "image-generation"]
+turbofit = ["mercury-gateway/turbofit", "dep:mercury-turbofit-plugin"]
+default = ["reliquary", "onboarding-guide", "portal-billing", "image-generation", "turbofit"]
 onboarding-guide = ["dep:mercury-onboarding-plugin"]
 pdf-pages = ["dep:mercury-document-plugin"]
 portal-billing = ["dep:mercury-portal-billing-plugin"]
@@ -35,6 +36,7 @@ mercury-telegram = { path = "../telegram" }
 mercury-onboarding-plugin = { path = "../plugins/onboarding", optional = true }
 mercury-portal-billing-plugin = { path = "../plugins/portal-billing", optional = true }
 mercury-video-plugin = { path = "../plugins/video", optional = true }
+mercury-turbofit-plugin = { path = "../plugins/turbofit", optional = true }
 mercury-gateway = { path = "../gateway", default-features = false }
 mercury-reliquary-plugin = { path = "../plugins/reliquary", features = ["native"], optional = true }
 iced = { version = "0.14", default-features = false, features = ["advanced", "wgpu", "tiny-skia", "tokio", "x11", "wayland", "linux-theme-detection", "markdown", "image-without-codecs", "svg", "canvas"] }
