@@ -87,7 +87,6 @@ pub(super) enum Preset {
     LmStudio,
     LlamaCpp,
     Vllm,
-    TurboFit,
     CliProxyApi,
 }
 impl Preset {
@@ -109,7 +108,6 @@ impl Preset {
             Self::LmStudio => "LM Studio",
             Self::LlamaCpp => "llama.cpp",
             Self::Vllm => "vLLM",
-            Self::TurboFit => "TurboFit",
             Self::CliProxyApi => "CLIProxyAPI",
         }
     }
@@ -118,7 +116,7 @@ impl Preset {
     fn page(self) -> settings::View {
         match self {
             Self::Nous => settings::View::Accounts,
-            Self::Custom | Self::Ollama | Self::LmStudio | Self::LlamaCpp | Self::Vllm | Self::TurboFit | Self::CliProxyApi => settings::View::CustomEndpoints,
+            Self::Custom | Self::Ollama | Self::LmStudio | Self::LlamaCpp | Self::Vllm | Self::CliProxyApi => settings::View::CustomEndpoints,
             Self::Plugin(_) | Self::OpenRouter | Self::OpenAi | Self::Anthropic | Self::GoogleAiStudio | Self::MartLlm | Self::HaryAi | Self::TrustedRouter | Self::OpenCodeGo | Self::CommandCode => settings::View::ApiKeys,
         }
     }
@@ -150,7 +148,6 @@ impl Preset {
             Self::LmStudio => "http://localhost:1234/v1",
             Self::LlamaCpp => "http://localhost:8080/v1",
             Self::Vllm => "http://localhost:8000/v1",
-            Self::TurboFit => "http://localhost:8091/v1",
             Self::CliProxyApi => CLIPROXYAPI,
         }
     }
@@ -2320,8 +2317,6 @@ mod tests {
         assert_eq!((Preset::LmStudio.name(), Preset::LmStudio.base()), ("LM Studio", "http://localhost:1234/v1"));
         assert_eq!((Preset::LlamaCpp.name(), Preset::LlamaCpp.base()), ("llama.cpp", "http://localhost:8080/v1"));
         assert_eq!((Preset::Vllm.name(), Preset::Vllm.base()), ("vLLM", "http://localhost:8000/v1"));
-        assert_eq!((Preset::TurboFit.name(), Preset::TurboFit.base()), ("TurboFit", "http://localhost:8091/v1"));
-        assert_eq!(Preset::TurboFit.page(), settings::View::CustomEndpoints);
         assert_eq!((Preset::CliProxyApi.name(), Preset::CliProxyApi.base()), ("CLIProxyAPI", CLIPROXYAPI));
     }
 
@@ -2983,7 +2978,6 @@ mod tests {
                 (Preset::Custom, ProviderKind::Auto),
                 (Preset::Ollama, ProviderKind::Auto),
                 (Preset::Vllm, ProviderKind::Auto),
-                (Preset::TurboFit, ProviderKind::Auto),
             ] {
                 let (mut app, _) = crate::Mercury::new();
                 let _ = app.update(Message::Models(Action::Preset(preset)));

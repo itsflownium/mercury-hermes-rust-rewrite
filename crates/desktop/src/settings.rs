@@ -687,7 +687,6 @@ fn endpoints(app: &Mercury) -> Element<'_, Message> {
             preset(Preset::LmStudio,Preset::LmStudio.name()),
             preset(Preset::LlamaCpp,Preset::LlamaCpp.name()),
             preset(Preset::Vllm,Preset::Vllm.name()),
-            preset(Preset::TurboFit,Preset::TurboFit.name()),
             preset(Preset::CliProxyApi,Preset::CliProxyApi.name()),
         ].spacing(8).wrap(),
         Space::new().height(8),

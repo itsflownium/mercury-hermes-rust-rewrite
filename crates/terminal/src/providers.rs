@@ -121,13 +121,6 @@ pub(crate) const PRESETS: &[Preset] = &[
         kind: ProviderKind::Auto,
     },
     Preset {
-        id: "turbofit",
-        title: "TurboFit",
-        url: "http://127.0.0.1:8091/v1",
-        key: None,
-        kind: ProviderKind::Auto,
-    },
-    Preset {
         id: "cliproxyapi",
         title: "CLIProxyAPI",
         url: CLIPROXYAPI,
@@ -372,12 +365,7 @@ mod tests {
         assert_eq!(unset.hint(), "API key required");
         assert_eq!(preset("nous"), "Profile sign-in");
         assert_eq!(preset("ollama"), "Local server");
-        assert_eq!(preset("turbofit"), "Local server");
         let root = Path::new(".");
-        let local = resolve(root, "turbofit", "auto", |_| None).unwrap();
-        assert_eq!(local.base_url, "http://127.0.0.1:8091/v1");
-        assert_eq!(local.model, "auto");
-        assert!(local.api_key.is_empty());
         assert_eq!(
             with_key(root, "openai", "OPENAI_API_KEY", "fixture".into())
                 .unwrap()

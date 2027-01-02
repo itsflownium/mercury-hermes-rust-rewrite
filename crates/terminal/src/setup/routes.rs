@@ -242,7 +242,7 @@ enum Billing {
 
 fn billing(id: &str) -> Billing {
     match id {
-        "ollama" | "lmstudio" | "llamacpp" | "vllm" | "turbofit" => Billing::Local,
+        "ollama" | "lmstudio" | "llamacpp" | "vllm" => Billing::Local,
         "anthropic" => Billing::Claude,
         _ => Billing::Api,
     }
@@ -341,7 +341,6 @@ mod tests {
             "model"
         );
         assert_eq!(billing("ollama"), Billing::Local);
-        assert_eq!(billing("turbofit"), Billing::Local);
         assert_eq!(billing("anthropic"), Billing::Claude);
         assert_eq!(billing("openai"), Billing::Api);
     }
