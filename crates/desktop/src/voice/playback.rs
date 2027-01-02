@@ -104,6 +104,8 @@ impl State {
 
     pub(super) fn interrupt_speech(&mut self) {
         self.pending_speech = None;
+        self.awaiting_voices = None;
+        self.awaiting_conversation = false;
         self.stop_output();
     }
 
@@ -118,6 +120,8 @@ impl State {
 
     pub(super) fn stop_automatic_reading(&mut self) -> bool {
         self.pending_speech
+            .take_if(|s| s.owner.origin == Origin::Reply);
+        self.awaiting_voices
             .take_if(|s| s.owner.origin == Origin::Reply);
         if self
             .speech_owner
@@ -158,13 +162,20 @@ impl Mercury {
             self.voice.error = Some(reason.into());
             return Task::none();
         }
-        if self.voice.wake_listening {
-            self.voice.cancel_input();
-        }
         let owner = Owner {
             origin,
             directory: self.current.as_ref().map(|s| s.directory.clone()),
         };
+        if self.voice.listing_voices {
+            // A reply never replaces a message the user asked to hear.
+            if origin == Origin::Message || self.voice.awaiting_voices.is_none() {
+                self.voice.awaiting_voices = Some(PendingSpeech { id, body, owner });
+            }
+            return Task::none();
+        }
+        if self.voice.wake_listening {
+            self.voice.cancel_input();
+        }
         if self.voice.recording || self.voice.finishing {
             // Never cut off the first words of a new turn to play an older answer.
             if origin == Origin::Reply
@@ -217,6 +228,26 @@ impl Mercury {
                 self.voice.error = Some(error);
                 Task::none()
             }
+        }
+    }
+
+    /// The installed voices are known: end a conversation that turns out to have no voice, and
+    /// start the speech that waited for them.
+    pub(super) fn voices_found(&mut self, voices: Vec<Voice>) -> Task<Message> {
+        self.voice.voices_found(voices);
+        let waiting = self.voice.awaiting_voices.take();
+        if std::mem::take(&mut self.voice.awaiting_conversation) {
+            return self.voice_update(Action::Conversation(true));
+        }
+        let silent = self.voice.speech_unavailable().is_some();
+        if silent && self.voice.conversation {
+            self.voice.cancel_input();
+            self.voice.end_unspoken_conversation();
+        }
+        // A reply read automatically stays quiet without a voice, as it does after launch.
+        match waiting.filter(|speech| speech.owner.matches(self) && !(silent && speech.owner.origin == Origin::Reply)) {
+            Some(speech) => self.play_speech(speech.id, speech.body, speech.owner.origin),
+            None => Task::none(),
         }
     }
 

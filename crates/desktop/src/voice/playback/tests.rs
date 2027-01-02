@@ -71,11 +71,11 @@ fn fixture() -> (Mercury, Fake) {
         }],
         status: mercury_engine::Status::Complete,
     }];
-    app.voice.voices = vec![Voice {
+    app.voice.voices_found(vec![Voice {
         id: "test".into(),
         name: "Test".into(),
         locale: String::new(),
-    }];
+    }]);
     app.voice.preferences.auto_read = true;
     let fake = Fake::default();
     app.voice.output = Some(Box::new(fake.clone()));
@@ -498,5 +498,127 @@ fn a_conversation_that_lost_its_speech_output_ends_with_a_reason() {
         app.voice.conversation = true;
         app.voice.end_unspoken_conversation();
         assert!(app.voice.conversation && app.voice.error.is_none(), "a conversation that can speak stays on");
+    });
+}
+
+fn system_voice(id: &str) -> Voice {
+    Voice { id: id.into(), name: id.into(), locale: String::new() }
+}
+
+#[test]
+fn speech_requested_before_the_voices_are_listed_waits_and_keeps_the_saved_voice() {
+    isolated_ui_test(|| {
+        let (mut app, fake) = fixture();
+        app.voice.voices.clear();
+        app.voice.listing_voices = true;
+        app.voice.preferences.voice_id = "saved".into();
+        assert_eq!(app.voice.speech_unavailable(), None, "an unfinished list is not a missing voice");
+
+        let _ = app.read_reply("reply".into(), "reply".into());
+        let _ = app.voice_update(Action::Speak("message".into(), "message".into()));
+        let _ = app.read_reply("later".into(), "later".into());
+        assert!(fake.0.borrow().messages.is_empty() && app.voice.error.is_none());
+
+        let _ = app.voice_update(Action::VoicesFound(vec![system_voice("other"), system_voice("saved")]));
+        assert_eq!(app.voice.speaking.as_deref(), Some("message"), "the message the user asked for wins");
+        assert_eq!(fake.0.borrow().speech.as_ref().unwrap().0, "saved");
+        assert_eq!(fake.0.borrow().messages, ["message"]);
+        assert!(app.voice.awaiting_voices.is_none());
+    });
+}
+
+#[test]
+fn waiting_speech_is_dropped_when_it_no_longer_applies() {
+    isolated_ui_test(|| {
+        let (mut app, fake) = fixture();
+        let list = |app: &mut Mercury| { let _ = app.voice_update(Action::VoicesFound(vec![system_voice("a")])); };
+        let wait = |app: &mut Mercury, reply: bool| {
+            app.voice.voices.clear();
+            app.voice.listing_voices = true;
+            let _ = if reply { app.read_reply("id".into(), "body".into()) } else { app.voice_update(Action::Speak("id".into(), "body".into())) };
+            assert!(app.voice.awaiting_voices.is_some());
+        };
+        wait(&mut app, false);
+        let _ = app.voice_update(Action::StopSpeaking);
+        list(&mut app);
+        assert!(app.voice.speaking.is_none(), "Stop speaking also ends the wait");
+
+        wait(&mut app, true);
+        assert!(!app.voice.stop_automatic_reading(), "nothing was playing yet");
+        list(&mut app);
+        assert!(app.voice.speaking.is_none(), "turning automatic reading off ends the wait");
+
+        wait(&mut app, false);
+        app.voice.stop_automatic_reading();
+        app.current.as_mut().unwrap().directory.push("another");
+        list(&mut app);
+        assert!(app.voice.speaking.is_none(), "another chat is open now");
+        assert!(fake.0.borrow().messages.is_empty());
+    });
+}
+
+#[test]
+fn an_empty_voice_list_gives_the_usual_reason_only_when_speech_was_asked_for() {
+    isolated_ui_test(|| {
+        let (mut app, fake) = fixture();
+        app.voice.voices.clear();
+        app.voice.listing_voices = true;
+        let _ = app.read_reply("reply".into(), "reply".into());
+        let _ = app.voice_update(Action::VoicesFound(vec![]));
+        assert!(app.voice.error.is_none(), "automatic reading stays quiet without a voice");
+
+        app.voice.listing_voices = true;
+        let _ = app.voice_update(Action::Speak("message".into(), "message".into()));
+        let _ = app.voice_update(Action::VoicesFound(vec![]));
+        let reason = app.voice.speech_unavailable().unwrap();
+        assert_eq!(app.voice.error.as_deref(), Some(reason));
+
+        app.voice.error = None;
+        app.voice.listing_voices = true;
+        assert!(app.voice.begin_conversation());
+        app.voice.recording = true;
+        let _ = app.voice_update(Action::VoicesFound(vec![]));
+        assert!(!app.voice.conversation && !app.voice.recording);
+        assert_eq!(app.voice.error.as_deref(), Some(reason));
+        assert!(fake.0.borrow().messages.is_empty());
+
+        app.voice.error = None;
+        app.voice.recording = true;
+        let _ = app.voice_update(Action::VoicesFound(vec![]));
+        assert!(app.voice.recording && app.voice.error.is_none(), "plain dictation is left alone");
+
+        app.voice.conversation = true;
+        let _ = app.voice_update(Action::VoicesFound(vec![system_voice("a")]));
+        assert!(app.voice.conversation && app.voice.recording, "a conversation with a voice goes on");
+    });
+}
+
+#[test]
+fn a_conversation_asked_for_early_opens_the_microphone_only_once_it_can_speak() {
+    isolated_ui_test(|| {
+        let (mut app, _) = fixture();
+        let ask = |app: &mut Mercury| {
+            app.voice.voices.clear();
+            app.voice.listing_voices = true;
+            app.voice.error = None;
+            let _ = app.voice_update(Action::Conversation(true));
+            assert!(app.voice.awaiting_conversation && !app.voice.conversation && !app.voice.has_active_input());
+        };
+        ask(&mut app);
+        let _ = app.voice_update(Action::Conversation(false));
+        assert!(!app.voice.awaiting_conversation, "ending it also ends the wait");
+
+        ask(&mut app);
+        app.voice.dictation_check = || panic!("the microphone is not opened without a voice");
+        let _ = app.voice_update(Action::VoicesFound(vec![]));
+        let reason = app.voice.speech_unavailable().unwrap();
+        assert!(!app.voice.conversation);
+        assert_eq!(app.voice.error.as_deref(), Some(reason));
+
+        ask(&mut app);
+        app.voice.dictation_check = || Some("fixture dictation unavailable");
+        let _ = app.voice_update(Action::VoicesFound(vec![system_voice("a")]));
+        assert!(app.voice.conversation && !app.voice.awaiting_conversation);
+        assert_eq!(app.voice.error.as_deref(), Some("fixture dictation unavailable"), "it went on to the microphone");
     });
 }
