@@ -29,7 +29,7 @@ pub(super) async fn run(root: &Path, args: &[String]) -> Result<String> {
     let options = parse(args)?;
     let library = Library::open(options.store.as_deref().unwrap_or(root))?.registry()?;
     // Offline, the shipped list and the saved withdrawals still apply.
-    let fresh = agents::refresh(library.root()).await.is_ok();
+    let fresh = agents::refresh(library.root(), agents::FEEDS).await.is_ok();
     if args[0] == "agents" {
         ensure!(options.words.is_empty() && options.name.is_none(), "profile agents takes no agent name");
         return list(&library, options.json, fresh);

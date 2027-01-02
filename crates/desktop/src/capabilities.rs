@@ -1196,7 +1196,7 @@ pub(crate) mod agents {
         let state = &mut app.capabilities.agents;
         state.offers = agents::offers(&root);
         state.open = None;
-        Task::perform(async move { agents::refresh(&root).await.map_err(|e| format!("{e:#}")) }, |result| message(Action::Refreshed(result)))
+        Task::perform(async move { agents::refresh(&root, agents::FEEDS).await.map_err(|e| format!("{e:#}")) }, |result| message(Action::Refreshed(result)))
     }
 
     pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
@@ -1256,7 +1256,7 @@ pub(crate) mod agents {
         for pair in found.chunks(2) {
             let mut line = row![].spacing(12);
             for offer in pair { line = line.push(card(offer, p)); }
-            if pair.len() == 1 { line = line.push(Space::new().width(Fill)); }
+            for _ in pair.len()..2 { line = line.push(Space::new().width(Fill)); }
             list = list.push(line);
         }
         list.into()
@@ -1271,6 +1271,11 @@ pub(crate) mod agents {
         format!("{tier} · {} · {}", agent.maintainer, agent.version)
     }
 
+    fn card_style(p: ui::Palette) -> button::Style {
+        let border = iced::Border { radius: 10.0.into(), width: 1.0, color: p.border };
+        button::Style { text_color: p.foreground, background: Some(p.card.into()), border, ..Default::default() }
+    }
+
     fn card(offer: &Offer, p: ui::Palette) -> Element<'_, Message> {
         let agent = &offer.agent;
         let body = column![
@@ -1279,7 +1284,7 @@ pub(crate) mod agents {
             text(if offer.available { maker(agent) } else { tr("Needs a newer Mercury").to_owned() }).size(11).color(p.muted),
         ].spacing(5);
         button(body).width(Fill).padding(14).on_press(message(Action::Open(agent.name.clone())))
-            .style(move |_, _| button::Style { text_color: p.foreground, background: Some(p.card.into()), border: iced::Border { radius: 10.0.into(), width: 1.0, color: p.border }, ..Default::default() }).into()
+            .style(move |_, _| card_style(p)).into()
     }
 
     /// A daily or weekly cron schedule in words. Any other schedule is shown as written.
@@ -1372,6 +1377,44 @@ pub(crate) mod agents {
             for schedule in ["*/15 * * * *", "0 */2 * * *", "0 9-x * * *", "0 9 1 * *", "0 9 * 2 *", "0 9 * * 1,3", "every 2h", "@daily"] {
                 assert_eq!(when(schedule), schedule);
             }
+        }
+
+        #[tokio::test]
+        async fn a_card_names_its_maker_and_an_unknown_agent_is_not_added() {
+            let by = |tier: &str| maker(&Agent { tier: tier.into(), maintainer: "Nous".into(), version: "1.0".into(), ..Agent::default() });
+            assert_eq!([by("official"), by("verified"), by("other")], ["Official · Nous · 1.0", "Verified · Nous · 1.0", "Community · Nous · 1.0"]);
+            let p = ui::palette(true);
+            let style = card_style(p);
+            assert_eq!((style.text_color, style.background, style.border.color), (p.foreground, Some(p.card.into()), p.border));
+            let directory = tempfile::tempdir().unwrap();
+            let library = mercury_library::Library::open(directory.path().join("mercury")).unwrap();
+            assert!(add(library, "not-listed".into(), "copy".into()).await.unwrap_err().to_string().contains("cannot add not-listed"));
+        }
+
+        #[test]
+        fn the_review_shows_the_opened_agent_and_adds_it_only_when_ready() {
+            use crate::interaction_tests::{click_label, element_texts};
+            if !crate::interaction_tests::in_isolated_profile() { return; }
+            let (mut app, _) = Mercury::new();
+            let _ = app.update(pressed(Capability::Show(crate::capabilities::Page::Agents)));
+            let _ = app.update(pressed(Capability::Search("competitor".into())));
+            assert!(element_texts(view(&app)).iter().any(|text| text == "Competitor Watch"));
+            assert!(!element_texts(view(&app)).iter().any(|text| text == "Study Coach"), "the search narrows the list");
+            let _ = app.update(message(Action::Open("competitor-watch".into())));
+            let texts = element_texts(view(&app));
+            for shown in ["Competitor Watch", "Compare offers", "Weekly changes · Mondays, 9:00"] {
+                assert!(texts.iter().any(|text| text == shown), "{shown}: {texts:?}");
+            }
+            let adds = |app: &Mercury, label| !click_label(view(app), label).is_empty();
+            assert!(adds(&app, "Add agent"));
+            app.capabilities.agents.adding = true;
+            assert!(!adds(&app, "Adding…"));
+            app.capabilities.agents.adding = false;
+            app.capabilities.agents.name = " ".into();
+            assert!(!adds(&app, "Add agent"));
+            for offer in &mut app.capabilities.agents.offers { offer.available = false; }
+            let texts = element_texts(view(&app));
+            assert!(texts.iter().any(|text| text == "Needs a newer Mercury") && !texts.iter().any(|text| text == "Add agent"));
         }
 
         #[test]

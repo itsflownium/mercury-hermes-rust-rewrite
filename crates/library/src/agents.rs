@@ -16,11 +16,13 @@ use std::{
     time::Duration,
 };
 
-const FEED_URLS: [&str; 2] = [
+/// Where the feed is published, in the order to ask.
+pub const FEEDS: &[&str] = &[
     "https://hermes-assets.nousresearch.com/api/agent-catalog.json",
     "https://hermes-agent.nousresearch.com/docs/api/agent-catalog.json",
 ];
-const MAX_FEED: usize = 8 * 1024 * 1024;
+/// 8 MiB.
+const MAX_FEED: usize = 8_388_608;
 /// Waits before asking again when the file host limits requests.
 const RETRIES: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(6), Duration::from_secs(15)];
 /// What an added agent records as its source. It is not a path or a repository.
@@ -211,11 +213,11 @@ async fn download(client: &reqwest::Client, url: &str, limit: usize, retries: &[
     Ok(body)
 }
 
-/// Read the published feed and keep it for this installation.
-pub async fn refresh(root: &Path) -> Result<()> {
+/// Read the feed from the first address that answers and keep it for this installation.
+pub async fn refresh(root: &Path, feeds: &[&str]) -> Result<()> {
     let client = client()?;
     let mut failure = None;
-    for url in FEED_URLS {
+    for url in feeds {
         match download(&client, url, MAX_FEED, &[]).await.and_then(|bytes| save(root, &bytes)) {
             Ok(()) => return Ok(()),
             Err(error) => failure = Some(error),

@@ -93,11 +93,25 @@ fn a_withdrawn_agent_is_hidden_refused_and_never_forgotten() {
 }
 
 #[test]
+fn a_withdrawn_repository_takes_its_agents_with_it_but_one_agent_does_not() {
+    let withdrawn = |name: &str| {
+        let (_directory, library) = library();
+        let removed = serde_json::json!({"entries": [], "removed": [{"name": name, "repo": format!("https://github.com/{}/", ASSETS.pinned.repository)}]});
+        save(library.root(), removed.to_string().as_bytes()).unwrap();
+        13 - offers(library.root()).len()
+    };
+    assert_eq!(withdrawn(""), 13);
+    assert_eq!(withdrawn("study-coach"), 1);
+    assert_eq!(withdrawn("not-listed"), 0);
+}
+
+#[test]
 fn the_feed_announces_agents_but_never_changes_what_is_installed() {
     let (_directory, library) = library();
     let root = library.root();
-    save(root, br#"{"entries":[{"name":"study-coach","version":"9.0.0","job":"Changed"},{"name":"brand-new","title":"Brand New"}]}"#).unwrap();
+    save(root, br#"{"entries":[{"name":"study-coach","version":"9.0.0","job":"Changed"},{"name":"brand-new","title":"Brand New"},{"name":""}]}"#).unwrap();
     let offers = offers(root);
+    assert_eq!(offers.len(), 14, "one new agent, no repeat and no nameless one");
     let coach = offers.iter().find(|offer| offer.agent.name == "study-coach").unwrap();
     assert_eq!((coach.newer.as_deref(), coach.available), (Some("9.0.0"), true));
     assert_ne!(coach.agent.job, "Changed", "the review shows the files Mercury adds");
@@ -123,7 +137,9 @@ fn an_agent_whose_skills_cannot_be_added_leaves_nothing_behind() {
 }
 
 /// A local server that gives these answers in order, then repeats the last one.
-fn answering(answers: &'static [&'static str]) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+fn answering(answers: &'static [&'static str]) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) { answering_with(answers, "body") }
+
+fn answering_with(answers: &'static [&'static str], body: &'static str) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use std::io::{Read as _, Write as _};
     use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -135,7 +151,7 @@ fn answering(answers: &'static [&'static str]) -> (String, std::sync::Arc<std::s
             let mut stream = stream.unwrap();
             let _ = stream.read(&mut [0; 2048]);
             let turn = seen.fetch_add(1, Ordering::SeqCst).min(answers.len() - 1);
-            let _ = write!(stream, "HTTP/1.1 {}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody", answers[turn]);
+            let _ = write!(stream, "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", answers[turn], body.len());
         }
     });
     (address, count)
@@ -157,4 +173,24 @@ async fn a_busy_host_is_asked_again_and_other_failures_are_final() {
     assert_eq!(count.load(SeqCst), 1);
     let (url, _) = answering(&["200 OK"]);
     assert!(download(&client, &url, 3, &[]).await.unwrap_err().to_string().contains("more data"));
+}
+
+#[tokio::test]
+async fn a_redirect_is_never_followed() {
+    let (url, count) = answering(&["302 Found\r\nLocation: /elsewhere", "200 OK"]);
+    let error = download(&client().unwrap(), &url, 4, &[]).await.unwrap_err().to_string();
+    assert!(error.contains("302"), "{error}");
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn the_feed_comes_from_the_first_address_that_answers() {
+    let (_directory, library) = library();
+    let root = library.root();
+    let (down, _) = answering(&["404 Not Found"]);
+    let (up, _) = answering_with(&["200 OK"], r#"{"entries":[{"name":"brand-new"}]}"#);
+    assert!(refresh(root, &[&down]).await.is_err() && refresh(root, &[]).await.is_err());
+    assert!(!saved_feed(root).exists());
+    refresh(root, &[&down, &up]).await.unwrap();
+    assert!(offers(root).iter().any(|offer| offer.agent.name == "brand-new"));
 }
