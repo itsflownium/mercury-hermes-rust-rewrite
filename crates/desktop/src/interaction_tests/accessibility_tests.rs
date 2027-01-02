@@ -467,6 +467,29 @@ fn keyboard_focus_distinguishes_endpoint_fields_without_exposing_keys() {
     });
 }
 
+#[test]
+fn a_focused_button_is_announced_by_its_name() {
+    use crate::focus_order::button::pressable;
+    use iced::advanced::widget::{Operation, operation::Focusable};
+    struct Focus;
+    impl Operation for Focus {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) { operate(self); }
+        fn focusable(&mut self, _: Option<&Id>, _: iced::Rectangle, state: &mut dyn Focusable) { state.focus(); }
+    }
+    isolated_ui_test(|| {
+        let app = chat();
+        let page = |control: Element<'static, Message>| container(column![text("Profile folder"), control]).id(Id::new(MAIN)).into();
+        let read = |control| project_after(&app, page(control), "none", Some(&mut Focus), Some(app.reader_fields())).unwrap();
+        let tree = read(pressable("Review profile", Some(Message::Close)).into());
+        assert_eq!(focused(&tree).role(), Role::Button);
+        assert_eq!(focused(&tree).label(), Some("Review profile"));
+        assert!(!focused(&tree).is_read_only());
+        let tree = read(text_input("", "").on_input(|_| Message::Close).into());
+        assert_eq!(focused(&tree).role(), Role::TextInput);
+        assert!(focused(&tree).is_read_only());
+    });
+}
+
 fn reply(app: &mut Mercury, markdown: &str) {
     app.history.turns.push(mercury_engine::Turn {
         message_times: vec![],

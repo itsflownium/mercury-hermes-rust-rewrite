@@ -250,6 +250,46 @@ fn tab_belongs_to_the_page_only_when_nothing_covers_it() {
     });
 }
 
+/// What Enter does after each number of Tab presses on the page the app shows.
+fn enter_after_tabs(app: &mut Mercury, presses: usize) -> Vec<Message> {
+    let key = Key::Named(Named::Enter);
+    let physical_key = Physical::Code(Code::Enter);
+    let events = [
+        keyboard::Event::KeyPressed { key: key.clone(), modified_key: key.clone(), physical_key, location: Location::Standard,
+            modifiers: Modifiers::empty(), text: None, repeat: false },
+        keyboard::Event::KeyReleased { key: key.clone(), modified_key: key, physical_key, location: Location::Standard, modifiers: Modifiers::empty() },
+    ].map(iced::Event::Keyboard);
+    let steps: Vec<_> = (0..presses).map(|_| press(app, Modifiers::empty()).expect("Tab moves focus")).collect();
+    let mut renderer = renderer();
+    let mut ui = UserInterface::build(app.view(), Size::new(900.0, 700.0), Cache::new(), &mut renderer);
+    let mut messages = vec![];
+    for step in steps {
+        run(&mut ui, &renderer, step);
+        let _ = ui.update(&events, iced::mouse::Cursor::Unavailable, &mut renderer, &mut iced::advanced::clipboard::Null, &mut messages);
+    }
+    messages
+}
+
+#[test]
+fn a_profile_import_can_be_reviewed_and_left_with_the_keyboard_alone() {
+    use crate::imports::{Message as Import, profile::Action};
+    isolated_ui_test(|| {
+        let (mut app, _boot) = Mercury::new();
+        open_provider_settings(&mut app);
+        app.screen = Screen::Import;
+        let history = enter_after_tabs(&mut app, 8);
+        let open = history.into_iter().find(|message| matches!(message, Message::Import(Import::WholeProfile)));
+        let _ = app.update(open.expect("Tab reaches the whole profile import"));
+        let empty = enter_after_tabs(&mut app, 8);
+        assert!(empty.iter().any(|message| matches!(message, Message::Import(Import::Profile(Action::Choose(None))))));
+        let _ = app.update(Message::Import(Import::Profile(Action::Source("/fixture".into()))));
+        let ready = enter_after_tabs(&mut app, 8);
+        let reviews = |messages: &[Message]| messages.iter().filter(|message| matches!(message, Message::Import(Import::Profile(Action::Review)))).count();
+        assert!(reviews(&ready) > reviews(&empty), "the Review button joins the order once it can be used");
+        assert!(ready.iter().any(|message| matches!(message, Message::Import(Import::Clear))), "and so does the way back");
+    });
+}
+
 #[test]
 fn queue_resume_only_handles_an_ignored_shortcut() {
     isolated_ui_test(|| {
