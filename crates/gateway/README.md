@@ -364,7 +364,7 @@ The single-profile gateway can load the [stock OpenAI plugin](../plugins/openai/
 cargo run --locked -p mercury-gateway --features openai-server --bin mercury-gateway -- --openai-server --host 127.0.0.1 --data-dir /path/to/profile
 ```
 
-The gateway authenticates the request, enforces body and attachment limits, checks session ownership and records submission identities. Only a full profile credential can use these routes. The plugin maps Chat Completions and Responses to native admissions and observes their receipts. A dropped stream leaves the turn running. Keep the same `Idempotency-Key` when retrying.
+The gateway authenticates the request, enforces body and attachment limits, checks session ownership and records submission identities. Only a full profile credential can use these routes. The plugin maps Chat Completions and Responses to native admissions and observes their receipts. Responses clients can continue a completed latest response with `previous_response_id` (checked atomically under the admission lock) or continue a session with `X-Hermes-Session-Id`. A dropped stream leaves the turn running. Keep the same `Idempotency-Key` when retrying.
 
 Foreground calls run unattended. A Responses request with `background: true` may wait for a native tool approval. Use the session and admission in the response’s `mercury` field with the [HTTP runs](#http-runs) routes below. Only the owner can resolve a current request for its execution generation. The compatibility routes accept no approval or tool result from the client.
 

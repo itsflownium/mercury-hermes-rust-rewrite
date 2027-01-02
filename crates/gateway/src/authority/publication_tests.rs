@@ -1278,3 +1278,196 @@ async fn an_operators_own_coordinated_result_still_joins_its_prompt() {
     drop(live);
     gateway.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn parent_admission_fence_enforces_completed_latest_turn_and_retry_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        base_url: "http://127.0.0.1:1/v1".into(),
+        model: "fixture".into(),
+        api_key: String::new(),
+        ..Default::default()
+    };
+    let gateway = Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap();
+    let shared = &gateway.shared;
+    let chat = shared.library.create_session(None, None).unwrap();
+    let session = shared.session(&chat.id).await.unwrap();
+
+    let rev = SubmissionFence::Revision {
+        instance: shared.instance_id.clone(),
+        revision: 0,
+        generation: 0,
+    };
+    assert_eq!(rev.parent_admission(), None);
+    let fence = SubmissionFence::Parent("turn-a".into());
+    assert_eq!(fence.parent_admission().as_deref(), Some("turn-a"));
+
+    let make_receipt = |id: &str, status: &str, outcome: Option<&str>, turn_index: Option<usize>| -> Receipt {
+        serde_json::from_value(json!({
+            "id": id,
+            "input_id": format!("inbound-response:{id}"),
+            "text": "prompt",
+            "attachments": [],
+            "model": "fixture",
+            "options": GenerationOptions::default(),
+            "sequence": 1,
+            "generation": 1,
+            "status": status,
+            "outcome": outcome,
+            "turn_index": turn_index,
+            "unattended": true,
+            "admitted_ns": 1,
+            "actor": EffectActor::operator(None),
+        }))
+        .unwrap()
+    };
+    let sample_turn = || mercury_engine::Turn {
+        message_times: vec![],
+        context: String::new(),
+        attachments: vec![],
+        prompt: "prompt".into(),
+        model: "fixture".into(),
+        entries: vec![mercury_engine::Entry::Assistant {
+            continuation: None,
+            text: "reply".into(),
+            calls: vec![],
+        }],
+        status: mercury_engine::Status::Complete,
+    };
+
+    // Parent binding participates in idempotent retry matching and survives serialization.
+    let origin = AdmissionOrigin::Background {
+        inbound: true,
+        unattended: true,
+        scheduled_route: None,
+        submitter: None,
+        client: None,
+    };
+    let mut base = make_receipt("r2", "terminal", Some("complete"), Some(1));
+    base.parent_admission = Some("turn-a".into());
+    let restored: Receipt = serde_json::from_value(serde_json::to_value(&base).unwrap()).unwrap();
+    assert_eq!(restored.parent_admission.as_deref(), Some("turn-a"));
+    assert!(restored.matches_submission(&base, &origin));
+    let mut changed_parent = base.clone();
+    changed_parent.parent_admission = Some("turn-b".into());
+    assert!(!restored.matches_submission(&changed_parent, &origin));
+    changed_parent.parent_admission = None;
+    assert!(!restored.matches_submission(&changed_parent, &origin));
+    let mut changed_replacement = base.clone();
+    changed_replacement.replacement = true;
+    assert!(!restored.matches_submission(&changed_replacement, &origin));
+
+    {
+        let mut view = lock(&session.view);
+        view.revision = 2;
+        view.generation = 3;
+        assert!(
+            SubmissionFence::Revision {
+                instance: shared.instance_id.clone(),
+                revision: 2,
+                generation: 3,
+            }
+            .check(shared, &view)
+            .is_ok()
+        );
+        assert_eq!(
+            SubmissionFence::Revision {
+                instance: "other-instance".into(),
+                revision: 2,
+                generation: 3,
+            }
+            .check(shared, &view)
+            .unwrap_err()
+            .data["reason"],
+            "owner_changed"
+        );
+        assert_eq!(
+            SubmissionFence::Revision {
+                instance: shared.instance_id.clone(),
+                revision: 1,
+                generation: 3,
+            }
+            .check(shared, &view)
+            .unwrap_err()
+            .data["reason"],
+            "revision_conflict"
+        );
+        assert_eq!(
+            SubmissionFence::Revision {
+                instance: shared.instance_id.clone(),
+                revision: 2,
+                generation: 2,
+            }
+            .check(shared, &view)
+            .unwrap_err()
+            .data["reason"],
+            "revision_conflict"
+        );
+
+        assert_eq!(
+            fence.check(shared, &view).unwrap_err().data["reason"],
+            "previous_response_not_found"
+        );
+        for (status, outcome) in [
+            ("queued", None),
+            ("started", None),
+            ("unknown", None),
+            ("terminal", Some("cancelled")),
+            ("terminal", Some("error")),
+            ("terminal", Some("rewound")),
+        ] {
+            view.authority.receipts.clear();
+            view.authority
+                .receipts
+                .push_back(make_receipt("turn-a", status, outcome, Some(0)));
+            assert_eq!(
+                fence.check(shared, &view).unwrap_err().data["reason"],
+                "previous_response_incomplete",
+                "status={status} outcome={outcome:?}"
+            );
+        }
+
+        // Completed parent with empty history or extra history turn is stale.
+        view.authority.receipts.clear();
+        view.authority
+            .receipts
+            .push_back(make_receipt("turn-a", "terminal", Some("complete"), Some(0)));
+        view.history.turns.clear();
+        assert_eq!(
+            fence.check(shared, &view).unwrap_err().data["reason"],
+            "previous_response_stale"
+        );
+        view.history.turns = vec![sample_turn(), sample_turn()];
+        assert_eq!(
+            fence.check(shared, &view).unwrap_err().data["reason"],
+            "previous_response_stale"
+        );
+
+        // Matching history length, but an earlier parked receipt blocks clean continuation.
+        view.history.turns = vec![sample_turn()];
+        view.authority
+            .receipts
+            .push_front(make_receipt("earlier", "parked", None, None));
+        assert_eq!(
+            fence.check(shared, &view).unwrap_err().data["reason"],
+            "previous_response_stale"
+        );
+        view.authority.receipts.pop_front();
+
+        // Matching history length, but a later queued receipt has already claimed the next turn.
+        view.authority
+            .receipts
+            .push_back(make_receipt("turn-b", "queued", None, None));
+        assert_eq!(
+            fence.check(shared, &view).unwrap_err().data["reason"],
+            "previous_response_stale"
+        );
+        view.authority.receipts.pop_back();
+
+        // Clean latest completed parent passes.
+        assert!(fence.check(shared, &view).is_ok());
+        view.authority.receipts.clear();
+    }
+    drop(session);
+    gateway.shutdown().await.unwrap();
+}

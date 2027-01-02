@@ -91,4 +91,7 @@ pub(crate) struct Receipt {
     /// Redirect provenance when a `pre_prompt_submit` plugin hook chose another session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) routing: Option<RouteMetadata>,
+    /// Parent admission ID when this turn continued an exact Responses admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) parent_admission: Option<String>,
 }

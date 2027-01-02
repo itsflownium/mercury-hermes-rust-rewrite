@@ -178,9 +178,7 @@ impl Receipt {
         // one as the other would return the stored receipt as if the new delivery had been admitted.
         // `replacement` is the durable marker for that: `priority` is only the scheduling hint and
         // parking clears it, so a resumed replacement still replays under its own identity.
-        text_matches && attachments_match && self.unattended == candidate.unattended
-            && self.routing.as_ref().map(|r| &r.from_session_id) == candidate.routing.as_ref().map(|r| &r.from_session_id)
-            && self.replacement == candidate.replacement
+        text_matches && attachments_match && self.matches_delivery(candidate)
     }
 
     fn remember_original_text(&mut self) {
@@ -421,7 +419,7 @@ impl Authority {
                 actor: Some(EffectActor::producer("legacy-queue")),
                 workspace: settings.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned()),
                 session_workspace: session_workspace(settings.cwd.as_deref(), dir),
-                routing: None,
+                routing: None, parent_admission: None,
             });
         }
         Ok(())
@@ -764,10 +762,13 @@ pub(super) fn stale_route(view: &View) -> RpcError {
     error
 }
 
-struct SubmissionFence {
-    instance: String,
-    revision: u64,
-    generation: u64,
+enum SubmissionFence {
+    Revision {
+        instance: String,
+        revision: u64,
+        generation: u64,
+    },
+    Parent(String),
 }
 
 // Hold both locks through publication, releasing the members before the group.
@@ -942,7 +943,7 @@ impl Shared {
             peer.subscribe(&session, sid);
         }
         let fence = if let Some(instance) = params.get("expected_instance_id") {
-            Some(SubmissionFence {
+            Some(SubmissionFence::Revision {
                 instance: instance.as_str().filter(|s| !s.is_empty()).ok_or_else(|| RpcError::invalid("Invalid expected_instance_id"))?.into(),
                 revision: params["expected_revision"].as_u64().ok_or_else(|| RpcError::invalid("expected_revision is required"))?,
                 generation: params["expected_generation"].as_u64().ok_or_else(|| RpcError::invalid("expected_generation is required"))?,
@@ -1141,7 +1142,7 @@ impl Shared {
             workspace,
             submitter: None,
             session_workspace: false,
-            routing: None,
+            routing: None, parent_admission: None,
         });
         authority.persist(&session.writer, Some(&history))?;
         engine.accept_committed_history(history.clone());
@@ -1283,6 +1284,7 @@ impl Shared {
             submitter: origin.submitter(),
             session_workspace: false,
             routing,
+            parent_admission: fence.as_ref().and_then(SubmissionFence::parent_admission),
         };
         let started = {
             let _admissions = stage_timings::time(StageName::AdmissionLock, || lock(&self.admissions));

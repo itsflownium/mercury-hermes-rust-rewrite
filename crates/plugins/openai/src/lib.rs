@@ -83,6 +83,10 @@ impl From<Failure> for ApiError {
             "model_not_found" => Some("model"),
             "session_not_continuable" | "session_not_found" => Some("session_id"),
             "admission_conflict" => Some("Idempotency-Key"),
+            "previous_response_not_found"
+            | "previous_response_conflict"
+            | "previous_response_incomplete"
+            | "previous_response_stale" => Some("previous_response_id"),
             _ => None,
         };
         Self::coded(failure.status, failure.message, kind, &failure.code, param)
@@ -146,7 +150,7 @@ fn model_object(model: &str) -> Value {
         "mercury_capabilities": {
             "chat_completions": true,
             "responses": true,
-            "previous_response_id": false,
+            "previous_response_id": true,
             "continuation_header": SESSION_HEADER,
             "streaming": true,
             "client_tools": false,
@@ -340,6 +344,7 @@ fn submission(
     let parsed = parse_messages(messages)?;
     Ok(Submission {
         session: continuation_session(headers)?,
+        previous_response_id: None,
         key: completion_request_key(headers)?,
         requested_model,
         prompt: parsed.prompt_text(),
