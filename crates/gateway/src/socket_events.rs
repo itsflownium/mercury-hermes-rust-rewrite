@@ -14,6 +14,7 @@ pub(crate) mod client_mcp;
 
 const MAX_PENDING_EVENTS: usize = 256;
 const MAX_PENDING_BYTES: usize = 512 * 1024;
+const IDLE_FRAME_CAPACITY: usize = 8;
 const MAX_REPLAY_POSITIONS: usize = 256;
 
 /// The replay boundary observed by one socket before it attached a stream.
@@ -255,6 +256,9 @@ impl SocketEvents {
             let requeue = !stream.frames.is_empty();
             if requeue {
                 stream.scheduled = true;
+            } else if stream.frames.capacity() >= 64 {
+                // Keep small buffers warm so short bursts do not repeatedly reallocate.
+                stream.frames.shrink_to(IDLE_FRAME_CAPACITY);
             }
             if requeue {
                 state.scheduled.push_back(sid);
@@ -314,6 +318,27 @@ mod tests {
         assert_eq!(&*events.next().await, "a1");
         assert_eq!(&*events.next().await, "b1");
         assert_eq!(&*events.next().await, "a2");
+    }
+
+    #[test]
+    fn drained_event_lane_releases_burst_storage_and_accepts_new_events() {
+        let events = SocketEvents::default();
+        events.ensure_attached("a");
+        let burst: Vec<_> = (0..MAX_PENDING_EVENTS)
+            .map(|index| frame(&index.to_string()))
+            .collect();
+
+        for _ in 0..2 {
+            for event in &burst {
+                events.publish("a", event.clone(), || panic!("burst fits the backlog"));
+            }
+            for expected in &burst {
+                assert_eq!(events.take_next().as_ref(), Some(expected));
+            }
+            assert!(events.take_next().is_none());
+            assert!(lock(&events.state).streams["a"].frames.capacity() <= IDLE_FRAME_CAPACITY);
+            assert!(events.is_live("a"));
+        }
     }
 
     #[tokio::test]
