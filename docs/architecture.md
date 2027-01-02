@@ -66,6 +66,8 @@ The [language resolver](../crates/engine/src/language.rs) supplies locale defaul
 
 [History search](../crates/engine/src/history_search.rs) uses literal substring matching for queries containing Han characters. This can scan more rows than the normal full-text index. The same authorized conversation list, role filters, page limits and snippet boundaries apply. The two scripts are searched as written without conversion.
 
+History search and index rebuild encode the validated conversation IDs directly into one JSON parameter. Search uses the array order when paging results.
+
 - The desktop and the gateway bundler assemble features. The bundler registers the stock adapters in [bundled.rs](../crates/gateway/src/bundled.rs). The core target starts at [lib.rs](../crates/gateway/src/lib.rs), although its manifest lives in [gateway/core](../crates/gateway/core/Cargo.toml).
 - Engine and storage are foundations. They can use focused lower-level crates and shared support. They stay independent of the desktop, gateway, Python host, Telegram transport, and concrete plugins, including through a helper crate.
 - Stock messaging adapters can use shared support and the gateway messaging API. The gateway core and stock adapters stay independent of concrete stock adapter crates. The existing shared Telegram transport and optional Reliquary memory integration are distinct from stock message delivery. The bundler is the place to connect multiple stock adapters. A crate nested inside one adapter can serve that adapter. Shared lower-level code can live under `crates/support/`.

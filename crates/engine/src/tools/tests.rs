@@ -298,6 +298,41 @@ fn rereading_a_changed_page_invalidates_previous_page_coverage() {
 }
 
 #[test]
+fn tool_arguments_preserve_defaults_and_validation_diagnostics() -> Result<()> {
+    let (directory, context) = workspace();
+    std::fs::write(directory.path().join("note.txt"), "example\n")?;
+    let read = validate("read_file", &json!({"path":"note.txt"}), &context)?;
+    assert_eq!(
+        read.summary,
+        "Read up to 2000 lines from workspace file note.txt, starting at line 1."
+    );
+
+    for (tool, args, diagnostic) in [
+        (
+            "read_file",
+            json!(["note.txt"]),
+            "Tool arguments must be a JSON object",
+        ),
+        (
+            "read_file",
+            json!({"path":"note.txt","offset":"one"}),
+            "Invalid tool arguments: invalid type: string \"one\"",
+        ),
+        (
+            "patch",
+            json!({"files":[{"path":"note.txt","hunks":[{
+                "line":1,"remove":["example"],"insert":["updated"],"extra":true
+            }]}]}),
+            "Invalid tool arguments: unknown field `extra`",
+        ),
+    ] {
+        let error = validate(tool, &args, &context).unwrap_err();
+        assert!(format!("{error:#}").starts_with(diagnostic), "{error:#}");
+    }
+    Ok(())
+}
+
+#[test]
 fn read_pagination_utf8_binary_and_size_bounds() {
     let (directory, context) = workspace();
     std::fs::write(directory.path().join("text.txt"), "alpha\r\nβeta\nlast").unwrap();

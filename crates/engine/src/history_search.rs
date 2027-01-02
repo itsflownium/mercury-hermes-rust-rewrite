@@ -113,9 +113,9 @@ fn is_han(c: char) -> bool {
 
 const SNIPPET_LIMIT: usize = 240;
 
-fn bounded_snippet(db: &Connection, rowid: i64, query: &str, snippet: String) -> rusqlite::Result<String> {
-    if snippet.chars().count() <= SNIPPET_LIMIT {
-        return Ok(snippet);
+fn bounded_snippet(db: &Connection, rowid: i64, query: &str, snippet: &str) -> rusqlite::Result<String> {
+    if snippet.chars().nth(SNIPPET_LIMIT).is_none() {
+        return Ok(snippet.to_owned());
     }
 
     // Mark the same excerpt only when it needs trimming. A different closing
@@ -130,7 +130,6 @@ fn bounded_snippet(db: &Connection, rowid: i64, query: &str, snippet: String) ->
         params![rowid, marker, query],
         |row| row.get(0),
     )?;
-    drop(snippet);
     let (before, rest) = marked.split_once(&marker).ok_or(rusqlite::Error::InvalidQuery)?;
     let (matched, rest) = rest.split_once(&marker).ok_or(rusqlite::Error::InvalidQuery)?;
     let characters = before.chars().chain(matched.chars()).chain(rest.split(&marker).flat_map(str::chars));
@@ -156,6 +155,8 @@ fn excerpt(characters: impl Iterator<Item = char>, match_start: usize, match_len
 }
 
 fn ids(session_ids: &[String]) -> Result<String> {
+    const ENTRY_PREFIX: &str = "\"sessions/";
+    let mut size = 2 + session_ids.len().saturating_sub(1);
     for id in session_ids {
         ensure!(
             !id.is_empty()
@@ -165,13 +166,22 @@ fn ids(session_ids: &[String]) -> Result<String> {
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             "Invalid session identity"
         );
+        size += ENTRY_PREFIX.len() + id.len() + 1;
     }
-    Ok(serde_json::to_string(
-        &session_ids
-            .iter()
-            .map(|s| format!("sessions/{s}"))
-            .collect::<Vec<_>>(),
-    )?)
+
+    // The identity alphabet contains no characters that need JSON escaping.
+    let mut allowed = String::with_capacity(size);
+    allowed.push('[');
+    for (index, id) in session_ids.iter().enumerate() {
+        if index != 0 {
+            allowed.push(',');
+        }
+        allowed.push_str(ENTRY_PREFIX);
+        allowed.push_str(id);
+        allowed.push('"');
+    }
+    allowed.push(']');
+    Ok(allowed)
 }
 
 pub fn search(root: &Path, session_ids: &[String], query: &Query) -> Result<Page> {
@@ -239,6 +249,8 @@ pub fn search(root: &Path, session_ids: &[String], query: &Query) -> Result<Page
                     usize::try_from(value)
                         .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, value))
                 };
+                // The row stays valid until the next step. Only own the displayed excerpt.
+                let body = r.get_ref(4)?.as_str()?;
                 Ok(Match {
                     session_id: id.strip_prefix("sessions/").unwrap_or(&id).to_owned(),
                     turn_index: index(1)?,
@@ -249,14 +261,13 @@ pub fn search(root: &Path, session_ids: &[String], query: &Query) -> Result<Page
                         _ => Role::Tool,
                     },
                     snippet: if han.is_some() {
-                        let body: String = r.get(4)?;
                         if body.chars().nth(SNIPPET_LIMIT).is_none() {
-                            body
+                            body.to_owned()
                         } else {
                             excerpt(body.chars(), index(5)?, words[0].chars().count())
                         }
                     } else {
-                        bounded_snippet(&db, r.get(5)?, &text, r.get(4)?)?
+                        bounded_snippet(&db, r.get(5)?, &text, body)?
                     },
                 })
             },
@@ -298,6 +309,31 @@ pub fn rebuild(root: &Path, session_ids: &[String]) -> Result<usize> {
 mod tests {
     use super::*;
     use crate::{Entry, History, Status, Turn};
+
+    #[test]
+    fn session_filter_preserves_order_duplicates_and_identity_validation() {
+        assert_eq!(ids(&[]).unwrap(), "[]");
+        let longest = "a".repeat(128);
+        let session_ids = ["B_2", "a-1", &longest, "B_2"].map(str::to_owned);
+        let encoded = ids(&session_ids).unwrap();
+        let decoded: Vec<String> = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            decoded,
+            [
+                "sessions/B_2".to_owned(),
+                "sessions/a-1".to_owned(),
+                format!("sessions/{longest}"),
+                "sessions/B_2".to_owned(),
+            ]
+        );
+        let too_long = "a".repeat(129);
+        for invalid in ["", &too_long, "a/b", "a\"b", "a\\b", "a\nb", "ä"] {
+            assert_eq!(
+                ids(&[invalid.to_owned()]).unwrap_err().to_string(),
+                "Invalid session identity"
+            );
+        }
+    }
 
     #[test]
     fn backfills_index_for_a_version_two_profile_without_search() {
@@ -391,6 +427,23 @@ mod tests {
         assert_eq!(page.hits.len(), 2);
         assert_eq!(page.hits[0].snippet, format!("…{context}…"));
         assert_eq!(page.hits[1].snippet, full);
+    }
+
+    #[test]
+    fn large_search_excerpts_survive_advancing_to_the_next_row() {
+        let root = tempfile::tempdir().unwrap();
+        let prompts = ["甲", "乙"].map(|tag| {
+            format!("{}北京{tag} needle {}", "界".repeat(4096), "z".repeat(4096))
+        });
+        save_prompts(root.path(), prompts.into());
+        for term in ["北京", "needle"] {
+            let page = search(root.path(), &["a".into()], &query(term)).unwrap();
+            assert_eq!(page.hits.len(), 2);
+            for hit in page.hits {
+                assert!(hit.snippet.contains(["北京甲 needle", "北京乙 needle"][hit.turn_index]));
+                assert!(hit.snippet.chars().count() <= SNIPPET_LIMIT);
+            }
+        }
     }
 
     #[test]

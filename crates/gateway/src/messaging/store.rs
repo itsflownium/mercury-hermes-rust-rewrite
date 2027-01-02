@@ -27,8 +27,9 @@ CREATE TABLE IF NOT EXISTS messaging_ingress (
     policy_revision INTEGER NOT NULL, stage TEXT NOT NULL, reason TEXT,
     conflict INTEGER NOT NULL DEFAULT 0, UNIQUE(connection, event)
 );
-CREATE INDEX IF NOT EXISTS messaging_inbox_active ON messaging_ingress(connection, control, route, position)
-    WHERE stage IN ('pending','admitted','uncertain','blocked');
+CREATE INDEX IF NOT EXISTS messaging_ingress_unsettled ON messaging_ingress(connection, control, route, position)
+    WHERE stage IN ('preparing','pending','admitting','admitted','uncertain','blocked');
+DROP INDEX IF EXISTS messaging_inbox_active;
 CREATE TABLE IF NOT EXISTS messaging_media (
     connection TEXT NOT NULL, id TEXT NOT NULL, bytes BLOB NOT NULL,
     PRIMARY KEY(connection, id)
@@ -432,6 +433,8 @@ impl Store {
 
     pub(super) fn inputs(&self, connection: &str) -> Result<Vec<PendingInput>> {
         let db = crate::lock(&self.0);
+        // Bound both sides of the join to the same stages as the partial index.
+        // Retained input receipts serve deduplication and never enter this scan.
         let mut query = db.prepare(
             "WITH route_queue AS (
                 SELECT COALESCE(link.binding,i.route) AS binding,MIN(i.position) AS head,
@@ -448,7 +451,9 @@ impl Store {
              LEFT JOIN messaging_route_bindings link ON link.destination = i.route
              LEFT JOIN messaging_routes parent ON parent.id = link.binding
              LEFT JOIN route_queue q ON q.binding = COALESCE(link.binding,i.route)
-             WHERE i.connection = ?1 AND r.blocked = 0 AND COALESCE(parent.blocked,0) = 0 AND
+             WHERE i.connection = ?1
+               AND i.stage IN ('preparing','pending','admitting','admitted','uncertain','blocked')
+               AND r.blocked = 0 AND COALESCE(parent.blocked,0) = 0 AND
                  ((i.control = 1 AND i.stage = 'pending') OR
                   (i.control = 0 AND i.stage <> 'preparing' AND
                      (i.position = q.head OR (i.position = q.unadmitted AND
@@ -1342,6 +1347,117 @@ mod closed_prompt_tests {
             .query_row("SELECT resolved IS NOT NULL FROM messaging_actions WHERE id = ?1", [id], |row| row.get::<_, bool>(0)).unwrap();
         assert!(decided("action-1"), "a click on the expired prompt is refused as already decided");
         assert!(!decided("action-2"), "another request's prompt still answers");
+    }
+}
+
+#[cfg(test)]
+mod input_queue_tests {
+    use super::*;
+
+    #[test]
+    fn upgrading_the_inbox_index_preserves_unsettled_input_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store
+            .write(|tx| {
+                tx.execute_batch(
+                    "WITH rooms(id) AS (VALUES ('parent'),('child'),('other'),
+                            ('blocked-row'),('closed-parent'),('closed-child'))
+                     INSERT INTO messaging_routes (id,connection,room,blocked)
+                     SELECT id,'fixture',json_object('kind','direct','chat',id,'thread',NULL),
+                            id='closed-parent' FROM rooms;
+                     INSERT INTO messaging_route_bindings (destination,binding)
+                        VALUES ('child','parent'),('closed-child','closed-parent');
+                     DROP INDEX messaging_ingress_unsettled;
+                     CREATE INDEX messaging_inbox_active
+                        ON messaging_ingress(connection,control,route,position)
+                        WHERE stage IN ('pending','admitted','uncertain','blocked');",
+                )?;
+                for (id, route, stage, control) in [
+                    ("settled", "parent", "done", false),
+                    ("admitted", "parent", "admitted", false),
+                    ("admitting", "child", "admitting", false),
+                    ("preparing", "child", "preparing", false),
+                    ("following", "parent", "pending", false),
+                    ("uncertain", "other", "uncertain", false),
+                    ("blocked", "blocked-row", "blocked", false),
+                    ("fenced", "closed-child", "pending", false),
+                    ("control", "parent", "pending", true),
+                    ("refused-control", "parent", "refused", true),
+                ] {
+                    let input = InboundEvent {
+                        id: id.into(),
+                        room: Room { kind: RoomKind::Direct, chat: route.into(), thread: None },
+                        sender: Sender { id: "sender".into(), roles: Default::default() },
+                        reply_anchor: None,
+                        mentioned: false,
+                        body: if control {
+                            InboundBody::Control(Control::Interrupt { execution_generation: 1 })
+                        } else {
+                            InboundBody::Message(Message::text(id))
+                        },
+                    };
+                    tx.execute(
+                        "INSERT INTO messaging_ingress
+                           (connection,event,fingerprint,route,disposition,input,control,policy_revision,stage)
+                         VALUES ('fixture',?1,'fingerprint',?2,'accepted',?3,?4,1,?5)",
+                        params![id, route, serde_json::to_string(&input)?, control, stage],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+
+        let store = Store::open(dir.path()).unwrap();
+        let index: String = store
+            .read(|db| {
+                Ok(db.query_row(
+                    "SELECT name FROM sqlite_schema WHERE type='index'
+                     AND name IN ('messaging_inbox_active','messaging_ingress_unsettled')
+                     ORDER BY name",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(index, "messaging_ingress_unsettled");
+        let queue = || {
+            store
+                .inputs("fixture")
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.event.id, row.head))
+                .collect::<Vec<_>>()
+        };
+        let initial = queue();
+        let initial: Vec<_> = initial.iter().map(|(id, head)| (id.as_str(), *head)).collect();
+        assert_eq!(
+            initial,
+            [
+                ("control", false),
+                ("admitted", true),
+                ("admitting", false),
+                ("uncertain", true),
+                ("blocked", true),
+            ]
+        );
+
+        store.write(|tx| {
+            tx.execute("UPDATE messaging_ingress SET stage='done' WHERE event='admitting'", [])?;
+            Ok(())
+        }).unwrap();
+        assert!(!queue().iter().any(|(id, _)| id == "following"));
+
+        store.write(|tx| {
+            tx.execute("UPDATE messaging_ingress SET stage='done' WHERE event='preparing'", [])?;
+            Ok(())
+        }).unwrap();
+        assert!(queue().contains(&("following".into(), false)));
+        let count = store.read(|db| {
+            Ok(db.query_row("SELECT COUNT(*) FROM messaging_ingress", [], |row| row.get::<_, i64>(0))?)
+        }).unwrap();
+        assert_eq!(count, 10);
     }
 }
 

@@ -49,11 +49,21 @@ row, so a reply writes its own rows rather than the whole chat, and a chat's tra
 state are saved in one transaction. The database uses WAL, full syncing, and overwrites what is
 deleted. It is readable only by the user's account.
 
+When reading a saved chat, the engine decodes each turn and receipt directly from its SQLite row,
+in order, within one read transaction.
+
 A follow-up turn's chat lookup, folder lookup, workspace lookup and activity update read or rewrite
 only that chat's own catalog record and check only its own folder. They do not decode, validate or
 check every other chat. `Library::project(id)` likewise reads only that project's record, without
 decoding chats or checking their folders. A profile whose catalog is still `library.json` uses the
 full catalog path.
+
+When opening a profile, the library checks inactive native chats on the open
+catalog connection. It looks for a legacy transcript before it asks SQLite, so
+one that moves into the database during the check is still found. Possible turns
+and read errors go through the full conversation reader before the library
+restores activity.
+
 An update advances the catalog revision and keeps record positions, pins, archives and unavailable
 chats untouched, so another window still sees its concurrent moves and a restart sees the same list.
 
@@ -514,6 +524,10 @@ The report lists profile-relative paths and job and review IDs without file cont
 The manifest keeps the authored `name`, `version`, `description`, `author`, `license` and `hermes_requires` fields plus the `source` it was installed from and `installed_at`. It travels with the profile folder, so a rename and an export/import keep it. `hermes_requires` is reported and not enforced: Mercury's release line is not the upstream Hermes one, so a comparison would refuse every distribution authored for upstream.
 
 ## Run the tests
+
+The session directory tests cover missing paths, regular files, restored
+directories and Unix symbolic links. Each check reads the entry type once
+without following a link or caching the result for the next access.
 
 Run `cargo test --locked -p mercury-library` from the repository root. The
 [contributor guide](../../CONTRIBUTING.md#run-your-first-test) walks through a

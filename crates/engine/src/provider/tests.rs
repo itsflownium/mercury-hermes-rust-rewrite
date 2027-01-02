@@ -1903,8 +1903,13 @@ async fn embedding_transport_retries_but_preserves_declared_model_and_endpoint_b
             if n == 0 {
                 return (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "0.15")]).into_response();
             }
-            Json(json!({"model":if n == 1 { "fixture-model" } else { "different-model" },
-                "data":[{"index":0,"embedding":[1.0,2.0]}]})).into_response()
+            let model = if n == 2 { "different-model" } else { "fixture-model" };
+            let embedding = match n {
+                3 => json!([1, "2.5"]),
+                4 => json!([1.0e40, 0]),
+                _ => json!([1, -2.5]),
+            };
+            Json(json!({"model":model, "data":[{"index":0,"embedding":embedding}]})).into_response()
         }
     }));
     let (base, server) = serve(router).await;
@@ -1912,14 +1917,22 @@ async fn embedding_transport_retries_but_preserves_declared_model_and_endpoint_b
     let endpoint = provider.embedding_url().unwrap();
     let input = ["sample".to_owned()];
     let started = Instant::now();
-    assert_eq!(provider.embed(&endpoint, 2, &input, 4096).await.unwrap(), [vec![1.0, 2.0]]);
+    assert_eq!(provider.embed(&endpoint, 2, &input, 4096).await.unwrap(), [vec![1.0, -2.5]]);
     assert!(started.elapsed() >= Duration::from_millis(150));
     assert!(provider.embed(&endpoint, 2, &input, 4096).await.unwrap_err().to_string().contains("differs"));
+    assert_eq!(
+        provider.embed(&endpoint, 2, &input, 4096).await.unwrap_err().to_string(),
+        "Invalid embedding vector"
+    );
+    assert_eq!(
+        provider.embed(&endpoint, 2, &input, 4096).await.unwrap_err().to_string(),
+        "Invalid embedding vector or duplicate row"
+    );
     let mut wrong = endpoint;
     wrong.set_path("/different/embeddings");
     assert!(provider.embed(&wrong, 2, &input, 4096).await.is_err());
     assert!(provider.embed(provider.endpoint(), 2, &input, 4096).await.is_err());
-    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    assert_eq!(attempts.load(Ordering::SeqCst), 5);
     server.abort();
 }
 
