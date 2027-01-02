@@ -47,7 +47,7 @@ static ENTRIES:LazyLock<Vec<Entry>>=LazyLock::new(||{
     workspace::entries(rows).into_iter().map(|row|{
         let mut fields = row.into_iter();
         let id = next_text(&mut fields);
-        let featured=FEATURED.iter().position(|key|id==format!("NousResearch/hermes-agent/skills/{key}")).map_or(0,|i|i+1);
+        let featured = featured_rank(&id);
         Entry {
             name: next_text(&mut fields),
             description: next_text(&mut fields),
@@ -81,6 +81,12 @@ fn platforms(value: Option<Value>) -> Vec<String> {
 pub const FEATURED:[&str;4]=["autonomous-ai-agents/hermes-agent","autonomous-ai-agents/computer-use","autonomous-ai-agents/codex","autonomous-ai-agents/claude-code"];
 /// The whole published catalog, decoded once on first use (call off the UI thread).
 pub fn entries()->&'static [Entry]{&ENTRIES}
+
+fn featured_rank(id: &str) -> usize {
+    id.strip_prefix(BUILTIN_PREFIX)
+        .and_then(|slug| FEATURED.iter().position(|key| slug == *key))
+        .map_or(0, |index| index + 1)
+}
 /// The published plugin snapshot (`docs/api/plugins.json`): `[name, description, category, url]` rows.
 pub fn is_official(source:&str)->bool{matches!(source,"built-in"|"optional")}
 /// Where a skill's SKILL.md is published, for sources that are plain GitHub repositories.
@@ -481,6 +487,18 @@ mod tests{
         assert!(raw_url("a/../b/c").is_none());
         assert!(can_install("NousResearch/hermes-agent/skills/apple/apple-notes"));
     }
+    #[test]
+    fn featured_rank_requires_exact_builtin_ids_in_editorial_order() {
+        for (index, slug) in FEATURED.iter().enumerate() {
+            let id = format!("{BUILTIN_PREFIX}{slug}");
+            assert_eq!(featured_rank(&id), index + 1);
+            assert_eq!(featured_rank(slug), 0);
+            assert_eq!(featured_rank(&format!("other/{id}")), 0);
+            assert_eq!(featured_rank(&format!("{id}/extra")), 0);
+        }
+        assert_eq!(featured_rank(BUILTIN_PREFIX), 0);
+    }
+
     #[test]
     fn installed_revisions_follow_visible_document_content(){
         let dir=tempfile::tempdir().unwrap();
