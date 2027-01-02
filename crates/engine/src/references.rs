@@ -11,6 +11,38 @@ const MAX_URL_BYTES: usize = 400 * 1024;
 /// Credential locations under the user's home that a reference never reads. The desktop refuses the
 /// same locations for artifacts.
 pub const SENSITIVE: &[&str] = &[".ssh", ".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".netrc", ".pgpass", ".npmrc", ".pypirc", ".mercury/.env", ".mercury/auth.json", ".hermes/.env", ".hermes/auth.json", ".aws", ".gnupg", ".config/gh"];
+/// `.env.<suffix>` basenames that document a shape instead of holding secrets.
+const SAFE_ENV_SUFFIXES: [&str; 4] = ["dist", "example", "sample", "template"];
+
+/// Why a filename is refused as an environment secret file, or `None` when it is not one.
+///
+/// Shared by `@file:` references and the desktop artifact policy. Refuses `.env`, `.envrc`,
+/// and any `.env.<suffix>` variant (including migration backups `.env.bak*` and
+/// `.env.pre-docker-migrate.*`) other than documented templates (`.env.example`, `.env.sample`,
+/// `.env.template`, `.env.dist`).
+pub fn secret_env_reason(name: &str) -> Option<&'static str> {
+    let lower = name.to_ascii_lowercase();
+    if lower == ".env" {
+        return Some(".env files are blocked because they commonly contain secrets.");
+    }
+    if lower == ".envrc"
+        || lower
+            .strip_prefix(".env.")
+            .is_some_and(|suffix| !SAFE_ENV_SUFFIXES.contains(&suffix))
+    {
+        return Some("This file is blocked because it appears to contain environment secrets.");
+    }
+    None
+}
+
+/// Why `path` is refused as an environment secret file based on its final component,
+/// splitting on both `/` and `\` so Windows paths are checked on every platform.
+pub fn secret_env_path_reason(path: &Path) -> Option<&'static str> {
+    // A folder name that is not valid Unicode must not hide the file name after it.
+    let text = path.to_string_lossy();
+    let trimmed = text.trim_end_matches(['/', '\\']);
+    trimmed.rsplit(['/', '\\']).next().and_then(secret_env_reason)
+}
 
 static PATTERN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(
     r#"(?:^|[^\w/])@(?:(?P<simple>diff|staged)\b|(?P<kind>file|folder|git|url):(?P<value>(?:`[^`\n]+`|"[^"\n]+"|'[^'\n]+')(?::\d+(?:-\d+)?)?|\S+))"#).unwrap());
@@ -77,7 +109,13 @@ fn file_value(value: &str) -> (String, Option<usize>, Option<usize>) {
 fn resolve(workspace: &Path, target: &str, homes: &ProfileHomes) -> Result<PathBuf, String> {
     let expanded = match target.strip_prefix("~/") { Some(rest) => directories::BaseDirs::new().map(|d| d.home_dir().join(rest)).ok_or("no home directory")?, None => PathBuf::from(target) };
     let path = if expanded.is_absolute() { expanded } else { workspace.join(expanded) };
+    if let Some(reason) = secret_env_path_reason(&path) {
+        return Err(format!("refused: {reason}"));
+    }
     let resolved = path.canonicalize().map_err(|_| "not found".to_owned())?;
+    if let Some(reason) = secret_env_path_reason(&resolved) {
+        return Err(format!("refused: {reason}"));
+    }
     if homes.contains_migration_file(&resolved) || homes.contains_migration_file(&path) {
         return Err("refused: that path holds private backend migration data".into());
     }
@@ -587,6 +625,105 @@ mod tests {
         for cut in [page(&format!("{kept}é tail"), false), page(&format!("<p>{kept}&eacute; tail</p>"), true)] {
             let cut = cut.unwrap();
             assert!(cut.ends_with(&format!("tokens)\n{kept}\n… (truncated)")), "{}", &cut[cut.len() - 40..]);
+        }
+    }
+
+    #[test]
+    fn env_files_and_backup_copies_are_refused_with_a_reason_while_templates_stay_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().canonicalize().unwrap();
+        let homes = ProfileHomes::default();
+        let reference = |value: &str| Reference { raw: format!("@file:{value}"), kind: "file".into(), value: value.into() };
+        let secret = "API_KEY=tok-fixture-env-secret\n";
+
+        // Exact `.env` gives the `.env` message; `.envrc`, variants, and migration backups give the environment-secrets message.
+        for name in [".env", ".ENV"] {
+            assert_eq!(secret_env_reason(name), Some(".env files are blocked because they commonly contain secrets."), "{name}");
+        }
+        std::fs::write(workspace.join(".env"), secret).unwrap();
+        let err = expand_file(&reference(".env"), &workspace, true, &homes).unwrap_err();
+        assert_eq!(err, "refused: .env files are blocked because they commonly contain secrets.");
+
+        for name in [
+            ".envrc",
+            ".ENVRC",
+            ".env.local",
+            ".env.development",
+            ".env.production",
+            ".env.test",
+            ".env.staging",
+            ".env.bak",
+            ".ENV.BAK-20261214T122529Z",
+            ".env.bak-20261214T122529Z.1",
+            ".env.pre-docker-migrate.20261214-122529",
+            ".env.\u{017f}taging",
+        ] {
+            assert_eq!(
+                secret_env_reason(name),
+                Some("This file is blocked because it appears to contain environment secrets."),
+                "{name}"
+            );
+            std::fs::write(workspace.join(name), secret).unwrap();
+            let err = expand_file(&reference(name), &workspace, true, &homes).unwrap_err();
+            assert_eq!(err, "refused: This file is blocked because it appears to contain environment secrets.", "{name}");
+        }
+
+        // Documented templates and lookalikes stay readable.
+        for name in [".env.example", ".ENV.EXAMPLE", ".env.sample", ".env.template", ".env.dist", "env.bak", "notes.env.bak.md"] {
+            assert_eq!(secret_env_reason(name), None, "{name}");
+            std::fs::write(workspace.join(name), "API_KEY=placeholder\n").unwrap();
+            let content = expand_file(&reference(name), &workspace, true, &homes).unwrap();
+            assert!(content.contains("API_KEY=placeholder"), "{name}: {content}");
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let hidden = Path::new(std::ffi::OsStr::from_bytes(b"/repo/\xff/.env"));
+            assert!(secret_env_path_reason(hidden).is_some());
+        }
+
+        // Windows paths and trailing separators are classified by final component on every platform.
+        assert_eq!(
+            secret_env_path_reason(Path::new(r"C:\repo\.env")),
+            Some(".env files are blocked because they commonly contain secrets.")
+        );
+        assert_eq!(
+            secret_env_path_reason(Path::new(r"C:\repo\.env\")),
+            Some(".env files are blocked because they commonly contain secrets.")
+        );
+        assert_eq!(
+            secret_env_path_reason(Path::new("/repo/.env/")),
+            Some(".env files are blocked because they commonly contain secrets.")
+        );
+        assert_eq!(
+            secret_env_path_reason(Path::new(r"\\?\C:\repo\.env.bak-20261214T122529Z")),
+            Some("This file is blocked because it appears to contain environment secrets.")
+        );
+        assert_eq!(
+            secret_env_path_reason(Path::new(r"C:\repo\.env.pre-docker-migrate.20261214-122529")),
+            Some("This file is blocked because it appears to contain environment secrets.")
+        );
+        assert_eq!(secret_env_path_reason(Path::new(r"C:\repo\.env.example")), None);
+
+        // Even a missing `.env` backup path is refused by name before resolving on disk.
+        let missing_err = expand_file(&reference(".env.bak-missing"), &workspace, true, &homes).unwrap_err();
+        assert_eq!(missing_err, "refused: This file is blocked because it appears to contain environment secrets.");
+
+        // Symlinks pointing at `.env` or a backup copy are refused after canonicalization.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(workspace.join(".env"), workspace.join("alias-env.txt")).unwrap();
+            let err = expand_file(&reference("alias-env.txt"), &workspace, true, &homes).unwrap_err();
+            assert_eq!(err, "refused: .env files are blocked because they commonly contain secrets.");
+
+            std::os::unix::fs::symlink(
+                workspace.join(".env.bak-20261214T122529Z.1"),
+                workspace.join("alias-backup.txt"),
+            )
+            .unwrap();
+            let err = expand_file(&reference("alias-backup.txt"), &workspace, true, &homes).unwrap_err();
+            assert_eq!(err, "refused: This file is blocked because it appears to contain environment secrets.");
         }
     }
 }
