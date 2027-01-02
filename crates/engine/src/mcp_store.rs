@@ -429,7 +429,7 @@ fn check_missing_store_root(root: &Path) -> Result<()> {
 
 /// The raw store contents, or an empty list when no store file exists yet.
 /// Callers wanting the effective view (with migration) use the connector.
-fn open_store_file(root: &Path) -> Result<Option<fs::File>> {
+fn open_store_file(root: &Path) -> Result<Option<std::io::BufReader<fs::File>>> {
     let path = store_path(root);
     let Some(metadata) = optional_file_result(fs::symlink_metadata(&path))? else {
         check_missing_store_root(root)?;
@@ -451,7 +451,7 @@ fn open_store_file(root: &Path) -> Result<Option<fs::File>> {
     };
     #[cfg(not(unix))]
     let store_file = fs::File::open(&path)?;
-    Ok(Some(store_file))
+    Ok(Some(std::io::BufReader::new(store_file)))
 }
 
 /// The names recorded in an empty store file's tombstone: the servers
@@ -821,6 +821,30 @@ pub fn remove_corrupt(root: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_and_tombstone_reads_share_a_buffered_open() -> Result<()> {
+        use std::io::BufRead;
+
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let path = store_path(root);
+        let file = serde_json::json!({
+            "servers": [entry("demo", "https://example.com/")],
+            "padding": "界".repeat(8192),
+            "cleared_by": ["retired"]
+        });
+        fs::write(&path, serde_json::to_vec(&file)?)?;
+        let mut reader = open_store_file(root)?.unwrap();
+        assert!(reader.fill_buf()?.len() >= 4096);
+        drop(reader);
+        assert_eq!(read(root)?[0].name, "demo");
+        assert_eq!(tombstone_names(root)?, ["retired"]);
+        fs::write(path, b"{}{}")?;
+        assert!(read(root).is_err());
+        assert!(tombstone_names(root).is_err());
+        Ok(())
+    }
 
     fn entry(name: &str, url: &str) -> Server {
         Server {

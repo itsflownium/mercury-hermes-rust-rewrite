@@ -622,7 +622,6 @@ impl Shared {
                     owner.library.acknowledge_memory_deletion(id)?;
                 }
             }
-            let summaries = snapshot.authority_sessions();
             if !governed {
                 // Chats deleted before deletions were journaled have only their fence.
                 let unfinished = owner.memory.with_selected(|memory| memory.unfinished_removals());
@@ -634,19 +633,14 @@ impl Shared {
                     }
                 }
             }
-            Ok(summaries
-                .into_iter()
-                .filter(|summary| match Settings::read(&summary.directory) {
-                    Ok(settings) => {
-                        settings.memory_binding.is_some() || settings.governed_memory.is_some()
-                    }
-                    Err(_error) => {
-                        #[cfg(test)]
-                        eprintln!("Could not advance test memory capture: {_error:#}");
-                        false
-                    }
-                })
-                .collect::<Vec<_>>())
+            Ok(snapshot.authority_sessions_matching(|directory| match Settings::read(directory) {
+                Ok(settings) => settings.memory_binding.is_some() || settings.governed_memory.is_some(),
+                Err(_error) => {
+                    #[cfg(test)]
+                    eprintln!("Could not advance test memory capture: {_error:#}");
+                    false
+                }
+            }))
         })
         .await
         {

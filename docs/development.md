@@ -146,7 +146,9 @@ MERCURY_UPDATE_GATEWAY_REPORTS=1 cargo test --locked -p mercury-gateway-core --f
 git diff -- API_PARITY_REPORT.md FEATURE_PARITY.md
 ```
 
-The test checks a digest of the [pinned method names](../crates/gateway/src/gateway_inventory/pinned.rs) offline. To verify them against the [original OpenRPC file](https://github.com/NousResearch/hermes-agent/blob/a428f5344f777ccafe389c79d5b09384abef1437/apps/shared/src/gateway-contract.openrpc.json), set `MERCURY_OPENRPC` to the file's absolute path before running the check.
+The offline check verifies separate digests of the four sorted name lists in [both pins](../crates/gateway/src/gateway_inventory/pinned.rs). For an upstream comparison, set `MERCURY_OPENRPC_100` to the absolute path of the [1.0.0 contract](https://github.com/NousResearch/hermes-agent/blob/2e0157dd930767521e3f9ed1a7f61a7b59a0576d/apps/shared/src/gateway-contract.openrpc.json) and `MERCURY_OPENRPC` to the [1.1.2 contract](https://github.com/NousResearch/hermes-agent/blob/d8778557d325ba4ad5c7da02ec9717c7e7b72e66/apps/shared/src/gateway-contract.openrpc.json). Run the same inventory test. Review the differences for each list separately. Only the regular and canonical client methods count towards static matches.
+
+At release time, rerun the check for the tagged source and record the package digest, OS, architecture, role, client revision, enabled adapters, provider, observed discovery and recovery outcome in the [client checks](../API_PARITY_REPORT.md#versioned-gateway-support-matrix). Keep source-only comparisons separate from package and live runs. Link [performance results](https://github.com/itsflownium/mercury-hermes-rust-rewrite/issues/1033) for the same build when available.
 
 ## Cut a named release
 
@@ -182,6 +184,29 @@ The table predates the speech exception. On Windows x64 with rustc 1.100.0 and r
 A linker map from the same link attributes baseline bytes to archives. The largest archives at `d989ea7d` were `mercury_desktop` (39.7 MB), `mercury_gateway_core` (33.0 MB), `mercury_engine` (24.5 MB), `reliquary_owner_session` (13.4 MB), `herdr_core` (7.6 MB), `reliquary_runtime_gateway` (4.5 MB), `mercury_discord_plugin` (4.0 MB) and `songbird` (2.8 MB). Unwind data (`.pdata`, 5.7 MB) has no linker-map symbols and stays unattributed. Linker-map ranges approximate symbol ownership and folded aliases are attributed once.
 
 `Cargo.lock` contains tungstenite 0.26.2 (through vendored songbird 0.6.1), 0.29.0 (through axum 0.8.9) and 0.30.0. Their linked map attribution was about 165 KB total (0.08% of the executable), so deduplicating them is not material. Both pinning crates are already at their latest release; removing the extra versions would require patching axum and vendored songbird.
+
+## Measure memory capture summary copies
+
+Run `cargo test --locked -p mercury-library --lib authority_filter_preserves_roster_and_hidden_chats_in_catalog_order` to verify that filtering directories before summary construction retains catalog order and roster, hidden and archived chats. A test-only counter checks that excluding every directory copies no summary metadata. The manual `cargo test --locked -p mercury-library --lib compare_authority_summary_filtering -- --ignored --nocapture` alternates filtering before and after summary construction for 500 chats, with both all-included and all-excluded predicates. Those timings isolate in-memory catalog projection, excluding settings reads and full memory reconciliation.
+
+## Compare matched launcher variants
+
+Run [the launcher comparison](../scripts/measure-launcher-variants.py) from the repository root. It resolves the locked production and build dependency graphs for one target without compiling any variant. Add `--offline` when those dependencies are already cached.
+
+```sh
+python scripts/test_measure_launcher_variants.py
+python scripts/measure-launcher-variants.py --target aarch64-apple-darwin --output work/launcher-comparison.json
+```
+
+The `packaged` reference reads the same selection from the Linux, macOS and Windows package scripts. It recognizes `embedded-herdr` alone or with the opt-in OpenAI adapter. It rejects other combinations or a disagreement between platforms. All three matched variants use the same gateway and gateway-core features. Desktop disables the gateway defaults while the headless launcher enables them, so the matched Desktop variants explicitly enable `mercury-gateway/default`. The report lists remaining dependency and feature differences, including Desktop-only onboarding and portal billing. The graphs alone cannot establish a size saving or equivalent runtime behavior.
+
+At revision `27ab3ca9cb0a0d28a03c71d3eb87a9468c9c8554`, Rust 1.100.1 on `aarch64-apple-darwin` resolved 750 distinct package/version pairs for the packaged reference, 752 for matched terminal Desktop, 728 for matched Desktop and 566 for matched headless. Aligning gateway capabilities adds the optimization and PDF plugins and enables the kanban GitHub checks. Removing the terminal removes 24 pairs; removing Desktop removes another 162, including its onboarding and billing integrations. These are graph counts, not executable bytes or runtime savings. Both GPU and software rendering remain in the supported Desktop selection.
+
+The JSON contains exact build commands and `build_receipts` recording the revision, lockfile digest, Rust compiler, target, profile, features and profile/flag environment overrides. Build each variant sequentially using those commands, retaining its executable before another command replaces the same output name. Keep the release profile, target and toolchain unchanged. Use the existing platform staging layout, Python runtime, bridge and notices when preparing payloads; include shared components and additional downloads in the totals. This measurement does not introduce a headless installer or change the CLI distribution.
+
+For actual bytes, supply a JSON object with one entry for each variant. Each entry contains `build` copied from that variant's receipt, `executable` naming its stripped binary, `installed_tree` naming its complete staged payload, and `downloads` listing all distribution files. Paths may be relative to the repository root. Run the comparison again with `--artifacts work/launcher-artifacts.json`. It rejects missing variants, empty download lists, changed tracked sources and receipts that differ from the current comparison. It records executable/download bytes and SHA-256 digests, installed regular-file bytes and counts, and symlink counts. Receipts are operator declarations rather than authenticated binary provenance; verify the build logs when reviewing a result. Regular-file totals count logical file lengths, not filesystem allocation or symlink targets.
+
+Measure loaded libraries, idle memory, first response, cold/warm startup and client behavior separately using the existing Desktop journey and gateway checks. Keep renderer, hardware, profile, provider and workload fixed, and record the remaining UI integration differences before drawing a packaging recommendation. No renderer, accessibility, terminal capability or release default changes are made by this comparison.
 
 ## Measure Desktop startup and a streaming cancellation
 
@@ -277,6 +302,8 @@ Run the desktop with a disposable profile and a test provider. Follow [the first
 
 ## Publish and verify a package
 
+Windows staging keeps the Python and Visual C++ runtime DLLs beside `mercury-python-host.exe`. [The DLL inventory check](../scripts/deduplicate-windows-python.py) removes nested copies of `python3.dll`, `python313.dll`, `vcruntime140.dll` and `vcruntime140_1.dll` only when their bytes match the root copies; a mismatch or missing root copy stops packaging. It prints the removed files and installed bytes. The packaging probe then uses a PATH limited to Windows System32 to check the bundled prefix, native standard-library modules, subprocesses, spawned multiprocessing workers and offline installation of a local test wheel. Run `python scripts/test_deduplicate_windows_python.py` for the inventory fixtures. The installer already replaces the old `python` directory on upgrade. Before release, separately qualify the ZIP and installer on a clean Windows host and upgrade an older duplicated layout; record signed download sizes and installed bytes with the results.
+
 Check the Windows installer with `/LANG=zhHans` and `/LANG=zhHant` in a clean test environment. Verify shortcut and launch choices and the uninstall dialog. Untranslated installer diagnostics use the English defaults. On macOS, verify the localized microphone and speech permission prompts under both system languages. On Linux, check the launcher description. These follow operating system settings independently of the in-app picker.
 
 The [build instructions](../README.md#build-from-source) list the package scripts and version-tag behavior. Run the focused test and the applicable startup smoke before relying on a binary distribution. The workflow records package and smoke artifacts for each runner. Use a clean temporary profile when reproducing first-launch issues.
@@ -299,3 +326,7 @@ A signed macOS package with `NOTARY_KEY` set first runs [the notarization prefli
 ## Notes
 
 Use `cargo test --locked --workspace --features mercury-cliproxyapi-launcher/gateway --no-fail-fast` from the repo root after the setup in the README. The CLIProxyAPI launcher feature runs the gateway startup and local environment precedence tests. Live third-party service checks are described with the relevant adapter.
+
+## Measure gateway settings reads
+
+The gateway reads each chat's `gateway.json` afresh during memory reconciliation and session open. Run the focused settings tests with `cargo test --locked -p mercury-gateway-core --lib settings_read_tests`. For a same-process comparison of parsing a saved settings file directly and through the gateway's reader, run `cargo test --locked -p mercury-gateway-core --lib compare_settings_file_reads -- --ignored --nocapture`. The benchmark opens the same file 5,000 times per case, alternates the order and prints underlying read calls and elapsed time. Treat these as warm-cache settings measurements rather than complete gateway startup timings.

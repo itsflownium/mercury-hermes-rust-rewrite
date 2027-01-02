@@ -394,7 +394,7 @@ fn only_an_idle_interactive_session_follows_fresh_gateway_turns() {
     assert_eq!(chat.admission.as_deref(), Some("current"));
     chat.running = false;
     chat.admission = None;
-    chat.streamed = "previous".into();
+    chat.replace_streamed("previous".into());
     chat.segment = Some(2);
     backend.interactive = false;
     chat.follow_start(&next, &backend);
@@ -475,7 +475,7 @@ fn following_a_finished_snapshot_closes_the_last_reply() {
 fn completion_emits_only_the_unstreamed_suffix() {
     let (mut ui, backend) = bridge::pair("default".into(), None);
     let mut session = active();
-    session.streamed = "Hello".into();
+    session.replace_streamed("Hello".into());
     complete(
         &json!({"status":"complete","text":"Hello Mercury"}),
         &mut session,
@@ -593,7 +593,7 @@ fn pending_ui_respects_deny_only_offers_and_discards_unfenced_requests() {
 #[test]
 fn a_resume_after_a_gap_prints_the_reply_the_client_never_saw() {
     let mut chat = active();
-    chat.streamed = "Half a reply".into();
+    chat.replace_streamed("Half a reply".into());
     let snapshot = json!({"session_id":"chat-1","last_sequence":42,"replay_epoch":"epoch-2",
         "running":true,"execution_generation":3,"messages":[
             {"role":"user","text":"hello"},
@@ -613,7 +613,7 @@ fn a_resume_after_a_gap_prints_the_reply_the_client_never_saw() {
 #[test]
 fn a_turn_that_finished_during_a_gap_still_reports_its_text() {
     let mut chat = active();
-    chat.streamed = "Partial".into();
+    chat.replace_streamed("Partial".into());
     let snapshot = json!({
         "session_id":"chat-1","last_sequence":9,"replay_epoch":"epoch-1","running":false,
         "messages":[{"role":"assistant","text":"Partial answer."}]
@@ -632,7 +632,7 @@ fn replayed_chunks_are_not_printed_twice() {
     let (mut ui, backend) = bridge::pair("default".into(), None);
     let mut chat = active();
     chat.segment = Some(0);
-    chat.streamed = "Hello world".into();
+    chat.replace_streamed("Hello world".into());
     assert!(!delta(
         &json!({"segment":0,"offset":0,"text":"Hello world"}),
         &mut chat,
@@ -653,7 +653,7 @@ fn a_chunk_past_the_held_offset_asks_for_a_resync() {
     let (_ui, backend) = bridge::pair("default".into(), None);
     let mut chat = active();
     chat.segment = Some(0);
-    chat.streamed = "held".into();
+    chat.replace_streamed("held".into());
     assert!(delta(
         &json!({"segment":0,"offset":40,"text":"later"}),
         &mut chat,
@@ -669,6 +669,72 @@ fn stream_offsets_count_utf16_units_and_never_split_a_pair() {
     assert_eq!(utf16_skip("a\u{1f680}b", 1), Some(1));
     assert_eq!(utf16_skip("a\u{1f680}b", 2), None);
     assert_eq!(utf16_skip("a\u{1f680}b", 3), Some(5));
+}
+
+#[test]
+fn streamed_length_counts_only_new_utf16_units_through_replay_and_reset() {
+    let (mut ui, backend) = bridge::pair("default".into(), None);
+    let mut chat = active();
+    for text in ["hello", "🚀", "界", "e\u{301}"] {
+        let offset = chat.streamed_units;
+        assert!(!delta(
+            &json!({"segment":0,"offset":offset,"text":text}),
+            &mut chat,
+            &backend
+        ));
+        assert_eq!(chat.streamed_units, utf16_len(&chat.streamed));
+        assert_eq!(ui.events.try_recv().unwrap(), Event::Delta(text.into()));
+    }
+    let before = chat.streamed_units;
+    assert!(!delta(
+        &json!({"segment":0,"offset":0,"text":chat.streamed}),
+        &mut chat,
+        &backend
+    ));
+    assert_eq!(chat.streamed_units, before);
+    assert!(ui.events.try_recv().is_err());
+    chat.clear_streamed();
+    assert_eq!(chat.streamed_units, 0);
+    chat.replace_streamed("🚀界".into());
+    assert_eq!(chat.streamed_units, 3);
+}
+
+#[test]
+fn snapshots_and_new_segments_replace_the_cached_stream_length() {
+    let (_ui, backend) = bridge::pair("default".into(), None);
+    let mut chat = Session::snapshot(&json!({
+        "session_id":"chat-1","running":true,
+        "messages":[{"role":"assistant","text":"a🚀"}]
+    }))
+    .unwrap();
+    assert_eq!(chat.streamed_units, 3);
+    adopt_snapshot(
+        &mut chat,
+        &json!({
+            "running":true,"messages":[{"role":"assistant","text":"a🚀界"}]
+        }),
+    );
+    assert_eq!(chat.streamed_units, 4);
+    assert!(!delta(
+        &json!({"segment":0,"offset":4,"text":"!"}),
+        &mut chat,
+        &backend
+    ));
+    assert_eq!(chat.streamed_units, 5);
+    assert!(!delta(
+        &json!({"segment":1,"offset":0,"text":"🚀"}),
+        &mut chat,
+        &backend
+    ));
+    assert_eq!(chat.streamed_units, 2);
+    assert_eq!(chat.streamed, "🚀");
+    interim(
+        &json!({"segment":1,"already_streamed":true}),
+        &mut chat,
+        &backend,
+    );
+    assert_eq!(chat.streamed_units, 0);
+    assert!(chat.streamed.is_empty());
 }
 
 #[test]
@@ -692,7 +758,7 @@ fn routed_stream_only_resumes_the_matching_active_reply() {
     let mut routed = active();
     let snapshot = json!({"running":true});
     let (mut ui, backend) = bridge::pair("default".into(), None);
-    routed.streamed = "hello".into();
+    routed.replace_streamed("hello".into());
     assert!(!publish_routed_stream(
         &routed, "stale", &snapshot, &backend
     ));
@@ -716,7 +782,7 @@ fn routed_stream_only_resumes_the_matching_active_reply() {
     assert_eq!(ui.events.try_recv().unwrap(), Event::Delta("hello".into()));
     assert_eq!(ui.events.try_recv().unwrap(), Event::Requests(vec![]));
     assert_eq!(ui.events.try_recv().unwrap(), Event::Busy(true));
-    routed.streamed.clear();
+    routed.clear_streamed();
     assert!(publish_routed_stream(
         &routed, "current", &snapshot, &backend
     ));

@@ -23,9 +23,15 @@ pub struct Status{pub installed:BTreeSet<String>,pub disabled:BTreeSet<String>}
 fn read(root:&Path)->Result<Store>{
     let path=root.join("desktop-skills.json");
     match fs::symlink_metadata(&path){
-        Ok(meta)=>{ensure!(meta.is_file()&&meta.len()<32_000_000,"Invalid skill library");Ok(serde_json::from_reader(fs::File::open(path)?)?)}
+        Ok(meta)=>{
+            ensure!(meta.is_file()&&meta.len()<32_000_000,"Invalid skill library");
+            read_store(fs::File::open(path)?)
+        }
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(Store::default()),Err(e)=>Err(e.into())
     }
+}
+fn read_store(input: impl std::io::Read) -> Result<Store> {
+    Ok(serde_json::from_reader(std::io::BufReader::new(input))?)
 }
 const BUILTIN_PREFIX: &str = "NousResearch/hermes-agent/skills/";
 /// Whether Mercury ships this document as a default skill.
@@ -393,6 +399,35 @@ pub(crate) fn merge(root:&Path,name:&str,args:&Value,local:Result<Value>)->Resul
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn installed_store_reads_documents_in_blocks_without_caching_revisions() -> Result<()> {
+        struct Counted<'a>(&'a [u8], usize);
+        impl std::io::Read for Counted<'_> {
+            fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+                self.1 += 1;
+                self.0.read(bytes)
+            }
+        }
+
+        let mut store = Store::default();
+        store.installed.insert("local/demo".into(), "界".repeat(32_768));
+        store.disabled.insert("local/demo".into());
+        let bytes = serde_json::to_vec(&store)?;
+        let mut input = Counted(&bytes, 0);
+        assert!(read_store(&mut input)? == store);
+        assert!(input.1 <= bytes.len().div_ceil(4096) + 1);
+
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("desktop-skills.json");
+        fs::write(&path, &bytes)?;
+        assert!(read(root.path())? == store);
+        fs::write(&path, b"{}")?;
+        assert!(read(root.path())? == Store::default());
+        fs::write(&path, b"{}{}")?;
+        assert!(read(root.path()).is_err());
+        Ok(())
+    }
+
     #[test]
     fn catalog_decodes_and_maps_install_sources(){
         let all=entries();
