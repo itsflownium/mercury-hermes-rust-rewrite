@@ -48,7 +48,7 @@ async fn capture_local_model() {
     let mut renderer = <iced::Renderer as Headless>::new(appearance::UI_FONT, 16.into(), None).await.unwrap();
     for dark in [false, true] {
         app.dark = dark;
-        for (name, state) in local_model::samples() {
+        for (name, state) in settings::local_model::samples() {
             app.local_model = state;
             shoot(&app, &mut renderer, &format!("local-model-{name}{}", if dark { "-dark" } else { "" })).await;
         }

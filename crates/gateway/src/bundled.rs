@@ -17,7 +17,7 @@ pub fn register_model_providers() -> anyhow::Result<()> {
     mercury_claude_api_plugin::register()
 }
 
-#[cfg(any(feature = "document", feature = "image-generation"))]
+#[cfg(any(feature = "document", feature = "image-generation", feature = "turbofit"))]
 mod media_plugins;
 
 pub struct Gateway;
@@ -245,13 +245,7 @@ pub mod owner {
 
     pub async fn serve(args: impl IntoIterator<Item = String>) -> anyhow::Result<()> {
         #[cfg(feature = "turbofit")]
-        let args = {
-            let mut args = args.into_iter().peekable();
-            if args.next_if_eq("turbofit").is_some() {
-                return mercury_turbofit_plugin::cli::run(args).await;
-            }
-            args
-        };
+        let Some(args) = super::media_plugins::take_turbofit(args).await? else { return Ok(()) };
         super::register_model_providers()?;
         #[cfg(feature = "openai-server")]
         let mut args = args.into_iter().peekable();

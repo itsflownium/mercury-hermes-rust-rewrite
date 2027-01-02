@@ -43,7 +43,7 @@ pub(super) enum Action {
     Select(String, Option<String>),
     CliproxyApi(cliproxyapi::Action),
     #[cfg(feature = "turbofit")]
-    Local(super::local_model::Action),
+    Local(settings::local_model::Action),
     Fallback(fallbacks::Action),
     Preset(Preset),
     Name(String),
@@ -1262,7 +1262,7 @@ impl Mercury {
                 cliproxyapi::update(self, action);
             }
             #[cfg(feature = "turbofit")]
-            Action::Local(action) => return super::local_model::update(self, action),
+            Action::Local(action) => return settings::local_model::update(self, action),
             Action::Fallback(action) if !self.running => fallbacks::update(self, action),
             Action::Preset(preset) if !self.running => {
                 self.settings_view = preset.page();
