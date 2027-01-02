@@ -181,7 +181,7 @@ impl Attachment {
         let file = fs::File::open(selected).context("Could not read the selected file")?;
         let meta = file.metadata()?;
         ensure!(
-            meta.is_file() && meta.len() <= MAX_ATTACHMENT_BYTES,
+            meta.is_file(),
             "Attachments must be regular files of 4 MiB or smaller"
         );
         let name = selected
@@ -196,7 +196,7 @@ impl Attachment {
         let data = read_attachment_bytes(file)?;
         ensure!(
             data.len() as u64 <= MAX_ATTACHMENT_BYTES,
-            "Attachment grew past 4 MiB while reading"
+            "Attachments must be regular files of 4 MiB or smaller"
         );
         Ok((name, data))
     }
@@ -315,20 +315,22 @@ impl Attachment {
             self.digest.len() == 64 && self.digest.bytes().all(|b| b.is_ascii_hexdigit()),
             "Invalid attachment reference"
         );
-        let path = blob_dir(session)?.join(&self.digest);
-        let meta = fs::symlink_metadata(&path).context("An attached file snapshot is missing")?;
         ensure!(
-            meta.file_type().is_file()
-                && meta.len() <= MAX_ATTACHMENT_BYTES
-                && meta.len() == self.bytes as u64,
+            self.bytes as u64 <= MAX_ATTACHMENT_BYTES,
             "Invalid attachment snapshot"
         );
-        let data = read_attachment_bytes(fs::File::open(&path)?)?;
-        ensure!(
-            hash(&data) == self.digest && identify(&data)? == self.media_type,
-            "The saved attachment has changed"
-        );
-        Ok(data)
+        let path = blob_dir(session)?.join(&self.digest);
+        let meta = fs::symlink_metadata(&path).context("An attached file snapshot is missing")?;
+        ensure!(meta.file_type().is_file(), "Invalid attachment snapshot");
+        // Verify length and digest from the bounded stream rather than `meta.len()` (`st_size`),
+        // which FUSE layers such as gocryptfs can report as a stale ciphertext size.
+        read_verified_stream(
+            fs::File::open(&path)?,
+            self.bytes,
+            &self.digest,
+            &self.media_type,
+            identify,
+        )
     }
     pub fn snapshot_path(&self, session: &Path) -> Result<PathBuf> {
         self.validate_snapshot(session)?;
@@ -401,17 +403,39 @@ pub(crate) fn omit_audio(messages: &mut [Value], reason: &str) {
     }
 }
 
-fn read_attachment_bytes(file: impl Read) -> std::io::Result<Vec<u8>> {
+fn read_bounded_bytes(file: impl Read, limit: u64) -> std::io::Result<Vec<u8>> {
     let mut data = Vec::new();
-    file.take(ATTACHMENT_READ_LIMIT).read_to_end(&mut data)?;
+    file.take(limit).read_to_end(&mut data)?;
+    Ok(data)
+}
+
+fn read_attachment_bytes(file: impl Read) -> std::io::Result<Vec<u8>> {
+    read_bounded_bytes(file, ATTACHMENT_READ_LIMIT)
+}
+
+fn read_verified_stream(
+    reader: impl Read,
+    expected_bytes: usize,
+    expected_digest: &str,
+    expected_media_type: &str,
+    identify: fn(&[u8]) -> Result<&'static str>,
+) -> Result<Vec<u8>> {
+    let data = read_bounded_bytes(reader, expected_bytes as u64 + 1)?;
+    ensure!(data.len() == expected_bytes, "Invalid attachment snapshot");
+    ensure!(
+        hash(&data) == expected_digest && identify(&data)? == expected_media_type,
+        "The saved attachment has changed"
+    );
     Ok(data)
 }
 
 /// Whether a saved snapshot is a regular file holding exactly the content its name is the hash of.
 fn intact(path: &Path, key: &str) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else { return false };
-    meta.file_type().is_file() && meta.len() <= MAX_ATTACHMENT_BYTES
-        && fs::File::open(path).and_then(read_attachment_bytes).is_ok_and(|data| hash(&data) == key)
+    meta.file_type().is_file()
+        && fs::File::open(path)
+            .and_then(read_attachment_bytes)
+            .is_ok_and(|data| data.len() as u64 <= MAX_ATTACHMENT_BYTES && hash(&data) == key)
 }
 
 pub(crate) fn anthropic_user_content(content: &Value) -> Result<Vec<Value>> {
@@ -713,5 +737,46 @@ mod tests {
         assert!(Attachment::validate_set(&[large.clone(), large, small.clone()]).is_err());
         assert!(Attachment::validate_set(&vec![small.clone(); MAX_ATTACHMENTS]).is_ok());
         assert!(Attachment::validate_set(&vec![small; MAX_ATTACHMENTS + 1]).is_err());
+    }
+
+    #[test]
+    fn verified_attachment_reads_bound_stream_bytes_without_trusting_stat_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = b"hello world";
+        let digest = hash(original);
+        let saved = Attachment::capture_bytes(dir.path(), "note.txt".into(), original).unwrap();
+        let snapshot = saved.snapshot_path(dir.path()).unwrap();
+        assert_eq!(saved.data(dir.path()).unwrap(), original);
+        assert!(intact(&snapshot, &digest));
+
+        // Stream verification rejects truncated, appended (even infinite), and rewritten bytes.
+        let trunc = read_verified_stream(&original[..5], original.len(), &digest, "text/plain", media_type).unwrap_err();
+        assert_eq!(trunc.to_string(), "Invalid attachment snapshot");
+        let grown = read_verified_stream(std::io::repeat(b'a'), original.len(), &digest, "text/plain", media_type).unwrap_err();
+        assert_eq!(grown.to_string(), "Invalid attachment snapshot");
+        let rewritten = read_verified_stream(&b"hello worl!"[..], original.len(), &digest, "text/plain", media_type).unwrap_err();
+        assert_eq!(rewritten.to_string(), "The saved attachment has changed");
+
+        // On-disk truncation, append, and oversize metadata are refused.
+        let oversized_ref = Attachment { bytes: MAX_ATTACHMENT_BYTES as usize + 1, ..saved.clone() };
+        assert_eq!(oversized_ref.data(dir.path()).unwrap_err().to_string(), "Invalid attachment snapshot");
+
+        fs::write(&snapshot, b"hello world!").unwrap();
+        assert_eq!(saved.data(dir.path()).unwrap_err().to_string(), "Invalid attachment snapshot");
+        assert!(!intact(&snapshot, &digest));
+
+        fs::write(&snapshot, b"hello worl!").unwrap();
+        assert_eq!(saved.data(dir.path()).unwrap_err().to_string(), "The saved attachment has changed");
+        assert!(!intact(&snapshot, &digest));
+
+        // An oversized file is rejected from its read bytes with the standard 4 MiB message.
+        let huge = dir.path().join("huge.txt");
+        let huge_bytes = vec![b'a'; MAX_ATTACHMENT_BYTES as usize + 1];
+        fs::write(&huge, &huge_bytes).unwrap();
+        assert_eq!(
+            Attachment::read_selected(&huge).unwrap_err().to_string(),
+            "Attachments must be regular files of 4 MiB or smaller"
+        );
+        assert!(!intact(&huge, &hash(&huge_bytes)));
     }
 }
