@@ -5,7 +5,8 @@
 //! `{ "kind": "plugin", "name": ... }` or `{ "kind": "source",
 //! "repository": ..., "commit": ... }`; an omitted commit revokes the source.
 use super::{
-    CatalogEntry, Installed, installed, python_packages, read_package, wait_for_installation,
+    CatalogEntry, InstallationLock, Installed, installed, python_packages, read_package,
+    wait_for_installation,
 };
 use anyhow::{Context, Result, bail, ensure};
 use ring::digest::{Context as Digest, SHA256};
@@ -410,20 +411,69 @@ impl PluginPolicy {
         source: &PluginSource,
         requirements: &[String],
     ) -> Result<()> {
-        let policy = self.normalized()?;
-        policy.check_source(name, source)?;
         ensure!(
-            requirements.is_empty()
-                || policy.dependency_approvals.iter().any(|a| a.name == name
-                    && a.source == *source
-                    && a.requirements == requirements),
-            "Plugin dependencies require approval for this exact source and requirements"
+            self.missing_approval(name, source, requirements)?.is_none(),
+            UNAPPROVED_DEPENDENCIES
         );
         Ok(())
     }
+
+    /// The exact entry the profile owner would have to add for this candidate.
+    /// A revoked plugin or source is refused, never offered for approval.
+    pub(super) fn missing_approval(
+        &self,
+        name: &str,
+        source: &PluginSource,
+        requirements: &[String],
+    ) -> Result<Option<DependencyApproval>> {
+        let policy = self.normalized()?;
+        policy.check_source(name, source)?;
+        let needed = DependencyApproval {
+            name: name.to_owned(),
+            source: source.clone(),
+            requirements: requirements.to_vec(),
+        };
+        let approved = requirements.is_empty() || policy.dependency_approvals.contains(&needed);
+        Ok((!approved).then_some(needed))
+    }
+}
+
+pub(super) const UNAPPROVED_DEPENDENCIES: &str =
+    "Plugin dependencies require approval for this exact source and requirements";
+
+/// Add one entry the profile owner approved. The saved policy is read again under the
+/// installation lock. One that cannot be read or is invalid stays as it is.
+pub(super) fn save_approval(root: &Path, approval: &DependencyApproval) -> Result<()> {
+    let _lock = lock_policy(root)?;
+    let linked = fs::symlink_metadata(root.join("plugins/policy.json"))
+        .is_ok_and(|meta| meta.file_type().is_symlink());
+    ensure!(
+        !linked,
+        "plugins/policy.json is a link. Add the approval to the file it points to"
+    );
+    let mut policy = PluginPolicy::read(root)
+        .context("The approval was not saved. Correct plugins/policy.json, then try again")?;
+    let DependencyApproval {
+        name,
+        source,
+        requirements,
+    } = approval;
+    if policy
+        .missing_approval(name, source, requirements)?
+        .is_none()
+    {
+        return Ok(());
+    }
+    policy.dependency_approvals.push(approval.clone());
+    replace_policy(root, &policy)
 }
 pub fn write_policy(root: &Path, policy: &PluginPolicy) -> Result<()> {
     let policy = policy.normalized()?;
+    let _lock = lock_policy(root)?;
+    replace_policy(root, &policy)
+}
+
+fn lock_policy(root: &Path) -> Result<InstallationLock> {
     // The installation lock lives in this directory, including on the
     // first policy write. Never recreate a missing profile.
     if let Err(error) = fs::create_dir(root.join("plugins"))
@@ -431,9 +481,12 @@ pub fn write_policy(root: &Path, policy: &PluginPolicy) -> Result<()> {
     {
         return Err(error.into());
     }
-    let _lock = wait_for_installation(root)?;
+    wait_for_installation(root)
+}
+
+fn replace_policy(root: &Path, policy: &PluginPolicy) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(root.join("plugins"))?;
-    serde_json::to_writer_pretty(&mut file, &policy)?;
+    serde_json::to_writer_pretty(&mut file, policy)?;
     file.flush()?;
     file.as_file().sync_all()?;
     file.persist(root.join("plugins/policy.json"))?;

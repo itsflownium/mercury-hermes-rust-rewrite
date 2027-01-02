@@ -12,7 +12,7 @@
 //! the upstream PluginManager.
 use crate::environment::Inherit;
 use crate::mcp::{Mcp, Stdio};
-use crate::profile_home::ProfileTarget;
+use crate::profile_home::{ProfileTarget, ProfileWrite};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +28,8 @@ mod desktop;
 mod profile_tests;
 #[cfg(test)]
 mod provenance_tests;
+#[cfg(test)]
+mod approval_tests;
 pub use provenance::{
     DependencyApproval, PluginPolicy, PluginProvenance, PluginSource, ProvenanceState,
     ProvenanceStatus, Revocation, ToolApproval, provenance_status, write_policy,
@@ -261,16 +263,74 @@ impl ReviewedCatalogPlugin {
     /// When omitted, keep the previous activation or enable a new plugin.
     pub fn install_with_enabled(&self, target: &(impl ProfileTarget + ?Sized), enabled: Option<bool>) -> Result<Installed> {
         let write = target.lock_for_write()?;
-        let home = write.root.canonicalize().context("The plugin profile no longer exists")?;
-        ensure!(home == self.profile && write.identity == self.identity.as_deref(), "This plugin was reviewed for a different profile");
-        let _profiles = lock_profile_plugin_install(&home)?;
+        let _profiles = lock_profile_plugin_install(&self.reviewed_home(&write)?)?;
         drop(write);
         install_checkout_with_enabled(target, &self.entry, self.checkout.path(), None, enabled, install_python_dependencies)
+    }
+
+    fn reviewed_home(&self, write: &ProfileWrite<'_>) -> Result<PathBuf> {
+        let home = write.root.canonicalize().context("The plugin profile no longer exists")?;
+        ensure!(home == self.profile && write.identity == self.identity.as_deref(), "This plugin was reviewed for a different profile");
+        Ok(home)
+    }
+}
+
+/// A reviewed package whose Python requirements the profile owner has not approved.
+/// It cannot be installed: only [`PendingApproval::approve`] gives the installable review.
+#[derive(Debug)]
+pub struct PendingApproval {
+    reviewed: ReviewedCatalogPlugin,
+    approval: DependencyApproval,
+}
+
+impl PendingApproval {
+    /// The exact policy entry to show the owner, and the only one `approve` saves.
+    pub fn approval(&self) -> &DependencyApproval { &self.approval }
+
+    /// Save the entry the owner was shown. Call this only for the owner's own action in a local
+    /// window. No tool, plugin, gateway method or unattended update may reach it.
+    pub fn approve(&self, target: &(impl ProfileTarget + ?Sized)) -> Result<&ReviewedCatalogPlugin> {
+        let write = target.lock_for_write()?;
+        self.reviewed.reviewed_home(&write)?;
+        ensure!(
+            read_package(self.reviewed.checkout.path())?.python_dependencies == self.approval.requirements,
+            "The plugin's Python packages changed after the review. Review it again before approving"
+        );
+        provenance::save_approval(write.root, &self.approval)?;
+        Ok(&self.reviewed)
+    }
+}
+
+/// What the profile owner can do with a reviewed catalog pin.
+#[derive(Debug)]
+pub enum CatalogReview {
+    Ready(ReviewedCatalogPlugin),
+    NeedsApproval(PendingApproval),
+}
+
+impl CatalogReview {
+    pub fn unavailable_desktop_areas(&self) -> Option<&str> {
+        let (Self::Ready(reviewed) | Self::NeedsApproval(PendingApproval { reviewed, .. })) = self;
+        reviewed.unavailable_desktop_areas.as_deref()
+    }
+
+    fn approved(self) -> Result<ReviewedCatalogPlugin> {
+        match self {
+            Self::Ready(reviewed) => Ok(reviewed),
+            Self::NeedsApproval(_) => bail!(provenance::UNAPPROVED_DEPENDENCIES),
+        }
     }
 }
 
 /// Inspect the exact catalog pin without installing dependencies or publishing a plugin.
+/// A package whose Python requirements lack approval is refused.
 pub fn review_catalog_plugin(target: &(impl ProfileTarget + ?Sized), entry: &CatalogEntry) -> Result<ReviewedCatalogPlugin> {
+    review_catalog_plugin_for_owner(target, entry)?.approved()
+}
+
+/// Like [`review_catalog_plugin`], and keep a package that needs approval so the profile owner's
+/// local window can show what it asks for.
+pub fn review_catalog_plugin_for_owner(target: &(impl ProfileTarget + ?Sized), entry: &CatalogEntry) -> Result<CatalogReview> {
     ensure!(valid_name(&entry.name), "That plugin name is not valid");
     let pin = PluginSource::from_catalog(entry)?;
     let write = target.lock_for_write()?;
@@ -284,15 +344,26 @@ pub fn review_catalog_plugin(target: &(impl ProfileTarget + ?Sized), entry: &Cat
     review_catalog_checkout(profile, identity, entry.clone(), &source)
 }
 
-fn review_catalog_checkout(profile: PathBuf, identity: Option<String>, entry: CatalogEntry, source: &Path) -> Result<ReviewedCatalogPlugin> {
+/// Review a local folder as if it were the pinned checkout. Engine and desktop tests have no Git server.
+#[cfg(any(test, feature = "test-support"))]
+pub fn review_local_fixture(target: &(impl ProfileTarget + ?Sized), entry: &CatalogEntry, source: &Path) -> Result<CatalogReview> {
+    let write = target.lock_for_write()?;
+    review_catalog_checkout(write.root.canonicalize()?, write.identity.map(str::to_owned), entry.clone(), source)
+}
+
+fn review_catalog_checkout(profile: PathBuf, identity: Option<String>, entry: CatalogEntry, source: &Path) -> Result<CatalogReview> {
     let checkout = stage_tree(source, &std::env::temp_dir())?;
     let package = read_package(checkout.path())?;
     let pin = PluginSource::from_catalog(&entry)?;
-    PluginPolicy::read(&profile)?.check_candidate(&entry.name, &pin, &package.python_dependencies)?;
+    let missing = PluginPolicy::read(&profile)?.missing_approval(&entry.name, &pin, &package.python_dependencies)?;
     let unavailable_desktop_areas = desktop::parts(checkout.path()).and_then(|parts| {
         (!parts.unsupported.is_empty()).then(|| parts.unsupported.into_iter().collect::<Vec<_>>().join(", "))
     });
-    Ok(ReviewedCatalogPlugin { profile, identity, entry, checkout, unavailable_desktop_areas })
+    let reviewed = ReviewedCatalogPlugin { profile, identity, entry, checkout, unavailable_desktop_areas };
+    Ok(match missing {
+        None => CatalogReview::Ready(reviewed),
+        Some(approval) => CatalogReview::NeedsApproval(PendingApproval { reviewed, approval }),
+    })
 }
 
 fn checked_catalog_source(staging: &Path, entry: &CatalogEntry, pin: &PluginSource) -> Result<PathBuf> {

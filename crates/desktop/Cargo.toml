@@ -77,6 +77,7 @@ mutants = "0.0.3"
 # Exercise optional integrations in tests and mutation checks.
 mercury-desktop = { path = ".", default-features = false, features = ["warlock", "video-frames", "pdf-pages", "prompt-history", "moa"] }
 mercury-cliproxyapi-plugin = { path = "../providers/cliproxyapi" }
+mercury-engine = { path = "../engine", features = ["test-support"] }
 iced_core = "0.14"
 iced_runtime = "0.14"
 iced_tiny_skia = "0.14"

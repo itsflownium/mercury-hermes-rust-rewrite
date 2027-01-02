@@ -62,6 +62,7 @@ fn a_review_cannot_be_published_even_by_the_new_owner_of_the_same_name() {
         pin,
         &source,
     )
+    .and_then(CatalogReview::approved)
     .unwrap();
     profile.replace();
     let next = NamedProfile::open(dir.path());

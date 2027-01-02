@@ -5,7 +5,7 @@
 use crate::i18n::tr;
 use super::{Mercury, Message, ui};
 use crate::appearance::text;
-use mercury_engine::{connector, skill_catalog::{self, Entry}, tools, settings::ProfileSettings};
+use mercury_engine::{connector, plugins::CatalogReview, skill_catalog::{self, Entry}, tools, settings::ProfileSettings};
 use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Task,
     widget::{Space, button, column, container, image, pick_list, row, rule, stack, text_input, toggler}};
 use serde_json::{Value, json};
@@ -43,8 +43,8 @@ pub(super) enum Action {
     WarlockManual,
     /// Open the review of a catalog row before installing or updating it.
     PluginReview(String), PluginReviewCancel, PluginCheckCompatibility,
-    PluginCompatibilityChecked(uuid::Uuid, Result<std::sync::Arc<mercury_engine::plugins::ReviewedCatalogPlugin>, String>),
-    PluginConfirm(uuid::Uuid),
+    PluginCompatibilityChecked(uuid::Uuid, Result<std::sync::Arc<CatalogReview>, String>),
+    PluginConfirm(uuid::Uuid), PluginApprove(uuid::Uuid),
     PluginInstalled(String, Result<String, String>), PluginEnable(String, bool), PluginRemove(String), PluginsInstalledOnly(bool),
     PluginsCheck, PluginsChecked(Result<mercury_engine::plugins::updates::Status, String>),
     LaunchPluginsChecked(Result<mercury_engine::plugins::updates::Status, String>),
@@ -331,7 +331,7 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
             let id = review.id;
             let entry = review.plugin.entry.clone();
             return Task::perform(async move {
-                tokio::task::spawn_blocking(move || mercury_engine::plugins::review_catalog_plugin(&profile, &entry)
+                tokio::task::spawn_blocking(move || mercury_engine::plugins::review_catalog_plugin_for_owner(&profile, &entry)
                     .map(std::sync::Arc::new).map_err(|error| format!("{error:#}")))
                     .await.unwrap_or_else(|error| Err(error.to_string()))
             }, move |result| pressed(Action::PluginCompatibilityChecked(id, result)));
@@ -343,38 +343,8 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
                 review.check = Compatibility::Checked(result);
             }
         }
-        Action::PluginConfirm(id) => {
-            let (Some(profile), Some(review)) = (app.library.clone(), state.plugin_review.as_ref().filter(|review| review.id == id))
-                else { return Task::none() };
-            let name = review.plugin.name.clone();
-            if state.plugin_busy.contains(&name) { return Task::none(); }
-            // A refresh can change the source, revision or disclosure of the reviewed item.
-            state.plugin_catalog = mercury_engine::plugins::updates::catalog(profile.root());
-            let plugin = match recheck(&state.plugin_catalog, &review.plugin) {
-                Recheck::Reviewed(plugin) => plugin,
-                Recheck::Moved(plugin) => {
-                    state.plugin_review = Some(PluginReview::new(plugin.clone()));
-                    state.error = None;
-                    state.notice = Some(crate::tr_format!("The catalog changed {} while you were reviewing it. Review the current entry before installing.", "审阅期间，目录中的 {} 已更改。请在安装前查看最新内容。", "審閱期間，目錄中的 {} 已更改。請在安裝前查看最新內容。", display(plugin)));
-                    return Task::none();
-                }
-                Recheck::Withdrawn => {
-                    state.plugin_review = None;
-                    state.notice = None;
-                    state.error = Some(crate::tr_format!("{name} is no longer offered by the plugin catalog, so nothing was installed.", "插件目录已不再提供 {name}，未安装任何内容。", "外掛程式目錄已不再提供 {name}，未安裝任何內容。"));
-                    return Task::none();
-                }
-            };
-            let Compatibility::Checked(Ok(prepared)) = &review.check else { return Task::none() };
-            let prepared = prepared.clone();
-            state.plugin_review = None;
-            state.plugin_busy.insert(name.clone());
-            state.error = None; state.notice = Some(crate::tr_format!("Installing {}…", "正在安装 {}…", "正在安裝 {}…", display(plugin)));
-            return Task::perform(async move {
-                tokio::task::spawn_blocking(move || prepared.install(&profile).map(|p| install_notice(&p))
-                    .map_err(|e| format!("{e:#}"))).await.unwrap_or_else(|e| Err(e.to_string()))
-            }, move |result| pressed(Action::PluginInstalled(name.clone(), result)));
-        }
+        Action::PluginConfirm(id) => return confirm_plugin(app, id, false),
+        Action::PluginApprove(id) => return confirm_plugin(app, id, true),
         Action::PluginInstalled(name, result) => {
             state.plugin_busy.remove(&name);
             let succeeded=result.is_ok();
@@ -777,7 +747,7 @@ impl PluginReview {
 enum Compatibility {
     Unchecked,
     Checking,
-    Checked(Result<std::sync::Arc<mercury_engine::plugins::ReviewedCatalogPlugin>, String>),
+    Checked(Result<std::sync::Arc<CatalogReview>, String>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -814,11 +784,19 @@ fn plugin_review<'a>(app: &'a Mercury, review: &'a PluginReview) -> Element<'a, 
             button(text(tr("Check again")).size(12)).on_press(pressed(Action::PluginCheckCompatibility))
         }
         Compatibility::Checked(Ok(prepared)) => {
-            if let Some(areas) = &prepared.unavailable_desktop_areas {
+            if let Some(areas) = prepared.unavailable_desktop_areas() {
                 body = body.push(text(crate::tr_format!("Unavailable in Mercury: {areas}", "Mercury 不支持：{areas}", "Mercury 不支援：{areas}")).size(12));
             }
-            button(text(review_install_label(&app.capabilities, plugin)).size(12))
-                .on_press(pressed(Action::PluginConfirm(review.id)))
+            let update = app.capabilities.plugins_installed.iter().any(|installed| installed.name == plugin.name);
+            match &**prepared {
+                CatalogReview::Ready(_) => button(text(review_install_label(&app.capabilities, plugin)).size(12))
+                    .on_press(pressed(Action::PluginConfirm(review.id))),
+                CatalogReview::NeedsApproval(pending) => {
+                    body = body.push(approval_list(pending.approval(), p));
+                    button(text(if update { tr("Approve and update") } else { tr("Approve and install") }).size(12))
+                        .on_press(pressed(Action::PluginApprove(review.id)))
+                }
+            }
         }
     };
     body = body.push(row![
@@ -827,6 +805,85 @@ fn plugin_review<'a>(app: &'a Mercury, review: &'a PluginReview) -> Element<'a, 
         button(text(tr("Cancel")).size(12)).padding([5, 10]).style(ui::quiet_button).on_press(pressed(Action::PluginReviewCancel)),
     ].spacing(8).align_y(Alignment::Center));
     container(body).padding(14).width(Fill).style(move |_| ui::panel(p.card, 8.0, Some(p.border))).into()
+}
+
+/// Repository text as the policy stores it. A character that could hide, reorder or imitate
+/// another one is written as its code.
+fn exact(value: &str) -> String {
+    let mut shown = String::with_capacity(value.len());
+    for character in value.chars() {
+        if character == ' ' || character.is_ascii_graphic() {
+            shown.push(character);
+        } else {
+            shown.extend(character.escape_unicode());
+        }
+    }
+    shown
+}
+
+/// The whole policy entry. Long lines wrap, so no part of a requirement is cut off.
+fn approval_list<'a>(approval: &mercury_engine::plugins::DependencyApproval, p: ui::Palette) -> Element<'a, Message> {
+    let source = &approval.source;
+    let folder = if source.subdir.is_empty() { tr("Repository root").to_owned() } else { exact(&source.subdir) };
+    let mut list = column![
+        text(crate::tr_format!("Plugin: {}", "插件：{}", "外掛程式：{}", exact(&approval.name))).size(12),
+        text(crate::tr_format!("Repository: {}", "仓库：{}", "存放庫：{}", exact(&source.repository))).size(12).wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        text(crate::tr_format!("Commit: {}", "提交：{}", "提交：{}", exact(&source.commit))).size(12),
+        text(crate::tr_format!("Folder: {folder}", "文件夹：{folder}", "資料夾：{folder}")).size(12).wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        text(tr("Packages:")).size(12),
+    ].spacing(4);
+    for requirement in &approval.requirements {
+        list = list.push(text(exact(requirement)).size(13).font(iced::Font::MONOSPACE).wrapping(iced::widget::text::Wrapping::WordOrGlyph));
+    }
+    column![
+        text(tr("Python packages to approve")).size(14).font(ui::medium()),
+        text(tr("Mercury will download these packages, and any other packages they need, and install them for this plugin. They can run code on this computer with your account. Your approval covers only this revision and this exact list.")).size(12),
+        container(list).padding(12).width(Fill).style(move |_| ui::panel(p.secondary, 8.0, Some(p.border))),
+    ].spacing(8).into()
+}
+
+/// Install the pin on screen. `approve` is the owner's click on the button under the package list;
+/// a review that still needs approval ignores the plain install action.
+fn confirm_plugin(app: &mut Mercury, id: uuid::Uuid, approve: bool) -> Task<Message> {
+    let state = &mut app.capabilities;
+    let (Some(profile), Some(review)) = (app.library.clone(), state.plugin_review.as_ref().filter(|review| review.id == id))
+        else { return Task::none() };
+    let name = review.plugin.name.clone();
+    if state.plugin_busy.contains(&name) { return Task::none(); }
+    // A refresh can change the source, revision or disclosure of the reviewed item.
+    state.plugin_catalog = mercury_engine::plugins::updates::catalog(profile.root());
+    let plugin = match recheck(&state.plugin_catalog, &review.plugin) {
+        Recheck::Reviewed(plugin) => plugin,
+        Recheck::Moved(plugin) => {
+            state.plugin_review = Some(PluginReview::new(plugin.clone()));
+            state.error = None;
+            state.notice = Some(crate::tr_format!("The catalog changed {} while you were reviewing it. Review the current entry before installing.", "审阅期间，目录中的 {} 已更改。请在安装前查看最新内容。", "審閱期間，目錄中的 {} 已更改。請在安裝前查看最新內容。", display(plugin)));
+            return Task::none();
+        }
+        Recheck::Withdrawn => {
+            state.plugin_review = None;
+            state.notice = None;
+            state.error = Some(crate::tr_format!("{name} is no longer offered by the plugin catalog, so nothing was installed.", "插件目录已不再提供 {name}，未安装任何内容。", "外掛程式目錄已不再提供 {name}，未安裝任何內容。"));
+            return Task::none();
+        }
+    };
+    let Compatibility::Checked(Ok(prepared)) = &review.check else { return Task::none() };
+    if approve != matches!(**prepared, CatalogReview::NeedsApproval(_)) { return Task::none(); }
+    let prepared = prepared.clone();
+    state.plugin_review = None;
+    state.plugin_busy.insert(name.clone());
+    state.error = None; state.notice = Some(crate::tr_format!("Installing {}…", "正在安装 {}…", "正在安裝 {}…", display(plugin)));
+    Task::perform(async move {
+        tokio::task::spawn_blocking(move || install_reviewed(&prepared, &profile).map(|p| install_notice(&p))
+            .map_err(|e| format!("{e:#}"))).await.unwrap_or_else(|e| Err(e.to_string()))
+    }, move |result| pressed(Action::PluginInstalled(name.clone(), result)))
+}
+
+fn install_reviewed(review: &CatalogReview, profile: &mercury_library::Library) -> anyhow::Result<mercury_engine::plugins::Installed> {
+    match review {
+        CatalogReview::Ready(reviewed) => reviewed.install(profile),
+        CatalogReview::NeedsApproval(pending) => pending.approve(profile)?.install(profile),
+    }
 }
 
 fn install_notice(p: &mercury_engine::plugins::Installed) -> String {
@@ -1167,6 +1224,9 @@ fn toolsets(app: &Mercury) -> Element<'_, Message> {
     }
     col.into()
 }
+
+#[cfg(test)]
+mod approval_tests;
 
 #[cfg(test)]
 mod catalog_tests {

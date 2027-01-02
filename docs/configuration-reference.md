@@ -355,7 +355,9 @@ In **Smart** approval mode, a profile owner can allow specific tools from a revi
 
 Remove the entry to restore normal review. Mercury checks the grant again after refreshing the tool list. A change of revision or provenance requires a new grant. Manual mode and a plugin's explicit requests for confirmation still prompt. This setting has no effect on HTTP connectors, client-supplied tools, generated resource and prompt methods, or native tools. A tool approval cannot enable a plugin, install dependencies or override revocation.
 
-To approve Python dependencies, add a `dependency_approvals` entry for the reviewed plugin name, repository, commit, subdirectory, and exact requirement list from the package manifest. Use an empty `subdir` for a package at the repository root. A dependency approval covers the declared requirements at that pin. The wheel installer resolves them and Mercury fingerprints the resulting generation.
+To approve Python dependencies in the desktop, open the plugin's review in **Capabilities › Plugins** and choose **Check compatibility**. The review lists the plugin, repository, commit, folder and every package that Mercury gives to pip. The installer also downloads the packages that these need, which the review does not list. **Approve and install** (or **Approve and update**) saves that one entry in `plugins/policy.json`, keeps the other entries, and continues. The approval stays saved if the download then fails. A new commit or a changed list needs a new approval. Automatic updates and gateway clients cannot approve. If the policy file is invalid, unreadable or a link, Mercury refuses and leaves it unchanged.
+
+Without the desktop, add a `dependency_approvals` entry for the reviewed plugin name, repository, commit, subdirectory, and exact requirement list from the package manifest. Use an empty `subdir` for a package at the repository root. A dependency approval covers the declared requirements at that pin. The wheel installer resolves them and Mercury fingerprints the resulting generation.
 
 ```json
 {
@@ -378,7 +380,7 @@ To approve Python dependencies, add a `dependency_approvals` entry for the revie
 
 A source revocation uses `{"kind":"source","repository":"https://github.com/example-org/example-plugin"}`. Add `commit` to restrict it to one revision across that repository's plugin packages. Write policy changes with an atomic file replacement or the engine's `plugins::write_policy` API. The gateway's `plugins.list` reports the policy and artifact status separately from the saved enabled preference.
 
-In **Capabilities › Plugins**, open a plugin review and choose **Check compatibility**. Mercury inspects the pinned package in temporary storage. The review names unavailable desktop contributions and offers installation when the package has a supported part.
+In **Capabilities › Plugins**, open a plugin review and choose **Check compatibility**. Mercury inspects the pinned package in temporary storage. The review names unavailable desktop contributions and offers installation when the package has a supported part. A Python package that needs approval shows its list first.
 
 The desktop checks the catalog at launch and the gateway checks daily. Automatic updates require matching provenance and a reviewed catalog pin for the same repository and subdirectory. A failed update keeps the installed copy. Disabled plugins stay disabled. A withdrawn package stays installed and stops receiving updates.
 

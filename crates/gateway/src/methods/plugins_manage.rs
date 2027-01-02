@@ -728,6 +728,13 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_dependency_approval_stays_a_generic_refusal() {
+        let source = plugins::PluginSource { repository: "https://example.test/fixtures/plugins".into(), commit: "a".repeat(40), subdir: String::new() };
+        let error = plugins::PluginPolicy::default().check_candidate("example", &source, &["private-name==1".into()]).unwrap_err();
+        assert_eq!(plugins_manage_safe_text(&format!("{error:#}")), "Plugin operation failed");
+    }
+
+    #[test]
     fn a_hub_row_reports_whether_its_catalog_entry_is_a_default() {
         let dir = tempfile::tempdir().unwrap();
         let plugin = plugins::Installed { name: "example".into(), ..Default::default() };

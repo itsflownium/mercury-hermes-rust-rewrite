@@ -438,3 +438,25 @@ async fn plugins_manage_update_all_skips_unchecked_pins_and_surfaces_catalog_err
 
     gateway.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn no_gateway_client_can_approve_a_plugins_python_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (gateway, root) = start_gateway(&dir).await;
+    let name = plugins::updates::catalog(&root).first().expect("bundled catalog").name.clone();
+    for (client, private) in [(peer(true), true), (peer(false), false)] {
+        for params in [
+            json!({"action":"approve","catalog_name":name}),
+            json!({"action":"approve_dependencies","catalog_name":name,"requirements":["one==1"]}),
+            json!({"action":"install","catalog_name":name,"approve":true}),
+            json!({"action":"inspect","catalog_name":name,"requirements":["one==1"]}),
+            json!({"action":"update","key":name,"dependency_approvals":[]}),
+        ] {
+            let refused = gateway.shared.dispatch("plugins.manage", &params, &client).await.unwrap_err();
+            let unknown = refused.message.starts_with("Unknown plugins.manage ");
+            assert!(unknown || (!private && refused.code == 4403), "{params}: {}", refused.message);
+        }
+    }
+    assert!(!root.join("plugins/policy.json").exists());
+    gateway.shutdown().await.unwrap();
+}
