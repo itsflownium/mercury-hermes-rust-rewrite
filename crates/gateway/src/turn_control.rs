@@ -902,6 +902,19 @@ impl Shared {
     }
 }
 
+impl Receipt {
+    /// Call under the turn lock. A queued-only cancel never stops a run that started first.
+    pub(super) fn check_cancel(&self, peer: &Peer, queued_only: bool) -> Result<(), RpcError> {
+        self.check_controller(peer)?;
+        if queued_only && !matches!(self.status.as_str(), "queued" | "parked") {
+            return Err(RpcError::new(
+                4001, "run_not_cancellable", "This run already started or ended. Use stop to end a running one",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Turn a settlement refusal into the error the refusing client is told. The
 /// reason is stable and the message never repeats an account, a path or a key.
 fn refusal_error(refusal: Refusal, view: &View) -> RpcError {

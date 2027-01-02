@@ -86,17 +86,6 @@ impl Receipt {
         self.check_actor(&peer.effect_actor())
     }
 
-    /// Call under the turn lock. A queued-only cancel never stops a run that started first.
-    pub(super) fn check_cancel(&self, peer: &Peer, queued_only: bool) -> Result<(), RpcError> {
-        self.check_controller(peer)?;
-        if queued_only && !matches!(self.status.as_str(), "queued" | "parked") {
-            return Err(RpcError::new(
-                4001, "run_not_cancellable", "This run already started or ended. Use stop to end a running one",
-            ));
-        }
-        Ok(())
-    }
-
     pub(super) fn check_actor(&self, controller: &EffectActor) -> Result<(), RpcError> {
         let allowed = match &self.actor {
             Some(actor) => actor.admit_controller(controller).is_ok(),
