@@ -36,6 +36,7 @@ fn wrapped(text: &str, cursor: usize, limit: usize, count: usize) -> Composer {
     let mut row = String::new();
     let mut cells = 0;
     let mut rows = 0;
+    // Once set, the cursor's own row is complete by the time a row is pushed.
     let mut position: Option<(usize, usize)> = None;
     for (i, part) in text.grapheme_indices(true) {
         let cluster = if part == "\t" { "    " } else { part };
@@ -43,7 +44,7 @@ fn wrapped(text: &str, cursor: usize, limit: usize, count: usize) -> Composer {
         if cells + w > limit && cells > 0 {
             push_row(&mut lines, &mut row, count);
             rows += 1;
-            if let Some(position) = position.filter(|(_, y)| rows >= (y + 1).max(count)) {
+            if let Some(position) = position.filter(|_| rows >= count) {
                 return viewport(lines, position);
             }
             cells = 0;
@@ -55,7 +56,7 @@ fn wrapped(text: &str, cursor: usize, limit: usize, count: usize) -> Composer {
         if cluster == "\n" {
             push_row(&mut lines, &mut row, count);
             rows += 1;
-            if let Some(position) = position.filter(|(_, y)| rows >= (y + 1).max(count)) {
+            if let Some(position) = position.filter(|_| rows >= count) {
                 return viewport(lines, position);
             }
             cells = 0;
