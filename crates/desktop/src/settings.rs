@@ -663,6 +663,15 @@ fn endpoint_inputs_editable(running: bool) -> bool { !running }
 /// One connection test at a time, and none while a turn is running.
 fn connection_testable(running: bool, loading: bool) -> bool { !running && !loading }
 
+#[cfg(feature = "turbofit")]
+fn local_model(app: &Mercury) -> Element<'_, Message> {
+    super::local_model::view(app)
+}
+#[cfg(not(feature = "turbofit"))]
+fn local_model(_: &Mercury) -> Element<'_, Message> {
+    Space::new().into()
+}
+
 fn endpoints(app: &Mercury) -> Element<'_, Message> {
     use super::models::{Action,Preset};
     let p=ui::palette(app.dark);
@@ -679,6 +688,7 @@ fn endpoints(app: &Mercury) -> Element<'_, Message> {
     let preset=|preset:Preset,label:&'static str| button(text(label).size(12)).on_press_maybe(editable.then_some(Message::Models(Action::Preset(preset)))).padding([6,10]).style(button::secondary);
     let mut content=column![section_heading("globe",tr("Custom endpoints"),app.dark),
         text(tr("Connect Mercury to an OpenAI-compatible server, a native Anthropic Messages endpoint or a CLIProxyAPI proxy. Choose a saved endpoint to edit it, or add one.")).size(12).color(p.muted),
+        local_model(app),
         super::models::endpoint_rows(app),
         text(tr("Add an endpoint")).size(12),
         row![

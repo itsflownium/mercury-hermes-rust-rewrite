@@ -9,6 +9,10 @@ One real trial has been run, with Maple Preview on a 16 GB Apple M4. It loaded i
 
 ## Use it
 
+In the desktop app, open **Settings → Custom Endpoints** and choose **Check this computer**. Mercury shows a model that fits and its size. **Download** fetches it, **Start** runs it and **Use in chats** makes it the provider for your chats. Pausing keeps what arrived. Closing Mercury stops the model.
+
+From a terminal:
+
 `DIR` is any folder with room for the model.
 
 1. `mercury-cli gateway turbofit scan` lists the setups that fit this computer, best first.
@@ -20,8 +24,8 @@ One real trial has been run, with Maple Preview on a 16 GB Apple M4. It loaded i
 
 | Limit | Effect |
 | --- | --- |
-| AMD and Intel GPUs | The model loads, but `serve` does not notice other programs using the GPU |
-| Several GPUs | Only the largest card is used |
+| AMD and Intel GPUs | Only the largest card is used. Other programs are noticed from total memory use, except on Linux with Intel's `xpu-smi`, which lists them |
+| Several NVIDIA GPUs | A model is split between cards only when it then fits without system memory |
 | Intel Macs and Windows on ARM with a GPU | No ready-made llama.cpp build is pinned |
 | Maple Preview, the small-computer model | Text only |
 
@@ -35,21 +39,21 @@ Every module in `src/turbofit_runtime` is listed.
 | `context_floor` | ported, unit tested |  |
 | `controller` | ported, unit tested | keeps no saved state between runs |
 | `downloads` | ported, unit tested |  |
-| `experts` | ported, unit tested | one GPU; the multi-GPU split is still to port |
+| `experts` | ported, unit tested | several NVIDIA cards share a model in proportion to their memory |
 | `fit_check` | ported, unit tested |  |
 | `gateway_runtime` | ported, unit tested |  |
 | `gguf_footprint` | ported, unit tested |  |
 | `gguf_remote` | ported, unit tested | sizes are pinned instead of read from the network |
-| `gpu` | ported, unit tested | NVIDIA only so far |
+| `gpu` | ported, unit tested | NVIDIA, AMD and Intel; tested with sample output only |
 | `hardware` | ported, unit tested | NVIDIA, AMD, Intel, Apple and Vulkan; no one-hour cache yet |
-| `intel_xpu` | ported, unit tested | inventory only; per-process use still to port |
+| `intel_xpu` | ported, unit tested | inventory, memory and processes |
 | `managed_engine` | ported, unit tested | llama.cpp start and stop only |
 | `maple_swa` | ported, unit tested | the published file carries the pattern, so nothing is derived |
 | `native_backend` | ported, unit tested | llama.cpp start and stop only |
 | `offload` | ported, unit tested |  |
 | `onboard` | ported, unit tested | one recommendation and its download; no fallback download yet |
 | `policy` | ported, unit tested | grows one level at a time; direct growth still to port |
-| `pressure_probe` | ported, unit tested | NVIDIA only so far |
+| `pressure_probe` | ported, unit tested | NVIDIA, AMD and Intel; tested with sample output only |
 | `pressure` | ported, unit tested |  |
 | `reconciler` | ported, unit tested |  |
 | `request_normalisation` | ported, unit tested | reasoning budgets still to port |

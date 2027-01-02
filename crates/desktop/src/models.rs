@@ -1264,6 +1264,8 @@ impl Mercury {
                         portal::AUTO_MODEL.into()
                     } else if preset == Preset::OpenRouter {
                         mercury_engine::DEFAULT_MODEL.into()
+                    } else if preset == Preset::TurboFit {
+                        "auto".into()
                     } else {
                         String::new()
                     },

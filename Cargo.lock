@@ -5703,6 +5703,7 @@ dependencies = [
  "mercury-portal-billing-plugin",
  "mercury-reliquary-plugin",
  "mercury-telegram",
+ "mercury-turbofit-plugin",
  "mercury-video-plugin",
  "mundy",
  "mutants",

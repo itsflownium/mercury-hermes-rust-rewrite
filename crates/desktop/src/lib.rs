@@ -52,6 +52,8 @@ mod capabilities;
 mod window_bounds;
 mod scheduled;
 mod local_gateway;
+#[cfg(feature = "turbofit")]
+mod local_model;
 mod checkpoint_ui;
 mod messaging;
 mod backup;
@@ -471,7 +473,10 @@ enum Message {
     Motion(motion::Event),
     WindowMinimized(u64, Option<bool>),
     SettingsSearch(String), ProfileSetting(profile_settings::Action), Checkpoint(checkpoint_ui::Action),
-    Terminal(terminal::Action), OpenAgentTerminal(String), Artifacts(artifacts::Message), Scheduled(scheduled::Action), Messaging(messaging::Message), LocalGateway(local_gateway::Action), Backup(backup::Action),
+    Terminal(terminal::Action), OpenAgentTerminal(String), Artifacts(artifacts::Message), Scheduled(scheduled::Action), Messaging(messaging::Message), LocalGateway(local_gateway::Action),
+    #[cfg(feature = "turbofit")]
+    LocalModel(local_model::Action),
+    Backup(backup::Action),
     Attachment(attachments::Action),
     ToggleBackdrop, BackdropLoaded(Result<iced::widget::image::Handle,String>),
     DraftIdle(u64), IntroSize(iced::Size),
@@ -531,7 +536,10 @@ impl fmt::Debug for Message {
             Self::Hud(_)=>"Hud", Self::WindowClose(_)=>"WindowClose", Self::WindowFrame(_)=>"WindowFrame", Self::Account(_)=>"Account", Self::OpenInWindow(_)=>"OpenInWindow", Self::SubagentOpen(_)=>"SubagentOpen", Self::QuickEntry(_)=>"QuickEntry", Self::Overlay(_)=>"Overlay", Self::Pet(_)=>"Pet", Self::OpenRoutineChat(_)=>"OpenRoutineChat", Self::Cron(_)=>"Cron", Self::Webhook(_)=>"Webhook", Self::Profile(_)=>"Profile", Self::Starmap(_)=>"Starmap", Self::WindowId(_)=>"WindowId", Self::WebviewBounds(_)=>"WebviewBounds", Self::WebviewTick=>"WebviewTick", Self::Slash(_)=>"Slash", Self::Onboarding(_)=>"Onboarding", Self::PortalAccent(_)=>"PortalAccent", Self::PortalBackground(_)=>"PortalBackground", Self::ColorPicker(_)=>"ColorPicker", Self::PortalArtwork(_)=>"PortalArtwork", Self::PortalLayout { .. }=>"PortalLayout", Self::Connection(_) | Self::RetryConnection => "Connection", Self::Tls(_)=>"Tls", Self::Bot(_)=>"Bot", Self::Reasoning(_)=>"Reasoning", Self::Notification(_)=> "Notification", #[cfg(feature = "portal-billing")] Self::Billing(_)=>"Billing", Self::Capability(_)=>"Capability", Self::Tray(_)=>"Tray", Self::Starter(_)=>"Starter", Self::UsageStats(_)=>"UsageStats", Self::UsageFrames(_)=>"UsageFrames", Self::BotScreen(_)=>"BotScreen", Self::ToggleLayout => "ToggleLayout", Self::ToggleAttach => "ToggleAttach", Self::DragWindow => "DragWindow", Self::SettingsView(_) => "SettingsView", Self::HandoffTick => "HandoffTick", Self::Motion(_) => "Motion", Self::WindowMinimized(..) => "WindowMinimized", Self::SettingsSearch(_) => "SettingsSearch", Self::ProfileSetting(_) => "ProfileSetting",
             Self::Terminal(_) => "Terminal", Self::OpenAgentTerminal(_) => "OpenAgentTerminal", Self::Artifacts(_) => "Artifacts",
             Self::ToggleBackdrop => "ToggleBackdrop", Self::BackdropLoaded(_) => "BackdropLoaded", Self::DraftIdle(_) => "DraftIdle", Self::IntroSize(_) => "IntroSize",
-            Self::Attachment(_) => "Attachment", Self::Scheduled(_) => "Scheduled", Self::Messaging(_) => "Messaging", Self::LocalGateway(_) => "LocalGateway", Self::Backup(_) => "Backup",
+            Self::Attachment(_) => "Attachment", Self::Scheduled(_) => "Scheduled", Self::Messaging(_) => "Messaging", Self::LocalGateway(_) => "LocalGateway",
+            #[cfg(feature = "turbofit")]
+            Self::LocalModel(_) => "LocalModel",
+            Self::Backup(_) => "Backup",
             Self::Submit(delivery) => return write!(f, "Submit({delivery:?})"), Self::QueueResume => "QueueResume", Self::QueuePause => "QueuePause",
             Self::SessionMenu(_) => "SessionMenu", Self::TogglePin(_) => "TogglePin", Self::ArchiveSession(..) | Self::UndoArchive(_) | Self::ArchiveUndoDone(..) => "ArchiveSession",
             Self::MessageMenu(..) => "MessageMenu", Self::Resend(..) => "Resend", Self::ToggleToolRun(..) => "ToggleToolRun", Self::TogglePinnedSection => "TogglePinnedSection", Self::ToggleAgentChats(_) => "ToggleAgentChats", Self::ToggleFolder(_) => "ToggleFolder",
@@ -617,6 +625,8 @@ struct Mercury {
     overlays: overlays::State, window_frame: window_frame::State,
     pets: pets::State,
     cron_ui: CronSidebar,
+    #[cfg(feature = "turbofit")]
+    local_model: local_model::State,
     statusbar: statusbar::State, bots: bots::State, artwork: Option<shell_art::Artwork>, chat_search: bool, connections: connections::State, onboarding: onboarding::State, slash: slash::State, webview: webview::Host, plugin_page: Option<(String, PathBuf)>, updates: updates::State, machine_versions: machine_versions::State, tray: tray::State, starter: starter::State, usage_stats: usage_stats::State, usage_frames: usage_frames::Collector, bot_screen: bot_screen::State,
     appearance: appearance::State, system_dark: bool, color_picker: color_picker::State,
     /// The last mode the portal reported, kept as the fallback for when KDE's
@@ -672,6 +682,8 @@ impl Mercury {
             machines: chat_view::machines::List::default(),
             teams: teams::State::default(),
             local_gateway: local_gateway::State::default(),
+            #[cfg(feature = "turbofit")]
+            local_model: local_model::State::default(),
             checkpoints: checkpoint_ui::State::default(),
             messaging: messaging::Messaging::default(),
             backup: backup::State::default(),
@@ -789,7 +801,11 @@ impl Mercury {
         // The main window's id, for the native preview webview (window::latest can run before it opens).
         let window=iced::window::open_events().map(|id|Message::WindowId(Some(id)));
         let window = if window_frame::INTEGRATED { Subscription::batch([window, window_frame::subscription()]) } else { window };
-        Subscription::batch([if HANDOFF_PRIMARY.load(std::sync::atomic::Ordering::Relaxed) { iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::HandoffTick) } else { Subscription::none() },pin_drag,tab_drag,maintain,memory,clock,preview,goal,window,iced::event::listen_with(notifications::focus),iced::event::listen_with(attachments::drop_event), iced::event::listen_with(paste_image_event), iced::event::listen_with(window_input_event), iced::window::close_requests().map(Message::WindowClose), self.quick_entry.subscription(), if self.voice.preferences.wake_word && !self.voice.wake_listening { iced::time::every(std::time::Duration::from_secs(5)).map(|_| Message::Voice(voice::Action::WakeArm)) } else { Subscription::none() }, overlays::subscription(self), iced::event::listen_with(quick_entry_window_event), system_theme, iced::system::theme_changes().map(Message::SystemTheme), self.scheduled.subscription().map(Message::Scheduled), sync::subscription(), self.reveal.subscription().map(Message::Motion), self.hud.subscription().map(Message::Hud), self.free_tier.subscription(self.running), if self.usage_stats.sharing() { iced::time::every(std::time::Duration::from_secs(3600)).map(|_| Message::UsageStats(usage_stats::Action::Due)) } else { Subscription::none() }, usage_frames::subscription(self), if self.updates.at_startup && !self.secondary { iced::time::every(updates::RECHECK).map(|_| Message::Updates(updates::Action::Recheck)) } else { Subscription::none() }, bot_screen::subscription(self)])
+        #[cfg(feature = "turbofit")]
+        let local_model = self.local_model.subscription().map(Message::LocalModel);
+        #[cfg(not(feature = "turbofit"))]
+        let local_model = Subscription::none();
+        Subscription::batch([local_model, if HANDOFF_PRIMARY.load(std::sync::atomic::Ordering::Relaxed) { iced::time::every(std::time::Duration::from_secs(1)).map(|_| Message::HandoffTick) } else { Subscription::none() },pin_drag,tab_drag,maintain,memory,clock,preview,goal,window,iced::event::listen_with(notifications::focus),iced::event::listen_with(attachments::drop_event), iced::event::listen_with(paste_image_event), iced::event::listen_with(window_input_event), iced::window::close_requests().map(Message::WindowClose), self.quick_entry.subscription(), if self.voice.preferences.wake_word && !self.voice.wake_listening { iced::time::every(std::time::Duration::from_secs(5)).map(|_| Message::Voice(voice::Action::WakeArm)) } else { Subscription::none() }, overlays::subscription(self), iced::event::listen_with(quick_entry_window_event), system_theme, iced::system::theme_changes().map(Message::SystemTheme), self.scheduled.subscription().map(Message::Scheduled), sync::subscription(), self.reveal.subscription().map(Message::Motion), self.hud.subscription().map(Message::Hud), self.free_tier.subscription(self.running), if self.usage_stats.sharing() { iced::time::every(std::time::Duration::from_secs(3600)).map(|_| Message::UsageStats(usage_stats::Action::Due)) } else { Subscription::none() }, usage_frames::subscription(self), if self.updates.at_startup && !self.secondary { iced::time::every(updates::RECHECK).map(|_| Message::Updates(updates::Action::Recheck)) } else { Subscription::none() }, bot_screen::subscription(self)])
     }
     /// Read the clipboard's image and attach it. `fallback_to_text` pastes the clipboard's text
     /// when it holds no image (the menu); the Ctrl+V listener passes false.
@@ -2419,6 +2435,8 @@ impl Mercury {
             Message::Scheduled(scheduled::Action::Remote(_)) => {}
             Message::Scheduled(scheduled::Action::OpenRunChat(id, inbox)) => self.open_local_result(&id, inbox),
             Message::Scheduled(action) => return self.local_schedule(action),
+            #[cfg(feature = "turbofit")]
+            Message::LocalModel(action) => return local_model::update(self, action),
             Message::LocalGateway(action) => {
                 if matches!(action, local_gateway::Action::Stop | local_gateway::Action::Restart) {
                     accounts::sign_in::gateway_down(self);
