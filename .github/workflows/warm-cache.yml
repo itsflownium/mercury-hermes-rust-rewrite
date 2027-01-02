@@ -52,3 +52,30 @@ jobs:
           Split-Path $python >> $env:GITHUB_PATH
       - run: cargo test --locked --workspace --features mercury-cliproxyapi-launcher/gateway --no-run
         shell: bash
+  # The lint and bot-screen jobs compile with other settings, so each needs its own cache.
+  warm-checks:
+    name: Warm the pull request cache (${{ matrix.key }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: lint
+            command: cargo clippy --locked --workspace --all-targets -- -A clippy::all
+          - key: bot-screen
+            command: cargo test --locked -p mercury-engine --no-run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup component add clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.key }}
+      - run: >
+          scripts/ci-apt-install.sh
+          libxkbcommon-dev libwayland-dev libdbus-1-dev libasound2-dev libfontconfig1-dev
+          libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libxdo-dev
+      - run: scripts/python-runtime.sh >> "$GITHUB_ENV"
+      - run: ${{ matrix.command }}
