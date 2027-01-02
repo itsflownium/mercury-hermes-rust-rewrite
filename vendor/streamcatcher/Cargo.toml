@@ -1,0 +1,69 @@
+# Based on the crates.io manifest. See ../DISCORD-VOICE-PATCHES.md.
+
+[package]
+edition = "2018"
+name = "streamcatcher"
+version = "1.0.1"
+authors = ["Kyle Simpson <kyleandrew.simpson@gmail.com>"]
+description = "A thread-safe, shared (asynchronous), almost-lockless stream buffer."
+homepage = "https://github.com/FelixMcFelix/streamcatcher"
+documentation = "https://docs.rs/streamcatcher"
+readme = "README.md"
+keywords = ["async", "io", "bytes", "concurrent"]
+categories = ["asynchronous", "caching", "concurrency"]
+license = "MIT/Apache-2.0"
+repository = "https://github.com/FelixMcFelix/streamcatcher.git"
+include = [
+    "src/**/*.rs",
+    "Cargo.toml",
+]
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+
+[lib]
+bench = false
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = []
+async = ["async-trait", "futures-util/io"]
+async-std-compat = ["async", "async-std"]
+smol-compat = ["async", "smol"]
+tokio-compat = ["async", "tokio", "async-compat"]
+
+[dependencies.async-compat]
+version = "0.2"
+optional = true
+
+[dependencies.async-std]
+version = "1"
+features = ["alloc"]
+optional = true
+default-features = false
+
+[dependencies.async-trait]
+version = "0.1"
+optional = true
+
+[dependencies.crossbeam-utils]
+version = "0.8"
+default-features = false
+
+[dependencies.futures-util]
+version = "0.3"
+features = ["alloc"]
+default-features = false
+
+[dependencies.smol]
+version = "1"
+optional = true
+
+[dependencies.tokio]
+version = "1"
+features = ["rt"]
+optional = true
+default-features = false

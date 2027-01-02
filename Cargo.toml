@@ -108,5 +108,6 @@ davey = { path = "vendor/davey" }
 openmls_basic_credential = { path = "vendor/openmls-basic-credential" }
 openmls_rust_crypto = { path = "vendor/openmls-rust-crypto" }
 songbird = { path = "vendor/songbird" }
+streamcatcher = { path = "vendor/streamcatcher" }
 # Iced software renderer fixes for partial redraws. See vendor/ICED-SOFTWARE-RENDERER-PATCHES.md.
 iced_tiny_skia = { path = "vendor/iced-tiny-skia" }
