@@ -1,2 +1,4 @@
 # Cargo package names matched across two dependency lines in the original Discord lockfile.
 9fec5a6d0a044009f4fbc7dd58e7877887d1d57a:Cargo.lock:generic-api-key:4230
+# Matrix device fingerprint formats `keys.ed25519` (a field name, not a credential).
+23125b89cd5834c38453b17346c822dc62cc9a40:crates/plugins/matrix/protocol/src/crypto.rs:generic-api-key:115

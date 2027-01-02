@@ -289,6 +289,9 @@ impl Default for Authority {
 }
 
 impl Authority {
+    pub(super) fn hosted_execution_blocked(&self, hosted_rooms: bool) -> bool {
+        self.route.check_hosted_execution(hosted_rooms).is_err()
+    }
     pub(super) fn recover(
         writer: &ConversationWriter,
         dir: &Path,

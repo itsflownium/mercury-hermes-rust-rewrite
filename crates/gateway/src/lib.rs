@@ -5236,6 +5236,9 @@ async fn health(
     (code, Json(json!({"state":state,"status":status,"accepting_work":accepting_work,"implementation":"mercury","version":env!("CARGO_PKG_VERSION")}))).into_response()
 }
 impl Shared {
+    fn degrade(&self, component: &str, code: &str, message: &str) {
+        self.readiness.record_degradation(component, code, message);
+    }
     fn issue_ticket(&self) -> Option<String> {
         self.tickets.issue_owner(&self.profile_id)
     }
