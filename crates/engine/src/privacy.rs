@@ -396,7 +396,46 @@ fn redact_capture_urls(text: &str) -> String {
             groups[0].to_owned()
         }
     });
+    let params = redact_array_url_parameters(&params);
     URL_USERINFO.replace_all(&params, "//***:***@").into_owned()
+}
+
+/// Mask `name[]=` and `name[0]=`. A second `=` makes it a comparison in program text.
+fn redact_array_url_parameters(text: &str) -> String {
+    static ARRAY_KEY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:&(?:[Aa][Mm][Pp]|#0*38|#[Xx]0*26);|[?#&])([A-Za-z0-9_.~+%\-]+(?:\[[0-9]*\])+)=")
+            .unwrap()
+    });
+    static ARRAY_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"^[^#&;\s"'<>]*(?:'[A-Za-z0-9_~+%\-][^#&;\s"'<>]*)*"#).unwrap()
+    });
+    let mut output = String::with_capacity(text.len());
+    let mut pos = 0;
+    while let Some(groups) = ARRAY_KEY.captures_at(text, pos) {
+        let mut end = groups.get(0).unwrap().end();
+        output.push_str(&text[pos..end]);
+        if secret_parameter(&groups[1]) && !text[end..].starts_with('=') {
+            let value_len = ARRAY_VALUE.find(&text[end..]).map_or(0, |m| m.end());
+            output.push_str("***");
+            end += value_len;
+        }
+        pos = end;
+    }
+    output.push_str(&text[pos..]);
+    output
+}
+
+fn strip_array_suffix(mut name: &str) -> &str {
+    while let Some(prefix) = name.strip_suffix(']') {
+        let Some((head, index)) = prefix.rsplit_once('[') else {
+            break;
+        };
+        if !index.bytes().all(|byte| byte.is_ascii_digit()) {
+            break;
+        }
+        name = head;
+    }
+    name
 }
 
 fn secret_parameter(name: &str) -> bool {
@@ -421,7 +460,7 @@ fn secret_parameter(name: &str) -> bool {
         decoded.push_str(remaining);
         name = decoded;
     }
-    let name = capture_key_words(&name);
+    let name = capture_key_words(strip_array_suffix(&name));
     let key = name.strip_suffix("_value").unwrap_or(&name);
     matches!(
         key,
@@ -699,6 +738,55 @@ mod capture_tests {
             redact_capture(&text, &[provider, opaque, "exact-protected", "exact-protected-long"]),
             "key=sk-or-...ffff\nembedded:sk-or-...ffff/[REDACTED]\n[REDACTED]"
         );
+    }
+
+    #[test]
+    fn masks_array_style_query_credentials_without_altering_code_or_public_arrays() {
+        let cases = [
+            (
+                "https://example.test/cb?access_token[]=array-token-123&state=ok",
+                "https://example.test/cb?access_token[]=***&state=ok",
+            ),
+            (
+                "https://example.test/cb?access_token%5B%5D=encoded-array-456&state=ok",
+                "https://example.test/cb?access_token%5B%5D=***&state=ok",
+            ),
+            (
+                "https://example.test/cb?access_token%5B0%5D=indexed-encoded-789",
+                "https://example.test/cb?access_token%5B0%5D=***",
+            ),
+            (
+                "https://example.test/cb?access_token[0]=indexed-first&token[12]=indexed-last&page[0]=2",
+                "https://example.test/cb?access_token[0]=***&token[12]=***&page[0]=2",
+            ),
+            (
+                "ready &token[0]==1 ?token[0]===42 : 0",
+                "ready &token[0]==1 ?token[0]===42 : 0",
+            ),
+            (
+                "https://example.test/cb#api_key[][]=nested-secret&amp;token[]=html-secret",
+                "https://example.test/cb#api_key[][]=***&amp;token[]=***",
+            ),
+            (
+                "https://example.test/cb?next[]=https://other.test/?api_key[]=inner-secret",
+                "https://example.test/cb?next[]=https://other.test/?api_key[]=***",
+            ),
+            (
+                "'https://example.test/cb?access_token[]=a'b&state=ok'",
+                "'https://example.test/cb?access_token[]=***&state=ok'",
+            ),
+            (
+                "https://example.test/cb?access_token%5Bkey%5D=keep&access_token%5D=keep",
+                "https://example.test/cb?access_token%5Bkey%5D=keep&access_token%5D=keep",
+            ),
+            (
+                ";token[]=0; token[0]===42; ?tag[]=public",
+                ";token[]=0; token[0]===42; ?tag[]=public",
+            ),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(redact_capture(input, &[]), expected, "{input}");
+        }
     }
 }
 
