@@ -156,6 +156,8 @@ fn excerpt(characters: impl Iterator<Item = char>, match_start: usize, match_len
 }
 
 fn ids(session_ids: &[String]) -> Result<String> {
+    const ENTRY_PREFIX: &str = "\"sessions/";
+    let mut size = 2 + session_ids.len().saturating_sub(1);
     for id in session_ids {
         ensure!(
             !id.is_empty()
@@ -165,13 +167,22 @@ fn ids(session_ids: &[String]) -> Result<String> {
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             "Invalid session identity"
         );
+        size += ENTRY_PREFIX.len() + id.len() + 1;
     }
-    Ok(serde_json::to_string(
-        &session_ids
-            .iter()
-            .map(|s| format!("sessions/{s}"))
-            .collect::<Vec<_>>(),
-    )?)
+
+    // The identity alphabet contains no characters that need JSON escaping.
+    let mut allowed = String::with_capacity(size);
+    allowed.push('[');
+    for (index, id) in session_ids.iter().enumerate() {
+        if index != 0 {
+            allowed.push(',');
+        }
+        allowed.push_str(ENTRY_PREFIX);
+        allowed.push_str(id);
+        allowed.push('"');
+    }
+    allowed.push(']');
+    Ok(allowed)
 }
 
 pub fn search(root: &Path, session_ids: &[String], query: &Query) -> Result<Page> {
@@ -298,6 +309,31 @@ pub fn rebuild(root: &Path, session_ids: &[String]) -> Result<usize> {
 mod tests {
     use super::*;
     use crate::{Entry, History, Status, Turn};
+
+    #[test]
+    fn session_filter_preserves_order_duplicates_and_identity_validation() {
+        assert_eq!(ids(&[]).unwrap(), "[]");
+        let longest = "a".repeat(128);
+        let session_ids = ["B_2", "a-1", &longest, "B_2"].map(str::to_owned);
+        let encoded = ids(&session_ids).unwrap();
+        let decoded: Vec<String> = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            decoded,
+            [
+                "sessions/B_2".to_owned(),
+                "sessions/a-1".to_owned(),
+                format!("sessions/{longest}"),
+                "sessions/B_2".to_owned(),
+            ]
+        );
+        let too_long = "a".repeat(129);
+        for invalid in ["", &too_long, "a/b", "a\"b", "a\\b", "a\nb", "ä"] {
+            assert_eq!(
+                ids(&[invalid.to_owned()]).unwrap_err().to_string(),
+                "Invalid session identity"
+            );
+        }
+    }
 
     #[test]
     fn backfills_index_for_a_version_two_profile_without_search() {
