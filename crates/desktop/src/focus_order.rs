@@ -112,9 +112,9 @@ fn reveal(field: Rectangle, view: Rectangle, offset: f32) -> Option<f32> {
 pub(super) mod button {
     use super::READ_ONLY;
     use iced::{
-        Color, Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector,
+        Color, Element, Event, Length, Rectangle, Renderer, Size, Theme,
         advanced::{
-            Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, overlay, renderer,
+            Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, renderer,
             widget::{Id, Operation, Tree, operation::Focusable, tree},
         },
         border, touch,
@@ -165,7 +165,6 @@ pub(super) mod button {
         fn tag(&self) -> tree::Tag { tree::Tag::of::<State>() }
         fn state(&self) -> tree::State { tree::State::new(State::default()) }
         fn children(&self) -> Vec<Tree> { vec![Tree::new(&self.face)] }
-        fn diff(&self, tree: &mut Tree) { tree.diff_children(std::slice::from_ref(&self.face)); }
         fn size(&self) -> Size<Length> { self.face.as_widget().size() }
         fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
             self.face.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
@@ -180,7 +179,7 @@ pub(super) mod button {
             clipboard: &mut dyn Clipboard, shell: &mut Shell<'_, M>, viewport: &Rectangle) {
             let state = tree.state.downcast_mut::<State>();
             match event {
-                Event::Mouse(mouse::Event::ButtonPressed(_)) | Event::Touch(touch::Event::FingerPressed { .. }) if state.focused => {
+                Event::Mouse(mouse::Event::ButtonPressed(_)) | Event::Touch(touch::Event::FingerPressed { .. }) => {
                     state.unfocus();
                     shell.request_redraw();
                 }
@@ -211,9 +210,6 @@ pub(super) mod button {
                 let ring = border::rounded(4).width(2).color(theme.palette().text);
                 renderer.fill_quad(renderer::Quad { bounds: layout.bounds().expand(2), border: ring, ..Default::default() }, Color::TRANSPARENT);
             }
-        }
-        fn overlay<'b>(&'b mut self, tree: &'b mut Tree, layout: Layout<'b>, renderer: &Renderer, viewport: &Rectangle, offset: Vector) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-            self.face.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, offset)
         }
     }
 
@@ -280,6 +276,23 @@ pub(super) mod button {
             assert_eq!(send(&mut ui, &mut renderer, &enter).0, [2]);
             let click = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
             assert_eq!(send(&mut ui, &mut renderer, &[click, enter[0].clone(), enter[1].clone()]).0, Vec::<u8>::new(), "a click elsewhere takes the focus");
+        }
+
+        #[test]
+        fn the_pointer_shows_which_buttons_can_be_clicked() {
+            let over = |message: Option<u8>| {
+                let mut renderer = block_on(iced::Renderer::new(iced::Font::DEFAULT, 14.into(), Some("tiny-skia"))).unwrap();
+                let view: Element<'_, u8> = pressable("One", message).into();
+                let mut ui = UserInterface::build(view, Size::new(300.0, 200.0), Cache::new(), &mut renderer);
+                let cursor = mouse::Cursor::Available(Point::new(10.0, 10.0));
+                let event = Event::Mouse(mouse::Event::CursorMoved { position: Point::new(10.0, 10.0) });
+                match ui.update(&[event], cursor, &mut renderer, &mut clipboard::Null, &mut vec![]).0 {
+                    iced_runtime::user_interface::State::Updated { mouse_interaction, .. } => mouse_interaction,
+                    _ => panic!("the view did not change"),
+                }
+            };
+            assert_eq!(over(Some(1)), mouse::Interaction::Pointer);
+            assert_ne!(over(None), mouse::Interaction::Pointer);
         }
 
         #[test]

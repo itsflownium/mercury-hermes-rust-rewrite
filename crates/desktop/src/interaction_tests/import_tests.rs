@@ -37,6 +37,9 @@ async fn buttons_copy_the_filter_then_the_rest_of_the_same_snapshot() {
     )));
     window.dispatch(Message::Import(Import::Load));
     window.until(|app| !app.imports.busy()).await;
+    for label in ["Read history", "Choose file…", "Clear source"] {
+        assert!(!click_label(panel(&window.app), label).is_empty(), "{label}");
+    }
     std::fs::rename(&path, dir.path().join("moved.db")).unwrap();
     window.app.running = true;
     assert!(click_label(panel(&window.app), "Import all").is_empty());
