@@ -507,6 +507,17 @@ impl Library {
         self.create_initialized(None, Some(title), Some(request_key), false, false, |summary, _, _| initialize(summary))
     }
 
+    /// The ID every chat created with this request key gets, so a retry can look up that one chat.
+    pub fn created_session_id(request_key: &str) -> String {
+        use std::fmt::Write as _;
+        let digest = ring::digest::digest(&ring::digest::SHA256, request_key.as_bytes());
+        let mut id = String::from("session-create-");
+        for byte in digest.as_ref() {
+            write!(&mut id, "{byte:02x}").unwrap();
+        }
+        id
+    }
+
     /// Initialize only a newly allocated directory under the catalog lock.
     /// A retry must validate the existing owner metadata before using the session.
     pub fn create_background_session_once(
@@ -683,11 +694,7 @@ impl Library {
             let mut record = self.new_record(project_id, title, SessionSource::Native);
             record.hidden = hidden;
             if let Some(key) = request_key {
-                use std::fmt::Write;
-                let digest = ring::digest::digest(&ring::digest::SHA256,key.as_bytes());
-                let mut id = String::from("session-create-");
-                for byte in digest.as_ref() { write!(&mut id,"{byte:02x}")?; }
-                record.id = id;
+                record.id = Self::created_session_id(key);
                 if let Some(existing) = catalog.sessions.iter().find(|existing| existing.id==record.id) {
                     let summary = self.summary(existing);
                     initialize(&summary, workspace.as_deref(), false)?;

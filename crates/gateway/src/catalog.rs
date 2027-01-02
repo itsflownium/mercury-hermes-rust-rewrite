@@ -766,27 +766,26 @@ pub(super) fn existing_creation(
         }
         return Ok(Some(receipt.clone()));
     }
-    for summary in library.sessions(None).map_err(RpcError::internal)? {
-        // An unreadable file cannot prove a match; the catalog's key still
-        // fences a duplicate, and the create then reports the damage.
-        let Ok(settings) = Settings::read(&summary.directory) else {
-            continue;
-        };
-        if settings.creation_key.as_deref() == Some(key) {
-            let receipt = CreationReceipt {
-                fingerprint: settings.creation_fingerprint.clone().unwrap_or_default(),
-                // The model the creation committed, not the one the user may
-                // have switched to since.
-                model: settings.creation_model.clone(),
-                session: summary.id,
-            };
-            if let Some(error) = refuse_creation(&receipt, fingerprint) {
-                return Err(error);
-            }
-            return Ok(Some(receipt));
-        }
+    // The key decides the chat's ID, so no other chat can hold this creation. A missing chat or
+    // an unreadable file cannot prove a match; the catalog's key still fences a duplicate, and
+    // the create then reports the damage.
+    let saved = library.session(&Library::created_session_id(key)).ok().and_then(|summary| {
+        Settings::read(&summary.directory).ok().map(|settings| (summary.id, settings))
+    });
+    let Some((session, settings)) = saved.filter(|(_, settings)| settings.creation_key.as_deref() == Some(key)) else {
+        return Ok(None);
+    };
+    let receipt = CreationReceipt {
+        fingerprint: settings.creation_fingerprint.unwrap_or_default(),
+        // The model the creation committed, not the one the user may
+        // have switched to since.
+        model: settings.creation_model,
+        session,
+    };
+    match refuse_creation(&receipt, fingerprint) {
+        Some(error) => Err(error),
+        None => Ok(Some(receipt)),
     }
-    Ok(None)
 }
 
 fn refuse_creation(receipt: &CreationReceipt, retry: &str) -> Option<RpcError> {
@@ -814,5 +813,52 @@ pub(super) fn creation_error(error: anyhow::Error) -> RpcError {
     match error.downcast::<CreationConflict>() {
         Ok(conflict) => RpcError::conflict(&conflict.fields),
         Err(error) => RpcError::internal(error),
+    }
+}
+
+#[cfg(test)]
+mod creation_lookup_tests {
+    use super::*;
+
+    const REQUEST: &str = r#"{"title":"Saved"}"#;
+
+    /// Create a chat under `key` whose settings name `saved_key`, as `session.create` would.
+    fn create(library: &Library, key: &str, saved_key: &str) -> SessionSummary {
+        let settings = Settings {
+            creation_key: Some(saved_key.into()),
+            creation_fingerprint: Some(REQUEST.into()),
+            creation_model: Some("fixture".into()),
+            ..Settings::default()
+        };
+        library
+            .create_client_session(None, "Saved", Some(key), false, |summary, _| settings.save(&summary.directory))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_creation_key_finds_its_chat_without_reading_the_others() {
+        let directory = tempfile::tempdir().unwrap();
+        let library = Library::open(directory.path()).unwrap();
+        for number in 0..40 {
+            library.create_session(None, Some(&format!("Chat {number}"))).unwrap();
+        }
+        let first = create(&library, "first", "first");
+        // Chats saved by earlier versions already have this ID.
+        assert_eq!(first.id, "session-create-a7937b64b8caa58f03721bb6bacf5c78cb235febe0e70b1b84cd99541461a08e");
+        create(&library, "other", "a different request");
+        let damaged = create(&library, "damaged", "damaged");
+        std::fs::write(damaged.directory.join("gateway.json"), b"{").unwrap();
+
+        let receipts = HashMap::new();
+        mercury_library::reset_catalog_read_count(library.root());
+        let found = existing_creation(&receipts, &library, "first", REQUEST).unwrap().unwrap();
+        assert_eq!(found.session, first.id);
+        assert_eq!(found.model.as_deref(), Some("fixture"));
+        let changed = existing_creation(&receipts, &library, "first", r#"{"title":"Changed"}"#).unwrap_err();
+        assert_eq!(changed.data["fields"], json!(["title"]));
+        for key in ["new", "other", "damaged"] {
+            assert!(existing_creation(&receipts, &library, key, REQUEST).unwrap().is_none(), "{key}");
+        }
+        assert_eq!(mercury_library::catalog_read_count(library.root()), 0, "a lookup reads one chat");
     }
 }
