@@ -89,6 +89,8 @@ Completed transcript lines keep their wrapped display rows until the terminal wi
 | `?` on an empty line | Show shortcuts. |
 | Ctrl+Q | Leave chat. |
 
+The current streamed line keeps its wrapped display rows between redraws. New text, a terminal width change or a theme change invalidates that cache. Scrolling and editing the composer can reuse the current line without repeating its text layout.
+
 ## Profile plugins
 
 Use the same profile and data directory as Desktop. The gateway checks provenance, permissions and command conflicts. It runs plugin commands locally through the same plugin host and supplies tools and hooks to the agent. The TUI displays terminal output. Desktop web panels remain in Desktop.
