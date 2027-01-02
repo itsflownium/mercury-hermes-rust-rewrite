@@ -355,3 +355,60 @@ fn live_jump_arrow_is_only_shown_while_reading_away_from_a_running_reply() {
         }
     });
 }
+
+#[test]
+fn copy_action_requires_a_finished_nonempty_reply() {
+    isolated_ui_test(|| {
+        let (mut app, _) = Mercury::new();
+        app.accept_snapshot(conversation(1));
+        for (status, body, expected) in [
+            (Status::Running, "partial", false),
+            (Status::Complete, "", false),
+            (Status::Complete, "final", true),
+        ] {
+            let turn = &mut app.history.turns[0];
+            turn.status = status;
+            turn.entries = vec![Entry::Assistant {
+                text: body.into(), calls: vec![], continuation: None,
+            }];
+            let labels = element_texts(app.transcript(false));
+            assert_eq!(labels.iter().any(|text| text == "\u{ebcc}"), expected, "{body:?}");
+        }
+    });
+}
+
+#[test]
+fn transcript_actions_copy_and_speak_the_complete_displayed_text() {
+    isolated_ui_test(|| {
+        let (mut app, _) = Mercury::new();
+        let body = "**Answer** 界 café 🙂\n\n```rust\nlet value = 1;\n```\n";
+        let mut history = conversation(1);
+        history.turns[0].entries = vec![Entry::Assistant {
+            text: body.into(), calls: vec![], continuation: None,
+        }];
+        app.accept_snapshot(history);
+        app.voice.voices.push(voice::Voice {
+            id: "fixture".into(), name: "Fixture".into(), locale: String::new(),
+        });
+        for _ in 0..2 {
+            let copied = crate::interaction_tests::click_label(app.transcript(false), "\u{ebcc}");
+            assert!(matches!(copied.as_slice(), [Message::Copy(text)] if text == body));
+            let spoken = crate::interaction_tests::click_label(app.transcript(false), "\u{eb75}");
+            assert!(matches!(spoken.as_slice(), [Message::Voice(voice::Action::Speak(id, text))]
+                if id == "0:0" && text == body));
+        }
+        app.voice.speaking = Some("0:0".into());
+        let stopped = crate::interaction_tests::click_label(app.transcript(false), "\u{ea72}");
+        assert!(matches!(stopped.as_slice(), [Message::Voice(voice::Action::StopSpeaking)]));
+
+        // The preview is shortened, while Copy must retain the full readable result.
+        let result = format!("{{\"error\":\"{}\"}}", "界 café 🙂 ".repeat(300));
+        app.history.turns[0].entries = vec![Entry::Tool {
+            id: "tool".into(), name: "read_file".into(), approved: true,
+            result: result.clone(), content: None,
+        }];
+        let copied = crate::interaction_tests::click_label(app.transcript(false), "\u{ebcc}");
+        assert!(matches!(copied.as_slice(), [Message::Copy(text)]
+            if *text == tool_summary::readable(&result)));
+    });
+}
