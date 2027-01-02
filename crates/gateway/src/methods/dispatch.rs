@@ -1506,7 +1506,7 @@ impl Shared {
                     Some(cwd) => PathBuf::from(cwd),
                     None => library.selected_project().map_err(RpcError::internal)?.map(|p| p.path).unwrap_or_else(|| library.root().to_owned()),
                 };
-                let items = blocking(move || Ok(complete_path(&base, &word))).await?;
+                let items = blocking(move || Ok(path_completion::complete_path(&base, &word))).await?;
                 Ok(json!({"items":items}))
             }
             "command.complete" => self.command_complete(params, peer).await,

@@ -5,6 +5,7 @@
 use crate::i18n::tr;
 use super::{Mercury, Message, Screen, models, reasoning, settings, ui};
 use crate::appearance::text;
+use mercury_engine::text::completion_key;
 use iced::{Alignment, Element, Fill, Task, widget::{Space, button, column, container, row, scrollable, text_editor}};
 use std::sync::Arc;
 
@@ -203,10 +204,6 @@ fn reference_path_value(path: &str) -> Option<(String, bool)> {
 }
 
 const UNSUPPORTED_REFERENCE_NAME: &str = "This name cannot be used in a reference. Rename it to remove newlines or one of its quote styles.";
-
-/// Comparable form of a name or typed query: NFC + lowercase, so composed typing finds decomposed
-/// on-disk names (macOS accents, Hangul jamo) while offers keep the on-disk spelling.
-fn completion_key(text: &str) -> String { mercury_engine::text::nfc(text).to_lowercase() }
 
 /// `@` completions (app/chat/composer: kinds, then workspace paths for @file:/@folder:).
 fn reference_items(app: &Mercury, line: &str) -> Option<Vec<Item>> {

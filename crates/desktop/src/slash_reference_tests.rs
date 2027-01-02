@@ -48,6 +48,31 @@ async fn composed_mention_finds_decomposed_names() {
     }
 }
 
+#[test]
+fn mentions_offer_only_visible_matches_of_the_asked_kind() {
+    crate::interaction_tests::isolated_ui_test(|| {
+        let (mut app, workspace) = local_composer();
+        let album = workspace.join("album");
+        std::fs::create_dir_all(album.join("Recipes")).unwrap();
+        std::fs::create_dir(album.join("zines")).unwrap();
+        for name in ["zebra.md", "E\u{301}clair.md", "apple.md", "recap.md", ".recent"] {
+            std::fs::write(album.join(name), "x").unwrap();
+        }
+        for (typed, expected) in [
+            ("@file:album/re", vec!["@file:album/Recipes/", "@file:album/recap.md"]),
+            ("@folder:album/re", vec!["@folder:album/Recipes/"]),
+            ("@file:album/.re", vec![]),
+            // Folders first; a decomposed accent sorts as its composed letter, after "z".
+            ("@file:album/", vec!["@file:album/Recipes/", "@file:album/zines/", "@file:album/apple.md", "@file:album/recap.md", "@file:album/zebra.md", "@file:album/E\u{301}clair.md"]),
+        ] {
+            app.composer = text_editor::Content::with_text(typed);
+            let rows = items(&app);
+            let names: Vec<_> = rows.iter().map(|item| item.name.as_str()).collect();
+            assert_eq!(names, expected, "{typed}");
+        }
+    });
+}
+
 #[tokio::test]
 async fn picked_files_with_spaces_and_quotes_expand_the_selected_contents() {
     if !crate::interaction_tests::in_isolated_profile() {

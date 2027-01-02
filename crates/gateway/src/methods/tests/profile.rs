@@ -948,7 +948,7 @@ async fn tools_configure_persists_toolset_changes_tools_show_reflects() {
 fn absolute_completions_ignore_names_in_the_current_directory() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("only-in-review-directory"),"").unwrap();
-    let rows = complete_path(dir.path(),"/only-in-review-directory");
+    let rows = path_completion::complete_path(dir.path(),"/only-in-review-directory");
     assert!(rows.is_empty());
 }
 
