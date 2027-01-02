@@ -645,14 +645,50 @@ fn cached_go_limit_is_fresh(at: std::time::Instant, now: std::time::Instant) -> 
     now.saturating_duration_since(at) < GO_LIMIT_TTL
 }
 
+const MAX_CATALOG_FACT_ENTRIES: usize = 256;
+type CatalogFactKey = (String, String, Option<[u8; 32]>);
 type CatalogFacts<T> = std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<(String, String), (std::time::Instant, Option<T>)>>,
+    std::sync::Mutex<std::collections::HashMap<CatalogFactKey, (std::time::Instant, Option<T>)>>,
 >;
+
+/// SHA-256 fingerprint of a trimmed non-empty API key for process-local memo keys,
+/// or `None` for keyless endpoints so keyless probes share one slot. Never stores raw keys.
+pub(crate) fn credential_fingerprint(api_key: &str) -> Option<[u8; 32]> {
+    let trimmed = api_key.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let digest = ring::digest::digest(&ring::digest::SHA256, trimmed.as_bytes());
+    let mut out = [0u8; 32];
+    out.copy_from_slice(digest.as_ref());
+    Some(out)
+}
+
+fn catalog_fact_key(config: &Config) -> CatalogFactKey {
+    let scope = cliproxyapi_scope(config).or_else(|| credential_fingerprint(&config.api_key));
+    (config.base_url.clone(), config.model.clone(), scope)
+}
+
+fn insert_catalog_fact_bounded<T: Copy>(
+    facts: &mut std::collections::HashMap<CatalogFactKey, (std::time::Instant, Option<T>)>,
+    key: CatalogFactKey,
+    at: std::time::Instant,
+    fact: Option<T>,
+    limit: usize,
+) {
+    if !facts.contains_key(&key) && facts.len() >= limit {
+        facts.retain(|_, (recorded, _)| cached_go_limit_is_fresh(*recorded, at));
+        if facts.len() >= limit {
+            facts.clear();
+        }
+    }
+    facts.insert(key, (at, fact));
+}
 
 /// One fact about the configured model from its provider's catalog. The lookup is cached
 /// briefly so a per-turn check does not add a catalog request to every message.
 async fn catalog_fact<T: Copy>(facts: &CatalogFacts<T>, config: &Config, read: impl Fn(Model) -> Option<T>) -> Option<T> {
-    let key = (config.base_url.clone(), config.model.clone());
+    let key = catalog_fact_key(config);
     if let Ok(facts) = facts.lock()
         && let Some((at, fact)) = facts.get(&key)
         && cached_go_limit_is_fresh(*at, std::time::Instant::now())
@@ -669,7 +705,13 @@ async fn catalog_fact<T: Copy>(facts: &CatalogFacts<T>, config: &Config, read: i
     .and_then(|models| models.into_iter().find(|model| model.id == config.model))
     .and_then(read);
     if let Ok(mut facts) = facts.lock() {
-        facts.insert(key, (std::time::Instant::now(), fact));
+        insert_catalog_fact_bounded(
+            &mut facts,
+            key,
+            std::time::Instant::now(),
+            fact,
+            MAX_CATALOG_FACT_ENTRIES,
+        );
     }
     fact
 }
@@ -1867,6 +1909,77 @@ mod opencode_go_usage_tests {
         let server = tokio::spawn(async move { axum::serve(listener, empty).await.unwrap() });
         let request = reqwest::Client::new().get(format!("http://{address}/v1/models"));
         assert!(read_catalog(request, |_, _| None).await.unwrap().is_empty());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn catalog_facts_scope_by_credential_fingerprint_share_keyless_slot_and_stay_bounded() {
+        use axum::{Json, Router, http::HeaderMap, routing::get};
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+        assert_eq!(credential_fingerprint(""), None);
+        assert_eq!(credential_fingerprint("   "), None);
+        let fp_a = credential_fingerprint("key-a");
+        assert!(fp_a.is_some());
+        assert_eq!(fp_a, credential_fingerprint("  key-a  "));
+        assert_ne!(fp_a, credential_fingerprint("key-b"));
+
+        // Bounded insertion keeps updates in place, evicts expired entries first, and caps fresh maps.
+        let now = std::time::Instant::now();
+        let stale = now.checked_sub(GO_LIMIT_TTL + std::time::Duration::from_secs(1)).unwrap_or(now);
+        let mut map = std::collections::HashMap::new();
+        let k1 = ("http://1".into(), "m".into(), fp_a);
+        let k2 = ("http://2".into(), "m".into(), credential_fingerprint("key-b"));
+        let k3 = ("http://3".into(), "m".into(), None);
+        insert_catalog_fact_bounded(&mut map, k1.clone(), stale, Some(true), 2);
+        insert_catalog_fact_bounded(&mut map, k2.clone(), now, Some(false), 2);
+        insert_catalog_fact_bounded(&mut map, k2.clone(), now, Some(true), 2);
+        assert_eq!(map.len(), 2);
+        assert_eq!(map[&k2].1, Some(true));
+        if stale < now {
+            insert_catalog_fact_bounded(&mut map, k3.clone(), now, Some(false), 2);
+            assert_eq!(map.len(), 2);
+            assert!(!map.contains_key(&k1) && map.contains_key(&k2) && map.contains_key(&k3));
+        }
+        let k4 = ("http://4".into(), "m".into(), credential_fingerprint("key-c"));
+        insert_catalog_fact_bounded(&mut map, k4.clone(), now, Some(true), 2);
+        assert_eq!(map.len(), 1);
+        assert!(map.contains_key(&k4));
+
+        let keyless_hits = Arc::new(AtomicUsize::new(0));
+        let hits = keyless_hits.clone();
+        let app = Router::new().route("/v1/models", get(move |headers: HeaderMap| {
+            let hits = hits.clone();
+            async move {
+                let modalities = match headers.get("authorization").and_then(|v| v.to_str().ok()) {
+                    Some("Bearer key-audio-yes") => json!(["text", "audio"]),
+                    Some("Bearer key-audio-no") => json!(["text"]),
+                    _ => {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        json!(["text", "audio"])
+                    }
+                };
+                Json(json!({"data": [{"id": "shared-audio", "architecture": {"input_modalities": modalities}}]}))
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let cfg = |api_key: &str| Config {
+            base_url: base_url.clone(),
+            model: "shared-audio".into(),
+            api_key: api_key.into(),
+            kind: ProviderKind::Auto,
+            commandcode_env_zdr: None,
+            cliproxyapi: None,
+        };
+        assert_eq!(accepts_audio(&cfg("key-audio-yes")).await, Some(true));
+        assert_eq!(accepts_audio(&cfg("key-audio-no")).await, Some(false));
+        assert_eq!(accepts_audio(&cfg("key-audio-yes")).await, Some(true));
+        assert_eq!(accepts_audio(&cfg("")).await, Some(true));
+        assert_eq!(accepts_audio(&cfg("   ")).await, Some(true));
+        assert_eq!(keyless_hits.load(Ordering::SeqCst), 1, "keyless probes share one memo slot");
         server.abort();
     }
 
