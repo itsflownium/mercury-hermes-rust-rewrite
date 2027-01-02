@@ -184,12 +184,17 @@ pub fn parse_live(json: &[u8]) -> Result<(Vec<Row>, Vec<Withdrawn>)> {
 
 /// The cached form of a catalog: gzipped `[name, description, category, url, title, repo, sha, subdir, platforms, default]` rows.
 fn encode(rows: &[Row]) -> Result<Vec<u8>> {
-    let table: Vec<Value> = rows.iter().map(|row| serde_json::json!([
-        row.name, row.description, row.category, row.url,
-        row.entry.title, row.entry.repo, row.entry.sha, row.entry.subdir, row.platforms, row.default,
-    ])).collect();
+    use std::io::{BufWriter, Write};
+    let table = rows.iter().map(|row| (
+        &row.name, &row.description, &row.category, &row.url, &row.entry.title,
+        &row.entry.repo, &row.entry.sha, &row.entry.subdir, &row.platforms, row.default,
+    ));
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    std::io::Write::write_all(&mut encoder, &serde_json::to_vec(&table)?)?;
+    {
+        let mut output = BufWriter::new(&mut encoder);
+        serde::Serializer::collect_seq(&mut serde_json::Serializer::new(&mut output), table)?;
+        output.flush()?;
+    }
     Ok(encoder.finish()?)
 }
 
@@ -507,6 +512,22 @@ mod tests {
     #[test]
     fn the_bundled_catalog_parses() {
         assert!(!bundled().is_empty());
+    }
+
+    #[test]
+    fn cached_catalog_encoding_preserves_the_row_format() {
+        let mut rows = bundled();
+        rows.truncate(2);
+        rows[0].description = "line\n\"☿\"".repeat(4096);
+        rows[0].platforms = vec!["linux".into(), "macos".into()];
+        rows[0].default = true;
+        let bytes = encode(&rows).unwrap();
+        let table = parse_table(&bytes).unwrap();
+        assert!(table.has_platforms && table.has_defaults);
+        assert_eq!(table.rows, rows);
+        let empty = encode(&[]).unwrap();
+        let json: Value = serde_json::from_reader(GzDecoder::new(empty.as_slice())).unwrap();
+        assert_eq!(json, serde_json::json!([]));
     }
 
     #[test]

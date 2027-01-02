@@ -19,6 +19,8 @@ could not reach it that day, still has installable plugins with reviewed pins.
 writes the cache form, `bundled` reads the asset, and `catalog` returns the rows the plugin page
 shows — the cached copy when there is one, the bundled copy otherwise, minus the plugins the catalog
 withdrew and the ones that do not run on this system.
+The cache writer streams borrowed rows into gzip through a buffer, so a refresh
+does not keep a second copy of the table or the full uncompressed JSON in memory.
 
 ## Exact contract
 
