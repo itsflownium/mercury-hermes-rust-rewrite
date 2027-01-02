@@ -3,6 +3,7 @@ use super::{ModelResponse, Protocol, Provider, ProviderFailure, RequestFormat, U
 use crate::usage::tokens::{Meter, Usage};
 use anyhow::{Context, Result, ensure};
 use reqwest::Response;
+use serde::Deserialize;
 use std::time::Duration;
 
 const RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -340,7 +341,7 @@ impl Provider {
             let slot = rows
                 .get_mut(index)
                 .context("Embedding row index out of bounds")?;
-            let vector: Vec<f32> = serde_json::from_value(item["embedding"].clone())
+            let vector = Vec::<f32>::deserialize(&item["embedding"])
                 .map_err(|_| anyhow::anyhow!("Invalid embedding vector"))?;
             ensure!(
                 slot.is_none()
