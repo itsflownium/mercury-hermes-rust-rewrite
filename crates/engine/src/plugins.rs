@@ -16,7 +16,7 @@ use crate::profile_home::ProfileTarget;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, path::{Component, Path, PathBuf}, process::Command};
+use std::{collections::BTreeMap, fs, io::Read, path::{Component, Path, PathBuf}, process::Command};
 
 mod provenance;
 mod python_packages;
@@ -650,9 +650,36 @@ pub enum SecretState {
     Unreadable,
 }
 
+/// Open a file in a user-controlled plugin tree as a regular file. O_NONBLOCK makes a named pipe
+/// return at once instead of waiting for a writer, and fstat on that descriptor refuses a link to
+/// a device such as `/dev/zero` before a read that would never end.
+fn regular_file(path: &Path) -> Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).with_context(|| format!("Cannot read {}", path.display()))?;
+    ensure!(file.metadata()?.file_type().is_file(), "{} is not a regular file", path.display());
+    Ok(file)
+}
+
+/// A bounded UTF-8 read of one regular file (`SKILL.md`, `plugin.yaml`, `plugin.json`).
+fn read_regular_text(path: &Path, limit: u64) -> Result<String> {
+    let mut bytes = Vec::new();
+    regular_file(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= limit, "{} exceeds the read limit", path.display());
+    String::from_utf8(bytes).with_context(|| format!("{} is not UTF-8 text", path.display()))
+}
+
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const MAX_SKILL_BYTES: u64 = 512 * 1024;
+
 pub fn config_schema(root: &Path, name: &str) -> Vec<Field> {
-    let Ok(bytes) = fs::read(dir(root).join(name).join("plugin.json")) else { return vec![] };
-    let Ok(manifest) = serde_json::from_slice::<Value>(&bytes) else { return vec![] };
+    let Ok(text) = read_regular_text(&dir(root).join(name).join("plugin.json"), MAX_MANIFEST_BYTES) else { return vec![] };
+    let Ok(manifest) = serde_json::from_str::<Value>(&text) else { return vec![] };
     manifest.pointer("/extensions/com.nousresearch.hermes/config_schema").and_then(Value::as_object).map(|schema| schema.iter().filter_map(|(key, spec)| {
         let spec = spec.as_object()?;
         let kind = spec.get("type").and_then(Value::as_str).unwrap_or("str").to_lowercase();
@@ -1229,7 +1256,7 @@ fn package_skills(root: &Path) -> Vec<(String, String)> {
             let skill = child.file_name().to_string_lossy().into_owned();
             let path = child.path().join("SKILL.md");
             if child.file_type().is_ok_and(|t| t.is_dir()) && !fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink())
-                && let Ok(doc) = fs::read_to_string(&path) && doc.len() <= 512 * 1024 { skills.push((skill, doc)); }
+                && let Ok(doc) = read_regular_text(&path, MAX_SKILL_BYTES) { skills.push((skill, doc)); }
         }
     }
     skills
@@ -1259,10 +1286,12 @@ fn desktop_package(root: &Path, yaml: &str) -> Result<Package> {
 
 fn read_package(root: &Path) -> Result<Package> {
     let manifest_path = root.join("plugin.json");
+    // `is_file` is false for a pipe or a device, so those count as absent. A real file that cannot be
+    // read is an error: skipping it would install the package under another manifest.
     if !manifest_path.is_file() {
         let yaml = ["plugin.yaml", "plugin.yml"].iter().map(|f| root.join(f)).find(|f| f.is_file());
         let Some(yaml) = yaml else { bail!("This repository has no plugin.json or plugin.yaml at the pinned commit") };
-        let text = fs::read_to_string(&yaml)?;
+        let text = read_regular_text(&yaml, MAX_MANIFEST_BYTES)?;
         if let Some(provider) = crate::model_provider::Manifest::discover(&text)? {
             bail!("{}", provider.installation_notice());
         }
@@ -1277,13 +1306,14 @@ fn read_package(root: &Path) -> Result<Package> {
         python_dependencies.extend(yaml_list(&text, "pip_dependencies"));
         return Ok(Package { name, version: yaml_field(&text, "version"), description: yaml_field(&text, "description"), skills: package_skills(root), servers, python_dependencies });
     }
-    let manifest: Value = serde_json::from_slice(&fs::read(&manifest_path)?).context("plugin.json is not valid JSON")?;
+    let manifest: Value = serde_json::from_str(&read_regular_text(&manifest_path, MAX_MANIFEST_BYTES)?).context("plugin.json is not valid JSON")?;
     if let Some(schema) = manifest["$schema"].as_str() { ensure!(schema == PLUGIN_SCHEMA, "plugin.json declares an unsupported schema"); }
     let name = manifest["name"].as_str().filter(|n| valid_name(n)).context("plugin.json has no valid name")?.to_owned();
     let skills = package_skills(root);
     let mut servers = std::collections::BTreeMap::new();
-    if let Ok(bytes) = fs::read(root.join("mcp.json")) {
-        let config: Value = serde_json::from_slice(&bytes).context("mcp.json is not valid JSON")?;
+    let mcp = root.join("mcp.json");
+    if mcp.is_file() {
+        let config: Value = serde_json::from_str(&read_regular_text(&mcp, MAX_MANIFEST_BYTES)?).context("mcp.json is not valid JSON")?;
         ensure!(config["$schema"].as_str().is_none_or(|s| s == MCP_SCHEMA), "mcp.json declares an unsupported schema");
         for (server, spec) in config["mcpServers"].as_object().context("mcp.json has no mcpServers")? {
             let strings = |v: &Value| v.as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect()).unwrap_or_default();

@@ -47,8 +47,22 @@ pub(super) fn snapshot_in_scope(value:&Value, scope:Option<&str>, roster:Option<
 }
 
 const POLICY_INVALID: &str = "Gateway permission changed";
+/// The selected chat's history read was refused because the gateway's OAuth sign-in expired.
+pub(super) const SIGN_IN_REQUIRED: &str = "Gateway sign-in required";
 fn resume_error(error: ClientError) -> String {
     if matches!(error.reason(), Some("permission_denied" | "policy_changed")) { POLICY_INVALID.into() } else { error.to_string() }
+}
+/// A gateway refusal that asks this OAuth-signed-in route for a fresh browser sign-in.
+fn session_refused(error: &ClientError) -> bool {
+    match error {
+        ClientError::Unauthorized => true,
+        ClientError::Rpc { data, .. } => {
+            matches!(data["error"].as_str(), Some("unauthenticated" | "session_expired"))
+                && data["reason"].as_str().is_some_and(|reason| !reason.is_empty())
+                || matches!(data["reason"].as_str(), Some("unauthorized" | "session_expired"))
+        }
+        _ => false,
+    }
 }
 /// Only a remote route that has not already switched dialects has an alternate shape to try.
 fn can_replay(remote: bool, polling: bool) -> bool {
@@ -426,9 +440,9 @@ impl Connection {
                 match self.client.connect_remote(origin, &bearer).await {
                     Err(error) if token.is_empty() && error.reason() == Some("unauthorized") => {
                         let fresh = super::gateway_oauth::refresh_rejected(&self.root, auth_origin, &bearer).await?;
-                        self.client.connect_remote(origin, &fresh).await.map_err(|e| e.to_string())
+                        self.client.connect_remote(origin, &fresh).await.map_err(|e| self.history_error(e))
                     }
-                    result => result.map_err(|e| e.to_string()),
+                    result => result.map_err(|e| self.history_error(e)),
                 }
             }
         }
@@ -883,13 +897,13 @@ impl Connection {
                     }
                     Err(error) if activation_is_recoverable(&error) => {}
                     Err(ClientError::Rpc { code: Some(4007), .. }) => {}
-                    Err(error) => return Err(resume_error(error)),
+                    Err(error) => return Err(self.history_error(error)),
                 }
             }
             let mut resume = json!({"session_id":sid});
             self.address_profile("session.resume", &mut resume);
             let snapshot = self.client.request("session.resume", resume)
-                .await.map_err(resume_error)?;
+                .await.map_err(|error| self.history_error(error))?;
             self.remember_stock_session(sid, &snapshot)?;
             return Ok(snapshot);
         }
@@ -902,13 +916,26 @@ impl Connection {
             let reply = self.client.request("session.resume", json!({"session_id":sid,"detach_others":true})).await;
             // Older gateways may reject the optional parameter.
             if !matches!(&reply, Err(ClientError::Rpc { code: Some(-32602), .. })) {
-                return reply.map_err(resume_error);
+                return reply.map_err(|error| self.history_error(error));
             }
         }
         self.client
             .request("session.resume", json!({"session_id":sid}))
             .await
-            .map_err(resume_error)
+            .map_err(|error| self.history_error(error))
+    }
+    /// OAuth-managed remote routes (no pasted session token) can ask for a browser sign-in.
+    fn oauth_origin(&self) -> Option<&str> {
+        match &self.route {
+            Route::Remote { origin, stock_base, token, .. } if token.is_empty() =>
+                Some(stock_base.as_deref().unwrap_or(origin)),
+            _ => None,
+        }
+    }
+    /// A refused history read on an OAuth route parks for explicit sign-in instead of retrying.
+    fn history_error(&self, error: ClientError) -> String {
+        if self.oauth_origin().is_some() && session_refused(&error) { SIGN_IN_REQUIRED.into() }
+        else { resume_error(error) }
     }
     pub fn watch(
         self: Arc<Self>,
@@ -1002,6 +1029,11 @@ impl Connection {
                     let _ = out.send(Update::PolicyChanged).await;
                     return;
                 }
+                if error == SIGN_IN_REQUIRED {
+                    self.client.close();
+                    let _ = out.send(Update::SignInRequired).await;
+                    return;
+                }
                 if super::gateway_oauth::expired(&error) {
                     let _ = out.send(Update::AccessWithdrawn).await;
                     return;
@@ -1059,6 +1091,8 @@ pub(super) enum Update {
     Event(Value),
     Deltas(Vec<Value>),
     Offline(String),
+    SignInRequired,
+    Reauthenticated(Result<(), String>),
     PolicyChanged,
     AccessWithdrawn,
     SignedOut,

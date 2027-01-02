@@ -1056,7 +1056,8 @@ impl Mercury {
         let portal = self.artwork.is_some();
         // The redesign's new chat is the composer alone, centred on the artwork.
         let fresh = self.history.turns.is_empty() && !self.running;
-        if !(portal && fresh) { stage = stage.push(if self.history.turns.is_empty() { welcome::view(self) } else { self.transcript(false) }); }
+        if let Some(overlay) = super::chat_view::machines::sign_in::overlay(self) { stage = stage.push(overlay); }
+        else if !(portal && fresh) { stage = stage.push(if self.history.turns.is_empty() { welcome::view(self) } else { self.transcript(false) }); }
         else { stage = stage.push(Space::new().height(Fill)); }
         let mut content = column![];
         if self.attach_menu {
@@ -1374,12 +1375,7 @@ impl Mercury {
     }
 
     fn connection_strip(&self, p: Palette) -> Option<Element<'_, Message>> {
-        let notice = self.connection_notice()?;
-        let mut strip = row![icon("warning", 12, p.muted), text(notice).size(11).color(p.muted)].spacing(6).align_y(Alignment::Center);
-        if self.chat.is_remote() && self.chat.session_id().is_some() {
-            strip = strip.push(button(text(crate::tr_format!("Retry", "重试", "重試")).size(11)).on_press(Message::RetryConnection).padding([3, 8]).style(quiet_button));
-        }
-        Some(strip.into())
+        super::chat_view::machines::sign_in::strip(self, self.connection_notice()?, p)
     }
 
     /// A messaging chat keeps the name of a `/model` pick it can no longer run, so the composer

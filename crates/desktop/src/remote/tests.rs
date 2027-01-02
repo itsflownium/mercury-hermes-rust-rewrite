@@ -1532,3 +1532,23 @@ fn cache_removal_treats_absence_as_done_and_reports_other_failures() {
     assert_eq!(remove_cache(&cache), Ok(()));
     assert!(!cache.exists());
 }
+
+#[test]
+fn only_an_oauth_route_maps_a_refused_history_read_to_sign_in() {
+    let route = |token: &str| Route::Remote {
+        origin: "https://owner.example".into(), stock_base: Some("https://owner.example".into()),
+        profile: None, token: token.into(), binding: "owner-binding".into(), tls_ca: None, tls_pin: None,
+    };
+    let oauth = Connection::new(PathBuf::from("/tmp/mercury-owner"), route(""), Config::default());
+    let token = Connection::new(PathBuf::from("/tmp/mercury-owner"), route("pasted"), Config::default());
+    assert_eq!(oauth.history_error(ClientError::Unauthorized), SIGN_IN_REQUIRED);
+    assert_eq!(token.history_error(ClientError::Unauthorized), "gateway credentials expired or were withdrawn");
+    let expired = ClientError::Rpc { code: Some(401), message: "session_expired".into(),
+        data: json!({"error": "session_expired", "reason": "invalid_or_expired_session"}) };
+    assert_eq!(oauth.history_error(expired), SIGN_IN_REQUIRED);
+    let generic = ClientError::Rpc { code: Some(401), message: "Unauthorized".into(), data: json!({"detail": "Unauthorized"}) };
+    assert_eq!(oauth.history_error(generic), "Unauthorized", "a bare 401 body is not a re-auth verdict");
+    let denied = ClientError::Rpc { code: None, message: "denied".into(),
+        data: json!({"reason": "policy_changed"}) };
+    assert_eq!(oauth.history_error(denied), POLICY_INVALID);
+}

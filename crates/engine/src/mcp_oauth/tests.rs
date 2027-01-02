@@ -1492,3 +1492,55 @@ fn token_lifetime_must_fit_the_clock() {
     let deadline = expires_at(&json!({})).unwrap();
     assert!((start + 3600..=now() + 3600).contains(&deadline));
 }
+
+#[tokio::test]
+async fn token_requests_ask_for_json() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let tokens = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, Option<String>)>::new()));
+    let recorded = tokens.clone();
+    let issuer = base.clone();
+    let app = Router::new()
+        .route("/.well-known/oauth-protected-resource/mcp", get({ let i = issuer.clone(); move || async move { Json(json!({"authorization_servers":[i]})) } }))
+        .route("/.well-known/oauth-authorization-server", get({ let i = issuer.clone(); move || async move { Json(json!({"authorization_endpoint":format!("{i}/authorize"),"token_endpoint":format!("{i}/token"),"registration_endpoint":format!("{i}/register")})) } }))
+        .route("/register", post(|| async { Json(json!({"client_id":"c-1"})) }))
+        .route("/token", post(move |headers: axum::http::HeaderMap, body: String| {
+            let recorded = recorded.clone();
+            async move {
+                let grant = if body.contains("grant_type=refresh_token") { "refresh_token" } else { "authorization_code" };
+                recorded.lock().unwrap().push((grant.to_owned(), headers.get("accept").and_then(|v| v.to_str().ok()).map(str::to_owned)));
+                let refresh = grant == "refresh_token";
+                Json(json!({"access_token": if refresh { "fresh" } else { "first" }, "refresh_token": "r-1", "expires_in": if refresh { 3600 } else { 0 }}))
+            }
+        }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+    let data = tempfile::tempdir().unwrap();
+    std::fs::write(data.path().join(".sealed-in-tests"), "").unwrap();
+
+    // Named flow callback -> exchange_code.
+    oauth_named_server(data.path(), &format!("{base}/mcp"));
+    let flows = Flows::default();
+    let started = flows.start(data.path(), "files", Some("http://127.0.0.1:40123/callback"), false).await.unwrap();
+    let state = oauth_state(&started.auth_url);
+    flows.callback(data.path(), &started.session_id, "files", Some("code-1"), Some(&state), None, Some(&base)).await.unwrap();
+
+    // Reference sign-in -> token exchange.
+    let open = |authorize: &str| {
+        let url = Url::parse(authorize).unwrap();
+        let q = |k: &str| url.query_pairs().find(|(n, _)| n == k).unwrap().1.into_owned();
+        let callback = format!("{}?code=abc&state={}", q("redirect_uri"), q("state"));
+        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(100)); let _ = reqwest::blocking_get(&callback); });
+    };
+    sign_in(data.path(), data.path(), "srv", &format!("{base}/mcp"), open).await.unwrap();
+
+    // Expired grant -> refresh token request.
+    let refreshed = authorization(data.path(), data.path(), "srv", &format!("{base}/mcp")).await.unwrap().unwrap();
+    assert_eq!(refreshed.bearer, "fresh");
+
+    let seen = tokens.lock().unwrap().clone();
+    let grants: Vec<&str> = seen.iter().map(|(grant, _)| grant.as_str()).collect();
+    assert_eq!(grants, ["authorization_code", "authorization_code", "refresh_token"], "{seen:?}");
+    for (grant, accept) in &seen {
+        assert_eq!(accept.as_deref(), Some("application/json"), "{grant} request must ask for JSON");
+    }
+}
