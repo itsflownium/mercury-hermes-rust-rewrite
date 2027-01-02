@@ -6,7 +6,7 @@ use crate::i18n::tr;
 use super::{Mercury, Message, Screen, models, reasoning, settings, ui};
 use crate::appearance::text;
 use iced::{Alignment, Element, Fill, Task, widget::{Space, button, column, container, row, scrollable, text_editor}};
-use std::sync::Arc;
+use std::{cell::RefCell, path::{Path, PathBuf}, rc::Rc, sync::Arc, time::{Duration, Instant}};
 
 /// (name, aliases, description, takes an argument)
 /// The desktop-visible commands of desktop-slash-registry.json with the upstream descriptions.
@@ -90,7 +90,32 @@ const TERMINAL_ONLY: &[&str] = &["/busy", "/clear", "/copy", "/cron", "/exit", "
 pub(super) struct Item { pub name: String, pub description: String, pub group: &'static str }
 
 #[derive(Default)]
-pub(super) struct State { pub index: usize, pub dismissed_for: Option<String>, catalog: Vec<Item>, catalog_profile: Option<String>, plugin_no_args: std::collections::HashSet<String>, skill_request: Option<SkillRequest>, pub(super) history_busy: Option<u64>, rewind: Option<(u64, serde_json::Value)> }
+pub(super) struct State { skills: Skills, pub index: usize, pub dismissed_for: Option<String>, catalog: Vec<Item>, catalog_profile: Option<String>, plugin_no_args: std::collections::HashSet<String>, skill_request: Option<SkillRequest>, pub(super) history_busy: Option<u64>, rewind: Option<(u64, serde_json::Value)> }
+/// The installed skills that are switched on, kept while the list shows the same text. Reading them
+/// checks every file of each plugin that brings skills, and a redraw asks twice.
+#[derive(Default)]
+struct Skills(RefCell<Option<(PathBuf, String, Instant, Rc<[String]>)>>);
+
+/// A redraw later than this reads again, for a skill changed on another page or in another window.
+const SKILLS_KEPT: Duration = Duration::from_secs(1);
+
+impl Skills {
+    fn enabled(&self, root: &Path, line: &str, now: Instant) -> Rc<[String]> {
+        let mut kept = self.0.borrow_mut();
+        if let Some((profile, text, at, skills)) = &*kept
+            && profile == root && text == line && now.duration_since(*at) < SKILLS_KEPT
+        {
+            return skills.clone();
+        }
+        let skills: Rc<[String]> = mercury_engine::skill_catalog::status(root)
+            .map(|status| status.installed.iter().filter(|id| !status.disabled.contains(*id)).cloned().collect())
+            .unwrap_or_default();
+        *kept = Some((root.to_owned(), line.to_owned(), now, skills.clone()));
+        skills
+    }
+    fn forget(&self) { self.0.take(); }
+}
+
 #[derive(Clone)]
 struct SkillRequest {
     connection: Arc<super::remote::Connection>,
@@ -154,8 +179,8 @@ pub(super) fn items(app: &Mercury) -> Vec<Item> {
     })
         .map(|(name, _, description, _)| Item { name: (*name).into(), description: tr(description).into(), group: "Commands" }).collect();
     out.extend(app.slash.catalog.iter().filter(|item| item.name[1..].to_lowercase().starts_with(&query)).cloned());
-    if let Some(library) = &app.library && let Ok(status) = mercury_engine::skill_catalog::status(library.root()) {
-        let mut skills: Vec<Item> = status.installed.iter().filter(|id| !status.disabled.contains(*id))
+    if let Some(library) = &app.library {
+        let mut skills: Vec<Item> = app.slash.skills.enabled(library.root(), line, Instant::now()).iter()
             .filter_map(|id| { let slug = id.rsplit('/').next()?; slug.to_lowercase().contains(&query).then(|| Item { name: format!("/{slug}"), description: tr("Skill").into(), group: "Skills" }) })
             .collect();
         skills.sort_by(|a, b| a.name.cmp(&b.name)); skills.truncate(20);
@@ -305,6 +330,8 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
 }
 
 fn update_picker(app: &mut Mercury, action: Action) -> Task<Message> {
+    // A key acts on the skills as they are now.
+    app.slash.skills.forget();
     let list = items(app);
     if list.is_empty() { return Task::none(); }
     match action {
