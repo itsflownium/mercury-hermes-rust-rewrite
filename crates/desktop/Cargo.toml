@@ -26,7 +26,7 @@ video-frames = ["dep:mercury-video-plugin"]
 [dependencies]
 accesskit = "0.25.2"
 mercury-local-prompt-history-plugin = { path = "../plugins/prompt-history", optional = true }
-global-hotkey = "0.10"
+global-hotkey = "0.11"
 anyhow.workspace = true
 mercury-engine = { path = "../engine" }
 mercury-document-plugin = { path = "../plugins/document", optional = true }
