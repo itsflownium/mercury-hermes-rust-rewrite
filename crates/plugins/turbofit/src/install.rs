@@ -506,22 +506,12 @@ pub mod download {
         async fn wrong_or_oversized_content_is_never_installed() {
             let root = tempfile::tempdir().unwrap();
             let (base, _) = serve("abd", true).await;
-            assert!(
-                get(&base, root.path())
-                    .await
-                    .unwrap_err()
-                    .to_string()
-                    .contains("checksum")
-            );
+            let error = get(&base, root.path()).await.unwrap_err();
+            assert!(error.to_string().contains("checksum"), "{error:#}");
             assert!(!root.path().join("model.gguf.part").exists());
             let (base, _) = serve("abcd", true).await;
-            assert!(
-                get(&base, root.path())
-                    .await
-                    .unwrap_err()
-                    .to_string()
-                    .contains("larger")
-            );
+            let error = get(&base, root.path()).await.unwrap_err();
+            assert!(error.to_string().contains("larger"), "{error:#}");
             assert!(!root.path().join("model.gguf").exists());
         }
 
@@ -529,13 +519,8 @@ pub mod download {
         async fn a_short_response_keeps_what_arrived() {
             let root = tempfile::tempdir().unwrap();
             let (base, _) = serve("ab", true).await;
-            assert!(
-                get(&base, root.path())
-                    .await
-                    .unwrap_err()
-                    .to_string()
-                    .contains("stopped early")
-            );
+            let error = get(&base, root.path()).await.unwrap_err();
+            assert!(error.to_string().contains("stopped early"), "{error:#}");
             assert_eq!(
                 fs::read_to_string(root.path().join("model.gguf.part")).unwrap(),
                 "ab"
