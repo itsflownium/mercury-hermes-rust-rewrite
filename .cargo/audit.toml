@@ -1,0 +1,5 @@
+[advisories]
+ignore = [
+    # eventsource-stream panic on a UTF-8 BOM; no patched release exists yet.
+    "RUSTSEC-2026-0733",
+]

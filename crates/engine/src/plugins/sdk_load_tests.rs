@@ -9,7 +9,7 @@ fn declared(mark: &Path) -> String {
     format!("from {SDK} import Plugin\nplugin = Plugin()\n@plugin.setup\ndef ready(ctx): open({mark:?}, 'w').close()\n@plugin.tool\ndef act() -> str:\n    'Act.'\n    return 'RAN'\n")
 }
 
-/// The plugin is on without a tool, and nothing warns. The plugin beside it is not changed.
+/// The plugin is on with its tool, and nothing warns. The plugin beside it is not changed.
 #[tokio::test]
 async fn an_sdk_plugin_is_on_and_the_page_lists_what_does_not_run() {
     let fixture = tempfile::tempdir().unwrap();
@@ -22,11 +22,11 @@ async fn an_sdk_plugin_is_on_and_the_page_lists_what_does_not_run() {
     assert_eq!(errors, [""; 0]);
     assert!(refused.is_empty());
     assert!(live.iter().any(|server| server.contains("mcp_legacy__shout")));
-    assert!(!live.iter().any(|server| server.contains("mcp_kit__act") || server.contains("mcp_kit__bridged")));
+    assert!(live.iter().any(|server| server.contains("mcp_kit__act") && !server.contains("mcp_kit__bridged")));
     let status = runtime.inventory().await.remove(0);
     assert_eq!((status.id.as_str(), status.issue), ("kit", None));
-    assert_eq!(status.unsupported, ["sdk:cli_command", "sdk:tool"]);
-    assert!(!mark.exists(), "the setup function ran");
+    assert_eq!(status.unsupported, ["sdk:cli_command"]);
+    assert!(mark.exists(), "the setup function did not run");
 }
 
 /// An exclusive package starts only when the user selects it. Then it is on, with no provider and no setup.

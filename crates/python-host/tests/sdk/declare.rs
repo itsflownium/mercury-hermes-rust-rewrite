@@ -1,6 +1,6 @@
-//! Item C2: declarations of an SDK plugin (`include`, and the type of the argument of `setup`).
-use super::{GUARD_OFF, HOOK, request, talk, worker};
-use serde_json::json;
+//! Item C2: declarations of an SDK plugin (`include`, the setup types, a service that is not ready).
+use super::{GUARD_OFF, HOOK, reason, request, talk, worker};
+use serde_json::{Value, json};
 
 /// A tool in the root, and a group with a tool of each other kind.
 const GROUPED: &str = "
@@ -162,4 +162,131 @@ answer([plugin.initializer is ready, SetupContext is SDK.services.SetupContext, 
         &[],
     );
     assert_eq!(seen, json!([true, true, true]));
+}
+
+/// The host gives the context the two functions that do the work.
+#[test]
+fn a_setup_context_passes_cleanup_and_tasks_to_the_host() {
+    let seen = worker(
+        "
+from SDK import SetupContext
+from SDK.services import Services
+cleanups, tasks = [], []
+services = Services._stand_ins()
+ctx = SetupContext('kit', services, cleanups.append, lambda coro, name: tasks.append([coro, name]))
+ctx.on_cleanup('release')
+ctx.spawn('work')
+ctx.spawn('more', name='poll')
+try:
+    ctx.plugin_id = 'other'
+except AttributeError as error:
+    frozen = type(error).__name__
+answer([ctx.plugin_id, ctx.services is services, cleanups, tasks, frozen, 'append' in repr(ctx)])
+",
+        &[],
+    );
+    assert_eq!(
+        seen,
+        json!([
+            "kit",
+            true,
+            ["release"],
+            [["work", null], ["more", "poll"]],
+            "FrozenInstanceError",
+            false
+        ])
+    );
+}
+
+/// The services that the pinned SDK shows as fields. None of them is ready in Mercury.
+const SERVICES: [&str; 15] = [
+    "settings",
+    "secrets",
+    "llm",
+    "redaction",
+    "policy",
+    "oauth",
+    "sessions",
+    "backends",
+    "http",
+    "models",
+    "tools",
+    "cron",
+    "mcp",
+    "host_settings",
+    "state",
+];
+
+fn refused(name: &str) -> Value {
+    let message = format!("SDK part services.Services.{name} is not offered by Mercury");
+    json!(["RefusedMember", message])
+}
+
+#[test]
+fn each_service_that_is_not_ready_names_itself() {
+    let seen = worker(
+        "
+import dataclasses
+from SDK.services import Services
+services = Services._stand_ins()
+def error_of(use):
+    try:
+        use()
+    except AttributeError as error:
+        return [type(error).__name__, str(error)]
+fields = [field.name for field in dataclasses.fields(Services)]
+public = [name for name in fields if not name.startswith('_')]
+answer({
+    'public': public,
+    'used': [error_of(lambda: getattr(services, name).get) for name in public],
+    'called': [error_of(getattr(services, name)) for name in public],
+    'hidden': [[name, error_of(getattr(services, name))] for name in fields if name not in public],
+    'properties': [error_of(lambda: getattr(services, name)) for name in ('data_dir', 'media', 'profile')],
+})
+",
+        &[],
+    );
+    assert_eq!(seen["public"], json!(SERVICES));
+    let each: Vec<Value> = SERVICES.into_iter().map(refused).collect();
+    assert_eq!(seen["used"], json!(each));
+    assert_eq!(seen["called"], json!(each));
+    let hidden = seen["hidden"].as_array().unwrap();
+    assert_eq!(hidden.len(), 9);
+    for row in hidden {
+        assert_eq!(row[1], refused(row[0].as_str().unwrap()));
+    }
+    let properties = ["data_dir", "media", "profile"].map(refused);
+    assert_eq!(seen["properties"], json!(properties));
+}
+
+/// A plugin can keep a service for later. Only a use is a part that it did not get.
+#[test]
+fn a_kept_service_is_missed_at_its_first_use() {
+    let seen = worker(
+        "
+import inspect
+import mercury_plugin_sdk as host
+from SDK.services import Services
+services = Services._stand_ins()
+kept = services.settings
+looks = [repr(services) != '', hasattr(kept, '__wrapped__'), inspect.isawaitable(kept), host.load_fault()]
+answer([looks, hasattr(kept, 'get'), host.load_fault()])
+",
+        &[],
+    );
+    let message = refused("settings")[1].clone();
+    assert_eq!(seen, json!([[true, false, false, null], false, message]));
+}
+
+#[test]
+fn a_service_that_stops_the_load_names_itself_to_the_client() {
+    let plugin = "
+from SDK.services import Services
+Services._stand_ins().http.request
+def register(ctx): pass
+";
+    assert_eq!(
+        reason(plugin),
+        "SDK part services.Services.http is not offered by Mercury"
+    );
 }

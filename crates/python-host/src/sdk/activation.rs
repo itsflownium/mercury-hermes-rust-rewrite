@@ -1,8 +1,9 @@
-//! What the host does with the tools of an SDK plugin: it registers each one with its own `register_tool`, with a
-//! handler and an availability check that do what those of the upstream agent do. Behaviour and texts follow the
-//! upstream `plugin_sdk/activation.py` (MIT, Copyright (c) 2025 Nous Research, see `LICENSE-UPSTREAM-AGENT`).
+//! How the host starts an SDK plugin: it runs the `setup` function, and then it registers each tool with its own
+//! `register_tool`, with a handler and an availability check that do what those of the upstream agent do. Behaviour,
+//! order and texts follow the upstream `plugin_sdk/activation.py` (MIT, Copyright (c) 2025 Nous Research, see
+//! `LICENSE-UPSTREAM-AGENT`).
 
-use super::attribute;
+use super::{attribute, load_fault, reader};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyString};
 use std::cell::RefCell;
@@ -21,11 +22,6 @@ pub fn missed_by_a_check(part: &str) {
     });
 }
 
-/// The profile services that a tool and an availability check get. It is `None` until Mercury offers the object.
-fn services_value(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    Ok(py.None().into_bound(py))
-}
-
 /// JSON as the agent writes it: no `NaN`, and letters outside ASCII stay.
 fn to_json<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let options = PyDict::new(value.py());
@@ -41,6 +37,7 @@ fn to_json<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
 #[pyclass(frozen)]
 pub struct ToolHandler {
     tool: Py<PyAny>,
+    services: Py<PyAny>,
 }
 
 #[pymethods]
@@ -67,7 +64,7 @@ impl ToolHandler {
         let options = PyDict::new(py);
         options.set_item("task_id", task_id)?;
         options.set_item("_interrupted", interrupted)?;
-        options.set_item("_services", services_value(py)?)?;
+        options.set_item("_services", &self.services)?;
         let call = attribute(py, "invocation", "ToolCall")?.call((session_id,), Some(&options))?;
         let result = tool.call_method1("run", (call, values))?;
         if result.is_instance_of::<PyString>() {
@@ -89,15 +86,15 @@ impl ToolHandler {
 #[pyclass(frozen)]
 struct Availability {
     check: Py<PyAny>,
+    services: Py<PyAny>,
     unsupported: Py<PyAny>,
 }
 
 #[pymethods]
 impl Availability {
     fn __call__(&self, py: Python<'_>) -> PyResult<bool> {
-        let services = services_value(py)?;
         let outer = CHECK_MISSED.replace(Some(Vec::new()));
-        let answer = self.check.bind(py).call1((services,));
+        let answer = self.check.bind(py).call1((&self.services,));
         for part in CHECK_MISSED.replace(outer).into_iter().flatten() {
             self.unsupported.bind(py).call_method1("add", (part,))?;
         }
@@ -106,17 +103,54 @@ impl Availability {
     }
 }
 
-/// Give the host's Python code what it needs to start the tools of an SDK plugin.
+/// Give the host's Python code what it needs to start an SDK plugin.
 pub fn export(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_function(wrap_pyfunction!(start_tools, module)?)?;
+    module.add_function(wrap_pyfunction!(start_plugin, module)?)?;
     module.add_class::<ToolHandler>()
 }
 
-/// Register each tool of the plugin. The caller makes sure first that the plugin is not refused, because the schema of
-/// a tool can run code of the plugin.
+/// Run the `setup` function. The unload runs the functions from last to first: the one that `setup` returns, then
+/// those of `on_cleanup`, then the end of the tasks.
+fn run_setup(
+    host: &Bound<'_, PyAny>,
+    setup: &Bound<'_, PyAny>,
+    tasks: &Bound<'_, PyAny>,
+    services: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    let on_unload = host.getattr("on_unload")?;
+    on_unload.call1((tasks.getattr("close")?,))?;
+    let (plugin_id, spawn) = (host.getattr("plugin_id")?, tasks.getattr("spawn")?);
+    let context = attribute(host.py(), "services", "SetupContext")?.call1((
+        plugin_id, services, &on_unload, spawn,
+    ))?;
+    let cleanup = setup.call1((context,))?;
+    if !cleanup.is_none() {
+        on_unload.call1((cleanup,))?;
+    }
+    Ok(())
+}
+
+/// Run `setup`, then register each tool. The caller makes sure first that the plugin is not refused, because both
+/// run code of the plugin: the schema of a tool can do that too.
 #[pyfunction]
-fn start_tools(host: &Bound<'_, PyAny>, plugin: &Bound<'_, PyAny>) -> PyResult<()> {
+fn start_plugin(
+    host: &Bound<'_, PyAny>,
+    plugin: &Bound<'_, PyAny>,
+    tasks: &Bound<'_, PyAny>,
+) -> PyResult<()> {
     let py = host.py();
+    let services = attribute(py, "services", "Services")?.call_method0("_stand_ins")?;
+    let setup = plugin.getattr("_setup")?;
+    if !setup.is_none() {
+        run_setup(host, &setup, tasks, &services)?;
+        // `setup` can declare a guard or miss a part. Then the host refuses the plugin, and no more of its code starts.
+        if load_fault().is_some() {
+            return Ok(());
+        }
+        let parts = reader::listed_parts(plugin)?;
+        host.getattr("_unsupported")?
+            .call_method1("update", (parts,))?;
+    }
     for tool in plugin.getattr("tools")?.try_iter()? {
         let tool = tool?;
         let check = tool.getattr("available")?;
@@ -125,6 +159,7 @@ fn start_tools(host: &Bound<'_, PyAny>, plugin: &Bound<'_, PyAny>) -> PyResult<(
         } else {
             let available = Availability {
                 check: check.unbind(),
+                services: services.clone().unbind(),
                 unsupported: host.getattr("_unsupported")?.unbind(),
             };
             Some(Bound::new(py, available)?)
@@ -134,6 +169,7 @@ fn start_tools(host: &Bound<'_, PyAny>, plugin: &Bound<'_, PyAny>) -> PyResult<(
         options.set_item("check_fn", check)?;
         let handler = ToolHandler {
             tool: tool.clone().unbind(),
+            services: services.clone().unbind(),
         };
         host.call_method(
             "register_tool",

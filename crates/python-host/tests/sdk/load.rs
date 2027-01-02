@@ -1,6 +1,6 @@
 //! What the host does with a plugin that declares its parts on an SDK `Plugin`: it serves its tools (see `run.rs`),
-//! lists the other parts that it recognises and runs none of them, and refuses each other part by name. A module with
-//! its own `register` keeps it.
+//! runs its `setup` (see `setup.rs`), lists the other parts that it recognises and runs none of them, and refuses each
+//! other part by name. A module with its own `register` keeps it.
 use super::{GUARD_OFF, HOOK, request, talk};
 use serde_json::{Value, json};
 
@@ -123,21 +123,10 @@ fn a_memory_package_is_on_and_lists_its_memory() {
     lists(&format!("{START}{MEMORY}"), &["sdk:memory"]);
 }
 
-/// The setup function never runs, whatever stands beside it.
+/// Beside a memory factory and no tool, the setup function does not run.
 #[test]
-fn a_plugin_with_a_setup_function_is_on_and_does_not_run_it() {
-    for (parts, part) in [
-        (COMMAND, "sdk:cli_command"),
-        (TOOL, "sdk:tool"),
-        (MEMORY, "sdk:memory"),
-    ] {
-        let [_, described, ..] = load(&format!("{START}{SETUP}{parts}"));
-        let listed = described["result"]["unsupported"].as_array();
-        assert!(
-            listed.is_some_and(|listed| listed.contains(&json!(part))),
-            "{part}: {described}"
-        );
-    }
+fn a_memory_package_with_a_setup_function_is_on_and_does_not_run_it() {
+    lists(&format!("{START}{SETUP}{MEMORY}"), &["sdk:memory"]);
 }
 
 /// The imports of the upstream guide: a command with an argument and typed parameters.
@@ -225,8 +214,10 @@ def register(ctx):
 /// A declared function can have the name `register`. It is a part of the plugin and no entry of the module.
 #[test]
 fn a_declared_function_with_the_name_register_is_no_entry() {
+    // These two functions leave no mark, because the host runs them.
     let setup = SETUP.replace("ready", "register") + TOOL;
-    lists(&format!("{START}{setup}"), &["sdk:tool"]);
+    let setup = setup.replace("ran()", "pass");
+    serves(&format!("{START}{setup}"), "act", &[]);
     let tool = TOOL.replace("act(", "register(");
     serves(&format!("{START}{tool}"), "register", &[]);
 }
@@ -269,12 +260,15 @@ def register(ctx): ctx.register_tool('act', 'kit', {}, lambda args, **_: 'own ' 
     }
 }
 
-/// With nothing to run or to list, the plugin would look ready and do nothing. So it stays off, whatever the function is
-/// called. When it only declares a guard, the reason names the guard.
+/// With nothing to run or to list, the plugin would look ready and do nothing. So it stays off. A setup function is
+/// something to run, whatever its name is.
 #[test]
-fn a_plugin_with_only_a_setup_function_stays_off() {
-    for parts in ["", SETUP, &SETUP.replace("ready", "register")] {
-        refuses(&format!("{START}{parts}"), NOTHING);
-    }
+fn a_plugin_that_declares_nothing_stays_off() {
+    refuses(START, NOTHING);
     refuses(&format!("{START}{GUARD}"), NOT_RUN);
+    let setup = SETUP.replace("ran()", "pass");
+    for name in ["ready", "register"] {
+        let plugin = format!("{START}{}", setup.replace("ready", name));
+        lists(&plugin, &[]);
+    }
 }

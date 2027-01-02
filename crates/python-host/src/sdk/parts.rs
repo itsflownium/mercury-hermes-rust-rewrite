@@ -5,7 +5,7 @@ use super::{
     RefusedMember, TOOLS, attribute, full_name, is_offered, origin, part_name, plugin, refusal,
     short_name, surface,
 };
-use pyo3::exceptions::PyNameError;
+use pyo3::exceptions::{PyAttributeError, PyNameError, PyRuntimeError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyTuple};
@@ -565,6 +565,94 @@ impl NotOffered {
     }
 }
 
+/// A service that is not ready. A plugin can keep it for later: its first use raises.
+#[pyclass(frozen)]
+struct NotReady {
+    part: String,
+}
+
+#[pymethods]
+impl NotReady {
+    /// Python asks here for a name that the object lacks. A look for a protocol name is no use of the service.
+    fn __getattr__(&self, py: Python<'_>, name: &str) -> PyResult<()> {
+        if name.starts_with("__") {
+            return Err(PyAttributeError::new_err(name.to_owned()));
+        }
+        Err(refusal::<RefusedMember>(py, &self.part))
+    }
+
+    #[pyo3(signature = (*_args, **_options))]
+    fn __call__(
+        &self,
+        py: Python<'_>,
+        _args: &Bound<'_, PyTuple>,
+        _options: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        Err(refusal::<RefusedMember>(py, &self.part))
+    }
+}
+
+/// `Services._stand_ins()`, which only Mercury has: the services of a plugin, with a stand-in in each field.
+fn stand_ins<'py>(arguments: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyAny>> {
+    let py = arguments.py();
+    let fields = PyDict::new(py);
+    for record in RECORDS.iter().filter(|record| record.name == "Services") {
+        for field in record.fields {
+            let member = format!("{}.{}", record.name, field.name);
+            let part = part_name(record.module, &member);
+            fields.set_item(field.name, NotReady { part })?;
+        }
+    }
+    attribute(py, "services", "Services")?.call((), Some(&fields))
+}
+
+/// `SetupContext.spawn` hands the task to the function that the host put in the context.
+fn spawn<'py>(arguments: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyAny>> {
+    let arguments_of_host = (
+        arguments.as_any().get_item("coro")?,
+        arguments.as_any().get_item("name")?,
+    );
+    let context = arguments.as_any().get_item("self")?;
+    context.call_method1("_spawn", arguments_of_host)?;
+    Ok(arguments.py().None().into_bound(arguments.py()))
+}
+
+/// `SetupContext.on_cleanup` does the same with a cleanup function.
+fn on_cleanup<'py>(arguments: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyAny>> {
+    let callback = arguments.as_any().get_item("callback")?;
+    let context = arguments.as_any().get_item("self")?;
+    context.call_method1("_on_unload", (callback,))?;
+    Ok(arguments.py().None().into_bound(arguments.py()))
+}
+
+/// The methods of the setup types.
+fn add_service_methods(scope: &Bound<'_, PyDict>) -> PyResult<()> {
+    let context = evaluate("SetupContext", scope)?;
+    let methods: [(&str, &[Field], Run); 2] = [
+        (
+            "spawn",
+            &[
+                field("self", ""),
+                field("coro", "Coroutine[object, object, object]"),
+                field("name", "str | None").or("None"),
+            ],
+            spawn,
+        ),
+        (
+            "on_cleanup",
+            &[field("self", ""), field("callback", "Callable[[], None]")],
+            on_cleanup,
+        ),
+    ];
+    for (name, parameters, run) in methods {
+        let function = method(scope, name, parameters, "None", Body::Run(run))?;
+        context.setattr(name, function)?;
+    }
+    let body = Body::Run(stand_ins);
+    let function = method(scope, "_stand_ins", &[], "Services", body)?;
+    evaluate("Services", scope)?.setattr("_stand_ins", function)
+}
+
 /// A class body that refuses every recorded member of a class. The caller adds the offered members.
 pub fn refused_members<'py>(
     py: Python<'py>,
@@ -609,14 +697,28 @@ fn tool_events<'py>(scope: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyAny>> {
     class("tool", "hooks", namespace)
 }
 
-/// `ToolCall.interrupted` asks the function that the host puts in the call.
-fn add_interrupted(tool_call: &Bound<'_, PyAny>) -> PyResult<()> {
-    let py = tool_call.py();
+/// `ToolCall.services`: what the host puts in the call. A call that the plugin makes itself has none.
+fn services_of_call<'py>(arguments: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyAny>> {
+    let services = arguments.as_any().get_item("self")?.getattr("_services")?;
+    if services.is_none() {
+        return Err(PyRuntimeError::new_err(
+            "No profile services bound to this invocation",
+        ));
+    }
+    Ok(services)
+}
+
+/// `ToolCall.services`, and `ToolCall.interrupted`, which asks the function that the host puts in the call.
+fn add_call_members(scope: &Bound<'_, PyDict>) -> PyResult<()> {
+    let (py, tool_call) = (scope.py(), evaluate("ToolCall", scope)?);
+    let property = py.import("builtins")?.getattr("property")?;
+    let body = Body::Run(services_of_call);
+    let services = method(scope, "services", &[field("self", "")], "Services", body)?;
+    tool_call.setattr("services", property.call1((services,))?)?;
     let read = py
         .import("operator")?
         .call_method1("methodcaller", ("_interrupted",))?;
-    let property = py.import("builtins")?.call_method1("property", (read,))?;
-    tool_call.setattr("interrupted", property)
+    tool_call.setattr("interrupted", property.call1((read,))?)
 }
 
 /// Run the unchanged upstream file as the module `tools`.
@@ -637,8 +739,9 @@ pub fn define(module: &str, scope: &Bound<'_, PyDict>) -> PyResult<()> {
     }
     match module {
         "hooks" => scope.set_item("tool", tool_events(scope)?),
-        "invocation" => add_interrupted(&evaluate("ToolCall", scope)?),
+        "invocation" => add_call_members(scope),
         "plugin" => scope.set_item("Plugin", plugin::class(scope)?),
+        "services" => add_service_methods(scope),
         "tools" => run_tools(scope),
         _ => Ok(()),
     }

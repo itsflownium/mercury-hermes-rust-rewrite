@@ -38,8 +38,8 @@ GUARDS = ("pre_tool_call", "tool_request", "tool_execution")
 NAME = re.compile(rf"\b(?:{'|'.join(GUARDS)}|before_call|TOOL_(?:REQUEST|EXECUTION)_MIDDLEWARE)\b")
 # In a package or a JSON file only this name counts: agent libraries use words such as `tool_execution` for other things.
 HOOK = re.compile(r"\bpre_tool_call\b")
-# The package of the plugin SDK. Only Mercury's own host serves an SDK plugin. The agent would run its setup function,
-# also when the host refused the plugin.
+# The package of the plugin SDK. Only Mercury's own host runs an SDK plugin. The agent would run its setup function
+# too, also when the host refused the plugin.
 SDK = "hermes_sdk"
 TEST_FOLDERS = {"test", "tests", "bench"}
 TEST_FILE = re.compile(r"(?:test_.*|.*_test|conftest)\.py")

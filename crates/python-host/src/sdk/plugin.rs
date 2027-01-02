@@ -1,5 +1,5 @@
-//! `Plugin`: the declaration that an SDK plugin exports. It keeps what the plugin declares and runs none of
-//! it. The unchanged upstream `tools.py` reads each function signature. The checks here are those of the
+//! `Plugin`: the declaration that an SDK plugin exports. It keeps what the plugin declares, and `activation.rs`
+//! starts it. The unchanged upstream `tools.py` reads each function signature. The checks here are those of the
 //! upstream `plugin.py`. A CLI command and a memory factory are only kept for the list of `reader.rs`, without a check.
 
 use super::parts::{self, Body, Field, Run, field, method, refused_members};

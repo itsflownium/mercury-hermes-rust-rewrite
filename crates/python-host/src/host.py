@@ -17,7 +17,7 @@ from contextlib import nullcontext, suppress
 from enum import Enum
 from importlib.machinery import EXTENSION_SUFFIXES
 from mercury_plugin_sdk import (ToolCheck, ToolHandler, asked_for_sdk, check_fault, enter_check, is_action, load_fault,
-                                read_entry, refusal_note, start_tools)
+                                read_entry, refusal_note, start_plugin)
 from mercury_registration_compat import ProviderReplay, RegistrationBoundary
 
 # The protocol owns stdout; anything a plugin prints goes to stderr.
@@ -142,6 +142,50 @@ class _Running:
     def interrupted(self):
         """Whether the caller asked the call to stop. A function that blocks can ask."""
         return self._cancelled
+
+
+class _Tasks:
+    """The background tasks of an SDK plugin, on its one event loop. Each runs until it ends or the plugin unloads."""
+
+    def __init__(self):
+        self._tasks = set()  # The event loop keeps only a weak reference to a task.
+        self._closed = False
+
+    def spawn(self, coro, name):
+        if not asyncio.iscoroutine(coro):
+            raise TypeError("spawn expects a coroutine")
+        if self._closed:
+            coro.close()
+            raise RuntimeError("Plugin activation has ended")
+        _plugin_loop().call_soon_threadsafe(self._start, coro, name)
+
+    def _start(self, coro, name):
+        if self._closed:
+            coro.close()
+            return
+        # This callback has its own context, and the task gets a copy: a part that it misses fails only the task.
+        enter_check(None)
+        task = asyncio.get_running_loop().create_task(coro, name=name)
+        self._tasks.add(task)
+        task.add_done_callback(self._done)
+
+    def _done(self, task):
+        self._tasks.discard(task)
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            print(f"Background task {task.get_name()} failed: {exc!r}", file=sys.stderr)
+
+    async def _stop(self):
+        tasks = asyncio.all_tasks() - {asyncio.current_task()}
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def close(self):
+        """Cancel the tasks and wait for their end. The engine gives the whole unload 3 s, so this takes 2 s at most."""
+        self._closed = True
+        if _loop is not None:
+            with suppress(TimeoutError):
+                asyncio.run_coroutine_threadsafe(self._stop(), _loop).result(2)
 
 
 def dumps(value):
@@ -368,7 +412,7 @@ class PluginHost(RegistrationBoundary):
                     call(self._register, (self,), {})
                 # No more code of a plugin with a guard or a missed part runs. `start` then refuses it.
                 elif plugin is not None and load_fault() is None:
-                    start_tools(self, plugin)
+                    start_plugin(self, plugin, _Tasks())
             except BaseException as exc:
                 provided = self._compat.provided() if self._compat is not None else []
                 raise RuntimeError(failure_note(exc, provided, self._registrar_note(exc))) from exc

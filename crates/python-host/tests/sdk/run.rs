@@ -481,18 +481,18 @@ fn no_code_of_a_refused_plugin_runs_past_its_import() {
     }
 }
 
-/// Stays: a tool can need what `setup` makes, and Mercury does not run `setup` yet.
+/// A tool can need what `setup` makes, so `setup` runs first.
 #[test]
-fn a_plugin_with_a_setup_function_serves_no_tool() {
+fn a_plugin_with_a_setup_function_serves_its_tool() {
     let setup = "@plugin.setup\ndef ready(ctx): mark('setup')\n";
     let requests = [list(), describe(), call(1, "act", json!({"value": 1}))];
     let (replies, marks) = run(&format!("{HOOKED}{setup}"), &requests);
-    assert_eq!(names(&replies[0]), [""; 0]);
+    assert_eq!(names(&replies[0]), ["act"]);
     let described = &replies[1]["result"];
-    assert_eq!(described["unsupported"], json!(["sdk:tool"]));
-    assert_eq!(described["contributions"], json!([]));
-    assert!(replies[2]["error"].is_object(), "{}", replies[2]);
-    assert_eq!(marks, "");
+    assert_eq!(described["unsupported"], json!([]));
+    assert_eq!(described["contributions"][0]["key"], "act");
+    assert_eq!(text(&replies[2]), ("1", false));
+    assert_eq!(marks, "setup schema check check tool ");
 }
 
 /// Stays: the session and the cancel mark of a call go to SDK tools only.

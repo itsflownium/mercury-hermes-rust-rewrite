@@ -10,6 +10,8 @@ mod declare;
 mod load;
 #[path = "sdk/run.rs"]
 mod run;
+#[path = "sdk/setup.rs"]
+mod setup;
 
 /// The package that a plugin imports. The Python fixtures name it `SDK`.
 const SDK: &str = "hermes_sdk";
@@ -264,7 +266,8 @@ fn every_other_part_is_refused_by_name() {
     for member in [
         "plugin.Plugin.command",
         "hooks.tool.finished",
-        "invocation.ToolCall.services",
+        "invocation.HookContext.services",
+        "invocation.ToolCall.session",
         "services.Services.data_dir",
     ] {
         assert!(refused.contains(&member), "{member}");

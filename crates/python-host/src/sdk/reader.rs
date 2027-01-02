@@ -1,5 +1,5 @@
 //! What the host does with a loaded plugin module: it calls the module's own `register`, or it takes the SDK `Plugin`,
-//! whose tools `activation.rs` serves. It lists the other parts that such a plugin declares and runs none of them.
+//! which `activation.rs` starts. It lists the other parts that such a plugin declares and runs none of them.
 
 use super::{NotRun, full_name};
 use pyo3::prelude::*;
@@ -31,7 +31,18 @@ fn declaration<'py>(module: &Bound<'py, PyModule>) -> PyResult<Option<Bound<'py,
     Ok((!register.is_callable()).then_some(plugin))
 }
 
-/// The function that the host calls, the SDK plugin whose tools it serves, and the names of the parts that it only lists.
+/// The parts of the plugin that Mercury only lists.
+pub fn listed_parts(plugin: &Bound<'_, PyAny>) -> PyResult<Vec<&'static str>> {
+    let mut parts = Vec::new();
+    for (list, part) in LISTED {
+        if plugin.getattr(list)?.is_truthy()? {
+            parts.push(part);
+        }
+    }
+    Ok(parts)
+}
+
+/// The function that the host calls, the SDK plugin that it starts, and the names of the parts that it only lists.
 type Entry<'py> = (
     Option<Bound<'py, PyAny>>,
     Option<Bound<'py, PyAny>>,
@@ -43,21 +54,13 @@ pub fn read_entry<'py>(module: &Bound<'py, PyModule>) -> PyResult<Entry<'py>> {
     let Some(plugin) = declaration(module)? else {
         return Ok((Some(module.getattr("register")?), None, Vec::new()));
     };
-    let mut parts = Vec::new();
-    for (list, part) in LISTED {
-        if plugin.getattr(list)?.is_truthy()? {
-            parts.push(part);
-        }
-    }
-    // A tool can need what `setup` makes, and Mercury does not run `setup` yet.
-    let tools = plugin.getattr("_tools")?.is_truthy()?;
-    let serves = tools && plugin.getattr("_setup")?.is_none();
-    if tools && !serves {
-        parts.push("sdk:tool");
-    }
-    // With nothing to serve and nothing to list, the user would see a plugin that is ready and does nothing.
-    if !serves && parts.is_empty() {
+    let parts = listed_parts(&plugin)?;
+    // A memory package without a tool runs no `setup`, because Mercury does not run its memory yet.
+    let starts = plugin.getattr("_tools")?.is_truthy()?
+        || !plugin.getattr("_setup")?.is_none() && !plugin.getattr("_memory")?.is_truthy()?;
+    // With nothing to start and nothing to list, the user would see a plugin that is ready and does nothing.
+    if !starts && parts.is_empty() {
         return Err(NotRun::new_err(()));
     }
-    Ok((None, serves.then_some(plugin), parts))
+    Ok((None, starts.then_some(plugin), parts))
 }

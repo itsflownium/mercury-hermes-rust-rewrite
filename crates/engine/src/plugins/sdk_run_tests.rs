@@ -207,3 +207,77 @@ async fn a_check_of_another_plugin_blocks_an_sdk_tool() {
     assert_eq!(returned(&turn.results[1]).0["answer"], 4);
     assert_eq!((turn.asked.len(), profile.marks("kit").as_str()), (1, "tool "), "a blocked call needs no approval");
 }
+
+const SETUP: &str = "@plugin.setup\ndef ready(ctx):\n    mark('setup')\n    ctx.on_cleanup(lambda: mark('cleanup'))\n    return lambda: mark('returned')\n";
+/// A background task that runs until the plugin unloads. The tool waits for its start.
+const TASK: &str = "import asyncio, threading\nbeats = threading.Event()\nasync def beat():\n    beats.set()\n    try: await asyncio.sleep(600)\n    finally: mark('task-ended')\n";
+
+/// All chats of a profile share one process, so `setup` runs one time for them. The unload runs each cleanup one time,
+/// and ends the background task after that. The next message starts the plugin again.
+#[tokio::test]
+async fn setup_runs_one_time_for_two_chats_and_the_unload_cleans_up_one_time() {
+    let setup = SETUP.replace("    mark('setup')\n", "    mark('setup')\n    ctx.spawn(beat())\n");
+    let act = ACT.replace("mark('tool')", "beats.wait(20); mark('tool')");
+    let profile = Profile::new(&[("kit", sdk(&format!("{TASK}{setup}{act}")))]).await;
+    let call = [("mcp_kit__act", json!({"value": 4}), true)];
+    let (mut first, mut second) = (profile.open("first"), profile.open("second"));
+    for session in [&mut first, &mut second] {
+        let turn = profile.turn(session, &call, Default::default()).await;
+        assert_eq!((returned(&turn.results[0]).0["answer"].clone(), turn.warnings.len()), (json!(8), 0));
+    }
+    let status = profile.runtime.inventory().await.remove(0);
+    assert_eq!((status.issue, status.unsupported), (None, vec![]));
+    profile.turn(&mut first, &call, Default::default()).await;
+    let used = "setup tool tool tool ";
+    assert_eq!(profile.marks("kit"), used);
+    let ended = format!("{used}returned cleanup task-ended ");
+    for _ in 0..2 {
+        profile.runtime.unload().await;
+        assert_eq!(profile.marks("kit"), ended);
+    }
+    profile.turn(&mut second, &call, Default::default()).await;
+    assert_eq!(profile.marks("kit"), format!("{ended}setup tool "));
+}
+
+/// The host started the plugin, and the engine then refuses a tool name. The plugin beside it stays on.
+#[tokio::test]
+async fn cleanup_of_an_sdk_plugin_runs_one_time_after_a_refused_name() {
+    let over = ACT.replace("def act(", &format!("def {}(", "a".repeat(56)));
+    let profile = Profile::new(&[("big", sdk(&format!("{SETUP}{over}"))), ("fit", sdk(&format!("{SETUP}{ACT}")))]).await;
+    let ended = "setup returned cleanup ";
+    for _ in 0..2 {
+        let [big, fit] = profile.runtime.inventory().await.try_into().ok().unwrap();
+        assert!(big.issue.is_some_and(|issue| issue.contains("the limit is 64")));
+        assert_eq!((fit.issue, profile.marks("big").as_str(), profile.marks("fit").as_str()), (None, ended, "setup "));
+    }
+    profile.runtime.unload().await;
+    assert_eq!([profile.marks("big"), profile.marks("fit")], [ended, ended]);
+}
+
+/// The installed agent would serve the plugin when the engine asks it. It is not asked, also not after the engine forgot
+/// the failed start. Each chat hears of it one time, and the plugin beside it works.
+#[tokio::test]
+async fn a_failed_setup_closes_the_bridge_and_warns_each_chat_one_time() {
+    let fails = SETUP.replace("return lambda: mark('returned')", "raise ValueError('text of the plugin')");
+    let profile = Profile::new(&[("kit", sdk(&format!("{fails}{ACT}"))), ("other", sdk(ACT))]).await;
+    let off = "The plugin \"kit\" is off: it did not load. Its tools and its checks are off, and Mercury's own tools run \
+        without those checks. The Plugins page shows the reason.";
+    let (mut first, mut second) = (profile.open("first"), profile.open("second"));
+    for session in [&mut first, &mut second] {
+        let turn = profile.turn(session, &[("mcp_other__act", json!({"value": 4}), true)], Default::default()).await;
+        assert_eq!(turn.offered, ["mcp_other__act"]);
+        assert_eq!(returned(&turn.results[0]).0["answer"], 8);
+        assert_eq!(turn.warnings, [off]);
+    }
+    tokio::time::sleep(Duration::from_millis(5100)).await;
+    let calls = [("mcp_kit__act", json!({"value": 4}), true), ("mcp_kit__bridged", json!({}), true)];
+    let turn = profile.turn(&mut first, &calls, Default::default()).await;
+    assert_eq!((turn.offered, turn.warnings), (vec!["mcp_other__act".to_owned()], vec![]));
+    assert!(turn.results.iter().all(|result| result.contains("Tool is unavailable for this turn")), "{:?}", turn.results);
+    let issue = profile.runtime.inventory().await.remove(0).issue;
+    assert_eq!(issue.as_deref(), Some("RuntimeError: Plugin activation failed: ValueError"), "no text of the plugin");
+    let marks = profile.marks("kit");
+    let starts = marks.matches("setup ").count();
+    assert!(starts > 1, "it did not start again: {marks}");
+    assert_eq!(marks, "setup cleanup ".repeat(starts));
+}

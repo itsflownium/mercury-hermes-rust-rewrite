@@ -50,8 +50,9 @@ static ASKED: AtomicBool = AtomicBool::new(false);
 /// Whether a check of tool calls runs now. The host runs one at a time, and tool calls beside it.
 static CHECK_RUNS: AtomicBool = AtomicBool::new(false);
 
-/// What the running code belongs to: `True` for a check of tool calls, `False` for other work of the host. A task
-/// inherits it. A thread that the plugin starts does not, so it has no value.
+/// What the running code belongs to: `True` for a check of tool calls, `None` for a background task that `setup`
+/// started, `False` for other work of the host. A task inherits it. A thread that the plugin starts does not, so it has
+/// no value.
 fn in_check(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     static IN_CHECK: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
     let make = || {
@@ -61,9 +62,10 @@ fn in_check(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     Ok(IN_CHECK.get_or_try_init(py, make)?.bind(py))
 }
 
-/// Say that the code from here on belongs to a check of tool calls, or to other work.
+/// Say what the code from here on belongs to.
 #[pyfunction]
-fn enter_check(py: Python<'_>, check: bool) -> PyResult<()> {
+#[pyo3(signature = (check))]
+fn enter_check(py: Python<'_>, check: Option<bool>) -> PyResult<()> {
     in_check(py)?.call_method1("set", (check,)).map(drop)
 }
 
@@ -80,22 +82,21 @@ impl ToolCheck {
 
     fn __enter__(&self, py: Python<'_>) -> PyResult<()> {
         CHECK_RUNS.store(true, Ordering::Relaxed);
-        enter_check(py, true)
+        enter_check(py, Some(true))
     }
 
     #[pyo3(signature = (*_error))]
     fn __exit__(&self, py: Python<'_>, _error: &Bound<'_, PyTuple>) -> PyResult<()> {
         CHECK_RUNS.store(false, Ordering::Relaxed);
-        enter_check(py, false)
+        enter_check(py, Some(false))
     }
 }
 
-/// Whether a check asks. A thread without a value can be one that the running check waits for.
-fn a_check_asks(py: Python<'_>) -> PyResult<bool> {
-    let value = in_check(py)?.call_method1("get", (py.None(),))?;
-    Ok(value
-        .extract::<Option<bool>>()?
-        .unwrap_or_else(|| CHECK_RUNS.load(Ordering::Relaxed)))
+/// Whether a check asks, or `None` for a background task. A thread without a value can be one that the running check
+/// waits for.
+fn a_check_asks(py: Python<'_>) -> PyResult<Option<bool>> {
+    let unset = CHECK_RUNS.load(Ordering::Relaxed);
+    in_check(py)?.call_method1("get", (unset,))?.extract()
 }
 
 /// Keep that the plugin did not get a part, and return the sentence. Only a part of the record has a name here.
@@ -107,8 +108,11 @@ fn miss(py: Python<'_>, part: Option<&str>) -> String {
         || "This plugin asked for a part of the plugin SDK that Mercury does not offer".into(),
         |part| format!("SDK part {part} is not offered by Mercury"),
     );
-    // Without an answer, the check is the safe one.
-    let check = a_check_asks(py).unwrap_or(true);
+    // Without an answer, the check is the safe one. In a background task only the task fails, so that the result of
+    // the start does not depend on time.
+    let Some(check) = a_check_asks(py).unwrap_or(Some(true)) else {
+        return sentence;
+    };
     let mut missed = missed();
     missed.last = Some(sentence.clone());
     if check {
@@ -159,7 +163,7 @@ fn is_action(answer: &Bound<'_, PyAny>) -> PyResult<bool> {
 // an `AttributeError`, so that a plugin can use `hasattr` and a default.
 create_exception!(mercury_plugin_sdk, RefusedName, PyImportError);
 create_exception!(mercury_plugin_sdk, RefusedMember, PyAttributeError);
-// The module declares an SDK plugin with no part that Mercury can serve or list.
+// The module declares an SDK plugin with no part that Mercury can start or list.
 create_exception!(mercury_plugin_sdk, NotRun, PyException);
 
 /// The error for a part that Mercury does not offer.
