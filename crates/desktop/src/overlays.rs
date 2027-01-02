@@ -52,16 +52,13 @@ pub(super) fn subscription(app: &Mercury) -> Subscription<Message> {
 pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
     let state = &mut app.overlays;
     match action {
-        Action::TogglePet if state.pet_on => { state.pet_on = false; state.pet.take().map_or_else(Task::none, window::close) }
+        Action::TogglePet if state.pet_on => { state.pet_on = false; app.pets.cancel(); state.pet.take().map_or_else(Task::none, window::close) }
         Action::TogglePet => {
             state.pet_on = true;
             if state.frames.is_empty() { state.frames = frames(); }
-            let (_, open) = window::open(window::Settings {
-                size: Size::new(170.0, 190.0), resizable: false, decorations: false, transparent: true, level: window::Level::AlwaysOnTop,
-                position: window::Position::SpecificWith(|w, m| Point::new(m.width - w.width - 40.0, m.height - w.height - 80.0)),
-                exit_on_close_request: false, ..Default::default()
-            });
-            open.map(|id| Message::Overlay(Action::PetOpened(id)))
+            // The window opens with the pet in it, so its first frame is never the egg of someone
+            // who adopted another pet.
+            app.pets.prepare(app.library.as_ref().map(|library| library.root())).unwrap_or_else(open_pet)
         }
         Action::PetOpened(id) => {
             state.pet = Some(id);
@@ -84,6 +81,15 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
         Action::PetClick => app.webview.window.map_or_else(Task::none, |main| Task::batch([window::set_mode(main, window::Mode::Windowed), window::gain_focus(main)])),
         Action::WakeOpened(id) => { state.wake = Some(id); state.wake_opening = false; Task::none() }
     }
+}
+
+pub(super) fn open_pet() -> Task<Message> {
+    let (_, open) = window::open(window::Settings {
+        size: Size::new(170.0, 190.0), resizable: false, decorations: false, transparent: true, level: window::Level::AlwaysOnTop,
+        position: window::Position::SpecificWith(|w, m| Point::new(m.width - w.width - 40.0, m.height - w.height - 80.0)),
+        exit_on_close_request: false, ..Default::default()
+    });
+    open.map(|id| Message::Overlay(Action::PetOpened(id)))
 }
 
 /// Open the wake pill while a voice conversation runs, close it after.

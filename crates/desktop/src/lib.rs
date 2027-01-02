@@ -697,7 +697,6 @@ impl Mercury {
                 app.notifications=notifications::State::load(library.root());
                 let requested = secondary_session();
                 app.secondary = requested.is_some();
-                app.pets.load_active(library.root());
                 app.library = Some(library);
                 app.start_recovery();
                 let active = app.startup_catalog(requested.as_deref());

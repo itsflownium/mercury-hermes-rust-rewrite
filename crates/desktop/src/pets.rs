@@ -30,17 +30,27 @@ fn entries(doc: &serde_json::Value) -> Vec<Entry> {
 
 #[derive(Debug, Clone)]
 pub(super) enum Action {
+    /// The active pet, read for its window: the request, its sheet and whether Mercury drew it.
+    Ready(u64, Option<Sheet>, bool),
     Open, Loaded(Result<Vec<Entry>, String>), Search(String), Adopt(String), Adopted(String, Result<(), String>), Use(Option<String>), Remove(String),
     // AI generation (agent/pet/generate): describe → 4 drafts → pick → hatch.
     GenConcept(String), GenStyle(String), GenName(String), GenDraft, Drafted(u64, Result<Vec<Vec<u8>>, String>), GenPick(usize), Hatch, HatchProgress(u64, usize, usize), Hatched(u64, Result<String, String>), GenReset,
 }
 
+/// A decoded sheet: (slug, rgba, row names).
+type Sheet = (String, ::image::RgbaImage, Vec<&'static str>);
+
 #[derive(Default)]
 pub(super) struct State {
     manifest: Vec<Entry>, loading: bool, search: String, busy: Option<String>, error: Option<String>, notice: Option<String>,
     installed: Vec<String>, thumbs: std::collections::BTreeMap<String, (image::Handle, String)>,
-    /// The active pet's decoded sheet: (slug, rgba, row names).
-    sheet: Option<(String, ::image::RgbaImage, Vec<&'static str>)>,
+    /// The active pet's sheet, once `loaded`. It is about 11 MB, so it waits for the pet or the
+    /// Pets page to be shown.
+    sheet: Option<Sheet>,
+    loaded: bool,
+    request: u64,
+    /// The pet window waits for this request.
+    waiting: bool,
     generated: bool,
     frames: std::collections::BTreeMap<&'static str, Vec<image::Handle>>,
     hatchery: Gen,
@@ -98,15 +108,60 @@ fn populated_columns(sheet: &::image::RgbaImage, row: u32, cols: u32) -> u32 {
     }).map_or(0, |col| col + 1)
 }
 
+/// The active pet's sheet, and whether Mercury generated it.
+fn read_active(root: &Path) -> (Option<Sheet>, bool) {
+    let sheet = active(root).and_then(|slug| { let (img, rows) = decode(&sheet_path(root, &slug)?)?; Some((slug, img, rows)) });
+    let generated = sheet.as_ref().and_then(|(slug, _, _)| std::fs::read(dir(root).join(slug).join("pet.json")).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|meta| meta["generated"].as_bool() == Some(true));
+    (sheet, generated)
+}
+
 impl State {
-    /// Load the active pet (call when the library opens or the choice changes).
+    /// Load the active pet (call when the choice changes).
     pub fn load_active(&mut self, root: &Path) {
         self.installed = installed(root);
+        self.take(read_active(root));
+    }
+    fn take(&mut self, (sheet, generated): (Option<Sheet>, bool)) {
         self.frames.clear();
-        self.sheet = active(root).and_then(|slug| { let (img, rows) = decode(&sheet_path(root, &slug)?)?; Some((slug, img, rows)) });
-        self.generated = self.sheet.as_ref().and_then(|(slug, _, _)| std::fs::read(dir(root).join(slug).join("pet.json")).ok())
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .is_some_and(|meta| meta["generated"].as_bool() == Some(true));
+        (self.sheet, self.generated, self.loaded) = (sheet, generated, true);
+    }
+    /// Read the active pet away from the window the first time it is shown. `None`: it is here.
+    pub fn prepare(&mut self, root: Option<&Path>) -> Option<Task<Message>> {
+        let root = root.filter(|_| !self.loaded)?.to_owned();
+        self.request += 1;
+        self.waiting = true;
+        let request = self.request;
+        Some(Task::perform(
+            async move { tokio::task::spawn_blocking(move || read_active(&root)).await.unwrap_or_default() },
+            move |(sheet, generated)| Message::Pet(Action::Ready(request, sheet, generated)),
+        ))
+    }
+    /// The pet was switched off before it was here.
+    pub fn cancel(&mut self) {
+        self.request += 1;
+        self.waiting = false;
+    }
+    /// The answer to the last `prepare`. A pet chosen meanwhile is newer and stays.
+    fn ready(&mut self, request: u64, sheet: Option<Sheet>, generated: bool) -> bool {
+        if request != self.request { return false; }
+        self.waiting = false;
+        if !self.loaded { self.take((sheet, generated)); }
+        true
+    }
+    /// The installed pets with their pictures, and the one in use.
+    fn open_gallery(&mut self, root: &Path) {
+        self.installed = installed(root);
+        if !self.loaded { self.take(read_active(root)); }
+        for slug in self.installed.clone() {
+            if self.thumbs.contains_key(&slug) { continue; }
+            let thumb = match &self.sheet {
+                Some((active, sheet, _)) if *active == slug => Some(crop(sheet, 0, 0, 0.4)),
+                _ => sheet_path(root, &slug).and_then(|path| decode(&path)).map(|(sheet, _)| crop(&sheet, 0, 0, 0.4)),
+            };
+            if let Some(thumb) = thumb { let name = pet_name(root, &slug); self.thumbs.insert(slug, (thumb, name)); }
+        }
     }
     pub fn has_pet(&self) -> bool { self.sheet.is_some() }
     /// Frames already prepared for `state` (the pet window's tick prepares them).
@@ -146,11 +201,11 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
     let Some(root) = app.library.as_ref().map(|l| l.root().to_owned()) else { return Task::none() };
     let state = &mut app.pets;
     match action {
+        Action::Ready(request, sheet, generated) => {
+            if state.ready(request, sheet, generated) { return super::overlays::open_pet(); }
+        }
         Action::Open => {
-            state.installed = installed(&root);
-            for slug in state.installed.clone() {
-                if !state.thumbs.contains_key(&slug) && let Some((img, _)) = sheet_path(&root, &slug).and_then(|p| decode(&p)) { let name = pet_name(&root, &slug); state.thumbs.insert(slug, (crop(&img, 0, 0, 0.4), name)); }
-            }
+            state.open_gallery(&root);
             if state.manifest.is_empty() && !state.loading {
                 state.loading = true; state.error = None;
                 return Task::perform(async {
@@ -187,7 +242,7 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
             let _ = match &slug { Some(s) if safe(s) => std::fs::write(dir(&root).join("active"), s), _ => std::fs::remove_file(dir(&root).join("active")) };
             state.load_active(&root);
             let gallery = update(app, Action::Open);
-            if app.overlays.pet.is_none() {
+            if app.overlays.pet.is_none() && !app.pets.waiting {
                 return Task::batch([gallery, app.update(Message::Overlay(super::overlays::Action::TogglePet))]);
             }
             return gallery;
@@ -517,6 +572,106 @@ mod gallery_tests {
             assert_eq!(duplicate.units(), 0);
             assert_eq!(app.pets.hatchery.run, run);
             assert_eq!(app.pets.hatchery.busy.as_deref(), Some("Hatching"));
+        });
+    }
+
+    /// Save a one-row sheet of `color` as the pet in use, drawn by Mercury so blank columns are cut.
+    fn adopt(root: &Path, slug: &str, color: u8) {
+        let folder = dir(root).join(slug);
+        std::fs::create_dir_all(&folder).unwrap();
+        ::image::RgbaImage::from_pixel(FRAME_W, FRAME_H, ::image::Rgba([color, 0, 0, 255])).save(folder.join("sprite.png")).unwrap();
+        std::fs::write(folder.join("pet.json"), r#"{"generated":true}"#).unwrap();
+        std::fs::write(dir(root).join("active"), slug).unwrap();
+    }
+    fn in_use(app: &Mercury) -> Option<(&str, u8)> {
+        app.pets.sheet.as_ref().map(|(slug, sheet, _)| (slug.as_str(), sheet.get_pixel(0, 0)[0]))
+    }
+    /// A loaded gallery, so nothing is fetched.
+    fn gallery() -> Vec<Entry> {
+        vec![Entry { slug: "a".into(), display_name: "A".into(), kind: String::new(), submitted_by: String::new(), spritesheet_url: "https://example.com/a.png".into(), pet_json_url: String::new() }]
+    }
+    fn toggle(app: &mut Mercury) -> Task<Message> { app.update(Message::Overlay(crate::overlays::Action::TogglePet)) }
+    async fn next(task: Task<Message>) -> Option<Message> {
+        use iced::futures::StreamExt;
+        let mut actions = iced_runtime::task::into_stream(task)?;
+        loop {
+            if let iced_runtime::Action::Output(message) = actions.next().await? { return Some(message); }
+        }
+    }
+    async fn opens_a_window(task: Task<Message>) -> bool {
+        use iced::futures::StreamExt;
+        let Some(mut actions) = iced_runtime::task::into_stream(task) else { return false };
+        matches!(actions.next().await, Some(iced_runtime::Action::Window(iced_runtime::window::Action::Open(..))))
+    }
+
+    #[tokio::test]
+    async fn the_adopted_pet_is_decoded_when_first_shown_and_opens_as_itself() {
+        if !crate::interaction_tests::in_isolated_profile() { return; }
+        let root = crate::Session::default_dir().unwrap();
+        adopt(&root, "fox", 10);
+        let (mut app, _boot) = Mercury::new();
+        assert!(!app.pets.has_pet() && !app.pets.loaded, "launch decodes nothing");
+        // Another window chose a different pet while this one was hidden.
+        adopt(&root, "owl", 20);
+
+        let answer = next(toggle(&mut app)).await.unwrap();
+        assert!(!app.pets.has_pet(), "the window waits for its pet");
+        let shown = app.update(answer);
+        assert_eq!(in_use(&app), Some(("owl", 20)));
+        assert!(app.pets.generated);
+        assert!(opens_a_window(shown).await);
+        assert_eq!(app.pets.frames_for("idle").len(), 1);
+
+        let _ = toggle(&mut app);
+        assert!(opens_a_window(toggle(&mut app)).await, "the second time it is already here");
+    }
+
+    #[tokio::test]
+    async fn a_pet_hidden_or_replaced_while_it_loads_never_shows_the_old_one() {
+        if !crate::interaction_tests::in_isolated_profile() { return; }
+        let root = crate::Session::default_dir().unwrap();
+        adopt(&root, "fox", 10);
+        let (mut app, _boot) = Mercury::new();
+        let first = next(toggle(&mut app)).await.unwrap();
+        let _ = toggle(&mut app);
+        let second = next(toggle(&mut app)).await.unwrap();
+        assert!(!opens_a_window(app.update(first)).await, "only the last request opens the window");
+        assert!(!app.pets.loaded && app.pets.waiting);
+
+        adopt(&root, "owl", 20);
+        app.pets.manifest = gallery();
+        let _ = app.update(Message::Pet(Action::Use(Some("owl".into()))));
+        assert_eq!(in_use(&app), Some(("owl", 20)), "a choice shows at once");
+        assert!(opens_a_window(app.update(second)).await, "choosing a pet does not cancel the one on its way");
+        assert_eq!(in_use(&app), Some(("owl", 20)), "the older answer does not replace it");
+
+        let (mut app, _boot) = Mercury::new();
+        let late = next(toggle(&mut app)).await.unwrap();
+        let _ = toggle(&mut app);
+        assert!(!opens_a_window(app.update(late)).await, "switched off before it was ready");
+
+        let (mut app, _boot) = Mercury::new();
+        let _ = toggle(&mut app);
+        let _ = toggle(&mut app);
+        app.pets.manifest = gallery();
+        assert!(opens_a_window(app.update(Message::Pet(Action::Use(Some("fox".into()))))).await, "choosing a pet shows it again");
+    }
+
+    #[test]
+    fn the_pets_page_marks_the_pet_in_use_without_it_being_shown_first() {
+        crate::interaction_tests::isolated_ui_test(|| {
+            let root = crate::Session::default_dir().unwrap();
+            adopt(&root, "fox", 10);
+            let (mut app, _boot) = Mercury::new();
+            let _ = app.update(Message::Navigate(crate::Screen::Pets));
+            assert_eq!(in_use(&app), Some(("fox", 10)));
+            assert!(app.pets.thumbs.contains_key("fox"));
+            let labels = crate::interaction_tests::element_texts(view(&app));
+            assert!(labels.contains(&"In use".into()), "{labels:?}");
+            adopt(&root, "owl", 20);
+            let _ = app.update(Message::Navigate(crate::Screen::Pets));
+            assert!(app.pets.thumbs.contains_key("owl"));
+            assert_eq!(app.pets.installed, ["fox", "owl"]);
         });
     }
 }
