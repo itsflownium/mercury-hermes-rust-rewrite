@@ -242,6 +242,41 @@ impl Run {
     }
 
     pub(super) async fn cancel(&self, shared: &Arc<Shared>, access: &auth::Access) -> RpcResult {
+        self.end(shared, access, false).await
+    }
+
+    /// Take back a run that has not started. A started run is refused and keeps going.
+    pub(super) async fn withdraw(&self, shared: &Arc<Shared>, access: &auth::Access) -> RpcResult {
+        self.end(shared, access, true).await
+    }
+
+    /// Add text to this run while it is the active turn. Another turn is never steered instead.
+    pub(super) async fn steer(
+        &self,
+        shared: &Arc<Shared>,
+        access: &auth::Access,
+        text: &str,
+        request: Option<String>,
+    ) -> RpcResult {
+        let session = shared.session(&self.session).await?;
+        let generation = {
+            let view = lock(&session.view);
+            if !view.running || view.current_admission.as_deref() != Some(self.admission.as_str()) {
+                return Err(RpcError::new(4001, "run_not_steerable", "Only a running run can be steered"));
+            }
+            view.generation
+        };
+        // The control rechecks the generation and the submitting operator under the turn lock.
+        shared
+            .dispatch(
+                "session.steer",
+                &json!({"session_id":self.session,"execution_generation":generation,"text":text,"request_id":request}),
+                &http_peer(shared, access),
+            )
+            .await
+    }
+
+    async fn end(&self, shared: &Arc<Shared>, access: &auth::Access, queued_only: bool) -> RpcResult {
         let session = shared.session(&self.session).await?;
         {
             let view = lock(&session.view);
@@ -265,7 +300,7 @@ impl Run {
         shared
             .dispatch(
                 "prompt.cancel",
-                &json!({"session_id":self.session,"admission_id":self.admission}),
+                &json!({"session_id":self.session,"admission_id":self.admission,"queued_only":queued_only}),
                 &http_peer(shared, access),
             )
             .await
@@ -404,6 +439,15 @@ impl Run {
     }
 }
 
+/// The running turn, when this API identity submitted it.
+fn own_active_run(session: &LiveSession, access: &auth::Access) -> Option<String> {
+    let view = lock(&session.view);
+    let active = view.current_admission.clone().filter(|_| view.running)?;
+    let actor = access.effect_actor();
+    let own = |receipt: &&Receipt| receipt.id == active && receipt.actor.as_ref() == Some(&actor);
+    view.authority.receipts.iter().find(own).map(|receipt| receipt.id.clone())
+}
+
 pub(super) async fn admit(
     shared: &Arc<Shared>,
     access: &auth::Access,
@@ -415,16 +459,23 @@ pub(super) async fn admit(
         None => open_api_session(shared, access, key, None).await?,
     };
     let session = session_for(shared, access, &id).await?;
+    let interrupt = input.if_busy.as_deref() == Some("interrupt");
+    let active = interrupt.then(|| own_active_run(&session, access)).flatten();
     let submission = format!("api-run:{key}");
     let replayed = shared.submission_receipt(&session, &submission).is_some();
     let receipt = shared
         .submit_http(
             &json!({"session_id":id,"submission_id":submission,
-        "text":input.input,"queued":input.queued || input.if_busy.as_deref() == Some("queue")}),
+        "text":input.input,"queued":input.queued || interrupt || input.if_busy.as_deref() == Some("queue")}),
             access.verified_identity().cloned(),
         )
         .await?;
     let admission = required_string(&receipt, "admission_id")?.to_owned();
+    // The new run is saved first. Only the exact turn seen before it is stopped, and a retry
+    // of the same request never stops anything.
+    if let Some(active) = active.filter(|_| !replayed) {
+        Shared::stop_replaced_turn(&session, &active);
+    }
     Ok((
         Run {
             session: id,
@@ -437,12 +488,12 @@ pub(super) async fn admit(
 impl RunInput {
     pub(super) fn validate(&self) -> Result<(), RpcError> {
         match self.if_busy.as_deref() {
-            None | Some("queue") => {}
-            Some("steer" | "interrupt") => {
+            None | Some("queue" | "interrupt") => {}
+            Some("steer") => {
                 return Err(RpcError::new(
                     -32602,
                     "unsupported_if_busy",
-                    "Only if_busy=queue is supported; stop an exact run separately to interrupt it",
+                    "Steer a running run with POST /v1/runs/{run_id}/steer, or use if_busy=queue or interrupt",
                 ));
             }
             Some(_) => {

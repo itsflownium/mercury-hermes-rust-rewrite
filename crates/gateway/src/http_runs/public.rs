@@ -12,6 +12,8 @@ pub(super) fn routes() -> Router<Arc<Shared>> {
         .route("/v1/runs/{run_id}", get(poll))
         .route("/v1/runs/{run_id}/events", get(stream))
         .route("/v1/runs/{run_id}/stop", post(stop))
+        .route("/v1/runs/{run_id}/cancel", post(withdraw))
+        .route("/v1/runs/{run_id}/steer", post(steer))
         .route("/v1/runs/{run_id}/approval", post(approval))
         .route("/v1/runs/{run_id}/clarify", post(clarify))
         .layer(Extension(keys::Locks::default()))
@@ -242,6 +244,46 @@ async fn stop(
         Ok(value)
     }
     .await;
+    Ok(result(response, StatusCode::OK, &target.access))
+}
+
+async fn withdraw(
+    target: Target,
+    State(shared): State<Arc<Shared>>,
+    q: Result<Query<ProfileQuery>, QueryRejection>,
+) -> Result<Response, Response> {
+    check_profile(&shared, query(q)?.profile.as_deref())?;
+    let response = async {
+        target.run.withdraw(&shared, &target.access).await?;
+        let mut value = view(&target.id, target.run.snapshot(&shared, 0, None).await?);
+        value["reason"] = json!("withdrawn");
+        Ok(value)
+    }
+    .await;
+    Ok(result(response, StatusCode::OK, &target.access))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Steer {
+    #[serde(alias = "text", alias = "message")]
+    input: String,
+}
+
+async fn steer(
+    target: Target,
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    q: Result<Query<ProfileQuery>, QueryRejection>,
+    input: Result<Json<Steer>, JsonRejection>,
+) -> Result<Response, Response> {
+    check_profile(&shared, query(q)?.profile.as_deref())?;
+    let key = keys::key(&headers, &target.access, "steer")?;
+    let text = body(input)?.input;
+    let response = target.run.steer(&shared, &target.access, &text, key).await.map(|_| {
+        // The shape upstream clients expect.
+        json!({"object":"hermes.run.steer","run_id":target.id,"accepted":true})
+    });
     Ok(result(response, StatusCode::OK, &target.access))
 }
 

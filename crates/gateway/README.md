@@ -400,7 +400,15 @@ Treat `run_id` and event cursors as opaque. The profile scope in a new handle us
 
 ##### Busy sessions
 
-Mercury supports the queue choice from Hermes 1.1.2's `if_busy` contract. It does not implement that client's default queueing, automatic steering, interruption on submit, durable `delivery` classification or queued-only `/cancel` route. `if_busy: "steer"` and `if_busy: "interrupt"` return HTTP 400 with `unsupported_if_busy`, even on an idle session; any other string returns `invalid_if_busy` (other non-null types return `invalid_params`; null is treated as omitted). These errors occur before session creation or key reservation. A changed `if_busy` value conflicts with an admitted request's retry key. Use `/stop` with the exact run ID to stop or withdraw that admission; it may stop active work if a queued run has already started. Do not use it when only withdrawal is intended. Discovery reports `run_queue:true` and `features.run_if_busy`, `features.run_cancel` and `features.run_steer` as false so clients do not assume the complete upstream controls. The deterministic HTTP tests cover busy rejection, queueing, refusal before admission and cancelling a queued run while its predecessor waits for approval; they do not qualify an unmodified Hermes client.
+Mercury supports two choices from Hermes 1.1.2's `if_busy` contract. `"queue"` waits behind the active turn. `"interrupt"` saves the new run first and then stops the active turn, only if the same API identity submitted it. Runs already waiting still go first. Otherwise the new run waits. A retry with the same key never stops anything.
+
+| Request | Behavior |
+| --- | --- |
+| `POST /v1/runs/{run_id}/cancel` | Withdraw a run that has not started. A run that started or ended returns HTTP 409 with `run_not_cancellable` and is not stopped |
+| `POST /v1/runs/{run_id}/steer` with `input`, `message` or `text` | Add text to a running run at its next tool boundary. Any other run returns HTTP 409 with `run_not_steerable`. Send an `Idempotency-Key` so a retry is not added twice |
+| `POST /v1/runs/{run_id}/stop` | Stop a running run or withdraw a waiting one |
+
+`if_busy: "steer"` returns HTTP 400 with `unsupported_if_busy`, even on an idle session, because Mercury cannot yet return unused steering text to the queue. Mercury also does not queue by default or report `delivery`. Any other string returns `invalid_if_busy` (other non-null types return `invalid_params`; null is treated as omitted). These errors occur before session creation or key reservation. A changed `if_busy` value conflicts with an admitted request's retry key. Discovery reports `run_if_busy_choices`, `features.run_cancel:true`, `features.run_steer:true` and `features.run_if_busy:false`.
 
 #### Discovery and scheduled jobs
 

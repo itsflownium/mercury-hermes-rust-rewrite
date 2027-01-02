@@ -3585,7 +3585,7 @@ impl Shared {
                 .find(|r| r.id == admission_id)
                 .cloned()
                 .ok_or_else(|| RpcError::new(4004, "not_found", "Admission is not retained"))?;
-            receipt.check_controller(peer)?;
+            receipt.check_cancel(peer, params["queued_only"] == true)?;
             if receipt.status == "terminal" {
                 return Ok(receipt.value(&self.profile_id, &id, self.authority_epoch, false));
             }

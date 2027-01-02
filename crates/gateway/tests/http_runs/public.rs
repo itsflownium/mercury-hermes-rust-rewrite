@@ -720,7 +720,7 @@ async fn discovery_uses_profile_preferences_and_never_publishes_skill_contents()
 }
 
 #[tokio::test]
-async fn busy_controls_queue_without_steering_or_interrupting_the_active_run() {
+async fn a_queued_run_never_steers_or_interrupts_the_active_run() {
     let home = TempDir::new().unwrap();
     manual_approvals(home.path());
     let provider = Provider::start().await;
@@ -737,7 +737,6 @@ async fn busy_controls_queue_without_steering_or_interrupting_the_active_run() {
     .await;
     for (choice, reason) in [
         ("steer", "unsupported_if_busy"),
-        ("interrupt", "unsupported_if_busy"),
         ("typo", "invalid_if_busy"),
     ] {
         let mut input = base.clone();
@@ -795,8 +794,80 @@ async fn busy_controls_queue_without_steering_or_interrupting_the_active_run() {
     let capabilities = send(get(&client, &g, "/v1/capabilities"), StatusCode::OK).await;
     assert_eq!(capabilities["run_queue"], true);
     assert_eq!(capabilities["features"]["run_if_busy"], false);
-    assert_eq!(capabilities["features"]["run_cancel"], false);
-    assert_eq!(capabilities["features"]["run_steer"], false);
+    assert_eq!(capabilities["run_if_busy_choices"], json!(["queue", "interrupt"]));
+    assert_eq!(capabilities["features"]["run_cancel"], true);
+    assert_eq!(capabilities["features"]["run_steer"], true);
     assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
+    g.shutdown().await.unwrap();
+}
+
+async fn ended(client: &reqwest::Client, g: &RunningGateway, path: &str) -> String {
+    timeout(Duration::from_secs(15), async {
+        loop {
+            let value = send(get(client, g, path), StatusCode::OK).await;
+            let status = value["status"].as_str().unwrap();
+            if matches!(status, "completed" | "failed" | "cancelled" | "interrupted") {
+                return status.to_owned();
+            }
+            sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn interrupting_stops_the_active_run_once_and_a_retry_stops_nothing() {
+    let home = TempDir::new().unwrap();
+    manual_approvals(home.path());
+    let provider = Provider::start().await;
+    let g = launch(home.path(), &provider).await;
+    let client = http();
+    let active = started(&client, &g, "hold at approval", "first").await;
+    wait(&client, &g, &route(&active), "waiting_for_approval").await;
+    // The second run also holds, so a repeated interrupt would be visible.
+    let input = json!({"session_id":active["session_id"],"input":"hold at approval","if_busy":"interrupt"});
+    let submit = || post(&client, &g, "/v1/runs").header("Idempotency-Key", "second").json(&input);
+    let second = send(submit(), StatusCode::ACCEPTED).await;
+    assert!(matches!(ended(&client, &g, &route(&active)).await.as_str(), "interrupted" | "cancelled"));
+    let held = wait(&client, &g, &route(&second), "waiting_for_approval").await;
+    assert_eq!(send(submit(), StatusCode::ACCEPTED).await, second);
+    sleep(Duration::from_millis(300)).await;
+    let after = send(get(&client, &g, &route(&second)), StatusCode::OK).await;
+    assert_eq!(after["pending_controls"], held["pending_controls"], "the retry changed nothing");
+    g.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn withdrawing_and_steering_apply_only_to_the_named_run() {
+    let home = TempDir::new().unwrap();
+    manual_approvals(home.path());
+    let provider = Provider::start().await;
+    let g = launch(home.path(), &provider).await;
+    let client = http();
+    let active = started(&client, &g, "hold at approval", "active").await;
+    let active_path = route(&active);
+    let held = wait(&client, &g, &active_path, "waiting_for_approval").await;
+    let input = json!({"session_id":active["session_id"],"input":"never runs","if_busy":"queue"});
+    let queued = send(post(&client, &g, "/v1/runs").json(&input), StatusCode::ACCEPTED).await;
+    let queued_path = route(&queued);
+    let reason = |error: &Value| error["error"]["data"]["reason"].as_str().unwrap().to_owned();
+
+    let error = send(post(&client, &g, &format!("{active_path}/cancel")), StatusCode::CONFLICT).await;
+    assert_eq!(reason(&error), "run_not_cancellable");
+    let steer = |path: &str| post(&client, &g, &format!("{path}/steer")).json(&json!({"input":"also check the tests"}));
+    assert_eq!(reason(&send(steer(&queued_path), StatusCode::CONFLICT).await), "run_not_steerable");
+    let accepted = send(steer(&active_path), StatusCode::OK).await;
+    assert_eq!(accepted, json!({"object":"hermes.run.steer","run_id":active["run_id"],"accepted":true}));
+    let empty = post(&client, &g, &format!("{active_path}/steer")).json(&json!({"text":" "}));
+    send(empty, StatusCode::BAD_REQUEST).await;
+
+    let withdrawn = send(post(&client, &g, &format!("{queued_path}/cancel")), StatusCode::OK).await;
+    assert_eq!((&withdrawn["status"], &withdrawn["reason"]), (&json!("cancelled"), &json!("withdrawn")));
+    let error = send(post(&client, &g, &format!("{queued_path}/cancel")), StatusCode::CONFLICT).await;
+    assert_eq!(reason(&error), "run_not_cancellable");
+    let after = send(get(&client, &g, &active_path), StatusCode::OK).await;
+    assert_eq!(after["pending_controls"], held["pending_controls"], "the active run kept going");
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 1, "the withdrawn run never reached the model");
     g.shutdown().await.unwrap();
 }
