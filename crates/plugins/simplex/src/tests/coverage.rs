@@ -1388,12 +1388,14 @@ async fn repair_reports_a_gap_at_the_page_limit() {
         fixture.add_history(direct_item(1, id, &format!("backlog {id}"), None, None));
     }
     fixture.close_socket();
-    wait_status(&gateway, |status| {
+    wait_repair_status(&gateway, |status| {
         status["connections"]
             .as_array()
             .is_some_and(|rows| rows.iter().any(|row| row["gap"] == true))
     })
     .await;
+    let pages = fixture.commands().into_iter().filter(|cmd| cmd.contains("after=")).count();
+    assert_eq!(pages, crate::REPAIR_PAGES, "the gap must follow the last full page");
     gateway.shutdown().await.unwrap();
 }
 

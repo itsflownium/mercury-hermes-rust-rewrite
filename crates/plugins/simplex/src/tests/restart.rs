@@ -133,7 +133,7 @@ async fn restart_resumes_deferred_transfers_and_repairs_full_history_pages() {
         fixture.add_history(direct_item(1, id, &format!("backlog {id}"), None, None));
     }
     fixture.close_socket();
-    wait_status(&resumed, |status| {
+    wait_repair_status(&resumed, |status| {
         status["verification"]["simplex-resume"]["ready"] == true
             && status["input"].as_array().is_some_and(|rows| {
                 rows.iter().any(|row| {
