@@ -281,7 +281,7 @@ async fn steer(
     let key = keys::key(&headers, &target.access, "steer")?;
     let text = body(input)?.input;
     let response = target.run.steer(&shared, &target.access, &text, key).await.map(|_| {
-        // The shape Hermes clients expect.
+        // The shape upstream clients expect.
         json!({"object":"hermes.run.steer","run_id":target.id,"accepted":true})
     });
     Ok(result(response, StatusCode::OK, &target.access))
