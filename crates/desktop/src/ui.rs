@@ -1265,11 +1265,11 @@ impl Mercury {
                             assistant = assistant.push(row![icon("chevron-right", 11, p.muted), icon("tools", 12, p.muted), text(tool_label(&call.name)).size(11).color(p.muted)].spacing(5).align_y(Alignment::Center));
                         }
                         if !body.is_empty() && turn.status != Status::Running {
-                            let mut actions=row![tooltip(button(icon("copy", 12, p.muted)).on_press(Message::Copy(body.clone())).padding(3).style(quiet_button), text(tr("Copy")).size(11), tooltip::Position::Bottom)].spacing(5);
+                            let mut actions=row![tooltip(button(icon("copy", 12, p.muted)).on_press_with(move || Message::Copy(body.clone())).padding(3).style(quiet_button), text(tr("Copy")).size(11), tooltip::Position::Bottom)].spacing(5);
                             if self.voice.speech_unavailable().is_none() {
                                 let id=format!("{turn_index}:{entry_index}");
                                 let speaking=self.voice.speaking.as_ref()==Some(&id);
-                                actions=actions.push(icon_button(if speaking {"primitive-square"} else {"unmute"},if speaking {tr("Stop speaking")} else {tr("Read aloud")},Message::Voice(if speaking {voice::Action::StopSpeaking} else {voice::Action::Speak(id,body.clone())}),p));
+                                actions=actions.push(icon_button_with(if speaking {"primitive-square"} else {"unmute"},if speaking {tr("Stop speaking")} else {tr("Read aloud")},move || Message::Voice(if speaking {voice::Action::StopSpeaking} else {voice::Action::Speak(id.clone(),body.clone())}),p));
                             }
                             assistant = assistant.push(actions);
                         }
@@ -1296,7 +1296,7 @@ impl Mercury {
                         let state = if failed && *approved { tr("Failed") } else if *approved { "" } else if imported { "Historical record" } else { "Denied / not run" };
                         let mut header = row![icon("chevron-right", 11, p.muted), icon(if *approved { "check" } else { "close" }, 11, p.muted),
                             text(tool_label(name)).size(11).color(p.muted), text(state).size(10).color(p.muted), Space::new().width(Fill),
-                            button(icon("copy", 11, p.muted)).on_press(Message::Copy(super::tool_summary::readable(result))).padding(2).style(quiet_button)].spacing(5).align_y(Alignment::Center);
+                            button(icon("copy", 11, p.muted)).on_press_with(move || Message::Copy(super::tool_summary::readable(result))).padding(2).style(quiet_button)].spacing(5).align_y(Alignment::Center);
                         if *approved && !failed {
                             if let Some(session_id) = agent_pty_session_id(turn, id, name, result) {
                                 header = header.push(button(text(tr("Open terminal")).size(10)).on_press(Message::OpenAgentTerminal(session_id)).padding([3, 7]).style(quiet_button));
@@ -1650,6 +1650,16 @@ fn icon_button<'a>(
     p: Palette,
 ) -> Element<'a, Message> {
     tooltip(button(icon(name, 14, p.muted)).on_press(message).width(24).height(24).padding(5).style(quiet_button), text(label).size(11), tooltip::Position::Bottom).into()
+}
+// Keep large transcript payloads borrowed until the control is actually pressed.
+// The callback belongs to this view, so it still copies the text shown by that view.
+fn icon_button_with<'a>(
+    name: &str,
+    label: impl iced::widget::text::IntoFragment<'a>,
+    message: impl Fn() -> Message + 'a,
+    p: Palette,
+) -> Element<'a, Message> {
+    tooltip(button(icon(name, 14, p.muted)).on_press_with(message).width(24).height(24).padding(5).style(quiet_button), text(label).size(11), tooltip::Position::Bottom).into()
 }
 pub(super) fn session_tab_menu<'a>(
     state: &tabs::State, id: String, index: usize, offset: f32, portal: bool, p: Palette,
