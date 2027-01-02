@@ -8,6 +8,13 @@ test -x "$desktop"
 test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = io.github.itsflownium.mercury
 test ! -e "$app/Contents/MacOS/mercury-gateway"
 "$desktop" gateway --help >/dev/null
+# Assign first, so that a failing tool stops the check instead of counting as no exports.
+names=$(xcrun dyld_info -exports "$desktop")
+exports=$(printf '%s\n' "$names" | wc -l)
+test "$exports" -lt 100 || {
+    echo "The app exports $exports names; its build script should export none" >&2
+    exit 1
+}
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 test "$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")" = mercury
 test "$(plutil -extract CFBundleDisplayName raw -o - "$app/Contents/Info.plist")" = Mercury
