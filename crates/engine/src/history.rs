@@ -361,6 +361,20 @@ fn stored(db: &rusqlite::Connection, id: &str) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS (SELECT 1 FROM conversations WHERE id = ?1)", [id], |row| row.get(0))?)
 }
 
+fn load_rows<T: serde::de::DeserializeOwned>(
+    read: &rusqlite::Connection,
+    sql: &str,
+    id: &str,
+) -> Result<Vec<T>> {
+    let mut query = read.prepare(sql)?;
+    let rows = query.query_and_then([id], |row| -> Result<T> {
+        let body = row.get_ref(0)?.as_str()?;
+        serde_json::from_str(body).map_err(Into::into)
+    })?;
+    rows.collect::<Result<_>>()
+        .context("Could not read the saved conversation")
+}
+
 fn load_record(db: &mut rusqlite::Connection, id: &str) -> Result<Option<NativeRecord>> {
     // One transaction, so that the parts belong to the same save.
     let read = db.transaction()?;
@@ -372,12 +386,12 @@ fn load_record(db: &mut rusqlite::Connection, id: &str) -> Result<Option<NativeR
     else {
         return Ok(None);
     };
-    let bodies = |table: &str| -> Result<Vec<String>> {
-        Ok(read.prepare(&format!("SELECT body FROM {table} WHERE conversation = ?1 ORDER BY position"))?
-            .query_map([id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
-    };
     const DAMAGED: &str = "Could not read the saved conversation";
-    let turns = bodies("turns")?.iter().map(|body| serde_json::from_str(body)).collect::<serde_json::Result<_>>().context(DAMAGED)?;
+    let turns = load_rows(
+        &read,
+        "SELECT body FROM turns WHERE conversation = ?1 ORDER BY position",
+        id,
+    )?;
     let summary = summary.map(|text| serde_json::from_str(&text)).transpose().context(DAMAGED)?;
     let has_snapshots: bool = read.query_row(
         "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'conversation_prompt_snapshots')",
@@ -402,15 +416,11 @@ fn load_authority_in(read: &rusqlite::Connection, id: &str, authority: Option<St
     if let Some(Value::Object(authority)) = &mut authority
         && authority.get("receipts").is_some_and(Value::is_null)
     {
-        let bodies = read
-            .prepare("SELECT body FROM receipts WHERE conversation = ?1 ORDER BY position")?
-            .query_map([id], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<String>>>()?;
-        let receipts = bodies
-            .iter()
-            .map(|body| serde_json::from_str(body))
-            .collect::<serde_json::Result<Vec<Value>>>()
-            .context(DAMAGED)?;
+        let receipts = load_rows(
+            read,
+            "SELECT body FROM receipts WHERE conversation = ?1 ORDER BY position",
+            id,
+        )?;
         authority.insert("receipts".into(), Value::Array(receipts));
     }
     Ok(authority)
@@ -1303,6 +1313,52 @@ mod storage_tests {
         assert_eq!(saved_authority(&dir).unwrap(), Some(authority.clone()));
         let mut reader = AuthorityReader::open(&profile);
         assert_eq!(reader.read(&dir).unwrap(), Some(authority));
+    }
+
+    #[test]
+    fn sqlite_history_reads_ordered_rows_and_reports_damaged_bodies() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("sessions/chat");
+        let history = History {
+            turns: vec![running("first\n返答"), running("second reply")],
+            ..History::default()
+        };
+        let authority = json!({
+            "receipts": [
+                {"id": "z", "reply": "first\n返答"},
+                {"id": "a", "reply": "second reply"}
+            ]
+        });
+        let (store, _) = Store::open(&dir).unwrap();
+        store.commit(Some(&history), &authority).unwrap();
+        drop(store);
+
+        assert_eq!(
+            read_conversation(&dir).unwrap(),
+            (history, Some(authority.clone()))
+        );
+        assert_eq!(saved_authority(&dir).unwrap(), Some(authority.clone()));
+
+        let (profile, id) = db::place(&dir);
+        let db = db::open(&profile).unwrap();
+        db.execute(
+            "UPDATE turns SET body = '{' WHERE conversation = ?1 AND position = 1",
+            [&id],
+        )
+        .unwrap();
+        let error = read_conversation(&dir).unwrap_err();
+        assert_eq!(error.to_string(), "Could not read the saved conversation");
+        assert!(error.downcast_ref::<serde_json::Error>().is_some());
+        assert_eq!(saved_authority(&dir).unwrap(), Some(authority));
+
+        db.execute(
+            "UPDATE receipts SET body = '{' WHERE conversation = ?1 AND position = 1",
+            [&id],
+        )
+        .unwrap();
+        let error = saved_authority(&dir).unwrap_err();
+        assert_eq!(error.to_string(), "Could not read the saved conversation");
+        assert!(error.downcast_ref::<serde_json::Error>().is_some());
     }
 
     #[test]
