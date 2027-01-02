@@ -897,6 +897,22 @@ pub(super) fn icon(name: &str, size: f32, color: Color) -> Element<'static, Mess
         .into()
 }
 
+/// GitHub's bug form with the version filled in. Nothing else is sent, and the user reviews the
+/// form before posting it.
+fn problem_report(version: &str) -> String {
+    let version: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || "-._".contains(*c)).collect();
+    let repository = super::updates::RELEASES.trim_end_matches("/releases");
+    format!("{repository}/issues/new?template=bug_report.yml&version=v{version}")
+}
+
+#[test]
+fn a_problem_report_opens_the_bug_form_with_only_the_version() {
+    let link = problem_report("0.7.0&title=x y");
+    assert!(link.starts_with("https://github.com/") && link.ends_with("/issues/new?template=bug_report.yml&version=v0.7.0titlexy"), "{link}");
+    let form = include_str!("../../../.github/ISSUE_TEMPLATE/bug_report.yml");
+    assert!(form.contains("id: version"), "the link fills in this field");
+}
+
 /// Port of about-settings.tsx: VersionHero (BrandMark, app name, version ·
 /// channel), the Updates section, and the VersionDetails card.
 pub(super) fn about(app:&Mercury)->Element<'_,Message>{
@@ -917,7 +933,8 @@ pub(super) fn about(app:&Mercury)->Element<'_,Message>{
     let mut buttons=row![].spacing(8);
     if state.update.is_some() {buttons=buttons.push(button(text(tr("Update now")).size(12)).padding([5,10]).on_press_maybe((!state.busy).then(||act(super::updates::Action::UpdateNow))));}
     buttons=buttons.push(button(text(if state.busy {tr("Working…")} else {tr("Check for updates")}).size(12)).padding([5,10]).style(ui::quiet_button).on_press_maybe((!state.busy).then(||act(super::updates::Action::Check))))
-        .push(button(text(tr("Release notes")).size(12)).padding([5,10]).style(ui::quiet_button).on_press(Message::Link(super::updates::RELEASES.into())));
+        .push(button(text(tr("Release notes")).size(12)).padding([5,10]).style(ui::quiet_button).on_press(Message::Link(super::updates::RELEASES.into())))
+        .push(button(text(tr("Report a problem")).size(12)).padding([5,10]).style(ui::quiet_button).on_press(Message::Link(problem_report(&version))));
     let updates=card(column![
         row![text(state.note.clone().unwrap_or_else(||tr("Check GitHub for a newer Mercury release.").into())).size(13).width(Fill),buttons].spacing(12).align_y(Alignment::Center),
         iced::widget::checkbox(state.at_startup).label(tr("Check when Mercury starts")).on_toggle(move|on|act(super::updates::Action::AtStartup(on))).size(14).text_size(12),
