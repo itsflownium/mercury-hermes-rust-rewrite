@@ -676,6 +676,27 @@ fn active_rollback_journal_is_rejected_without_recovery_or_source_writes() {
     assert_eq!(fs::read(&journal).unwrap(), journal_bytes);
 }
 
+#[test]
+fn session_directory_checks_follow_path_replacements() {
+    let temporary = tempfile::tempdir().unwrap();
+    let library = Library::open(temporary.path().join("native")).unwrap();
+    let chat = library.create_session(None, None).unwrap();
+    assert_eq!(library.checked_directory(&chat.id).unwrap(), chat.directory);
+    fs::remove_dir(&chat.directory).unwrap();
+    assert_eq!(
+        library.checked_directory(&chat.id).unwrap_err().to_string(),
+        "The conversation directory is missing"
+    );
+    fs::write(&chat.directory, b"ordinary file").unwrap();
+    assert_eq!(
+        library.checked_directory(&chat.id).unwrap_err().to_string(),
+        "The conversation path is not a directory"
+    );
+    fs::remove_file(&chat.directory).unwrap();
+    fs::create_dir(&chat.directory).unwrap();
+    assert_eq!(library.checked_directory(&chat.id).unwrap(), chat.directory);
+}
+
 #[cfg(unix)]
 #[test]
 fn symlink_session_directories_are_rejected() {
