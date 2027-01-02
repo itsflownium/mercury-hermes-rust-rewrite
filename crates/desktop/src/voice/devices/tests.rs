@@ -185,11 +185,7 @@ fn selections_distinguish_default_routes_from_named_devices_and_scan_errors() {
     assert_eq!(named("Mic").to_string(), "Device · Mic");
     assert!(Choice::Default.require_system_output().is_ok());
     assert!(named("Mic").require_system_output().is_err());
-    let err = cpal::DevicesError::BackendSpecific {
-        err: cpal::BackendSpecificError {
-            description: "offline".into(),
-        },
-    };
+    let err = cpal::Error::with_message(cpal::ErrorKind::Other, "offline");
     assert!(endpoints(Err::<std::iter::Empty<cpal::Device>, _>(err)).is_err());
     assert!(endpoints(Ok(std::iter::empty())).unwrap().is_empty());
 }
