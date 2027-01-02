@@ -79,6 +79,8 @@ impl Launch {
 
 pub struct Engine {
     child: Child,
+    /// Names the running process, so a later start can find it if this program is killed.
+    record: PathBuf,
     pub port: u16,
 }
 
@@ -104,7 +106,15 @@ impl Engine {
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let child = command.spawn().context("Start llama.cpp")?;
-        let mut engine = Self { child, port };
+        let record = record_path(log);
+        let mut engine = Self {
+            child,
+            record,
+            port,
+        };
+        if let Some(pid) = engine.pid() {
+            std::fs::write(&engine.record, pid.to_string()).context("Record the running model")?;
+        }
         match tokio::time::timeout(limit, engine.loaded()).await {
             Ok(Ok(())) => Ok(engine),
             Ok(Err(error)) => {
@@ -157,8 +167,60 @@ impl Engine {
         if self.child.try_wait()?.is_none() {
             self.child.kill().await.context("Stop llama.cpp")?;
         }
-        Ok(())
+        match std::fs::remove_file(&self.record) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
     }
+}
+
+fn record_path(log: &Path) -> PathBuf {
+    log.with_extension("pid")
+}
+
+/// Stop a model left behind when this program was killed. `run` executes one command and returns
+/// its output. The process is stopped only if it is still our own server program.
+pub fn stop_leftover(
+    log: &Path,
+    server: &Path,
+    run: impl Fn(&[&str]) -> Result<String>,
+) -> Result<()> {
+    let record = record_path(log);
+    let Ok(pid) = std::fs::read_to_string(&record) else {
+        return Ok(());
+    };
+    let pid: u32 = pid.trim().parse().context("Invalid process record")?;
+    let pid = pid.to_string();
+    let find = format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').ExecutablePath");
+    let (look, stop) = if cfg!(windows) {
+        (
+            vec![
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &find,
+            ],
+            vec!["taskkill.exe", "/F", "/PID", &pid],
+        )
+    } else {
+        (
+            vec!["/bin/ps", "-p", &pid, "-o", "command="],
+            vec!["/bin/kill", "-KILL", &pid],
+        )
+    };
+    // `ps` fails when the process is gone, which needs no action.
+    if run(&look).is_ok_and(|command| is_program(command.trim(), server)) {
+        run(&stop).context("Stop the model left running earlier")?;
+    }
+    Ok(std::fs::remove_file(record)?)
+}
+
+fn is_program(command: &str, server: &Path) -> bool {
+    let server = server.to_string_lossy();
+    command
+        .strip_prefix(&*server)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
 fn free_port() -> Result<u16> {
@@ -170,6 +232,8 @@ fn free_port() -> Result<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use anyhow::ensure;
 
     fn launch(cpu_expert_layers: u32, gpu: bool) -> Launch {
         Launch {
@@ -212,6 +276,38 @@ mod tests {
         }
         let cpu = text(launch(0, false));
         assert!(cpu.contains("-ngl 0") && !cpu.contains("--n-cpu-moe"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_leftover_model_is_stopped_but_another_program_is_not() {
+        let run = |args: &[&str]| {
+            let output = std::process::Command::new(args[0])
+                .args(&args[1..])
+                .output()?;
+            ensure!(output.status.success(), "failed");
+            Ok(String::from_utf8(output.stdout)?)
+        };
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("llama.cpp.log");
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let record = || std::fs::write(record_path(&log), child.id().to_string()).unwrap();
+        record();
+        stop_leftover(&log, Path::new("/bin/slee"), run).unwrap();
+        record();
+        // Still running: the different name above must not have stopped it.
+        assert!(
+            run(&["/bin/ps", "-p", &child.id().to_string(), "-o", "command="])
+                .unwrap()
+                .contains("sleep 60")
+        );
+        stop_leftover(&log, Path::new("/bin/sleep"), run).unwrap();
+        assert!(!child.wait().unwrap().success());
+        assert!(!record_path(&log).exists());
+        stop_leftover(&log, Path::new("/bin/sleep"), run).unwrap();
     }
 
     /// The test program rejects llama.cpp's arguments and exits, like an engine that cannot load.

@@ -31,11 +31,11 @@ impl<H: Host> Control<H> {
     /// Load the best setup that starts, then adapt until the caller drops this future.
     pub async fn run(&mut self) -> Result<()> {
         let began = Instant::now();
-        let first = self.first().await?;
+        let (first, ceiling) = self.first().await?;
         let mut state = State {
             current: first,
             last_stable: first,
-            ceiling: first,
+            ceiling,
             ..State::default()
         };
         loop {
@@ -67,13 +67,17 @@ impl<H: Host> Control<H> {
         }
     }
 
-    async fn first(&mut self) -> Result<usize> {
+    /// Start with what fits now and return it with the best level worth growing to later. A level
+    /// that fails to load is never tried again.
+    async fn first(&mut self) -> Result<(usize, usize)> {
+        let now = self.host.sample(None).await;
+        let fits = now.map_or(0, |now| policy::first(&now, &self.levels));
         let mut problem = None;
-        for at in 0..self.levels.len() {
+        for at in fits..self.levels.len() {
             match self.host.start(at).await {
                 Ok(ready) => {
                     self.status.send_replace(ready);
-                    return Ok(at);
+                    return Ok((at, if at == fits { 0 } else { at }));
                 }
                 Err(error) => problem = Some(error),
             }
@@ -230,6 +234,23 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_busy_computer_starts_small_and_grows_when_memory_is_free() {
+        let computer = Computer {
+            free_mb: 4000,
+            ..Computer::default()
+        };
+        let starts = scenario(
+            computer,
+            vec![
+                (|pc| pc.free_mb = 11000, 5, |status| *status == ready(1)),
+                (|pc| pc.free_mb = 23000, 200, |status| *status == ready(0)),
+            ],
+        )
+        .await;
+        assert_eq!(starts, [1, 0]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn less_memory_moves_to_a_smaller_setup_and_back() {
         let starts = scenario(
             Computer {
@@ -237,6 +258,7 @@ mod tests {
                 ..Computer::default()
             },
             vec![
+                (|_| {}, 3, |status| *status == ready(0)),
                 (|pc| pc.free_mb = 12000, 10, |status| *status == ready(1)),
                 (|pc| pc.free_mb = 23000, 200, |status| *status == ready(0)),
             ],

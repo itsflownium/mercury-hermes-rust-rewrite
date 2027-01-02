@@ -4,7 +4,7 @@ use crate::{
     choose::{self, Rung},
     control::{Control, Host},
     download,
-    engine::{Engine, Launch},
+    engine::{self, Engine, Launch},
     hardware::{self, Backend, Device, Hardware, Pool},
     install,
     policy::{Snapshot, Timing},
@@ -247,6 +247,34 @@ fn sample(
     })
 }
 
+/// Wait until the user or the system asks this program to stop.
+async fn interrupted() -> Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let (mut end, mut hang_up) = (
+            signal(SignalKind::terminate())?,
+            signal(SignalKind::hangup())?,
+        );
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result?,
+            _ = end.recv() => {}
+            _ = hang_up.recv() => {}
+        }
+    }
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows::{ctrl_close, ctrl_shutdown};
+        let (mut close, mut shutdown) = (ctrl_close()?, ctrl_shutdown()?);
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result?,
+            _ = close.recv() => {}
+            _ = shutdown.recv() => {}
+        }
+    }
+    Ok(())
+}
+
 async fn serve(hardware: Hardware, dir: &Path) -> Result<()> {
     let rungs: Vec<_> = choose::ladder(&hardware)?
         .into_iter()
@@ -269,6 +297,9 @@ async fn serve(hardware: Hardware, dir: &Path) -> Result<()> {
         |_| {},
     )
     .await?;
+    // The address above is ours, so no other TurboFit is using this model.
+    let (log, program) = (dir.join("llama.cpp.log"), server.clone());
+    tokio::task::spawn_blocking(move || engine::stop_leftover(&log, &program, command)).await??;
     let pool = hardware.pool();
     let card = match pool {
         Pool::Dedicated => hardware
@@ -298,7 +329,7 @@ async fn serve(hardware: Hardware, dir: &Path) -> Result<()> {
     let result = tokio::select! {
         result = control.run() => result,
         result = server::serve(listener, seen, active, std::future::pending()) => result,
-        _ = tokio::signal::ctrl_c() => Ok(()),
+        result = interrupted() => result,
     };
     control.host.stop().await?;
     result

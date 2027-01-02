@@ -3,7 +3,9 @@
 A Rust port of [TurboFit](https://github.com/SouthpawIN/turbofit) at `75628d18`, used under the [MIT license](LICENSE-TURBOFIT).
 It chooses a local model that fits the computer, runs it and gives the GPU back when another program needs it.
 
-**This port is unfinished, and no real model has been run with it yet.** Its tests use made-up hardware and a stand-in model.
+**This port is unfinished.** Its tests use made-up hardware and a stand-in model.
+
+One real trial has been run, with Maple Preview on a 16 GB Apple M4. It loaded in 28 seconds, streamed three short replies at 45 to 115 tokens a second and called tools from a Mercury chat. macOS moved about 2.5 GB to swap meanwhile. Nothing has been run on Windows, Linux, an NVIDIA, AMD or Intel GPU, or with a Qwen4 model.
 
 ## Use it
 

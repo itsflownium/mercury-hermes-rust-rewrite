@@ -183,6 +183,15 @@ fn grow(state: &mut State, now: &Snapshot, levels: &[Level], timing: &Timing, ti
     }
 }
 
+/// The best level that fits right now, or the smallest when none does.
+pub fn first(now: &Snapshot, levels: &[Level]) -> usize {
+    let usable = |level: &Level| fits(level, &now.available_mb, now.ram_mb, 0);
+    levels
+        .iter()
+        .position(usable)
+        .unwrap_or(levels.len().saturating_sub(1))
+}
+
 fn load(state: &mut State, target: usize) -> Action {
     state.last_stable = state.current;
     state.pending = Some(target);
