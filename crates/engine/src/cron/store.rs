@@ -56,6 +56,8 @@ struct Document {
     extra: BTreeMap<String, serde_json::Value>,
 }
 mod drafts;
+mod overview;
+pub use overview::{Overview, Revision};
 pub use drafts::{DraftConflict, DraftExpired, draft_key_expired, is_draft_key};
 
 mod imports;
@@ -353,17 +355,7 @@ impl Store {
     }
     pub fn jobs(&self) -> Result<Vec<Job>> {
         let document = self.read()?;
-        let mut jobs = document.jobs;
-        for job in &mut jobs {
-            if document
-                .runs
-                .iter()
-                .any(|run| run.job_id == job.id && run.status.live())
-            {
-                job.state = "running".into();
-            }
-        }
-        Ok(jobs)
+        Ok(overview::running(document.jobs, &document.runs))
     }
     /// Runs claimed or running now, whoever owns them.
     pub fn live_runs(&self) -> Result<Vec<Run>> {
@@ -741,11 +733,7 @@ impl Store {
     }
     /// Read the retained local Inbox once so a desktop window spanning pages stays consistent.
     pub fn inbox_snapshot(&self) -> Result<InboxPage> {
-        let mut items = self.read()?.inbox;
-        items.sort_by(|a, b| b.delivered_at.cmp(&a.delivered_at).then_with(|| b.id.cmp(&a.id)));
-        let total_count = items.len();
-        let unread_count = items.iter().filter(|item| item.unread).count();
-        Ok(InboxPage { items, unread_count, total_count, offset: 0, next_offset: None })
+        Ok(overview::newest_first(self.read()?.inbox))
     }
     /// List a paginated slice of durable Inbox items newest-first so every retained item is reachable.
     pub fn inbox_page(&self, limit: usize, offset: usize) -> Result<InboxPage> {
