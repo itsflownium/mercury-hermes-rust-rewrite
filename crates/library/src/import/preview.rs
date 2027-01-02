@@ -5,6 +5,7 @@
 //! It never opens a Mercury profile: it only reads the source folder. SQLite
 //! databases go through the same private snapshot as conversation import, and
 //! every other input is checked for changes across the whole preview.
+use mercury_engine::skill_blocklist::Blocklist;
 use super::*;
 
 pub(super) mod messaging;
@@ -548,6 +549,7 @@ fn file_items(root: &Path, digests: &mut BTreeMap<String, String>) -> Result<Vec
         ));
     }
     let disabled = disabled_skills(&config);
+    let harmful = Blocklist::shipped().hub_folders(&root.join("skills"));
     for path in walk(&root.join("skills"), 4)? {
         if path.file_name().is_some_and(|name| name == "SKILL.md") {
             let skill = relative(root, path.parent().unwrap_or(root));
@@ -556,7 +558,9 @@ fn file_items(root: &Path, digests: &mut BTreeMap<String, String>) -> Result<Vec
                 && skill_names(&path, &label)
                     .iter()
                     .any(|name| disabled.contains(name));
-            let (disposition, destination, reason) = if off {
+            let (disposition, destination, reason) = if let Some(reason) = refused(&harmful, &label) {
+                (Disposition::Skip, None, reason)
+            } else if off {
                 (
                     Disposition::Skip,
                     None,
@@ -607,6 +611,12 @@ fn relative(root: &Path, path: &Path) -> String {
         .map(|part| part.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/")
+}
+
+/// Why a skill folder stays behind when it, or a folder above it, is on the harmful skill list.
+pub(super) fn refused<'a>(harmful: &'a BTreeMap<String, String>, label: &str) -> Option<&'a str> {
+    let inside = |folder: &str| label.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    harmful.iter().find(|(folder, _)| inside(folder)).map(|(_, reason)| reason.as_str())
 }
 
 // Managed skills share a flat namespace, even when the source groups them

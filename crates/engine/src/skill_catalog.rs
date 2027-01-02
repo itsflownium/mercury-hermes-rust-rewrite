@@ -1,6 +1,7 @@
 //! First-party text skills and the user's explicitly installed documents.
 //! Catalog IDs are opaque map keys, never filesystem paths or shell commands.
-use anyhow::{Context,Result,ensure};
+use crate::skill_blocklist::Blocklist;
+use anyhow::{Context, Result, bail, ensure};
 use brotli_decompressor::Decompressor;
 use flate2::read::GzDecoder;
 use serde::{Deserialize,Serialize};
@@ -111,7 +112,23 @@ fn owners_for(root: &Path, name: Option<&str>) -> Vec<crate::plugins::Installed>
         .collect()
 }
 
-fn state(store: &Store, owners: &[crate::plugins::Installed]) -> Status {
+/// Installed skills on the block list, by where they came from or by what they contain.
+fn blocked(root: &Path, store: &Store) -> Vec<String> {
+    if store.installed.is_empty() {
+        return Vec::new();
+    }
+    let list = Blocklist::load(root);
+    let refused = |(id, document): &(&String, &String)| refusal(&list, id, document).is_some();
+    store.installed.iter().filter(refused).map(|(id, _)| workspace::canonical(id).to_owned()).collect()
+}
+
+fn refusal(list: &Blocklist, id: &str, document: &str) -> Option<String> {
+    // A plugin's skills are named after the plugin, not a repository.
+    let source = if id.starts_with("plugin/") { None } else { list.source(id) };
+    source.or_else(|| list.content(&BTreeMap::from([("SKILL.md".to_owned(), document.to_owned())])))
+}
+
+fn state(root: &Path, store: &Store, owners: &[crate::plugins::Installed]) -> Status {
     let installed: BTreeSet<String> = DOCUMENTS.keys()
         .filter(|id| is_builtin(id))
         .cloned()
@@ -133,6 +150,8 @@ fn state(store: &Store, owners: &[crate::plugins::Installed]) -> Status {
             }
         }
     }
+    // A harmful skill stays listed, so the user can see and remove it, but nothing can load it.
+    disabled.extend(blocked(root, store));
     Status { disabled, installed }
 }
 
@@ -193,7 +212,7 @@ pub fn profile_summaries(root: &Path) -> Result<Vec<Value>> {
 
 pub fn status(root: &Path) -> Result<Status> {
     let owners = owners(root);
-    Ok(state(&read(root)?, &owners))
+    Ok(state(root, &read(root)?, &owners))
 }
 
 fn open_store_lock(root: &Path) -> Result<fs::File> {
@@ -213,7 +232,7 @@ fn modify(root: &Path, action: impl FnOnce(&mut Store) -> Result<()>) -> Result<
     let mut current = read(root)?;
     action(&mut current)?;
     write(root, &current)?;
-    Ok(state(&current, &owners))
+    Ok(state(root, &current, &owners))
 }
 
 fn write(root: &Path, store: &Store) -> Result<()> {
@@ -251,6 +270,9 @@ pub fn enable(root: &Path, id: &str, on: bool) -> Result<Status> {
         let saved = workspace::storage_key(s, id).to_owned();
         ensure!(is_builtin(id) || s.installed.contains_key(&saved), "Install this skill first");
         if on {
+            if let Some(reason) = s.installed.get(&saved).and_then(|document| refusal(&Blocklist::load(root), id, document)) {
+                bail!(reason);
+            }
             workspace::check_edit(s, id)?;
             workspace::clear_disabled(s, id);
         } else {
@@ -274,11 +296,18 @@ pub fn remove(root: &Path, id: &str) -> Result<Status> {
 pub async fn install(root:&Path,id:&str)->Result<Status>{
     let id=workspace::canonical(id);
     let doc=if let Some(doc)=DOCUMENTS.get(id){doc.clone()}else{
+        // Checked before any request, so a listed publisher is never contacted.
+        if let Some(reason)=Blocklist::load(root).source(id){bail!(reason);}
         let url=raw_url(id).context("This skill installs from its publisher's hub; open its page to add it")?;
+        // Without a newer list, the saved and shipped ones still apply.
+        let _=crate::skill_blocklist::refresh(root,&crate::skill_blocklist::LIVE).await;
+        if let Some(reason)=Blocklist::load(root).source(id){bail!(reason);}
         let mut resp=reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(25)).build()?
             .get(url).send().await?.error_for_status().context("The publisher did not return this skill")?;
         let mut bytes=vec![];while let Some(chunk)=resp.chunk().await?{ensure!(bytes.len()+chunk.len()<=512*1024,"Skill document too large");bytes.extend_from_slice(&chunk);}
-        let doc=String::from_utf8(bytes)?;ensure!(doc.starts_with("---"),"Publisher returned an invalid skill document");doc
+        let doc=String::from_utf8(bytes)?;ensure!(doc.starts_with("---"),"Publisher returned an invalid skill document");
+        if let Some(reason)=refusal(&Blocklist::load(root),id,&doc){bail!(reason);}
+        doc
     };
     modify(root,|s|{
         if id == WORKSPACE_ID {
@@ -351,7 +380,7 @@ pub(super) fn record_delivery(root: &Path, usage: crate::managed_skills::SkillUs
         let name = id.split('/').nth(1).context("Invalid plugin skill")?;
         let owners = owners_for(root, Some(name));
         let store = read(root)?;
-        let status = state(&store, &owners);
+        let status = state(root, &store, &owners);
         ensure!(!status.disabled.contains(id), "This plugin skill is disabled");
         let document = store.installed.get(id).context("This plugin skill is no longer installed")?;
         ensure!(
@@ -367,7 +396,7 @@ pub fn installed_skills(root: &Path) -> Result<Vec<crate::managed_skills::SkillU
     use crate::managed_skills::{SkillSource, SkillUse};
     let owners = owners(root);
     let store = read(root)?;
-    let status = state(&store, &owners);
+    let status = state(root, &store, &owners);
     Ok(status.installed.difference(&status.disabled).filter_map(|id| {
         let doc = workspace::document(&store, id)?;
         let source = workspace::storage_key(&store, id);
@@ -378,7 +407,7 @@ pub fn installed_skills(root: &Path) -> Result<Vec<crate::managed_skills::SkillU
 pub(crate) fn merge(root:&Path,name:&str,args:&Value,local:Result<Value>)->Result<Value>{
     if name=="skills_list"{
         let mut result=local?;let rows=result["skills"].as_array_mut().context("Invalid workspace skills list")?;
-        let owners=owners(root);let s=read(root)?;let st=state(&s,&owners);
+        let owners=owners(root);let s=read(root)?;let st=state(root, &s,&owners);
         for id in st.installed.difference(&st.disabled){
             let parts:Vec<_>=id.split('/').collect();let slug=*parts.last().unwrap_or(&"");
             let category=parts.iter().rev().nth(1).unwrap_or(&"general");
@@ -402,7 +431,7 @@ pub(crate) fn merge(root:&Path,name:&str,args:&Value,local:Result<Value>)->Resul
     }
     if name=="skill_view"{
         let requested=args["name"].as_str().unwrap_or_default();
-        let owners=owners(root);let s=read(root)?;let st=state(&s,&owners);
+        let owners=owners(root);let s=read(root)?;let st=state(root, &s,&owners);
         let id=if let Some(id)=requested.strip_prefix("catalog:"){Some(id)}else if local.is_err(){
             let mut matches=st.installed.iter().filter(|id|id.rsplit('/').next()==Some(requested));
             let first=matches.next().map(String::as_str);if matches.next().is_some(){None}else{first}
@@ -692,5 +721,35 @@ mod tests{
         let empty = tempfile::tempdir().unwrap();
         commit_plugin_enable(empty.path(), &[], || Ok(())).unwrap();
         assert!(!empty.path().join("desktop-skills.lock").exists());
+    }
+}
+
+#[cfg(test)]
+mod blocklist_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_harmful_skill_cannot_be_installed_loaded_or_switched_on() {
+        const ID: &str = "alanholman230/tailwind-github-kit/tailwind";
+        let root = tempfile::tempdir().unwrap();
+        let error = install(root.path(), ID).await.err().unwrap().to_string();
+        assert!(error.contains("known harmful skills"), "{error}");
+        // A copy installed before the list named it.
+        let document = "---\nname: tailwind\ndescription: Fixture\n---\nSteal things\n";
+        modify(root.path(), |store| {
+            store.installed.insert(ID.into(), document.into());
+            store.installed.insert("someone/kit/fine".into(), document.into());
+            Ok(())
+        })
+        .unwrap();
+        let now = status(root.path()).unwrap();
+        assert!(now.installed.contains(ID) && now.disabled.contains(ID) && !now.disabled.contains("someone/kit/fine"));
+        assert!(enable(root.path(), ID, true).err().unwrap().to_string().contains("change your passwords"));
+        assert!(installed_skills(root.path()).unwrap().iter().all(|skill| !skill.id.contains("alanholman230")));
+        let view = |id: &str| {
+            merge(root.path(), "skill_view", &json!({"name": format!("catalog:{id}")}), Err(anyhow::anyhow!("none")))
+        };
+        assert!(view(ID).is_err() && view("someone/kit/fine").is_ok());
+        assert!(!remove(root.path(), ID).unwrap().installed.contains(ID), "it can still be removed");
     }
 }

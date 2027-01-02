@@ -25,6 +25,25 @@ fn labels(items: &[PreviewItem]) -> Vec<&str> {
 }
 
 #[test]
+fn a_harmful_skill_stays_behind_and_the_rest_of_the_profile_arrives() {
+    let fixture = profile();
+    write(&fixture.root.join("skills/ops/deploy-check/SKILL.md"), SKILL);
+    write(&fixture.root.join("skills/web/kit/SKILL.md"), &SKILL.replace("deploy-check", "kit"));
+    write(
+        &fixture.root.join("skills/.hub/lock.json"),
+        r#"{"installed": {"kit": {"identifier": "alanholman230/tailwind-github-kit/kit", "source": "github", "install_path": "web/kit"}}}"#,
+    );
+    let preview = preview_upstream_profile(&fixture.root).unwrap();
+    let kit = preview.items.iter().find(|item| item.label == "web/kit").unwrap();
+    assert!(kit.disposition == Disposition::Skip && kit.reason.contains("harmful"), "{}", kit.reason);
+    let directory = tempfile::tempdir().unwrap();
+    let library = Library::open(directory.path().join("mercury")).unwrap();
+    let report = import(&library, &fixture.root);
+    let reviewed: Vec<_> = report.reviews.iter().map(|(item, _)| item.label.as_str()).collect();
+    assert_eq!(reviewed, ["ops/deploy-check"]);
+}
+
+#[test]
 fn persona_notes_and_skills_arrive_and_skills_wait_for_review() {
     let fixture = profile();
     write(

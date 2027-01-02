@@ -2,6 +2,7 @@
 //! where the Mercury profile has nothing of its own, and skills wait in a managed-skill review, so
 //! nothing imported is used before the operator accepts it.
 use super::*;
+use mercury_engine::skill_blocklist::Blocklist;
 use mercury_engine::managed_skills::{
     FileEdit, Operation, ProposalOrigin, ProposalSource, ReviewStatus, ReviewSummary, SkillAction, Store,
 };
@@ -62,6 +63,13 @@ impl Library {
             Ok(files) => files,
             Err(error) => return pending(format!("Not staged: {error:#}")),
         };
+        // The profile's saved list can be newer than the one the preview used.
+        let list = Blocklist::load(self.root());
+        let harmful = list.hub_folders(&root.join("skills"));
+        let label = relative.trim_start_matches("skills/");
+        if let Some(reason) = preview::refused(&harmful, label).map(str::to_owned).or_else(|| list.content(&files)) {
+            return pending(reason);
+        }
         let store = Store::new(self.root());
         if let Ok(existing) = store.read_snapshot(&name) {
             let revision = existing.skill.revision;
