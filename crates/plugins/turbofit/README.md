@@ -3,7 +3,25 @@
 A Rust port of [TurboFit](https://github.com/SouthpawIN/turbofit) at `75628d18`, used under the [MIT license](LICENSE-TURBOFIT).
 It chooses a local model that fits the computer, runs it and gives the GPU back when another program needs it.
 
-**This port is unfinished and is not connected to Mercury yet.**
+**This port is unfinished, and no real model has been run with it yet.** Its tests use made-up hardware and a stand-in model.
+
+## Use it
+
+`DIR` is any folder with room for the model.
+
+1. `mercury-cli gateway turbofit scan` lists the setups that fit this computer, best first.
+2. `mercury-cli gateway turbofit setup DIR` shows the recommended model and its download size. Add `--download` to fetch it and the pinned llama.cpp release.
+3. `mercury-cli gateway turbofit serve DIR` runs the model at `http://127.0.0.1:8091/v1` until you stop it.
+4. In Mercury, choose the TurboFit preset and the `auto` model.
+
+`serve` unloads the model or moves to a smaller setup when memory runs short, and brings it back after two minutes of free memory. Only programs on this computer can connect.
+
+| Limit | Effect |
+| --- | --- |
+| AMD and Intel GPUs | The model loads, but `serve` does not notice other programs using the GPU |
+| Several GPUs | Only the largest card is used |
+| Intel Macs and Windows on ARM with a GPU | No ready-made llama.cpp build is pinned |
+| Maple Preview, the small-computer model | Text only |
 
 ## Port status
 
@@ -11,49 +29,49 @@ Every module in `src/turbofit_runtime` is listed.
 
 | Module | Status | Notes |
 | --- | --- | --- |
+| `chain` | ported, unit tested | fallback order is built from measured sizes; a user's own chain is still to port |
 | `context_floor` | ported, unit tested |  |
+| `controller` | ported, unit tested | keeps no saved state between runs |
 | `downloads` | ported, unit tested |  |
 | `experts` | ported, unit tested | one GPU; the multi-GPU split is still to port |
+| `fit_check` | ported, unit tested |  |
+| `gateway_runtime` | ported, unit tested |  |
 | `gguf_footprint` | ported, unit tested |  |
+| `gguf_remote` | ported, unit tested | sizes are pinned instead of read from the network |
 | `gpu` | ported, unit tested | NVIDIA only so far |
 | `hardware` | ported, unit tested | NVIDIA, AMD, Intel, Apple and Vulkan; no one-hour cache yet |
 | `intel_xpu` | ported, unit tested | inventory only; per-process use still to port |
 | `managed_engine` | ported, unit tested | llama.cpp start and stop only |
+| `maple_swa` | ported, unit tested | the published file carries the pattern, so nothing is derived |
 | `native_backend` | ported, unit tested | llama.cpp start and stop only |
 | `offload` | ported, unit tested |  |
+| `onboard` | ported, unit tested | one recommendation and its download; no fallback download yet |
 | `policy` | ported, unit tested | grows one level at a time; direct growth still to port |
-| `pressure` | ported, unit tested |  |
 | `pressure_probe` | ported, unit tested | NVIDIA only so far |
+| `pressure` | ported, unit tested |  |
+| `reconciler` | ported, unit tested |  |
+| `request_normalisation` | ported, unit tested | reasoning budgets still to port |
 | `allowed_lineup` | to port |  |
 | `apple_mlx` | to port | MLX itself is Python |
 | `artifacts` | to port |  |
-| `chain` | to port |  |
-| `controller` | to port |  |
 | `cpu_features` | to port |  |
 | `doctor` | to port |  |
 | `engine_check` | to port |  |
-| `fit_check` | to port |  |
 | `fit_ladders` | to port |  |
 | `fit_view` | to port |  |
-| `gateway_runtime` | to port |  |
-| `gguf_remote` | to port |  |
 | `hybrid_runtime` | to port |  |
 | `local_inventory` | to port |  |
 | `manual_profiles` | to port |  |
-| `maple_swa` | to port |  |
 | `migration` | to port | import of existing TurboFit settings |
 | `model_catalog` | to port |  |
 | `native_lifecycle` | to port |  |
-| `onboard` | to port |  |
 | `placement` | to port |  |
 | `predicted_turbofit_list` | to port |  |
 | `profile_io` | to port |  |
 | `quant_policy` | to port |  |
 | `recipes` | to port |  |
 | `recommend` | to port |  |
-| `reconciler` | to port |  |
 | `registry` | to port |  |
-| `request_normalisation` | to port |  |
 | `routes` | to port |  |
 | `runtime_backends` | to port |  |
 | `runtime_cli` | to port |  |
@@ -68,9 +86,9 @@ Every module in `src/turbofit_runtime` is listed.
 | `freetoken` | external engine | launch support to port; users install the engine |
 | `media_pipeline` | external engine | launch support to port; users install the engine |
 | `multimodal` | external engine | launch support to port; users install the engine |
-| `strata` | external engine | launch support to port; users install the engine |
 | `strata_planner` | external engine | launch support to port; users install the engine |
 | `strata_tiers` | external engine | launch support to port; users install the engine |
+| `strata` | external engine | launch support to port; users install the engine |
 | `hermes_bridge` | Mercury already has this | links into the Python Hermes app, replaced by this crate |
 | `hermes_fit` | Mercury already has this | links into the Python Hermes app, replaced by this crate |
 | `agentic_pair_benchmark` | maintainer tool | benchmarks models and writes TurboFit's published tables; to port after the user features |
@@ -86,9 +104,9 @@ Every module in `src/turbofit_runtime` is listed.
 | `hermes_index` | maintainer tool | benchmarks models and writes TurboFit's published tables; to port after the user features |
 | `hermes_suites` | maintainer tool | benchmarks models and writes TurboFit's published tables; to port after the user features |
 | `intel_leaderboard` | maintainer tool | benchmarks models and writes TurboFit's published tables; to port after the user features |
-| `intelligence` | maintainer tool | benchmarks models and writes TurboFit's published tables; to port after the user features |
 | `intelligence_campaign` | maintainer tool | benchmarks models and writes TurboFit's published tables; to port after the user features |
 | `intelligence_readme` | maintainer tool | benchmarks models and writes TurboFit's published tables; to port after the user features |
+| `intelligence` | maintainer tool | benchmarks models and writes TurboFit's published tables; to port after the user features |
 | `leaderboard` | maintainer tool | benchmarks models and writes TurboFit's published tables; to port after the user features |
 | `list_promotion` | maintainer tool | benchmarks models and writes TurboFit's published tables; to port after the user features |
 | `model_intel` | maintainer tool | benchmarks models and writes TurboFit's published tables; to port after the user features |
