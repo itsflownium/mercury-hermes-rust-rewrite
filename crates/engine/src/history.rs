@@ -458,6 +458,10 @@ fn split(authority: Option<&Value>) -> (Option<Value>, &[Value]) {
     (Some(Value::Object(head)), receipts)
 }
 
+fn snapshots_changed(old: &BTreeMap<String, PromptSnapshot>, next: &BTreeMap<String, PromptSnapshot>) -> bool {
+    !std::ptr::eq(old, next) && old != next
+}
+
 /// Write what differs from `before`, what the database holds now.
 fn write_changes(change: &rusqlite::Transaction<'_>, id: &str, before: Option<&NativeRecord>, after: RecordRef<'_>) -> Result<()> {
     let (head, receipts) = split(after.authority);
@@ -479,7 +483,7 @@ fn write_changes(change: &rusqlite::Transaction<'_>, id: &str, before: Option<&N
     }
     write_rows(change, "receipts", id, old_receipts, receipts)?;
     let old_snapshots = before.map(|record| &record.prompt_snapshots);
-    if old_snapshots.is_none_or(|old| !std::ptr::eq(old, after.prompt_snapshots) && old != after.prompt_snapshots) {
+    if old_snapshots.is_none_or(|old| snapshots_changed(old, after.prompt_snapshots)) {
         if !after.prompt_snapshots.is_empty() {
             change.execute_batch("CREATE TABLE IF NOT EXISTS conversation_prompt_snapshots (
                 conversation TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -804,6 +808,19 @@ mod storage_tests {
     }
 
     #[test]
+    fn refreshing_an_empty_snapshot_set_does_not_start_a_write() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, history) = Store::open(&root.path().join("sessions/chat")).unwrap();
+        let authority = json!({"generation":1});
+        store.commit(Some(&history), &authority).unwrap();
+        // A nested BEGIN would fail if either no-op tried to acquire a writer.
+        store.saved.lock().unwrap().db.execute_batch("BEGIN").unwrap();
+        store.commit_refreshing_prompt(None, &authority).unwrap();
+        store.commit(None, &authority).unwrap();
+        store.saved.lock().unwrap().db.execute_batch("ROLLBACK").unwrap();
+    }
+
+    #[test]
     fn authority_only_commits_retain_transcript_and_prompt_buffers() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("sessions/chat");
@@ -814,6 +831,10 @@ mod storage_tests {
         let snapshot = PromptSnapshot { system: "pinned system".into(), host_system: None,
             plugin_prompt: String::new(), plugin_references: vec![], tools: vec![], owners: BTreeMap::new() };
         store.pin_prompt_snapshot("native", snapshot.clone()).unwrap();
+        let pinned = BTreeMap::from([("native".to_owned(), snapshot.clone())]);
+        assert!(!snapshots_changed(&pinned, &pinned));
+        assert!(!snapshots_changed(&pinned, &pinned.clone()));
+        assert!(snapshots_changed(&pinned, &BTreeMap::new()));
         let buffers = retained_buffers(&store);
         let next = json!({"generation":2,"receipts":[{"id":"one"},{"id":"two"}]});
         store.commit(None, &next).unwrap();
