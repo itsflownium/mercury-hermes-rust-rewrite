@@ -357,7 +357,7 @@ async fn a_saved_go_endpoint_route_drives_structured_inference() {
             move |headers: HeaderMap, Json(body): Json<Value>| async move {
                 tx.send((headers, body)).unwrap();
                 Json(json!({
-                    "stop_reason":"end_turn",
+                    "stop_reason":"END_TURN",
                     "content":[{"type":"text","text":"{\"accepted\":true}"}]
                 }))
             },

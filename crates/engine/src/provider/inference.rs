@@ -8,6 +8,13 @@ use std::time::Duration;
 const RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 pub(super) const INFERENCE_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Some Anthropic-compatible providers write the stop reason in capitals.
+fn fold_stop_reason(reply: &mut Value) {
+    if let Some(reason) = reply["stop_reason"].as_str() {
+        reply["stop_reason"] = json!(reason.to_ascii_lowercase());
+    }
+}
+
 impl Provider {
     pub(crate) async fn resolve_for_inference(&self) -> Result<Option<Self>> {
         if !self.config.kind.is_auto() || !self.config.api_key.trim().is_empty()
@@ -66,7 +73,8 @@ impl Provider {
                 body["stream"] = json!(false);
                 body["output_config"] = json!({"format":{"type":"json_schema","schema":schema}});
                 self.apply_generation_options(&mut body)?;
-                let (reply, _) = self.request_json(&self.endpoint, &mut body, None, RESPONSE_BYTES).await?;
+                let (mut reply, _) = self.request_json(&self.endpoint, &mut body, None, RESPONSE_BYTES).await?;
+                fold_stop_reason(&mut reply);
                 meter.add(Usage::anthropic(&reply["usage"]));
                 ensure!(
                     reply["stop_reason"] == "end_turn",
@@ -195,7 +203,8 @@ impl Provider {
                     )
                 }
                 Protocol::Anthropic => {
-                    let (reply, scope) = self.request_json(&self.endpoint, &mut body, replay.as_deref(), RESPONSE_BYTES).await?;
+                    let (mut reply, scope) = self.request_json(&self.endpoint, &mut body, replay.as_deref(), RESPONSE_BYTES).await?;
+                    fold_stop_reason(&mut reply);
                     replay = Some(scope);
                     let blocks = reply["content"]
                         .as_array()
