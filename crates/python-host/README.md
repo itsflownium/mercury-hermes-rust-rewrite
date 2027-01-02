@@ -86,6 +86,72 @@ The host supplies `hermes_sdk`, the package that a plugin of the upstream SDK im
 
 [surface.json](src/sdk/surface.json) records the public names, signatures, fields, defaults and base classes of the upstream SDK at one commit. The [SDK tests](tests/sdk.rs) compare the offered types with it and need no upstream checkout. To move to a newer commit, replace `tools.py`, run [the script](../../scripts/plugin-sdk-surface.py) as its first lines show, change the commit in the test, and run `cargo test --locked -p mercury-python-host --test sdk`. The test names each type that differs.
 
+## The adapter for old plugins (deprecated)
+
+The [adapter](src/legacy/mod.rs) helps plugins that were written before the plugin SDK. It is temporary: it goes when Hermes deprecates these plugins, or when it causes too many problems. It says for each plugin what does not work, why, and what is missing.
+
+**A plugin that loads without the adapter works the same with it.** Its first load only watches. The plugin keeps each tool, hook and check, and every answer to the client is the same. `hermes/describe` gets two more fields.
+
+**Mercury runs no plugin middleware, with or without the adapter.** A plugin that loads and looks for `register_middleware` stays on, and its tools run without that middleware. If the middleware checks tool calls, that check does not run either. The report and one chat warning say so. The host does not tell the chat which kind of middleware it is.
+
+The variable `MERCURY_LEGACY_PLUGINS` turns the adapter on, for a host with a profile. The engine sets it. Without the variable the host works as the rest of this page says.
+
+| Value | Meaning |
+| --- | --- |
+| `all` | First load. Each plugin that did not load can get a second load. |
+| `guards` | First load. Only a plugin that names a guard for tool calls can get a second load. The engine sends this value when an installed agent can serve the other plugins. |
+| `retry` | This process is the second load. |
+| `retry_guard` | The same, and the first load had a guard. |
+
+**The second load.** It has its own process, so nothing of the first load stays in memory. A host whose plugin can get one answers each request with the error code `-32012`. Only this code offers a second load, never the text. The field `guard_off` of that error says whether the code without the adapter is `-32011`. The engine stops the process and starts one more. When the second load fails too, the client gets its error and its report, and there is no third load. If the first load had a guard, the engine still asks no installed agent. The first process has 30 seconds to answer `initialize`, as each plugin. Both loads together have 40 seconds, because an install waits 45 seconds for a start to end. A plugin that asks for `hermes_sdk` gets no second load: see [Plugin SDK imports](#plugin-sdk-imports).
+
+These parts exist in the second load:
+
+- `ctx.register_cli_command` and `ctx.register_platform_handler` do nothing, and the report names them. `ctx.register_skill` accepts the skill at `skills/<name>/SKILL.md`, which Mercury already took from the package. The report names any other skill.
+- `hermes_cli.plugins.VALID_HOOKS` has the hooks that this host runs. `hermes_cli.config.get_env_value` and `gateway.platforms._shared.get_scoped_secret` read the process environment, then the plugin's setting of that name, then the profile's `.env`. `agent.secret_scope.current_secret_scope` returns `None`, and `UnscopedSecretError` exists.
+- `ctx.current_cron_execution()` returns `None` in a chat turn. In a scheduled or delegated turn the host cannot tell. It raises an error, and a guarded call that asks does not run, also when the guard hides the error. What happens to the plugin is below, under "When a guard cannot be trusted".
+
+No other part is added. A part that does nothing is named in the report.
+
+**The report.** `hermes/describe` also returns `report`, a list of lines, and `state`. A load error has the same lines after its first line. The host reads the plugin's code for imports of the upstream agent that it does not have, and it runs nothing for that. Tests, samples and imports for type checks do not count. In the first load this read stops after about two seconds and leaves out files above 1 MB, so the report can have fewer lines. The host looks at the time only between files, so one large file can take longer: a generated file of 980 KB added 3 seconds on a busy laptop.
+
+| `state` | Meaning |
+| --- | --- |
+| empty | Nothing that the plugin registered was left out. The report can have lines, for example about a `pre_tool_call` check that the plugin names and did not register. Its user can have turned that check off. |
+| `partial` | The plugin is on. A hook, a command name, a platform or another part that it registered does not work, or its check wants to change the arguments of a call. Or it did not register a `pre_tool_call` check that it names, and it imports an upstream part that Mercury does not have. |
+| `middleware` | The plugin is on, and it looked for a middleware or its manifest declares a tool middleware. Other parts can be missing too. |
+
+**When a guard cannot be trusted.** These rules apply only to the second load, so only to a plugin that is off without the adapter:
+
+- A plugin that names a tool middleware and looks up `register_middleware` stays off. Mercury never gets the function, so it cannot tell whether that middleware is a check.
+- A plugin that names a `pre_tool_call` check, or had one in the first load, and does not register it stays off.
+- The host records each upstream part, and each attribute of `ctx`, that the plugin or one of its packages asks for and does not get, also when the code hides the error. It records any other missing module only when the plugin's own code asks for it. A plugin with a guard stays off when this happens while it loads. Later, the current or the next guarded call does not run, and the plugin is off.
+- Mercury cannot use some answers of a guard, and then the guarded call does not run. **If it is a call of the plugin's own tool, the plugin stays on. If it is a call of any other tool, the plugin is off after that one call**, so that it cannot stop the tools of Mercury and of other plugins in message after message. A guard that blocks the call itself keeps its answer, and the plugin stays on. These are the answers:
+  - `{"action":"modify","args":{...}}`, or an edit of `args` in place, that changes the arguments. Mercury cannot change them.
+  - Any answer after a package of the plugin asked, in that call, for a missing module from a short list of packages that the upstream agent installs (for example `httpx` or `requests`).
+  - Any answer after the guard asked for `ctx.current_cron_execution()` in a scheduled or delegated turn.
+  - `{"action":"approve"}` for a tool that is not the plugin's own. The engine asks for an approval only for the plugin's own tool.
+
+A plugin that goes off after its second load takes the path of a check that missed a part of the SDK: code `-32011`, and `guard_off` beside the block of that one call. The engine takes the plugin out of the turn and warns an attended chat. Mercury's own tools and other plugins go on without its checks and its result filter.
+
+**Limits.**
+
+- In a first load, a check that wants other arguments has no effect on them: the call runs with the first arguments, as without the adapter. The report says so after the first such call.
+- A guard that raises for its own reason blocks that call, and the plugin stays on, in each load. So a guard that raises for each call blocks each call. One example is a guard that needs data from `on_session_start`, a hook that Mercury does not run.
+- All chats, scheduled turns and delegated turns of a profile share one process of the plugin. A guard that gives no usable answer in a scheduled turn turns the plugin off for the chats too. It stays off until the user disables and enables it, or until the process starts again.
+- The host cannot tell why a plugin did not register a check that it names. The chat hears of it only when the plugin also imports an upstream part that Mercury does not have. Otherwise only the report says it.
+- The host sees the name of a guard only when it is written in one piece in the plugin's own code or manifest.
+- The host does not record what a session replay asks of `ctx`. An optional package that a package of the plugin tries while the plugin loads does not count.
+- The short list of packages is written by hand. A guard can still decide without a missing module that is not on the list, that a package tried while it loaded, or that a worker thread asks for.
+- At the start of a turn the engine reads the tool list and the state of each plugin, with one limit of 5 seconds for both. A plugin that is busy can delay the turn by that time, as without the adapter.
+
+**Remove it.**
+
+1. Delete `src/legacy/`, `tests/legacy.rs`, and `legacy.rs` and `legacy_tests.rs` in `crates/engine/src/plugins/`.
+2. Undo each change that a `legacy` comment marks in `crates/`. Most are one line to delete. The others say what was there before.
+3. Delete this section, the words about `-32012` and the second load below, and the lines about older plugins in `docs/configuration-reference.md` and `docs/verification.md`.
+4. In `tools/pitlord/naming-exceptions.json`, delete the entries with the reason "Names that old plugins import or use, for the deprecated adapter".
+
 ## Capability contract
 
 The host publishes one versioned contract, `hermes.plugin.sdk` version 1, so an extension author can check what this build takes before writing a registration. The canonical table is one asset, [plugin-sdk-contract.json](../engine/assets/plugin-sdk-contract.json), which the engine parses for the `plugins.list` `contract` field; the host publishes the same rows from its `initialize` reply. `register` reads them as `ctx.contract`, including the collector `memory.open` hands to `register`; each registration gets its own snapshot, so a plugin editing its copy changes neither the published rows nor another registration's view. [The host test](tests/plugin.rs) compares the two payloads. A row changes only with a version bump.
@@ -114,10 +180,10 @@ The host publishes one versioned contract, `hermes.plugin.sdk` version 1, so an 
 ### What a package gets when it asks for an unsupported interface
 
 - A written import of a private upstream module the host does not provide fails the activation and reports: the module name, the contract and its version, the stock modules the host does provide, and the advice to target the contract or run through the installed Hermes agent. A dynamic import failure reports the contract and keeps runtime values private.
-- Compiled packages built for another Python are refused before the plugin's code runs. Every error reply of that host has code `-32010` (other errors use `-32000`). The engine reads the code, not the text: it does not fall back to an installed agent for that plugin, and it warns an attended chat.
+- Compiled packages built for another Python are refused before the plugin's code runs. Every error reply of that host has code `-32010` (other errors use `-32000`, `-32011` for [a check that cannot run](#plugin-sdk-imports), or `-32012` for [an old plugin](#the-adapter-for-old-plugins-deprecated) that can get a second load). The engine reads the code, not the text: it does not fall back to an installed agent for that plugin, and it warns an attended chat.
 - A plugin that does not load here can still be served by an installed agent, through a bridge that runs none of its hooks. The bridge serves no tool of a plugin with a guard for tool calls. A guard is a `pre_tool_call` hook, or `tool_request` or `tool_execution` middleware. The bridge refuses the plugin when its manifest or its Python code names a guard, and when the load registers one. It refuses a tool call when a guard was registered after the load. Tests, comments and docstrings do not count as a guard. Before any code of the plugin runs, the bridge also refuses a plugin when one of its Python files imports the plugin SDK. Here its tests and its installed packages count too, but not a copy of the SDK in those packages. The exception is a plugin with its own `register`: `__init__.py` has a plain `def register` without a decorator, and that file names `register` nowhere else. This check reads files and runs none of them, so it cannot find every case. These forms get past it, and the installed agent can then run the plugin's setup function and its tools with no warning: another file takes the plain `register` back and declares it (`from . import register`, then `plugin.setup(register)`); the code reaches `register` through `globals()`; the SDK name is built at run time; the SDK code is not in a plain `.py` file (for example a `.pyc`, a zip archive or a text file that is loaded as source); or the module is behind a folder link. A Python plugin that the install check stops reaches neither the host nor the bridge, and the engine warns an attended chat. When neither the host nor the bridge loads a plugin, the engine warns an attended chat.
 - Other startup failures report a host-owned message and a recognized error type. A duplicate registration names the contribution class. The client receives these diagnostics through the plugin inventory.
-- An unsupported registration entry point (for example `register_browser_provider`) is absent: `hasattr` is false and direct access raises `AttributeError`. A package can test for a registrar before selecting a supported fallback. During activation, any lookup of a missing registrar, including a guarded `hasattr` or `getattr`, is reported as `class:browser_provider` (or the method name for an unlisted class) in the `hermes/describe` `unsupported` list. An uncaught call during `register()` withdraws the activation like any other startup failure, and the failure message names the registrar of that call, for example `Plugin activation failed: AttributeError (unsupported registrar register_skill)`. If the plugin looks up another missing registrar after the refusal and then re-raises, the message may have no name. The host keeps this diagnostic only while that activation's `register()` runs and releases it on every exit, so the host holds no exception, frame or provider from a handled lookup, a session replay or a later lookup. After activation, an unguarded call raises `AttributeError` in the plugin's own code and the activation stays. A hook name or command name the host does not accept keeps its earlier behavior: it registers nothing, is reported and activation continues.
+- An unsupported registration entry point (for example `register_browser_provider`) is absent: `hasattr` is false and direct access raises `AttributeError`. A package can test for a registrar before selecting a supported fallback. During activation, any lookup of a missing registrar, including a guarded `hasattr` or `getattr`, is reported as `class:browser_provider` (or the method name for an unlisted class) in the `hermes/describe` `unsupported` list. An uncaught call during `register()` withdraws the activation like any other startup failure, and the failure message names the registrar of that call, for example `Plugin activation failed: AttributeError (unsupported registrar register_skill)`. If the plugin looks up another missing registrar after the refusal and then re-raises, the message may have no name. The host keeps this diagnostic only while that activation's `register()` runs and releases it on every exit, so the host holds no exception, frame or provider from a handled lookup, a session replay or a later lookup. With [the adapter](#the-adapter-for-old-plugins-deprecated) on, the engine can then load the plugin a second time. After activation, an unguarded call raises `AttributeError` in the plugin's own code and the activation stays. A hook name or command name the host does not accept keeps its earlier behavior: it registers nothing, is reported and activation continues.
 - A supported registration is owned by its activation and disposed once when it is revoked, replaced or rolled back, whichever comes first.
 
 ### Session memory replay

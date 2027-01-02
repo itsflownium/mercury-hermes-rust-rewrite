@@ -2,6 +2,7 @@
 //! neither the host nor an installed agent loaded it, or its check of tool calls cannot run. Its tools and checks are
 //! off, so an attended chat is told once in each session. A plugin whose process stops in a turn is off for that turn,
 //! and the chat is told each time.
+//! legacy: the chat also hears once of an old plugin that is on without some of its parts.
 
 use std::{collections::BTreeSet, path::Path};
 
@@ -15,6 +16,10 @@ pub(crate) enum Fault {
     Stopped,
     /// Its check asked for an SDK part that Mercury does not have. It stays off until the user starts it again.
     GuardOff,
+    /// legacy: the plugin is on, and a part of it does not run.
+    Partial,
+    /// legacy: the same, and it looked for a middleware. A check can be in there.
+    Middleware,
 }
 
 pub(crate) struct RefusedPlugin {
@@ -26,6 +31,16 @@ pub(crate) struct RefusedPlugin {
 impl RefusedPlugin {
     pub(crate) fn new(plugin: &super::Installed, fault: Fault) -> Self {
         Self { id: plugin.name.clone(), title: plugin.title.clone(), fault }
+    }
+
+    /// legacy: what a session was told, before only the id. An id has no space. A plugin that is on can go off later, and
+    /// the chat hears of that too.
+    fn key(&self) -> String {
+        match self.fault {
+            Fault::Partial => format!("{} partial", self.id),
+            Fault::Middleware => format!("{} middleware", self.id),
+            _ => self.id.clone(),
+        }
     }
 }
 
@@ -61,9 +76,9 @@ impl RefusalNotices {
         let unread = unread.contains(&true);
         self.unread = unread;
         let not_in = |seen: &BTreeSet<String>| -> Vec<&RefusedPlugin> {
-            refused.iter().filter(|plugin| !unread && !seen.contains(&plugin.id)).collect()
+            refused.iter().filter(|plugin| !unread && !seen.contains(&plugin.key())).collect() // legacy: `key`, here and below
         };
-        let ids = |plugins: &[&RefusedPlugin]| -> Vec<String> { plugins.iter().map(|plugin| plugin.id.clone()).collect() };
+        let ids = |plugins: &[&RefusedPlugin]| -> Vec<String> { plugins.iter().map(|plugin| plugin.key()).collect() };
         let owed = not_in(&self.replied);
         self.reply = warning(&owed).map(|text| (ids(&owed), text));
         let new = not_in(&self.told);
@@ -132,7 +147,7 @@ fn shown_name(plugin: &RefusedPlugin) -> String {
 }
 
 fn warning(plugins: &[&RefusedPlugin]) -> Option<String> {
-    let texts: Vec<String> = [Fault::CheckFailed, Fault::OldPackages, Fault::NotLoaded, Fault::GuardOff].into_iter()
+    let texts: Vec<String> = [Fault::CheckFailed, Fault::OldPackages, Fault::NotLoaded, Fault::GuardOff, Fault::Middleware, Fault::Partial].into_iter() // legacy: the last two
         .filter_map(|fault| {
             let same: Vec<_> = plugins.iter().copied().filter(|plugin| plugin.fault == fault).collect();
             fault_warning(fault, &same)
@@ -186,6 +201,25 @@ fn fault_warning(fault: Fault, plugins: &[&RefusedPlugin]) -> Option<String> {
             "The process of the plugin {names} stopped. The call that it had to check did not run. Its tools and its \
              checks are off for this turn, and Mercury's own tools run without those checks. The plugin starts again \
              with your next message."
+        )),
+        // legacy: from here to the end of the match
+        (1, Fault::Middleware) => Some(format!(
+            "The plugin {names} is on, but its middleware does not run, because Mercury runs no plugin middleware. If \
+             that middleware checks tool calls, this check does not run either. The Plugins page shows each part that \
+             does not work."
+        )),
+        (_, Fault::Middleware) => Some(format!(
+            "These plugins are on, but their middleware does not run, because Mercury runs no plugin middleware: \
+             {names}. If that middleware checks tool calls, this check does not run either. The Plugins page shows each \
+             part that does not work."
+        )),
+        (1, Fault::Partial) => Some(format!(
+            "The plugin {names} is on, but some of its parts do not work in Mercury. The Plugins page shows which \
+             parts, and why."
+        )),
+        (_, Fault::Partial) => Some(format!(
+            "These plugins are on, but some of their parts do not work in Mercury: {names}. The Plugins page shows \
+             which parts, and why."
         )),
     }
 }
@@ -329,6 +363,33 @@ mod tests {
         assert_eq!(Some(old.to_owned()), told(&mut RefusalNotices::default(), &mixed[1..2], CHAT));
         assert_eq!(rest, " are off: \"kit\", \"two\". They did not load. Their tools and their checks are off, and \
             Mercury's own tools run without those checks. The Plugins page shows the reasons.");
+    }
+
+    // legacy
+    #[test]
+    fn a_plugin_that_is_on_in_part_is_named_once_for_each_reason_and_again_when_it_goes_off() {
+        let with = |id: &str, fault| RefusedPlugin { fault, ..refused(id, id) };
+        let mut notices = RefusalNotices::default();
+        for (fault, expected) in [
+            (Fault::Partial, "The plugin \"kit\" is on, but some of its parts do not work in Mercury. The Plugins page shows \
+                which parts, and why."),
+            (Fault::Middleware, "The plugin \"kit\" is on, but its middleware does not run, because Mercury runs no plugin \
+                middleware. If that middleware checks tool calls, this check does not run either. The Plugins page shows \
+                each part that does not work."),
+            (Fault::GuardOff, "The plugin \"kit\" is off: its check of tool calls cannot run. Its tools and its checks are off, \
+                and Mercury's own tools run without those checks. The Plugins page shows the reason."),
+        ] {
+            let plugins = [with("kit", fault)];
+            assert_eq!(told(&mut notices, &plugins, CHAT).as_deref(), Some(expected));
+            assert_eq!(notices.take(true).as_deref(), Some(expected));
+            notices.settle(true);
+            assert_eq!((told(&mut notices, &plugins, CHAT), notices.take(true)), (None, None), "{expected}");
+        }
+        let many = [with("a", Fault::Partial), with("b", Fault::Middleware), with("c", Fault::Partial), with("d", Fault::Middleware)];
+        assert_eq!(told(&mut notices, &many, CHAT).unwrap(), "These plugins are on, but their middleware does not run, \
+            because Mercury runs no plugin middleware: \"b\", \"d\". If that middleware checks tool calls, this check does not run \
+            either. The Plugins page shows each part that does not work. These plugins are on, but some of their parts do \
+            not work in Mercury: \"a\", \"c\". The Plugins page shows which parts, and why.");
     }
 
     #[test]

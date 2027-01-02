@@ -1017,6 +1017,7 @@ impl Shared {
                             live.map_or_else(Vec::new, |status| status.contribution_catalog())
                         } else { Vec::new() },
                         "unsupported":live.map_or_else(Vec::new, |status| status.unsupported.clone()),
+                        "report":live.map_or_else(Vec::new, |status| status.report.clone()), // legacy
                         "error":provenance.reason.clone().or_else(|| live.and_then(|status| status.issue.clone())),
                         "source_pin":plugin.provenance.as_ref().map(|evidence| &evidence.source),
                         "provenance":provenance})

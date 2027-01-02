@@ -397,6 +397,7 @@ impl Shared {
                         .collect();
                     names.sort_unstable();
                     json!({"id":status.id,"title":status.title,"issue":status.issue,
+                    "report":status.report, // legacy
                     "unsupported":status.unsupported,"conflicts":names,"contributions":status.contribution_catalog()})
                 })
                 .collect();
@@ -768,6 +769,7 @@ mod tests {
             provider: None,
             issue: None,
             unsupported: Vec::new(),
+            report: Vec::new(), // legacy
             contributions: Vec::new(),
             handle: None,
         }
@@ -1247,6 +1249,31 @@ def register(host):
         drop(session);
         gateway.shutdown().await.unwrap();
         model.abort();
+    }
+
+    // legacy
+    #[tokio::test]
+    async fn clients_get_the_report_of_a_partly_working_plugin() {
+        if mercury_engine::plugins::python_host().is_none() {
+            return;
+        }
+        let home = TempDir::new().unwrap();
+        let plugin_dir = home.path().join("plugins/kit");
+        fs::create_dir_all(&plugin_dir).unwrap();
+        fs::write(plugin_dir.join("plugin.yaml"), "name: kit\nversion: 0.0.1\n").unwrap();
+        fs::write(plugin_dir.join("__init__.py"), "def register(ctx): ctx.register_hook('pre_llm_call', print)\n").unwrap();
+        crate::install_python_fixture(home.path(), mercury_engine::plugins::Installed {
+            name: "kit".into(), title: "Kit".into(), version: "0.0.1".into(),
+            enabled: true, servers: vec!["python".into()], ..Default::default()
+        });
+        let gateway = Gateway::start(GatewayConfig::new(home.path(), Config::from_env())).await.unwrap();
+        let peer = local_peer();
+        let report = json!(["hook \"pre_llm_call\": Mercury does not run this hook (missing: pre_llm_call)"]);
+        let catalog = rpc(&gateway.shared, &peer, "commands.catalog", json!({})).await.unwrap();
+        assert_eq!(catalog["plugin_status"][0]["report"], report);
+        let list = rpc(&gateway.shared, &peer, "plugins.list", json!({})).await.unwrap();
+        assert_eq!(list["plugins"][0]["report"], report);
+        gateway.shutdown().await.unwrap();
     }
 
     #[tokio::test]

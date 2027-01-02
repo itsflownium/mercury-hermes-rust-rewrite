@@ -13,6 +13,10 @@ mod sdk_load;
 mod sdk_edge;
 #[path = "sdk_run_tests.rs"]
 mod sdk_run;
+#[path = "guard_tests.rs"]
+mod guard_tests;
+#[path = "legacy_tests.rs"]
+mod legacy_tests; // legacy
 
 /// The package that a plugin of the upstream SDK imports.
 const SDK: &str = "hermes_sdk";

@@ -18,6 +18,7 @@ use std::ffi::CString;
 use std::sync::Arc;
 use std::path::{Path, PathBuf};
 
+mod legacy; // legacy: the adapter for old plugins (deprecated)
 mod sdk;
 mod wire;
 
@@ -323,7 +324,9 @@ fn dispatch(host: &Py<PyAny>, method: &str, request: &Value) -> Result<Value, St
     let params = request.get("params").map(Value::to_string).unwrap_or_else(|| "{}".into());
     Python::attach(|py| {
         let encoded: String = host.call_method1(py, "dispatch_json", (method, params, request["id"].as_u64()))?.extract(py)?;
-        serde_json::from_str::<Value>(&encoded).map_err(|error| PyValueError::new_err(error.to_string()))
+        let mut reply = serde_json::from_str::<Value>(&encoded).map_err(|error| PyValueError::new_err(error.to_string()))?;
+        if method == "hermes/describe" { legacy::describe(host.bind(py), &mut reply); } // legacy: the report
+        Ok(reply)
     }).map_err(|error: PyErr| error.to_string())
 }
 
@@ -374,9 +377,12 @@ fn serve(plugin_dir: &Path, packages: Option<PathBuf>) -> i32 {
             .then(|| Py::new(py, Services { wire: wire.clone() }))
             .transpose()?;
         let packages = packages.map(|path| path.to_string_lossy().into_owned());
-        let host = helper.getattr("start")?.call1((
-            plugin_dir.to_string_lossy(), name, packages, home, compat, service, env!("CARGO_PKG_VERSION"),
-        ))?;
+        let switch = legacy::switch(home.as_ref()); // legacy
+        let arguments = (plugin_dir.to_string_lossy(), name, packages, home, compat, service, env!("CARGO_PKG_VERSION"));
+        let host = match switch {
+            Some(switch) => legacy::start(py, &switch, arguments)?, // legacy
+            None => helper.getattr("start")?.call1(arguments)?,
+        };
         let stale_packages = host.getattr("refused_packages")?.extract::<bool>()?;
         let guard_off = host.getattr("guard_off")?.extract::<bool>()?;
         Ok((host.unbind(), stale_packages, guard_off))

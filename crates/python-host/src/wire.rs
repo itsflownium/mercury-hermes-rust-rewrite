@@ -225,7 +225,8 @@ impl Wire {
         };
         let message = match result {
             Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-            Err(message) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
+            // legacy: the error was `{"code": code, "message": message}`
+            Err(message) => json!({"jsonrpc": "2.0", "id": id, "error": crate::legacy::error(code, GUARD_OFF_ERROR, &message)}),
         };
         match self.write(&message) {
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => self.write(&json!({

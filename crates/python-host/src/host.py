@@ -872,7 +872,7 @@ def _stale_reason(packages):
         f"the plugin on the Plugins page, then install it again. ({module} cannot load.)")
 
 
-def start(plugin_dir, name, packages, home, compat, service, version):
+def start(plugin_dir, name, packages, home, compat, service, version, host_type=PluginHost):  # legacy: host_type
     """The plugin's host. Its `refused_packages` is true only when the packages themselves were
     refused as built for another Python. Its `guard_off` is true when the plugin did not load and the
     host saw its check of tool calls, or a request for the SDK: the check can come after that. This
@@ -889,7 +889,7 @@ def start(plugin_dir, name, packages, home, compat, service, version):
         sys.path.insert(0, packages)
     if home:
         compat.install(home)
-    host = PluginHost(name, compat if home else None, service, version)
+    host = host_type(name, compat if home else None, service, version)  # legacy: the adapter passes its own type
     guard_off = False
     try:
         host.activate(plugin_dir)

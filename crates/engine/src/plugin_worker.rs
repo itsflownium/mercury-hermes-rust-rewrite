@@ -25,7 +25,7 @@ const STALE_PACKAGES_ERROR: i64 = -32010;
 
 /// The host did not load this plugin: another Python built its compiled packages.
 #[derive(Clone, Debug)]
-pub(crate) struct StalePackages(String);
+pub(crate) struct StalePackages(pub(crate) String); // legacy: the text was private, here and in `GuardOff`
 
 impl std::fmt::Display for StalePackages {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -42,7 +42,7 @@ const HOOK_METHOD: &str = "hermes/hook";
 /// The check of tool calls of this plugin cannot run, or the plugin did not load and can have one. No tool of the plugin
 /// may run without it, also not in an installed agent.
 #[derive(Debug)]
-pub(crate) struct GuardOff(String);
+pub(crate) struct GuardOff(pub(crate) String); // legacy
 
 impl std::fmt::Display for GuardOff {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -54,6 +54,7 @@ impl std::error::Error for GuardOff {}
 
 /// A host's error reply. Only its code, never its text, selects the refusal.
 fn host_error(error: &Value) -> anyhow::Error {
+    if let Some(offer) = crate::plugins::legacy::second_load(error) { return offer.into(); } // legacy
     let message = error["message"].as_str().unwrap_or("Plugin request failed").to_owned();
     if error["code"] == STALE_PACKAGES_ERROR {
         StalePackages(message).into()

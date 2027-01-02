@@ -1,7 +1,7 @@
 //! Profile-owned activations of the embedded Python plugin host.
 use super::{
     Fault, InstallationLock, Installed, RefusedPlugin, StartupBusy, config, config_schema, connect_mcp, dir, installed,
-    lock_plugin_startup, prefix, python_host, python_packages, stays_stopped, valid_name, yaml_field,
+    legacy, lock_plugin_startup, prefix, python_host, python_packages, stays_stopped, valid_name, yaml_field,
     provenance::{PluginAdmission, ProvenanceState, provenance_status},
 };
 use crate::{
@@ -42,6 +42,7 @@ pub struct PluginStatus {
     pub provider: Option<String>,
     pub issue: Option<String>,
     pub unsupported: Vec<String>,
+    pub report: Vec<String>, // legacy: what does not work, why, and what is missing
     pub contributions: Vec<PluginContribution>,
     pub handle: Option<PythonPlugin>,
 }
@@ -95,7 +96,7 @@ mod contribution_catalog_tests {
         ];
         let status = PluginStatus {
             id: "fixture".into(), title: "Fixture".into(), commands: vec![], provider: None,
-            issue: None, unsupported: vec![], handle: None,
+            issue: None, unsupported: vec![], report: vec![], handle: None, // legacy: `report`
             contributions: types.iter().map(|&(kind, key, _)| PluginContribution { kind, key: key.into() }).collect(),
         };
         let expected: Vec<_> = types.into_iter().map(|(_, kind, activation)| {
@@ -114,6 +115,11 @@ struct Registration {
     unsupported: Vec<String>,
     #[serde(default)]
     contributions: Vec<DeclaredContribution>,
+    // legacy: the lines of the host about parts that do not run, and its word for the chat warning
+    #[serde(default)]
+    report: Vec<String>,
+    #[serde(default)]
+    state: String,
 }
 
 #[derive(Clone, Deserialize)]
@@ -323,6 +329,18 @@ impl Running {
             Err(_) => Ok(self.described.lock().await.clone()),
         }
     }
+
+    /// legacy: this turn's connection, as `plugin_view` gives it, and what the chat hears about a plugin that is on. The
+    /// description never takes the connection away: without an answer the last one counts.
+    async fn turn_view(&self) -> (Option<Mcp>, Option<Fault>) {
+        let (view, described) = tokio::join!(self.connection.plugin_view(), self.describe());
+        let state = match described {
+            Ok(registration) => registration.state,
+            Err(_) => self.described.lock().await.state.clone(),
+        };
+        let fault = view.as_ref().and_then(|_| legacy::fault(&state));
+        (view, fault)
+    }
 }
 
 struct Candidate {
@@ -517,6 +535,7 @@ impl PluginRuntime {
                 provider: None,
                 issue: candidate.policy_issue.or_else(|| (!installed.enabled).then(|| "Plugin is disabled".into())),
                 unsupported: vec![],
+                report: vec![], // legacy
                 contributions: vec![],
                 handle: None,
             };
@@ -532,6 +551,7 @@ impl PluginRuntime {
                     Ok(mut registration) => {
                         status.commands = std::mem::take(&mut registration.commands);
                         status.provider = registration.provider.take();
+                        status.report = std::mem::take(&mut registration.report); // legacy
                         (status.contributions, status.unsupported) = registration.into_catalog();
                         status.handle = Some(PythonPlugin(slot, None));
                     }
@@ -576,12 +596,13 @@ impl PluginRuntime {
             let Some(slot) = candidate.activation else { continue };
             let connection = match slot.open(self).await {
                 Ok(running) => {
-                    let view = running.connection.plugin_view().await;
+                    let (view, fault) = running.turn_view().await; // legacy: `plugin_view` of the connection before
                     if let Some(reason) = running.worker.guard_off() {
                         errors.push(format!("{}: {reason}", candidate.installed.title));
                         refused.push(RefusedPlugin::new(&candidate.installed, Fault::GuardOff));
                         None
                     } else {
+                        refused.extend(fault.map(|fault| RefusedPlugin::new(&candidate.installed, fault))); // legacy
                         view
                     }
                 }
@@ -629,6 +650,14 @@ impl PluginRuntime {
             }
         }
         (live, errors, refused)
+    }
+
+    /// The installed upstream agent: its interpreter and its folder. legacy: a function because two places ask.
+    fn installed_agent(&self) -> Option<(PathBuf, PathBuf)> {
+        let upstream = super::upstream_python();
+        #[cfg(test)]
+        let upstream = self.test_upstream.get().cloned().or(upstream);
+        upstream
     }
 
     pub async fn unload(&self) {
@@ -759,6 +788,7 @@ impl Activation {
             previous.stop_and_wait().await.context("Could not join an abandoned Python plugin startup")?;
             *worker_slot = None;
         }
+        drop(worker_slot); // legacy: `launch` takes it again
         let path = python_host().context("The bundled Python host is unavailable")?;
         let (_installation, packages) = self.lock_packages(runtime, |data| Ok(fs::create_dir_all(data)?)).await?;
         let plugin = dir(&runtime.root).join(&self.id);
@@ -773,7 +803,7 @@ impl Activation {
         if runtime.chat.is_some() {
             env.push(("HERMES_PLUGIN_SERVICES".into(), "1".into()));
         }
-        let worker = Worker::start(Stdio {
+        let host = Stdio { // legacy: the argument of `Worker::start` before
             command: path.to_string_lossy().into_owned(),
             args: vec!["serve".into(), plugin.to_string_lossy().into_owned(), packages.to_string_lossy().into_owned()],
             env,
@@ -781,7 +811,23 @@ impl Activation {
             // this worker outlives the turn: updating the plugin must be able to.
             cwd: data,
             inherit: crate::environment::Inherit::Plugin,
-        }, runtime.root.clone(), runtime.chat.clone(), Some(WorkerAdmission {
+        };
+        let agent = runtime.installed_agent().is_some() && !self.exclusive; // legacy: from here to `launch`
+        let first_load = Instant::now();
+        let error = match self.launch(runtime, legacy::first(host.clone(), agent), Duration::MAX).await {
+            Ok(running) => return Ok(running),
+            Err(error) => error,
+        };
+        let Some(offer) = error.downcast_ref::<legacy::SecondLoad>() else { return Err(error) };
+        let second = self.launch(runtime, offer.process(host), legacy::time_left(first_load.elapsed())).await;
+        second.map_err(|error| offer.failed(error))
+    }
+
+    /// Start one host process and wait until it serves the plugin. A process that fails is stopped before this returns.
+    /// legacy: the end of `start`, in its own function because an old plugin can need two processes.
+    async fn launch(&self, runtime: &PluginRuntime, host: Stdio, limit: Duration) -> Result<Running> {
+        let mut worker_slot = self.worker.lock().await;
+        let worker = Worker::start(host, runtime.root.clone(), runtime.chat.clone(), Some(WorkerAdmission {
             plugin: self.admission.clone(),
             retired: self.startup_cancel.clone(),
         }))?;
@@ -794,12 +840,12 @@ impl Activation {
                 *self.worker.lock().await = None;
                 anyhow::bail!("Plugin activation has ended");
             }
-            result = async {
+            result = tokio::time::timeout(limit, async { // legacy: `limit` is only for the second process
                 let connection = Mcp::connect_plugin(worker.clone(), &plugin_prefix).await?;
                 let description = worker.request("hermes/describe", json!({})).await?;
                 let registration = serde_json::from_value(description).context("Invalid plugin registration")?;
                 Ok::<_, anyhow::Error>((connection, registration))
-            } => result,
+            }) => result.unwrap_or_else(|_| Err(anyhow::anyhow!("The plugin did not start in time"))), // legacy
         } {
             Ok(started) => started,
             Err(error) => {
@@ -823,10 +869,7 @@ impl Activation {
         let _lifecycle = self.lifecycle.lock().await;
         ensure!(!runtime.closed.load(Ordering::Acquire), "Plugin runtime is closed");
         ensure!(self.active.load(Ordering::Acquire), "Plugin activation has ended");
-        let upstream = super::upstream_python();
-        #[cfg(test)]
-        let upstream = runtime.test_upstream.get().cloned().or(upstream);
-        let (python, agent) = upstream.context("The installed upstream agent is unavailable")?;
+        let (python, agent) = runtime.installed_agent().context("The installed upstream agent is unavailable")?;
         let (_installation, packages) = self.lock_packages(runtime, super::prepare_python_bridge).await?;
         let plugin = dir(&runtime.root).join(&self.id);
         let data = runtime.root.join("plugin-data").join(&self.id);
@@ -964,6 +1007,28 @@ mod tests {
         }).await.unwrap();
         assert!(root.join("plugin-data/kit").is_dir());
         crate::profile_home::lock_registry(store.path()).unwrap();
+    }
+
+    // legacy
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_second_process_that_does_not_answer_is_stopped_at_its_limit() {
+        let home = tempdir().unwrap();
+        let checkout = home.path().join("plugins/kit");
+        fs::create_dir_all(&checkout).unwrap();
+        fs::write(checkout.join("plugin.json"), r#"{"name":"kit"}"#).unwrap();
+        let plugin = super::super::stamp_fixture(home.path(), Installed { name: "kit".into(), enabled: true, ..Default::default() });
+        super::super::save(home.path(), std::slice::from_ref(&plugin)).unwrap();
+        let mut slot = activation("kit");
+        Arc::get_mut(&mut slot).unwrap().admission = PluginAdmission::new(home.path(), &plugin);
+        let runtime = PluginRuntime::new(home.path().to_owned(), None);
+        let host = Stdio {
+            command: "sleep".into(), args: vec!["60".into()], env: vec![], cwd: home.path().to_owned(),
+            inherit: crate::environment::Inherit::Plugin,
+        };
+        let started = timeout(Duration::from_secs(10), slot.launch(&runtime, host, Duration::from_millis(200))).await.unwrap();
+        assert_eq!(started.err().unwrap().to_string(), "The plugin did not start in time");
+        assert!(slot.worker.lock().await.is_none(), "the process is stopped");
     }
 
     #[tokio::test]

@@ -53,6 +53,7 @@ enum Transport {
 }
 
 /// How to start a stdio server.
+#[derive(Clone)] // legacy: two host processes start the same way
 pub(crate) struct Stdio { pub command: String, pub args: Vec<String>, pub env: Vec<(String, String)>, pub cwd: std::path::PathBuf, pub inherit: crate::environment::Inherit }
 
 impl Stdio {

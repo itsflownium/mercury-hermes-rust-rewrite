@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::{Component, Path, PathBuf}, process::Command};
 
+pub(crate) mod legacy; // legacy: the adapter for old plugins (deprecated)
 mod provenance;
 mod pyproject;
 mod python_packages;

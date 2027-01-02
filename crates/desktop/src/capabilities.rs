@@ -7,7 +7,8 @@ use super::{Mercury, Message, ui};
 use crate::appearance::text;
 use mercury_engine::{connector, skill_catalog::{self, Entry}, tools, settings::ProfileSettings};
 use iced::{Alignment, Border, Color, ContentFit, Element, Fill, Length, Task,
-    widget::{Space, button, column, container, image, pick_list, row, rule, stack, text_input, toggler}};
+    // legacy: `Column` is only for `with_report`
+    widget::{Column, Space, button, column, container, image, pick_list, row, rule, stack, text_input, toggler}};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::LazyLock};
 
@@ -913,6 +914,12 @@ fn plugin_detail<'a>(app: &'a Mercury, name: &'a str) -> Element<'a, Message> {
     container(body).padding(16).width(Fill).style(move |_| ui::panel(p.card, 10.0, Some(Color { a: 0.4, ..p.accent }))).into()
 }
 
+/// legacy: the lines of the host's report under the status of a plugin.
+fn with_report<'a>(statuses: Column<'a, Message>, plugin: &Value, p: ui::Palette) -> Column<'a, Message> {
+    plugin["report"].as_array().into_iter().flatten().filter_map(Value::as_str)
+        .fold(statuses, |statuses, line| statuses.push(text(line.to_owned()).size(11).color(p.muted)))
+}
+
 /// "Plugins update at launch and daily · checked 3 hours ago  [Check now]" above the catalog.
 fn update_line(app: &Mercury, p: ui::Palette) -> Element<'_, Message> {
     let state = &app.capabilities;
@@ -976,6 +983,7 @@ fn plugins(app: &Mercury) -> Element<'_, Message> {
             let conflicts=plugin["conflicts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
             let detail=issue.map(str::to_owned).or_else(||(!unsupported.is_empty()).then(||crate::tr_format!("Unsupported: {unsupported}", "不支持：{unsupported}", "不支援：{unsupported}"))).or_else(||(!conflicts.is_empty()).then(||crate::tr_format!("Command conflicts: {conflicts}", "命令冲突：{conflicts}", "命令沖突：{conflicts}"))).unwrap_or_else(||tr("Ready").into());
             statuses=statuses.push(row![text(title.to_owned()).size(12).width(180),text(detail).size(12).color(if issue.is_some(){Color::from_rgb8(0xd1,0x43,0x43)}else{p.muted})].spacing(10));
+            statuses = with_report(statuses, plugin, p); // legacy
             for contribution in plugin["contributions"].as_array().into_iter().flatten() {
                 let Some(key) = contribution["key"].as_str() else { continue };
                 let boundary = match contribution["activation"].as_str() {
@@ -1375,6 +1383,24 @@ mod catalog_tests {
             assert!(rows.iter().all(|row| !row.contains("unknown-fixture")));
         });
     }
+
+    // legacy
+    #[test]
+    fn plugin_runtime_view_shows_each_line_of_the_report() {
+        crate::interaction_tests::isolated_ui_test(|| {
+            let (mut app, _) = Mercury::new();
+            app.capabilities.gateway_plugins = vec![
+                json!({"id":"old", "title":"Old", "report":["first: why (missing: x)", "second: why (missing: y)"]}),
+                json!({"id":"new", "title":"New", "report":[]}),
+            ];
+            let rows = crate::interaction_tests::element_texts(plugins(&app));
+            let at = |wanted: &str| rows.iter().position(|row| row == wanted).unwrap_or_else(|| panic!("no {wanted:?} in {rows:?}"));
+            assert!(at("Old") < at("first: why (missing: x)"));
+            assert_eq!(at("second: why (missing: y)"), at("first: why (missing: x)") + 1);
+            assert_eq!(at("New"), at("second: why (missing: y)") + 1);
+        });
+    }
+
     #[test]
     fn name_sort_opens_the_full_skill_catalog() {
         let state = State { sort:Sort::Name, ..Default::default() };
