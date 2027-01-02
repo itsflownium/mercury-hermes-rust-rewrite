@@ -1056,7 +1056,7 @@ impl Mercury {
         let portal = self.artwork.is_some();
         // The redesign's new chat is the composer alone, centred on the artwork.
         let fresh = self.history.turns.is_empty() && !self.running;
-        if let Some(overlay) = super::chat_view::sign_in::overlay(self) { stage = stage.push(overlay); }
+        if let Some(overlay) = super::chat_view::machines::sign_in::overlay(self) { stage = stage.push(overlay); }
         else if !(portal && fresh) { stage = stage.push(if self.history.turns.is_empty() { welcome::view(self) } else { self.transcript(false) }); }
         else { stage = stage.push(Space::new().height(Fill)); }
         let mut content = column![];
@@ -1375,7 +1375,7 @@ impl Mercury {
     }
 
     fn connection_strip(&self, p: Palette) -> Option<Element<'_, Message>> {
-        super::chat_view::sign_in::strip(self, self.connection_notice()?, p)
+        super::chat_view::machines::sign_in::strip(self, self.connection_notice()?, p)
     }
 
     /// A messaging chat keeps the name of a `/model` pick it can no longer run, so the composer

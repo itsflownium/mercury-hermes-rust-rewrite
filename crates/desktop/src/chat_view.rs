@@ -7,7 +7,6 @@ pub(crate) mod submission;
 pub(crate) use self::submission::{Delivery, Origin, PendingSubmission, kept_target, retry_interrupt};
 pub(super) mod listing;
 pub(super) mod machines;
-pub(super) mod sign_in;
 mod redirect;
 mod rules;
 use self::rules::{draft_after_open, has_workspace, scope_flags, still_draft};
@@ -86,7 +85,7 @@ pub(super) struct View {
     /// The open chat's machine dropped and its reconnect has not answered yet. The painted
     /// transcript and draft stay; Send is held and the composer strip names the machine.
     pub offline: bool,
-    pub(super) sign_in: Option<sign_in::Pending>,
+    pub(super) sign_in: Option<machines::sign_in::Pending>,
     pub(super) pause: super::reply_pause::ReplyPause,
     draft_loaded: bool,
     pub remote_projects: Vec<(String, String)>,
@@ -1211,12 +1210,7 @@ impl Mercury {
                 if withdrawn && let Some(route) = self.chat.connection.as_ref().map(|c| c.route.clone()) {
                     if let Some(connection) = self.gateway_pool.remove(&route) { connection.close(); }
                 }
-                let mut cache_error = None;
-                if withdrawn && let (Some(library), Some(key)) = (&self.library, self.chat.connection.as_ref().and_then(|c| c.route.view_key())) {
-                    let path = remote::cache(&library.root().join("gateway-views"), &key);
-                    self.draft_outbox.retire_under(&path);
-                    if let Err(error) = remote::remove_cache(&path) { cache_error = Some(error); }
-                }
+                let cache_error = if withdrawn { self.forget_withdrawn_view() } else { None };
                 if let Some(detach) = self.chat.detach.take() { detach.cancel(); }
                 self.run_id = self.run_id.wrapping_add(1);
                 self.chat.held = Default::default();

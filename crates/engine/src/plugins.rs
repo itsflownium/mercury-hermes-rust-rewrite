@@ -1286,10 +1286,12 @@ fn desktop_package(root: &Path, yaml: &str) -> Result<Package> {
 
 fn read_package(root: &Path) -> Result<Package> {
     let manifest_path = root.join("plugin.json");
-    let manifest_text = read_regular_text(&manifest_path, MAX_MANIFEST_BYTES).ok();
-    if manifest_text.is_none() {
-        let yaml = ["plugin.yaml", "plugin.yml"].iter().map(|f| read_regular_text(&root.join(f), MAX_MANIFEST_BYTES).ok());
-        let Some(text) = yaml.flatten().next() else { bail!("This repository has no plugin.json or plugin.yaml at the pinned commit") };
+    // `is_file` is false for a pipe or a device, so those count as absent. A real file that cannot be
+    // read is an error: skipping it would install the package under another manifest.
+    if !manifest_path.is_file() {
+        let yaml = ["plugin.yaml", "plugin.yml"].iter().map(|f| root.join(f)).find(|f| f.is_file());
+        let Some(yaml) = yaml else { bail!("This repository has no plugin.json or plugin.yaml at the pinned commit") };
+        let text = read_regular_text(&yaml, MAX_MANIFEST_BYTES)?;
         if let Some(provider) = crate::model_provider::Manifest::discover(&text)? {
             bail!("{}", provider.installation_notice());
         }
@@ -1304,13 +1306,14 @@ fn read_package(root: &Path) -> Result<Package> {
         python_dependencies.extend(yaml_list(&text, "pip_dependencies"));
         return Ok(Package { name, version: yaml_field(&text, "version"), description: yaml_field(&text, "description"), skills: package_skills(root), servers, python_dependencies });
     }
-    let manifest: Value = serde_json::from_slice(manifest_text.expect("checked above").as_bytes()).context("plugin.json is not valid JSON")?;
+    let manifest: Value = serde_json::from_str(&read_regular_text(&manifest_path, MAX_MANIFEST_BYTES)?).context("plugin.json is not valid JSON")?;
     if let Some(schema) = manifest["$schema"].as_str() { ensure!(schema == PLUGIN_SCHEMA, "plugin.json declares an unsupported schema"); }
     let name = manifest["name"].as_str().filter(|n| valid_name(n)).context("plugin.json has no valid name")?.to_owned();
     let skills = package_skills(root);
     let mut servers = std::collections::BTreeMap::new();
-    if let Ok(text) = read_regular_text(&root.join("mcp.json"), MAX_MANIFEST_BYTES) {
-        let config: Value = serde_json::from_slice(text.as_bytes()).context("mcp.json is not valid JSON")?;
+    let mcp = root.join("mcp.json");
+    if mcp.is_file() {
+        let config: Value = serde_json::from_str(&read_regular_text(&mcp, MAX_MANIFEST_BYTES)?).context("mcp.json is not valid JSON")?;
         ensure!(config["$schema"].as_str().is_none_or(|s| s == MCP_SCHEMA), "mcp.json declares an unsupported schema");
         for (server, spec) in config["mcpServers"].as_object().context("mcp.json has no mcpServers")? {
             let strings = |v: &Value| v.as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect()).unwrap_or_default();

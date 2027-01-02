@@ -318,6 +318,32 @@ fn named_pipe_or_device_manifests_are_skipped_and_siblings_still_load() {
 }
 
 #[test]
+fn a_manifest_over_the_limit_is_refused_and_not_replaced_by_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("text");
+    fs::write(&file, "12345").unwrap();
+    assert_eq!(read_regular_text(&file, 5).unwrap(), "12345");
+    assert!(read_regular_text(&file, 4).unwrap_err().to_string().contains("exceeds the read limit"));
+
+    let pkg = dir.path().join("pkg");
+    fs::create_dir_all(pkg.join("skills/long")).unwrap();
+    fs::write(pkg.join("plugin.yaml"), "name: other\n").unwrap();
+    fs::write(pkg.join("__init__.py"), "").unwrap();
+    let manifest = |padding: usize| fs::write(pkg.join("plugin.json"),
+        format!(r#"{{"name":"kit","version":"1.0.0","description":"{}"}}"#, "x".repeat(padding))).unwrap();
+    manifest(900 * 1024);
+    fs::write(pkg.join("skills/long/SKILL.md"), "x".repeat(400 * 1024)).unwrap();
+    let package = read_package(&pkg).unwrap();
+    assert_eq!((package.name.as_str(), package.skills.len()), ("kit", 1));
+
+    fs::write(pkg.join("mcp.json"), [0xff, 0xfe]).unwrap();
+    assert!(read_package(&pkg).is_err(), "an unreadable mcp.json does not lose its servers in silence");
+    fs::remove_file(pkg.join("mcp.json")).unwrap();
+    manifest(1024 * 1024);
+    assert!(format!("{:#}", read_package(&pkg).err().unwrap()).contains("exceeds the read limit"));
+}
+
+#[test]
 fn reads_agent_plugin_packages_and_python_ones() {
     let dir = tempfile::tempdir().unwrap();
     let pkg = dir.path().join("pkg");
