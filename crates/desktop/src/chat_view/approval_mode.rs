@@ -768,6 +768,22 @@ pub(crate) mod goal {
         }
 
         #[test]
+        fn a_goal_on_screen_keeps_the_steady_redraw() {
+            if !crate::interaction_tests::in_isolated_profile() {
+                return;
+            }
+            let (mut app, _) = crate::chat_view::goal_test_app();
+            app.onboarding.open = false;
+            app.chat.sid = Some("chat-a".into());
+            let epoch = app.run_id;
+            let plain = json!({"control":{"goal":null,"loop":null,"revision":"","updated_at":0.0}});
+            app.chat.goal.learn(&plain, "chat-a", epoch, 0);
+            assert!(crate::sync::quiet(&app), "a chat without a goal has none to age");
+            app.chat.goal.learn(&control("paused", 1.0, "rev-1"), "chat-a", epoch, 0);
+            assert!(!crate::sync::quiet(&app), "the row shows how long the goal has been idle");
+        }
+
+        #[test]
         fn a_dismissal_is_offered_only_for_a_fresh_idle_goal_of_an_attached_session() {
             let now = 10 * HOUR;
             let mut state = State::default();

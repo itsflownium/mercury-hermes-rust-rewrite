@@ -276,3 +276,63 @@ fn detached_skill_results_leave_the_composer_and_remote_authority_alone() {
         assert!(app.banner.as_ref().unwrap().text.contains("private local"));
     });
 }
+
+/// Switch off every skill in `ids`, as another window would.
+fn switch_off(root: &std::path::Path, ids: &[&String]) {
+    std::fs::write(root.join("desktop-skills.json"), json!({"disabled": ids}).to_string()).unwrap();
+}
+
+#[test]
+fn skills_are_read_once_for_the_same_text_and_again_for_anything_new() {
+    let (profile, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let start = Instant::now();
+    let fresh = || {
+        std::fs::write(profile.path().join("desktop-skills.json"), "{}").unwrap();
+        let skills = Skills::default();
+        let all = skills.enabled(profile.path(), "/a", start);
+        assert!(!all.is_empty());
+        switch_off(profile.path(), &[&all[0]]);
+        (skills, all)
+    };
+    let (skills, all) = fresh();
+    let almost = start + SKILLS_KEPT - Duration::from_millis(1);
+    assert!(Rc::ptr_eq(&skills.enabled(profile.path(), "/a", almost), &all), "a redraw reuses the list");
+    assert_eq!(*skills.enabled(profile.path(), "/a", start + SKILLS_KEPT), all[1..], "a later redraw reads again");
+
+    let (skills, all) = fresh();
+    assert_eq!(*skills.enabled(profile.path(), "/ab", start), all[1..], "the next character reads again");
+    let (skills, all) = fresh();
+    assert_eq!(skills.enabled(other.path(), "/a", start).len(), all.len(), "another profile has its own skills");
+    let (skills, all) = fresh();
+    skills.forget();
+    assert_eq!(*skills.enabled(profile.path(), "/a", start), all[1..]);
+
+    std::fs::write(profile.path().join("desktop-skills.json"), "broken").unwrap();
+    assert!(skills.enabled(profile.path(), "/b", start).is_empty(), "an unreadable library lists no skills");
+}
+
+#[test]
+fn a_skill_changed_while_the_list_is_open_shows_at_the_next_key() {
+    crate::interaction_tests::isolated_ui_test(|| {
+        let (mut app, _boot) = Mercury::new();
+        let root = app.library.as_ref().unwrap().root().to_owned();
+        let id = mercury_engine::skill_catalog::status(&root).unwrap().installed.into_iter()
+            .find(|id| COMMANDS.iter().all(|command| !id.ends_with(command.0))).unwrap();
+        let name = format!("/{}", id.rsplit('/').next().unwrap());
+        let listed = |app: &Mercury| items(app).iter().any(|item| item.name == name);
+        let typed = |app: &mut Mercury, text: &str| app.composer = text_editor::Content::with_text(text);
+
+        typed(&mut app, &name);
+        assert!(listed(&app));
+        switch_off(&root, &[&id]);
+        typed(&mut app, &name[..name.len() - 1]);
+        assert!(!listed(&app), "switched off before the next character");
+
+        std::fs::write(root.join("desktop-skills.json"), "{}").unwrap();
+        typed(&mut app, &name);
+        assert!(listed(&app), "and back on");
+        switch_off(&root, &[&id]);
+        let _ = app.update(Message::Slash(Action::Down));
+        assert!(!listed(&app), "an arrow key reads again too");
+    });
+}

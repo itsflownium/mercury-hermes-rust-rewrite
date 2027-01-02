@@ -34,6 +34,8 @@ The recognizer works in memory. Only the model files are downloaded. Audio is no
 
 Turn off **Read replies aloud** to stop automatic playback and clear a reply waiting for dictation to finish. The read button on an individual message remains available. **Stop speaking** cancels the current and queued audio. In a voice conversation, starting another spoken turn interrupts the previous reply. Switching chats or signing out ends playback. Turning off automatic reading during a spoken reply ends the conversation so the microphone stays off. A speaker failure ends the conversation without reopening the microphone. Changing speakers during playback also ends the conversation. A manual recording keeps running.
 
+Mercury lists the installed speech voices just after its window opens, and **Settings → Voice** says so until the menu fills in. Anything you ask it to read before then waits for the list and uses your saved voice.
+
 Starting a voice conversation needs an installed speech voice. Without one Mercury explains the missing output instead of starting a silent conversation: ordinary dictation still works, and a wake request goes to the end of the draft and preserves selected text. A conversation whose speech output disappears ends with the reason.
 
 ## Choose audio devices
