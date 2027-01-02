@@ -76,6 +76,8 @@ Chat uses the same native gateway and Reliquary integration as Desktop. Use the 
 
 On a TTY, `mercury-cli` and `mercury-cli chat` open a full-screen terminal. The Rust layout and keyboard controls draw on the [upstream TUI](https://github.com/NousResearch/hermes-agent/tree/044dc9a0e6f339748ac06c1f18a9d5beb0b0d2f5/ui-tui) under the [upstream license](../../LICENSE-UPSTREAM-AGENT). The terminal runs without a webview or Desktop window. Quit to return to your shell. For the inline editor, set `MERCURY_TUI_INLINE=1`. Mercury also selects the inline editor for `TERM=dumb`.
 
+Completed transcript lines keep their wrapped display rows until the terminal width or theme changes. Selecting a viewport starts from the nearer end of those cached rows, so following the latest output does not scan older scrollback on every redraw. Resizing still reflows the retained transcript and scrolling preserves the displayed row order.
+
 | Key | Action |
 | --- | --- |
 | `/`, F1 or Ctrl+P on an empty line | Open the command picker. Type to filter by name or description. |
