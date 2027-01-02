@@ -218,4 +218,21 @@ mod tests {
             );
         }
     }
+
+    /// The messages stay neutral so only the structured code can prove the rejection.
+    #[test]
+    fn every_credential_code_outranks_a_throttle_code_beside_it() {
+        for code in ["invalid_api_key", "invalid_token", "expired_token", "token_expired", "token_revoked"] {
+            for (credential_field, throttle_field) in [("code", "type"), ("type", "code")] {
+                let fields = json!({credential_field: code, throttle_field: "rate_limit_error"});
+                for body in [fields.clone(), json!({"error": fields})] {
+                    assert_eq!(
+                        classify_failure(Some(StatusCode::UNAUTHORIZED), &body, "slow down", true),
+                        FailureKind::Authentication,
+                        "{body}",
+                    );
+                }
+            }
+        }
+    }
 }
