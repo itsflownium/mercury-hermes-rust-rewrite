@@ -358,3 +358,28 @@ pub(super) fn project_facts_document(root: &Path) -> Value {
 pub(super) fn project_facts_for(cwd: &Path) -> Option<Value> {
     project_root_for(cwd).map(|root| project_facts_document(&root))
 }
+
+/// Comparable form of a file name or typed query: NFC + lowercase. macOS stores many names
+/// decomposed (NFD) while keyboards type them composed, so a raw comparison misses accents and Hangul.
+fn completion_key(text: &str) -> String { mercury_engine::text::nfc(text).to_lowercase() }
+
+pub(super) fn complete_path(base: &Path, word: &str) -> Vec<Value> {
+    let word = word.trim_start_matches('@');
+    // "/name" lists the root folder: split at its only slash, the folder would read as empty,
+    // the working folder.
+    let (folder, prefix) = match word.rsplit_once('/') {
+        Some(("", prefix)) => ("/", prefix),
+        Some(pair) => pair,
+        None => ("", word),
+    };
+    let key = completion_key(prefix);
+    let mut names: Vec<_> = fs::read_dir(base.join(folder)).into_iter().flatten().flatten()
+        .map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry.path().is_dir()))
+        .filter(|(name, _)| completion_key(name).starts_with(&key) && (prefix.starts_with('.') || !name.starts_with('.')))
+        .collect();
+    names.sort();
+    names.into_iter().take(50).map(|(name, dir)| {
+        let path = match folder { "" => name.clone(), "/" => format!("/{name}"), _ => format!("{folder}/{name}") };
+        json!({"text":if dir { format!("{path}/") } else { path },"display":name,"kind":if dir {"folder"} else {"file"}})
+    }).collect()
+}
