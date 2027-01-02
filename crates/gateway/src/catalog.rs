@@ -3,6 +3,47 @@ use super::*;
 use memory_capture::ProtectedDeletion;
 use mercury_library::{DeletionArchive, DeletionGuard, GuardedDeletion};
 
+/// The turn is already committed. Leave the socket writer free to deliver it
+/// while the catalog waits for its file lock and refreshes the session title.
+pub(super) async fn refresh_activity(library: &Library, id: &str, writer: Arc<ConversationWriter>) -> Result<SessionSummary> {
+    let library = library.clone();
+    let id = id.to_owned();
+    tokio::task::spawn_blocking(move || library.refresh_activity(&id, Some(&writer))).await?
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_locked_catalog_leaves_the_executor_available_for_reply_delivery() {
+        let home = tempfile::tempdir().unwrap();
+        let library = Library::open(home.path()).unwrap();
+        let chat = library.create_session(None, Some("Test")).unwrap();
+        let writer = Arc::new(ConversationWriter::open(&chat.directory).unwrap().0);
+        let file = std::fs::File::options().write(true).open(home.path().join("library.lock")).unwrap();
+        file.lock().unwrap();
+        let (release, wait) = std::sync::mpsc::channel();
+        // A synchronous refresh would stall the only runtime thread. Bound
+        // that failure so the test can report it instead of hanging.
+        let guard = std::thread::spawn(move || {
+            let signal = wait.recv_timeout(std::time::Duration::from_secs(5));
+            drop(file);
+            signal.unwrap();
+        });
+        let refresh = refresh_activity(&library, &chat.id, writer.clone());
+        tokio::pin!(refresh);
+        tokio::select! {
+            biased;
+            _ = &mut refresh => panic!("refresh returned before catalog unlock"),
+            _ = async {} => release.send(()).unwrap(),
+        }
+        assert_eq!(refresh.await.unwrap().id, chat.id);
+        guard.join().unwrap();
+        assert!(refresh_activity(&library, "missing", writer).await.is_err());
+    }
+}
+
 /// How far a guarded session deletion got once its catalog write ran.
 pub(super) enum SessionDeletion {
     /// The caller's check refused the chat inside the catalog write.

@@ -136,6 +136,30 @@ fn native_catalog_persists_workspace_selection_titles_and_distinct_histories() {
 }
 
 #[test]
+fn live_activity_refresh_preserves_the_next_admission_and_user_title() {
+    let home = tempfile::tempdir().unwrap();
+    let library = Library::open(home.path()).unwrap();
+    let chat = library.create_session(None, None).unwrap();
+    let (writer, mut history) = mercury_engine::ConversationWriter::open(&chat.directory).unwrap();
+    history.turns.push(Turn {
+        message_times: vec![], attachments: vec![], prompt: "First prompt".into(),
+        context: String::new(), model: "fixture".into(), entries: vec![], status: Status::Complete,
+    });
+    writer.commit(Some(&history), &json!({"revision": 1})).unwrap();
+    let refreshed = library.refresh_activity(&chat.id, Some(&writer)).unwrap();
+    assert_eq!(refreshed.title, "First prompt");
+    library.rename_session(&chat.id, "My chat").unwrap();
+    let next = json!({"revision": 2});
+    std::thread::scope(|scope| {
+        let update = scope.spawn(|| library.refresh_activity(&chat.id, Some(&writer)).unwrap());
+        writer.commit(None, &next).unwrap();
+        assert_eq!(update.join().unwrap().title, "My chat");
+    });
+    assert_eq!(mercury_engine::saved_authority(&chat.directory).unwrap(), Some(next));
+    assert_eq!(library.session(&chat.id).unwrap().title, "My chat");
+}
+
+#[test]
 fn title_comes_from_first_prompt_and_user_rename_is_retained() {
     let temporary = tempfile::tempdir().unwrap();
     let library = Library::open(temporary.path()).unwrap();

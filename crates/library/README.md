@@ -3,6 +3,12 @@
 `mercury-library` owns the desktop/gateway conversation catalog. It uses native
 Rust filesystem and SQLite libraries and does not invoke the Python Hermes CLI.
 
+For a live chat, the gateway passes the session writer to `refresh_activity`.
+The library takes the catalog file lock and reads the saved conversation as
+usual. Only the final SQLite record update shares the writer's in-process
+mutex with conversation commits. The library never acquires `session.lock`.
+Code running inside a checked commit must not re-enter the catalog.
+
 ```rust,no_run
 use mercury_library::{UpstreamHistory, Library};
 use std::path::Path;

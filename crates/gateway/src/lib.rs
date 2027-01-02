@@ -4581,7 +4581,7 @@ impl Shared {
         if admission.loop_occurrence.is_some() { self.scheduler_notify.notify_one(); }
         if has_capture { self.memory.wake.notify_one(); }
         if has_python_capture { self.schedule_python_delivery(&id); }
-        match self.library.touch_session(&id) {
+        match catalog::refresh_activity(&self.library, &id, session.writer.clone()).await {
             Ok(summary)=>*lock(&session.summary)=summary,
             Err(error)=>{
                 // A later admission may already be active. This warning belongs to the session.
