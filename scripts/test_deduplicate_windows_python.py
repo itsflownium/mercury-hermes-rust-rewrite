@@ -6,10 +6,21 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("windows_python", Path(__file__).with_name("deduplicate-windows-python.py"))
 stage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stage)
+
+
+class WindowsEnvironment(dict):
+    """Match os.environ on Windows: lookups ignore case, copies do not."""
+
+    def __init__(self, values):
+        super().__init__({name.upper(): value for name, value in values.items()})
+
+    def __getitem__(self, name):
+        return super().__getitem__(name.upper())
 
 
 class WindowsPythonInventory(unittest.TestCase):
@@ -81,6 +92,20 @@ class WindowsPythonInventory(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "symlink"):
                 stage.deduplicate(root)
             self.assertTrue(candidate.is_symlink())
+
+    def test_probe_environment_finds_system_root_and_drops_developer_python(self):
+        windows = WindowsEnvironment({
+            "SystemRoot": "C:/Windows", "Path": "C:/Python313", "PythonHome": "C:/Python313",
+            "PYTHONPATH": "C:/developer", "TEMP": "C:/Temp",
+        })
+        self.assertNotIn("SystemRoot", windows.copy())
+        with mock.patch.object(stage.os, "environ", windows):
+            environment = stage.probe_environment(Path("stage"))
+        self.assertEqual(environment, {
+            "SYSTEMROOT": "C:/Windows", "TEMP": "C:/Temp",
+            "PATH": str(Path("C:/Windows") / "System32"),
+            "MERCURY_PACKAGE_PYTHON": str(Path("stage") / "python"),
+        })
 
     def test_offline_probe_wheel_contains_metadata_and_module(self):
         with tempfile.TemporaryDirectory() as temporary:
