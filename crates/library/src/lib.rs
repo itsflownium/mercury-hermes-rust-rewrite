@@ -336,7 +336,7 @@ impl Library {
             );
         }
         fs::create_dir_all(&sessions)?;
-        let pending_deletion = library.with_catalog(true, |catalog| {
+        let pending_deletion = library.holding_catalog(|| library.locked_catalog_db(true, |catalog, db| {
             // Upgrade the original one-conversation Rust build by copying its
             // transcript. The old conversation and lock file remain untouched.
             if catalog.sessions.is_empty() && !library.has_catalog()? {
@@ -370,8 +370,7 @@ impl Library {
             for record in &mut catalog.sessions {
                 if record.last_active.is_some() { continue; }
                 let has_turns = match record.source {
-                    SessionSource::Native => mercury_engine::conversation_turns(&library.root.join("sessions").join(&record.id))
-                        .is_ok_and(|turns| turns > 0),
+                    SessionSource::Native => has_saved_turns(db, &sessions.join(&record.id)),
                     _ => migrating,
                 };
                 if has_turns { record.last_active = Some(record.updated_at.clone()); }
@@ -385,7 +384,7 @@ impl Library {
                 bots::release_group_chats(catalog, &groups);
             }
             Ok(!catalog.pending_deletion.is_empty())
-        })?;
+        }))?;
         if pending_deletion {
             library.finish_deletions()?;
         }
@@ -1102,6 +1101,15 @@ impl Library {
 
     /// Caller holds `library.lock` through `holding_catalog`.
     fn locked_catalog<T>(&self, save: bool, f: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
+        self.locked_catalog_db(save, |catalog, _| f(catalog))
+    }
+
+    /// Caller holds the catalog lock. The document read transaction has ended.
+    fn locked_catalog_db<T>(
+        &self,
+        save: bool,
+        f: impl FnOnce(&mut Catalog, &Connection) -> Result<T>,
+    ) -> Result<T> {
         #[cfg(any(test, feature = "test-support"))]
         catalog_snapshot::record_catalog_read(&self.root);
         let mut db = db::open(&self.root)?;
@@ -1127,7 +1135,7 @@ impl Library {
             if !usable { catalog.unavailable.push((index - 1, session.clone())); }
             usable
         });
-        let result = f(&mut catalog)?;
+        let result = f(&mut catalog, &db)?;
         if save {
             for (index, record) in std::mem::take(&mut catalog.unavailable) {
                 if !catalog.sessions.iter().any(|session| session.id == record.id) {
@@ -1202,6 +1210,16 @@ impl Catalog {
         }
         Ok(db::Document { body: head.to_string(), records })
     }
+}
+
+fn has_saved_turns(db: &Connection, directory: &Path) -> bool {
+    // A conversation owner can move a legacy file into SQLite between the
+    // database and file checks. Confirm an empty result with a fresh read.
+    let empty = || matches!(mercury_engine::conversation_may_have_turns(db, directory), Ok(false));
+    if empty() && empty() {
+        return false;
+    }
+    mercury_engine::conversation_turns(directory).is_ok_and(|turns| turns > 0)
 }
 
 /// Seed `folders` for projects stored before folders existed: the stored

@@ -54,6 +54,12 @@ only that chat's own catalog record and check only its own folder. They do not d
 check every other chat. `Library::project(id)` likewise reads only that project's record, without
 decoding chats or checking their folders. A profile whose catalog is still `library.json` uses the
 full catalog path.
+
+When opening a profile, the library checks inactive native chats on the open
+catalog connection. It confirms an empty result in case a legacy transcript
+moved into SQLite during the check. Possible turns and read errors still go
+through the full conversation reader before the library restores activity.
+
 An update advances the catalog revision and keeps record positions, pins, archives and unavailable
 chats untouched, so another window still sees its concurrent moves and a restart sees the same list.
 
