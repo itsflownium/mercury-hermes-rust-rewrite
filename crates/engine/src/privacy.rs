@@ -22,6 +22,16 @@ pub fn redacted_request_error(
 ) -> anyhow::Error {
     anyhow::anyhow!("{context}: {}", redact_capture(&error.to_string(), secrets))
 }
+
+/// Redact a terminal turn failure using pattern rules plus any non-trivial configured
+/// credentials (at least 8 bytes, so short or empty keys never blank out ordinary words).
+pub(crate) fn redact_failure(text: &str, config: &crate::Config) -> String {
+    let protected: Vec<&str> = config
+        .credential_values()
+        .filter(|value| value.len() >= 8)
+        .collect();
+    redact_capture(text, &protected)
+}
 pub(crate) fn redact(text:&mut String){
     let block=BLOCK.replace_all(text,HIDDEN);
     let token=TOKEN.replace_all(&block,HIDDEN);
@@ -767,6 +777,33 @@ pub(crate) fn redact_messages(messages:&mut [Value]){
                     redact_value(&mut data);*args=data.to_string();
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod failure_redaction_tests {
+    use super::redact_failure;
+
+    #[test]
+    fn redact_failure_masks_configured_keys_and_ignores_short_or_empty_ones() {
+        let mut config = crate::Config {
+            api_key: "opaque-configured-secret-9876".into(),
+            ..Default::default()
+        };
+        let masked = redact_failure(
+            "HTTP 401: rejected opaque-configured-secret-9876 at https://u:pass123@host.invalid/v1",
+            &config,
+        );
+        assert!(masked.contains("HTTP 401: rejected"), "{masked}");
+        assert!(!masked.contains("opaque-configured-secret-9876"), "{masked}");
+        assert!(!masked.contains("pass123"), "{masked}");
+
+        // Empty or short (< 8 bytes) keys must never blank out ordinary words.
+        for short in ["", "   ", "key", "401", "1234567"] {
+            config.api_key = short.into();
+            let plain = "HTTP 401: invalid key 1234567";
+            assert_eq!(redact_failure(plain, &config), plain, "short key {short:?}");
         }
     }
 }

@@ -912,11 +912,11 @@ fn finish(
         }
         Outcome::Failed { error } => {
             run.status = RunStatus::Failed;
-            run.error = Some(bounded(&error, 4096));
+            run.error = Some(sanitized_error(&error));
         }
         Outcome::Cancelled { reason } => {
             run.status = RunStatus::Cancelled;
-            run.error = Some(bounded(&reason, 4096));
+            run.error = Some(sanitized_error(&reason));
         }
     }
     if let Some(job) = jobs.iter_mut().find(|job| job.id == run.job_id) {
@@ -930,6 +930,13 @@ fn saved_size(saved: &db::Document) -> usize {
 
 fn bounded(value: &str, max: usize) -> String {
     value.chars().take(max).collect()
+}
+
+/// Scrub secrets before truncating so a credential sitting across the 4,096-character
+/// boundary cannot leave a readable fragment in the durable cron store.
+fn sanitized_error(value: &str) -> String {
+    let scrubbed = crate::privacy::redact_capture(value, &[]);
+    bounded(&scrubbed, 4096)
 }
 fn find<'a>(document: &'a mut Document, id: &str) -> Result<&'a mut Job> {
     document

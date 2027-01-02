@@ -1936,4 +1936,41 @@ mod tests {
         assert_eq!(fs::read_to_string(scripts.join("starts")).unwrap(), "1");
         gateway.shutdown().await.unwrap();
     }
+
+    #[tokio::test]
+    async fn a_failed_routine_scrubs_configured_opaque_keys_from_run_job_and_chat_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let opaque = "opaque-gateway-cron-secret-987654";
+        let body = json!({"error": {"message": format!("Unauthorized for key {opaque} at https://bot:plainpass123@api.invalid/v1")}}).to_string();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let app = Router::new().route("/v1/chat/completions", post(move || {
+                let body = body.clone();
+                async move { (axum::http::StatusCode::UNAUTHORIZED, body) }
+            }));
+            axum::serve(listener, app).await.unwrap();
+        });
+        let config = Config { kind: Default::default(), commandcode_env_zdr: None, cliproxyapi: None, base_url: base, model: "fixture".into(), api_key: opaque.into() };
+        let gateway = Gateway::start(GatewayConfig::new(dir.path(), config)).await.unwrap();
+        let job = gateway.shared.scheduler.create(cron::Draft { prompt: "check".into(), paused: true, ..Default::default() }, chrono::Utc::now()).unwrap();
+        gateway.shared.scheduler.claim_gateway_now(&job.id, "manual-fail", chrono::Utc::now()).unwrap();
+        gateway.shared.scheduler_notify.notify_one();
+        timeout(Duration::from_secs(10), async {
+            while gateway.shared.scheduler.runs(&job.id).unwrap()[0].status.live() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.unwrap();
+        let saved_run = gateway.shared.scheduler.runs(&job.id).unwrap().remove(0);
+        assert_eq!(saved_run.status, RunStatus::Failed);
+        let run_err = saved_run.error.as_deref().unwrap();
+        let job_err = gateway.shared.scheduler.jobs().unwrap().into_iter().find(|j| j.id == job.id).unwrap().last_error.unwrap();
+        let record = read_record(&gateway.shared.library.session_dir(saved_run.gateway_session.as_deref().unwrap()).unwrap()).unwrap();
+        let mercury_engine::Status::Failed(turn_err) = &record.history.turns[0].status else { panic!("expected failed turn"); };
+        for text in [run_err, job_err.as_str(), turn_err.as_str()] {
+            assert!(text.contains("Unauthorized") && !text.contains(opaque) && !text.contains("plainpass123"), "{text}");
+        }
+        gateway.shutdown().await.unwrap();
+        server.abort();
+    }
 }
