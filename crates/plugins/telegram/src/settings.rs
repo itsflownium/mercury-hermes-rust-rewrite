@@ -3,13 +3,13 @@ use anyhow::{Context, Result, ensure};
 use mercury_gateway_core::messaging::{AccessPolicy, Room, StockConfiguration};
 use mercury_telegram::telegram::Endpoints;
 use regex::{RegexSet, RegexSetBuilder};
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+use url::Url;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]

@@ -6332,7 +6332,6 @@ dependencies = [
  "mercury-gateway-core",
  "mercury-library",
  "reqwest",
- "ring",
  "rusqlite",
  "serde",
  "serde_json",
@@ -6406,6 +6405,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "unicode-segmentation",
+ "url",
 ]
 
 [[package]]
