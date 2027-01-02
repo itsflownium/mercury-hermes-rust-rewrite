@@ -7,32 +7,37 @@ pub(crate) struct Event {
     pub data: String,
 }
 
-pub(crate) struct Events<S> {
+pub(crate) struct Events<S, B> {
     chunks: S,
-    pending: std::vec::IntoIter<u8>,
+    pending: Option<B>,
+    unread: std::ops::Range<usize>,
     first_line: bool,
     after_cr: bool,
 }
 
-impl<S> Events<S> {
+impl<S, B: AsRef<[u8]>> Events<S, B>
+where
+    S: Stream<Item = Result<B>> + Unpin,
+{
     pub fn new(chunks: S) -> Self {
         Self {
             chunks,
-            pending: Vec::new().into_iter(),
+            pending: None,
+            unread: 0..0,
             first_line: true,
             after_cr: false,
         }
     }
 
-    pub async fn next<B: AsRef<[u8]>>(&mut self) -> Result<Option<Event>>
-    where
-        S: Stream<Item = Result<B>> + Unpin,
-    {
+    pub async fn next(&mut self) -> Result<Option<Event>> {
         let mut name = String::new();
         let mut data = String::new();
         let mut line = Vec::new();
         loop {
-            for byte in self.pending.by_ref() {
+            let pending = self.pending.as_ref().map(AsRef::as_ref).unwrap_or_default();
+            // The iterator advances before a frame can return to the caller.
+            for index in self.unread.by_ref() {
+                let byte = pending[index];
                 if std::mem::take(&mut self.after_cr) && byte == b'\n' {
                     continue;
                 }
@@ -66,12 +71,15 @@ impl<S> Events<S> {
                 }
                 line.clear();
             }
+            self.pending = None;
             let Some(chunk) = self.chunks.next().await else {
                 // Never dispatch a partial event when the connection closes.
                 decode(&line)?;
                 return Ok(None);
             };
-            self.pending = chunk?.as_ref().to_vec().into_iter();
+            let chunk = chunk?;
+            self.unread = 0..chunk.as_ref().len();
+            self.pending = Some(chunk);
         }
     }
 }
@@ -102,6 +110,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn consecutive_frames_advance_past_empty_chunks_and_split_crlf() {
+        let chunks = ["", "data: a\r\n\r", "", "\ndata: b\n\ndata: c\n\n", ""];
+        let mut events = Events::new(stream::iter(chunks.map(Ok)));
+        for expected in ["a", "b", "c"] {
+            assert_eq!(events.next().await.unwrap().unwrap().data, expected);
+        }
+        assert!(events.next().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
     async fn each_empty_event_consumes_a_frame_before_the_next_reply() {
         let chunks = ["event: error\ndata:\r\n\r", "\ndata\n\ndata: reply\n\n"];
         let mut events = Events::new(stream::iter(chunks.map(Ok)));
@@ -110,6 +128,53 @@ mod tests {
             assert_eq!((event.event.as_str(), event.data.as_str()), (kind, data));
         }
         assert!(events.next().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_chunk_is_retained_until_its_pending_events_are_consumed() {
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        struct Chunk { bytes: Vec<u8>, drops: Arc<AtomicUsize> }
+        impl AsRef<[u8]> for Chunk {
+            fn as_ref(&self) -> &[u8] { &self.bytes }
+        }
+        impl Drop for Chunk {
+            fn drop(&mut self) { self.drops.fetch_add(1, Ordering::SeqCst); }
+        }
+        let drops = Arc::new(AtomicUsize::new(0));
+        let chunk = Chunk { bytes: b"data: one\n\ndata: two\n\n".to_vec(), drops: drops.clone() };
+        let mut events = Events::new(stream::iter([Ok(chunk)]));
+        assert_eq!(events.next().await.unwrap().unwrap().data, "one");
+        assert_eq!(drops.load(Ordering::SeqCst), 0, "the pending event uses the original chunk");
+        assert_eq!(events.next().await.unwrap().unwrap().data, "two");
+        assert!(events.next().await.unwrap().is_none());
+        assert_eq!(drops.load(Ordering::SeqCst), 1, "a drained chunk is released before waiting for more");
+        let chunk = Chunk { bytes: b"data: first\n\ndata: pending\n\n".to_vec(), drops: drops.clone() };
+        let mut events = Events::new(stream::iter([Ok(chunk)]));
+        assert_eq!(events.next().await.unwrap().unwrap().data, "first");
+        drop(events);
+        assert_eq!(drops.load(Ordering::SeqCst), 2, "dropping a reader releases its unconsumed chunk");
+    }
+
+    #[tokio::test]
+    #[ignore = "manual server-sent event parsing measurement"]
+    async fn measure_event_parsing_without_transport() {
+        let chunk = "data: a fixed streamed reply\n\n".repeat(64);
+        let mut samples = Vec::new();
+        for _ in 0..31 {
+            let chunks = stream::iter((0..128).map(|_| Ok(chunk.as_bytes())));
+            let mut events = Events::new(chunks);
+            let start = std::time::Instant::now();
+            let mut count = 0;
+            while let Some(event) = events.next().await.unwrap() {
+                assert!(event.event.is_empty());
+                assert_eq!(event.data, "a fixed streamed reply");
+                count += 1;
+            }
+            samples.push(start.elapsed());
+            assert_eq!(count, 8192);
+        }
+        samples.sort();
+        println!("8192 events in 128 chunks median={:?} p95={:?}", samples[15], samples[28]);
     }
 
     #[tokio::test]

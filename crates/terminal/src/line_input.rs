@@ -536,6 +536,12 @@ fn rows_used(widths: &[usize], columns: usize) -> usize {
 
 /// Display width of styled text, ignoring its CSI sequences.
 fn display_width(text: &str) -> usize {
+    if !text.as_bytes().contains(&0x1b) {
+        return text.width();
+    }
+    if let Some(width) = printable_width(text) {
+        return width;
+    }
     let mut plain = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(ch) = chars.next() {
@@ -550,6 +556,22 @@ fn display_width(text: &str) -> usize {
         plain.push(ch);
     }
     UnicodeWidthStr::width(plain.as_str())
+}
+
+// Fall back to the full stripped string when styling splits a Unicode sequence.
+fn printable_width(text: &str) -> Option<usize> {
+    let mut width = 0;
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            0x1b => {
+                bytes.find(u8::is_ascii_alphabetic);
+            }
+            b' '..=b'~' => width += 1,
+            _ => return None,
+        }
+    }
+    Some(width)
 }
 
 fn paint(style: &str, s: &str) -> String {
@@ -1173,6 +1195,23 @@ mod tests {
         editor.cursor = 0;
         assert!(matches!(editor.control(KeyCode::Char('d')), Action::Edit));
         assert!(editor.text.is_empty());
+    }
+
+    #[test]
+    fn measuring_styled_rows_preserves_joined_text_and_incomplete_sequences() {
+        for (styled, plain) in [
+            ("plain", "plain"),
+            ("\x1b[90mleft\x1b[0m right", "left right"),
+            ("text\x1b[38;2;255", "text"),
+            ("a\x1b[m\u{301}界", "a\u{301}界"),
+            ("👩\x1b[0m‍💻", "👩‍💻"),
+            ("\r\x1b[0m\n", "\r\n"),
+            ("\x1b[31m\tend", "\tend"),
+        ] {
+            assert_eq!(display_width(styled), plain.width());
+        }
+        assert_eq!(printable_width("\x1b[1mabc\x1b[0m"), Some(3));
+        assert_eq!(printable_width("a\x1b[m界"), None);
     }
 
     #[test]

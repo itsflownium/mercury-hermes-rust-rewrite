@@ -40,6 +40,8 @@ The [gateway assembly](../crates/gateway/src/bundled.rs) registers native [model
 
 The [engine route resolver](../crates/engine/src/inference.rs) keeps endpoint, model, group, and transport together for native and nested inference. The [gateway](../crates/gateway/src/provider_catalog.rs) supplies the saved profile or session choice and fences queued work against changed endpoint authority. Each provider request shares classified recovery for a rejected managed credential or a short transient failure. The conversation driver checks a fallback's context window before sending and retains partial output in the terminal receipt when a turn stops.
 
+Provider and MCP server-sent event readers retain the transport chunk while consuming its frames. They release a drained chunk before awaiting the next one. Event data still owns its decoded text, so later frames cannot change a reply already handed to a caller.
+
 ## Reconnect and recover
 
 The [optional OpenAI server](../crates/plugins/openai/README.md) follows the same admission across a disconnected stream and a keyed retry. The gateway validates the profile, saved session and operator before exposing a Responses receipt. The adapter formats events and redacts tool details. Closing the HTTP stream detaches that observer. Only an explicit cancellation targets the background admission.
