@@ -94,14 +94,42 @@ fn ssh_keys_aws_credentials_and_home_configuration_are_refused() {
 #[test]
 fn env_files_are_refused_and_their_documented_shapes_are_allowed() {
     let fixture = Fixture::new();
-    for name in [".env", ".ENV", ".env.local", ".env.production", ".envrc", ".env.custom"] {
+    for name in [
+        ".env",
+        ".ENV",
+        ".env.local",
+        ".env.production",
+        ".envrc",
+        ".env.custom",
+        ".env.bak",
+        ".ENV.BAK-20261214T122529Z",
+        ".env.bak-20261214T122529Z.1",
+        ".env.pre-docker-migrate.20261214-122529",
+        ".env.\u{017f}taging",
+    ] {
         fixture.file(&format!("native/sessions/chat/workspace/{name}"));
         assert!(fixture.check(&format!("./{name}")).is_err(), "{name}");
     }
     assert_eq!(fixture.check("./.env").unwrap_err(), ".env files are blocked because they commonly contain secrets.");
-    for name in [".env.example", ".env.sample", ".env.template", ".env.dist", "env.txt"] {
+    assert_eq!(
+        fixture.check("./.env.bak-20261214T122529Z.1").unwrap_err(),
+        "This file is blocked because it appears to contain environment secrets."
+    );
+    for name in [".env.example", ".env.sample", ".env.template", ".env.dist", "env.txt", "env.bak", "notes.env.bak.md"] {
         fixture.file(&format!("native/sessions/chat/workspace/{name}"));
         assert!(fixture.check(&format!("./{name}")).is_ok(), "{name}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            fixture.workspace().join(".env.bak-20261214T122529Z.1"),
+            fixture.workspace().join("alias-backup.txt"),
+        )
+        .unwrap();
+        assert_eq!(
+            fixture.check("./alias-backup.txt").unwrap_err(),
+            "This file is blocked because it appears to contain environment secrets."
+        );
     }
 }
 

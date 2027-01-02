@@ -12,10 +12,6 @@ use std::{
 };
 use url::Url;
 
-/// `.env.<suffix>` files that document a shape instead of holding values.
-const SAFE_ENV_SUFFIXES: [&str; 4] = ["dist", "example", "sample", "template"];
-/// Project env files the stock read guard refuses anywhere on disk.
-const PROJECT_ENV_FILES: [&str; 6] = [".env.local", ".env.development", ".env.production", ".env.test", ".env.staging", ".envrc"];
 const SSH_KEYS: [&str; 4] = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
 const KEY_EXTENSIONS: [&str; 4] = ["kdbx", "p12", "pem", "pfx"];
 const AUTH_FILES: [&str; 3] = [".npmrc", ".netrc", ".pypirc"];
@@ -198,11 +194,8 @@ pub(super) fn named(key: &str) -> Option<&'static str> {
     if key.ends_with("/.aws/credentials") {
         return Some("AWS credential files are blocked.");
     }
-    if name == ".env" {
-        return Some(".env files are blocked because they commonly contain secrets.");
-    }
-    if PROJECT_ENV_FILES.contains(&name) || name.strip_prefix(".env.").is_some_and(|suffix| !SAFE_ENV_SUFFIXES.contains(&suffix)) {
-        return Some("This file is blocked because it appears to contain environment secrets.");
+    if let Some(reason) = mercury_engine::references::secret_env_reason(name) {
+        return Some(reason);
     }
     if !name.ends_with(".pub") && SSH_KEYS.iter().any(|key| name.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.len() > 1 && rest.starts_with('.'))) {
         return Some("SSH private key files are blocked.");
