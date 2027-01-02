@@ -59,7 +59,8 @@ impl State {
 }
 
 /// The splash was seen to its end on this library, so the tray offers it again.
-pub(super) fn completed(app: &Mercury) -> bool { app.library.as_ref().is_some_and(|library| library.root().join(DONE).exists()) }
+pub(super) fn completed(app: &Mercury) -> bool { app.library.as_ref().is_some_and(|library| finished(library.root())) }
+pub(super) fn finished(root: &Path) -> bool { root.join(DONE).exists() }
 
 /// Someone the first-time splash welcomed (not one the rename splash met), once it is done.
 pub(super) fn newcomer(app: &Mercury) -> bool { completed(app) && app.onboarding.kind == Kind::Welcome }

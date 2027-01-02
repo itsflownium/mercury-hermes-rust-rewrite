@@ -308,8 +308,16 @@ impl State {
         if !state.preferences.automatic_wake_phrase() {
             state.wake_phrase_draft.clone_from(&state.preferences.wake_phrase);
         }
-        state.listing_voices = true;
         state
+    }
+    /// List the installed speech voices away from the window. Windows starts PowerShell for them and
+    /// Linux starts eSpeak, so waiting for the answer would hold back the first frame.
+    pub(super) fn list_voices(&mut self) -> Task<Message> {
+        self.listing_voices = true;
+        Task::perform(
+            async { tokio::task::spawn_blocking(installed_voices).await.unwrap_or_default() },
+            |voices| Message::Voice(Action::VoicesFound(voices)),
+        )
     }
     /// The system answered `list_voices`. Only now can a saved voice be known to be missing.
     pub(super) fn voices_found(&mut self, voices: Vec<Voice>) {
@@ -413,15 +421,6 @@ impl State {
         self.conversation = true;
         true
     }
-}
-
-/// List the installed speech voices away from the window. Windows starts PowerShell for them and
-/// Linux starts eSpeak, so waiting for the answer would hold back the first frame.
-pub(super) fn list_voices() -> Task<Message> {
-    Task::perform(
-        async { tokio::task::spawn_blocking(installed_voices).await.unwrap_or_default() },
-        |voices| Message::Voice(Action::VoicesFound(voices)),
-    )
 }
 
 impl Mercury {
@@ -1392,6 +1391,7 @@ mod conversation_tests {
             std::fs::write(home.join("voice-settings.json"), serde_json::to_vec(&saved).unwrap()).unwrap();
 
             let (mut app, _boot) = Mercury::new();
+            assert!(app.voice.listing_voices, "launch asks for the voices, or they would never appear");
             assert!(app.voice.voices.is_empty(), "nothing is listed before the window opens");
             assert!(app.voice.error.is_none(), "an unlisted voice is not reported as missing");
             let labels = |app: &Mercury| crate::interaction_tests::element_texts(view(app));
@@ -1414,7 +1414,7 @@ mod conversation_tests {
     #[tokio::test]
     async fn the_voice_list_arrives_as_a_message() {
         use iced::futures::StreamExt;
-        let mut actions = iced_runtime::task::into_stream(list_voices()).unwrap();
+        let mut actions = iced_runtime::task::into_stream(State::default().list_voices()).unwrap();
         let Some(iced_runtime::Action::Output(Message::Voice(Action::VoicesFound(found)))) = actions.next().await else {
             panic!("expected the installed voices");
         };

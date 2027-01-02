@@ -171,12 +171,23 @@ fn enqueue(root: &Path, uri: &str) -> io::Result<()> {
     Ok(())
 }
 
+fn is_link(name: &Path) -> bool {
+    name.extension().and_then(|s| s.to_str()) == Some("uri")
+}
+
+/// Whether a link waits for `receive`. Takes nothing, so any thread may ask.
+pub(super) fn waiting(root: &Path) -> bool {
+    open_queue(root, false)
+        .and_then(|queue| queue.entries())
+        .is_ok_and(|entries| entries.flatten().any(|entry| is_link(Path::new(&entry.file_name()))))
+}
+
 pub(super) fn receive(root: &Path) -> Option<String> {
     let queue = open_queue(root, false).ok()?;
     for entry in queue.entries().ok()?.flatten() {
         let name = entry.file_name();
         let path = Path::new(&name);
-        if path.extension().and_then(|s| s.to_str()) != Some("uri") {
+        if !is_link(path) {
             continue;
         }
         let Ok(file) = existing_file(&queue, path, false) else {
@@ -256,9 +267,13 @@ mod tests {
         let guard = acquire(root.path()).unwrap();
         assert!(acquire(root.path()).is_none());
         let link = "mercury://gateway-sign-in?gateway=https%3A%2F%2Fexample.com&request=abcdefgh";
+        assert!(!waiting(root.path()), "no queue yet");
         send(root.path(), link).unwrap();
+        assert!(waiting(root.path()) && waiting(root.path()), "looking takes nothing");
         assert_eq!(receive(root.path()).as_deref(), Some(link));
         assert!(receive(root.path()).is_none());
+        fs::write(root.path().join(QUEUE).join("half.tmp"), link).unwrap();
+        assert!(!waiting(root.path()), "a link still being written is not ready");
         let duplicate = guard.0.try_clone().unwrap();
         drop(guard);
         assert!(acquire(root.path()).is_some());

@@ -15,7 +15,7 @@ fn local_day<T: TimeZone>(at: DateTime<T>) -> NaiveDate {
     if at.hour() < 4 { date.pred_opt().unwrap_or(date) } else { date }
 }
 
-fn nominal_day(ms: i64) -> NaiveDate {
+pub(super) fn nominal_day(ms: i64) -> NaiveDate {
     Local.timestamp_millis_opt(ms).single().map_or_else(|| DateTime::UNIX_EPOCH.date_naive(), local_day)
 }
 
