@@ -38,6 +38,7 @@ members = [
     "crates/plugins/email",
     "crates/plugins/ntfy",
     "crates/plugins/raft",
+    "crates/plugins/turbofit",
 ]
 default-members = ["crates/desktop"]
 exclude = ["vendor"]
