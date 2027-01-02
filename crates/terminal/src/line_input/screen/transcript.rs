@@ -16,6 +16,7 @@ pub(super) struct Transcript {
     pub scroll: usize,
     layout: Option<(usize, String)>,
     cache: VecDeque<Vec<String>>,
+    tail_cache: Option<Vec<String>>,
     height: usize,
     last_height: usize,
 }
@@ -50,6 +51,7 @@ impl Transcript {
     }
 
     pub fn append(&mut self, text: &str) {
+        self.tail_cache = None;
         for part in text.split_inclusive('\n') {
             self.tail.push_str(part.trim_end_matches('\n'));
             if let Some(excess) = self.tail.len().checked_sub(MAX_BYTES) {
@@ -79,6 +81,7 @@ impl Transcript {
         let layout = (width, theme.skin.to_owned());
         if self.layout.as_ref() != Some(&layout) {
             self.cache.clear();
+            self.tail_cache = None;
             self.height = 0;
             self.last_height = 0;
             self.layout = Some(layout);
@@ -88,11 +91,13 @@ impl Transcript {
             self.height += rendered.len();
             self.cache.push_back(rendered);
         }
-        let tail = if self.open() {
-            render(&self.tail, self.code, width, theme)
-        } else {
-            vec![]
-        };
+        let tail = self.tail_cache.get_or_insert_with(|| {
+            if self.tail.is_empty() {
+                vec![]
+            } else {
+                render(&self.tail, self.code, width, theme)
+            }
+        });
         // Hold the reader's place while new tokens arrive above the composer.
         let height = self.height + tail.len();
         if self.scroll > 0 && self.last_height > 0 {
@@ -306,6 +311,44 @@ mod tests {
             log.window(&[], 8, 6, &light)[3],
             format!("  {}", light.text("world!"))
         );
+    }
+
+    #[test]
+    fn unchanged_streamed_tail_reuses_wrapped_rows() {
+        let mut log = Transcript::default();
+        log.append("Mercury: 界\tpartial reply");
+        let expected = log.window(&[], 12, 100, &DARK);
+        let cached = log.tail_cache.as_ref().unwrap().as_ptr();
+        assert_eq!(log.window(&[], 12, 100, &DARK), expected);
+        assert_eq!(log.tail_cache.as_ref().unwrap().as_ptr(), cached);
+        log.append(" appended");
+        assert!(log.tail_cache.is_none());
+        assert_eq!(
+            log.window(&[], 12, 100, &DARK),
+            render("Mercury: 界\tpartial reply appended", false, 12, &DARK)
+        );
+    }
+
+    #[test]
+    fn streamed_tail_cache_reflows_and_commits_without_stale_formatting() {
+        let mut log = Transcript::default();
+        log.append("```rs\nlet 界 = 42;");
+        for (width, theme) in [(16, DARK), (8, DARK), (8, Theme { skin: "light" })] {
+            let rows = log.window(&[], width, 100, &theme);
+            let mut expected = render("```rs", false, width, &theme);
+            expected.extend(render("let 界 = 42;", true, width, &theme));
+            assert_eq!(rows, expected);
+        }
+        log.append("\n```\nfinished");
+        assert!(log.tail_cache.is_none());
+        let rows = log.window(&[], 16, 100, &DARK);
+        assert_eq!(
+            rows.last().unwrap(),
+            &render("finished", false, 16, &DARK)[0]
+        );
+        log.append("\n");
+        log.window(&[], 16, 100, &DARK);
+        assert!(log.tail_cache.as_ref().unwrap().is_empty());
     }
 
     #[test]
