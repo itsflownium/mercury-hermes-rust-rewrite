@@ -564,7 +564,7 @@ impl Gateway {
                 }
                 None => {
                     axum::serve(
-                        listener,
+                        interactive_listener(listener),
                         router.into_make_service_with_connect_info::<SocketAddr>(),
                     )
                     .with_graceful_shutdown(stop.cancelled_owned())
@@ -805,8 +805,21 @@ async fn bind_gateway(bind: SocketAddr, home: &Path) -> Result<TcpListener> {
     }
 }
 
+fn interactive_listener(
+    listener: TcpListener,
+) -> axum::serve::TapIo<TcpListener, impl FnMut(&mut tokio::net::TcpStream) + Send> {
+    use axum::serve::ListenerExt;
+    // Small status frames can otherwise hold the next text delta until a delayed ACK.
+    listener.tap_io(|stream| {
+        if stream.peer_addr().is_ok_and(|peer| peer.ip().is_loopback()) {
+            // Keep accepting connections on platforms that reject this socket option.
+            let _ = stream.set_nodelay(true);
+        }
+    })
+}
+
 async fn serve_listener(listener: TcpListener, router: Router, stop: CancellationToken) -> Result<()> {
-    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+    axum::serve(interactive_listener(listener), router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(stop.cancelled_owned())
         .await
         .context("Gateway listener failed")

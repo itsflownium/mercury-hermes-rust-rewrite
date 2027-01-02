@@ -1362,6 +1362,8 @@ To compare full and paged JSON projection for the latest 120 rows of a 30,000-ro
 
 Run `cargo test --locked -p mercury-gateway-core --lib compare_session_stats -- --ignored --nocapture` to compare the full transcript calculation with direct counting. This fixture has 30,000 messages, 10,000 receipts and a 1 KiB tool result per turn. It checks the entire statistics response before timing either calculation.
 
+The plain TCP listeners request `TCP_NODELAY` for loopback clients so short status updates need not delay the next text frame. Remote connections and the TLS listener retain their existing transport settings. The loopback listener test checks the accepted socket option and peer address. Use the [interactive latency benchmark](../../docs/development.md#measure-interactive-chat-latency) to compare first text and cancellation.
+
 The launcher integration test allows a discovery probe to time out while the local owner starts. Subsequent probes share the original startup deadline. A permanent discovery error ends the test immediately. [Launcher integration tests](../providers/cliproxyapi-launcher/tests/gateway.rs)
 
 ```sh

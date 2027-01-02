@@ -1271,3 +1271,19 @@ async fn reapplying_the_same_provider_does_not_announce_the_catalog_again() {
     client.close();
     gateway.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn loopback_listener_disables_nagle_without_losing_peer_identity() {
+    use axum::serve::Listener;
+    use tokio::net::{TcpListener, TcpStream};
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut listener = super::interactive_listener(listener);
+    for _ in 0..2 {
+        let client = TcpStream::connect(address).await.unwrap();
+        let (stream, peer) = listener.accept().await;
+        assert_eq!(peer, client.local_addr().unwrap());
+        assert!(stream.nodelay().unwrap());
+    }
+}
