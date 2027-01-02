@@ -5896,6 +5896,7 @@ dependencies = [
  "mercury-engine",
  "mercury-feishu-plugin",
  "mercury-gateway-core",
+ "mercury-google-chat-plugin",
  "mercury-handoff-plugin",
  "mercury-image-plugin",
  "mercury-irc-plugin",
@@ -5977,6 +5978,24 @@ dependencies = [
  "webpki-roots 1.0.12",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "mercury-google-chat-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "form_urlencoded",
+ "mercury-gateway-core",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

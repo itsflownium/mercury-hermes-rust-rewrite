@@ -38,6 +38,8 @@ const STOCK_MESSENGERS: &[messaging::StockAdapter] = &[
     mercury_feishu_plugin::STOCK_ADAPTER,
     #[cfg(feature = "qqbot")]
     mercury_qqbot_plugin::STOCK_ADAPTER,
+    #[cfg(feature = "google-chat")]
+    mercury_google_chat_plugin::STOCK_ADAPTER,
     #[cfg(feature = "simplex")]
     mercury_simplex_plugin::STOCK_ADAPTER,
     #[cfg(feature = "mattermost")]
