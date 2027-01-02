@@ -28,7 +28,6 @@ use tls_codec::{TlsDeserialize, TlsDeserializeBytes, TlsSerialize, TlsSize};
 #[derive(
     TlsSerialize, TlsSize, TlsDeserialize, TlsDeserializeBytes, serde::Serialize, serde::Deserialize,
 )]
-#[cfg_attr(feature = "clonable", derive(Clone))]
 pub struct SignatureKeyPair {
     private: Vec<u8>,
     public: Vec<u8>,
@@ -169,11 +168,6 @@ impl SignatureKeyPair {
     /// Get the [`SignatureScheme`] of this signature key.
     pub fn signature_scheme(&self) -> SignatureScheme {
         self.signature_scheme
-    }
-
-    #[cfg(feature = "test-utils")]
-    pub fn private(&self) -> &[u8] {
-        &self.private
     }
 }
 

@@ -20,15 +20,6 @@ use tokio_tungstenite::{
     MaybeTlsStream,
     WebSocketStream,
 };
-#[cfg(feature = "tws")]
-use tokio_websockets::{
-    CloseCode,
-    Error as TwsError,
-    Limits,
-    MaybeTlsStream,
-    Message,
-    WebSocketStream,
-};
 use tracing::{debug, instrument};
 use url::Url;
 
@@ -48,13 +39,6 @@ impl WsStream {
             true,
         )
         .await?;
-        #[cfg(feature = "tws")]
-        let (stream, _) = tokio_websockets::ClientBuilder::new()
-            .limits(Limits::unlimited())
-            .uri(url.as_str())
-            .unwrap() // Any valid URL is a valid URI.
-            .connect()
-            .await?;
 
         Ok(Self(stream))
     }
@@ -101,13 +85,9 @@ pub enum Error {
 
     #[cfg(feature = "tungstenite")]
     Ws(Box<TungsteniteError>),
-    #[cfg(feature = "tws")]
-    Ws(TwsError),
 
     #[cfg(feature = "tungstenite")]
     WsClosed(Option<CloseFrame>),
-    #[cfg(feature = "tws")]
-    WsClosed(Option<CloseCode>),
 
     Binary(BinaryError),
 }
@@ -122,13 +102,6 @@ impl From<JsonError> for Error {
 impl From<TungsteniteError> for Error {
     fn from(e: TungsteniteError) -> Error {
         Error::Ws(Box::new(e))
-    }
-}
-
-#[cfg(feature = "tws")]
-impl From<TwsError> for Error {
-    fn from(e: TwsError) -> Self {
-        Error::Ws(e)
     }
 }
 
@@ -161,35 +134,6 @@ pub(crate) fn convert_ws_message(message: Option<Message>) -> Result<Option<Even
             return Err(Error::WsClosed(Some(frame)));
         },
         // Ping/Pong message behaviour is internally handled by tungstenite.
-        _ => return Ok(None),
-    };
-
-    #[cfg(feature = "tws")]
-    match message {
-        Some(ref message) if message.is_text() => {
-            return if let Some(text) = message.as_text() {
-                Ok(serde_json::from_str(text)
-                    .map_err(|e| {
-                        debug!("Unexpected JSON: {e}. Payload: {text}");
-                        e
-                    })
-                    .ok())
-            } else {
-                Ok(None)
-            };
-        },
-        Some(message) if message.is_binary() => {
-            return Ok(deserialize_binary_event(&message.into_payload())
-                .map_err(|e| {
-                    debug!("Unexpected binary: {e}");
-                    e
-                })
-                .ok());
-        },
-        Some(message) if message.is_close() => {
-            return Err(Error::WsClosed(message.as_close().map(|(c, _)| c)));
-        },
-        // ping/pong; will also be internally handled by tokio-websockets.
         _ => return Ok(None),
     };
 }

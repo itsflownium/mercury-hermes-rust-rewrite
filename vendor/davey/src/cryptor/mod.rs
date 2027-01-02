@@ -1,7 +1,3 @@
-#[cfg(feature = "napi")]
-use napi_derive::napi;
-#[cfg(feature = "pyo3")]
-use pyo3::prelude::*;
 use std::time::Duration;
 
 pub const OPUS_SILENCE_PACKET: [u8; 3] = [0xF8, 0xFF, 0xFE];
@@ -73,11 +69,6 @@ mod tests {
 }
 
 /// The type of media being referenced.
-#[cfg_attr(feature = "napi", napi)]
-#[cfg_attr(
-  feature = "pyo3",
-  pyclass(eq, eq_int, rename_all = "snake_case", from_py_object)
-)]
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum MediaType {
   AUDIO = 0,
@@ -85,11 +76,6 @@ pub enum MediaType {
 }
 
 /// The type of codec being used.
-#[cfg_attr(feature = "napi", napi)]
-#[cfg_attr(
-  feature = "pyo3",
-  pyclass(eq, eq_int, rename_all = "snake_case", from_py_object)
-)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Codec {
   UNKNOWN = 0,
