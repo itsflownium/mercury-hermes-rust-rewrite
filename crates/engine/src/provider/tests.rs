@@ -968,6 +968,42 @@ fn refusals_complete_without_tools_and_unknown_anthropic_events_are_ignored() {
     assert!(state.finish().unwrap().is_empty());
 }
 
+fn anthropic_calls(events: &str) -> anyhow::Result<Vec<ToolCall>> {
+    let mut state = AnthropicStream::default();
+    for data in events.lines().filter_map(|line| line.strip_prefix("data: ")) {
+        state.accept(data, &mut |_| Ok(())).unwrap();
+    }
+    state.finish()
+}
+
+#[test]
+fn compatible_providers_may_write_the_stop_reason_in_capitals() {
+    let calls = anthropic_calls(&ANTHROPIC_TOOLS.replace("\"tool_use\",\"stop_sequence\"", "\"TOOL_USE\",\"stop_sequence\"")).unwrap();
+    assert_eq!(calls, anthropic_calls(ANTHROPIC_TOOLS).unwrap());
+    assert!(anthropic_calls(&ANTHROPIC_TEXT.replace("end_turn", "END_TURN")).unwrap().is_empty());
+    let limited = anthropic_calls(&ANTHROPIC_TEXT.replace("end_turn", "MAX_TOKENS")).unwrap_err().to_string();
+    assert!(limited.contains("token limit"), "{limited}");
+}
+
+#[test]
+fn null_tool_arguments_mean_no_arguments() {
+    let call = |arguments: &str| ToolCall { id: "call".into(), name: "list".into(), arguments: arguments.into() };
+    for arguments in ["", " ", "null", " null "] {
+        assert_eq!(valid_calls(vec![call(arguments)]).unwrap()[0].arguments, "{}", "{arguments:?}");
+    }
+    for arguments in ["[]", "\"null\"", "nullable"] {
+        assert!(valid_calls(vec![call(arguments)]).is_err(), "{arguments:?}");
+    }
+    let events = |input: &str| format!(concat!(
+        "data: {{\"type\":\"message_start\",\"message\":{{\"role\":\"assistant\"}}}}\n",
+        "data: {{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{{\"type\":\"tool_use\",\"id\":\"call\",\"name\":\"list\",\"input\":{input}}}}}\n",
+        "data: {{\"type\":\"content_block_stop\",\"index\":0}}\n",
+        "data: {{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"tool_use\"}}}}\n",
+        "data: {{\"type\":\"message_stop\"}}\n"), input = input);
+    assert_eq!(anthropic_calls(&events("null")).unwrap()[0].arguments, "{}");
+    assert_eq!(anthropic_calls(&events("{\"a\":1}")).unwrap()[0].arguments, "{\"a\":1}");
+}
+
 #[test]
 fn malformed_events_and_closed_ui_abort_before_tools_can_execute() {
     let mut state = OpenAiStream::default();

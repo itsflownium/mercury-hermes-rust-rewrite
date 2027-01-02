@@ -139,11 +139,28 @@ pub(crate) fn byte_cap(message: &str) -> bool {
 pub(super) fn classify(status: Option<u16>, message: &str, size_code: bool) -> Option<super::FailureKind> {
     use super::FailureKind;
     let status = if size_code { Some(413) } else { status };
-    refused(status, message).map(|limit| match limit {
+    account_limit(status, message).or_else(|| refused(status, message).map(|limit| match limit {
         Limit::Bytes => FailureKind::BodyTooLarge,
         Limit::Tokens => FailureKind::Overflow,
         Limit::Throttle => FailureKind::RateLimit,
-    })
+    }))
+}
+
+/// A limit on the account reported as a bad request. A spend cap needs another key or route.
+/// A usage limit that says when to try again clears by waiting. Without that hint the request
+/// stays rejected, because nothing shows that a retry could succeed.
+fn account_limit(status: Option<u16>, message: &str) -> Option<super::FailureKind> {
+    use super::FailureKind;
+    if !matches!(status, None | Some(400)) {
+        return None;
+    }
+    let text = message.to_ascii_lowercase();
+    let names = |wordings: &[&str]| wordings.iter().any(|wording| text.contains(wording));
+    if names(&["specified api usage limits", "specified workspace api usage limits"]) {
+        return Some(FailureKind::Quota);
+    }
+    (names(&["usage limit"]) && names(&["try again", "retry after", "resets", "reset at", "reset in", "will reset"]))
+        .then_some(FailureKind::RateLimit)
 }
 
 /// The limit a refusal reports, or `None` for a message that names no size and no quota.
@@ -200,6 +217,25 @@ mod tests {
             "message":"Quota exceeded: 6000 tokens/min (TPM)","resets_in_seconds":60
         }}));
         assert!(crate::provider::retry_until(&error).is_some_and(|deadline| deadline > std::time::Instant::now()));
+    }
+
+    #[test]
+    fn account_limits_sent_as_a_bad_request_allow_another_route() {
+        use crate::provider::{FailureKind, ProviderFailure, can_fallback, provider_error};
+        let relayed = "The user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets.";
+        for (status, code, message, expected) in [
+            (400, "invalid_request_error", "You have reached your specified API usage limits. You will regain access on 2026-09-01", FailureKind::Quota),
+            (400, "invalid_request_error", "You have reached your specified workspace API usage limits.", FailureKind::Quota),
+            (400, "invalid_request_error", relayed, FailureKind::RateLimit),
+            (400, "invalid_request_error", "Your account has reached its usage limit.", FailureKind::Rejection),
+            (400, "invalid_request_error", "The field is invalid. Fix it and try again", FailureKind::Rejection),
+            (400, "unknown_parameter", "usage_limit_window is not a field. Usage limit reached, try again", FailureKind::Rejection),
+            (422, "invalid_request_error", relayed, FailureKind::Rejection),
+        ] {
+            let error = provider_error(&serde_json::json!({"status":status,"error":{"type":code,"message":message}}));
+            assert_eq!(error.downcast_ref::<ProviderFailure>().unwrap().kind, expected, "{status} {message}");
+            assert_eq!(can_fallback(&error), expected != FailureKind::Rejection, "{status} {message}");
+        }
     }
 
     const OPENCODE_GO: &str = "Upstream request failed: [invalid_request_error] decoded body exceeds 50331648 bytes";

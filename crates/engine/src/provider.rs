@@ -1046,7 +1046,7 @@ impl AnthropicStream {
                         };
                         check_call_size(&call)?;
                         let initial_input =
-                            content.get("input").cloned().unwrap_or_else(|| json!({}));
+                            content.get("input").filter(|input| !input.is_null()).cloned().unwrap_or_else(|| json!({}));
                         ensure!(
                             initial_input.is_object(),
                             "Anthropic tool input must be an object"
@@ -1121,7 +1121,8 @@ impl AnthropicStream {
                         self.finish.is_none(),
                         "Anthropic sent multiple stop reasons"
                     );
-                    self.finish = Some(reason.to_owned());
+                    // Some compatible providers write the reason in capitals.
+                    self.finish = Some(reason.to_ascii_lowercase());
                 }
                 if let Some(usage) = value.get("usage") {
                     self.usage.get_or_insert_default().update_anthropic(usage);
@@ -1214,8 +1215,8 @@ fn valid_calls(mut calls: Vec<ToolCall>) -> Result<Vec<ToolCall>> {
             !call.id.is_empty() && !call.name.is_empty() && ids.insert(call.id.clone()),
             "Provider returned invalid tool-call IDs or names"
         );
-        // Several local OpenAI-compatible servers omit an empty argument body.
-        if call.arguments.trim().is_empty() {
+        // Several OpenAI-compatible servers omit an empty argument body or send JSON null.
+        if matches!(call.arguments.trim(), "" | "null") {
             call.arguments = "{}".into();
         }
         let arguments: Value = serde_json::from_str(&call.arguments)
