@@ -3034,18 +3034,16 @@ mod tests {
         if std::env::args().nth(1).as_deref() == Some("gateway") { let _ = run(); return; }
         let profile = tempfile::tempdir().unwrap();
         for (locale, prefix) in [("en", "Gateway startup failed: "), ("zh-CN", "网关启动失败："), ("zh-Hant", "閘道啟動失敗：")] {
-            let child = std::process::Command::new(std::env::current_exe().unwrap()).args(["gateway", NAME, "--exact", "--nocapture"])
-                .env("MERCURY_LANGUAGE", locale)
-                .env("MERCURY_DATA_DIR", profile.path().join("data")).env("HERMES_HOME", profile.path().join("home")).output().unwrap();
-            assert_eq!(child.status.code(), Some(1), "the gateway's refusal ends the process");
-            assert!(String::from_utf8_lossy(&child.stderr).contains(&format!("{prefix}Unknown option: {NAME}")));
+            let refusal = |command: &[&str]| {
+                let child = std::process::Command::new(std::env::current_exe().unwrap())
+                    .arg("gateway").args(command).args([NAME, "--exact", "--nocapture"]).env("MERCURY_LANGUAGE", locale)
+                    .env("MERCURY_DATA_DIR", profile.path().join("data")).env("HERMES_HOME", profile.path().join("home")).output().unwrap();
+                assert_eq!(child.status.code(), Some(1), "the gateway's refusal ends the process");
+                String::from_utf8_lossy(&child.stderr).into_owned()
+            };
+            assert!(refusal(&[]).contains(&format!("{prefix}Unknown option: {NAME}")));
             // A command that starts nothing is refused without blaming a startup.
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["gateway", "import-profile", NAME, "--exact", "--nocapture"])
-                .env("MERCURY_LANGUAGE", locale)
-                .env("MERCURY_DATA_DIR", profile.path().join("data")).env("HERMES_HOME", profile.path().join("home")).output().unwrap();
-            assert_eq!(child.status.code(), Some(1), "a refused command ends the process");
-            let stderr = String::from_utf8_lossy(&child.stderr);
+            let stderr = refusal(&["import-profile"]);
             assert!(stderr.lines().any(|line| line == "Choose preview or apply. Use --help"), "{stderr}");
             assert!(!stderr.contains(prefix), "{stderr}");
         }
