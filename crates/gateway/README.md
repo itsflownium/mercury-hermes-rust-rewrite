@@ -258,11 +258,13 @@ and a new review file. The [library's conversion limits](../library/README.md#pr
 still apply. Preview fingerprints database contents, routine definitions and skill
 files as well as the library's attachment and profile-text digests.
 
-Success exits 0. Invalid arguments, stale reviews and import failures exit nonzero.
+Success exits 0, even when items are still pending. Invalid arguments, stale reviews
+and import failures exit 1 with a plain-text error on stderr, including with `--json`.
 An apply failure may leave completed chats and projects in the destination; inspect
 the error, fix the destination problem and retry the **same** apply command. Keep
 the source snapshot in the same folder. Existing chats, their edits and copied
-attachments are reused. If you change the source to fix a problem, preview again.
+attachments are reused. If you change the source to fix a problem, preview again
+into a new review file; preview never overwrites one.
 A successful apply prints project and conversation counts, skill reviews, paused
 routines and pending actions; `--json` includes native chat IDs and per-chat
 warnings and skill review IDs. Skills stay in review, routines stay paused and accounts require normal

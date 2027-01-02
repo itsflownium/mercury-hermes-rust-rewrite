@@ -54,8 +54,16 @@ for supported projects, attachments, persona, memory, preferences, skills and
 routines. Keep Hermes closed, preview into a new review file, and inspect its
 source, destination, item dispositions and workspace mappings. Apply with that
 file's review ID and the same explicit destination. Preview again when the source
-or a mapping changes. The desktop's **Import sessions** button continues to copy
-history only.
+or a mapping changes.
+
+```sh
+mercury gateway import-profile preview --source "/path/to/hermes-profile" --data-dir "/path/to/mercury-profile" --plan "/path/to/review.json"
+mercury gateway import-profile apply --plan "/path/to/review.json" --data-dir "/path/to/mercury-profile" --review REVIEW_ID
+```
+
+For a missing project folder, add `--workspace "/old/folder" "/existing/folder"` to
+the preview. Both commands exit 0 on success. A refused or failed command exits 1
+and prints the reason. Check the pending items after a successful import too.
 
 Imported skills need review, routines stay paused and messaging connections and
 provider accounts need normal review and sign-in. Retry the same unchanged plan

@@ -14,7 +14,7 @@ mod transport;
 use crate::{SessionGrant, Shared, client::GatewayClient};
 use anyhow::{Context, Result, bail, ensure};
 pub use cli::operator_error_json;
-pub use cli::{dispatch_role, serve};
+pub use cli::{dispatch_role, serve, starts_gateway};
 pub(super) use holder::{address_holder, bind_error};
 use mercury_engine::Config;
 use serde_json::{Value, json};

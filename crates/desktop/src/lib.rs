@@ -276,7 +276,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|runtime| runtime.block_on(mercury_gateway::owner::serve(std::env::args().skip(2))));
         if let Err(error) = result {
             if !mercury_gateway::owner::report_operator_error(&error) {
-                let failure = mercury_engine::language::Language::detect().select("Gateway startup failed: ", "网关启动失败：", "閘道啟動失敗：");
+                let failure = local_gateway::failure_prefix(std::env::args().nth(2).as_deref());
                 eprintln!("{failure}{error:#}");
             }
             std::process::exit(1);
@@ -3034,11 +3034,18 @@ mod tests {
         if std::env::args().nth(1).as_deref() == Some("gateway") { let _ = run(); return; }
         let profile = tempfile::tempdir().unwrap();
         for (locale, prefix) in [("en", "Gateway startup failed: "), ("zh-CN", "网关启动失败："), ("zh-Hant", "閘道啟動失敗：")] {
-            let child = std::process::Command::new(std::env::current_exe().unwrap()).args(["gateway", NAME, "--exact", "--nocapture"])
-                .env("MERCURY_LANGUAGE", locale)
-                .env("MERCURY_DATA_DIR", profile.path().join("data")).env("HERMES_HOME", profile.path().join("home")).output().unwrap();
-            assert_eq!(child.status.code(), Some(1), "the gateway's refusal ends the process");
-            assert!(String::from_utf8_lossy(&child.stderr).contains(&format!("{prefix}Unknown option: {NAME}")));
+            let refusal = |command: &[&str]| {
+                let child = std::process::Command::new(std::env::current_exe().unwrap())
+                    .arg("gateway").args(command).args([NAME, "--exact", "--nocapture"]).env("MERCURY_LANGUAGE", locale)
+                    .env("MERCURY_DATA_DIR", profile.path().join("data")).env("HERMES_HOME", profile.path().join("home")).output().unwrap();
+                assert_eq!(child.status.code(), Some(1), "the gateway's refusal ends the process");
+                String::from_utf8_lossy(&child.stderr).into_owned()
+            };
+            assert!(refusal(&[]).contains(&format!("{prefix}Unknown option: {NAME}")));
+            // A command that starts nothing is refused without blaming a startup.
+            let stderr = refusal(&["import-profile"]);
+            assert!(stderr.lines().any(|line| line == "Choose preview or apply. Use --help"), "{stderr}");
+            assert!(!stderr.contains(prefix), "{stderr}");
         }
     }
     #[cfg(target_os = "linux")]
