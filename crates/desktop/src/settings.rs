@@ -933,8 +933,8 @@ pub(super) fn about(app:&Mercury)->Element<'_,Message>{
     let mut buttons=row![].spacing(8);
     if state.update.is_some() {buttons=buttons.push(button(text(tr("Update now")).size(12)).padding([5,10]).on_press_maybe((!state.busy).then(||act(super::updates::Action::UpdateNow))));}
     buttons=buttons.push(button(text(if state.busy {tr("Working…")} else {tr("Check for updates")}).size(12)).padding([5,10]).style(ui::quiet_button).on_press_maybe((!state.busy).then(||act(super::updates::Action::Check))))
-        .push(button(text(tr("Release notes")).size(12)).padding([5,10]).style(ui::quiet_button).on_press(Message::Link(super::updates::RELEASES.into())))
-        .push(button(text(tr("Report a problem")).size(12)).padding([5,10]).style(ui::quiet_button).on_press(Message::Link(problem_report(&version))));
+        .push(button(text(tr("Release notes")).size(12)).padding([5,10]).style(ui::quiet_button).on_press(Message::Link(super::updates::RELEASES.into())));
+    buttons=buttons.push(button(text(tr("Report a problem")).size(12)).padding([5,10]).style(ui::quiet_button).on_press(Message::Link(problem_report(&version))));
     let updates=card(column![
         row![text(state.note.clone().unwrap_or_else(||tr("Check GitHub for a newer Mercury release.").into())).size(13).width(Fill),buttons].spacing(12).align_y(Alignment::Center),
         iced::widget::checkbox(state.at_startup).label(tr("Check when Mercury starts")).on_toggle(move|on|act(super::updates::Action::AtStartup(on))).size(14).text_size(12),
