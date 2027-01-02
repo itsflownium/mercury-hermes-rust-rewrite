@@ -39,10 +39,10 @@ impl ReplyHold {
         self.steered
     }
 
-    /// A streamed chunk: returns the text to publish now, or `None` while it is held.
-    pub(super) fn chunk(&mut self, text: &str) -> Option<String> {
+    /// A streamed chunk: borrows the text to publish now, or returns `None` while held.
+    pub(super) fn chunk<'a>(&mut self, text: &'a str) -> Option<&'a str> {
         if !self.holding() {
-            return Some(text.to_owned());
+            return Some(text);
         }
         self.text.push_str(text);
         None
@@ -105,7 +105,7 @@ mod tests {
     fn an_interactive_turn_streams_every_chunk() {
         let mut hold = ReplyHold::for_turn(false);
         for chunk in ["A streamed ", "reply."] {
-            assert_eq!(hold.chunk(chunk).as_deref(), Some(chunk));
+            assert_eq!(hold.chunk(chunk), Some(chunk));
         }
         assert!(!hold.holding());
     }
@@ -148,7 +148,7 @@ mod tests {
     fn a_steer_publishes_a_held_answer_once_and_releases_the_rest() {
         let mut hold = held(&["A streamed ", "reply."]);
         assert_eq!(hold.boundary().as_deref(), Some("A streamed reply."));
-        assert_eq!(hold.chunk("Next human reply.").as_deref(), Some("Next human reply."));
+        assert_eq!(hold.chunk("Next human reply."), Some("Next human reply."));
         assert_eq!(hold.finish(), None, "the released text is not sent twice");
     }
 
@@ -159,7 +159,7 @@ mod tests {
         assert_eq!(hold.boundary(), None);
         assert!(hold.steered(), "the rest of the turn is interactive");
         // A human asking for the literal marker gets it.
-        assert_eq!(hold.chunk("[SILENT]").as_deref(), Some("[SILENT]"));
+        assert_eq!(hold.chunk("[SILENT]"), Some("[SILENT]"));
     }
 
     #[test]
@@ -182,6 +182,23 @@ mod tests {
         let mut hold = held(&["First fragment."]);
         hold.reconcile("First fragment. Second fragment.");
         assert_eq!(hold.finish().as_deref(), Some("First fragment. Second fragment."));
+    }
+
+    #[test]
+    fn released_chunks_borrow_the_input_without_copying_large_text() {
+        let text = "A streamed 🦀 reply. ".repeat(32_768);
+        for eligible in [false, true] {
+            let mut hold = ReplyHold::for_turn(eligible);
+            if eligible {
+                assert_eq!(hold.chunk("[SILENT]"), None);
+                assert_eq!(hold.boundary(), None);
+            }
+            let published = hold.chunk(&text).expect("interactive text is published");
+            assert_eq!(published, text);
+            assert_eq!(published.as_ptr(), text.as_ptr(), "the chunk is borrowed");
+            assert!(hold.text.is_empty(), "published text is not retained");
+            assert_eq!(hold.finish(), None);
+        }
     }
 
     #[test]
