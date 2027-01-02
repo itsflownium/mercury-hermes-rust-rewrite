@@ -39,8 +39,10 @@ async fn capabilities(
 
 fn with_busy_controls(mut value: Value) -> Value {
     value["run_queue"] = json!(true);
-    for name in ["run_if_busy", "run_cancel", "run_steer"] {
-        value["features"][name] = json!(false);
+    // `run_if_busy` stays false because its steer choice is not supported.
+    value["run_if_busy_choices"] = json!(["queue", "interrupt"]);
+    for (name, supported) in [("run_if_busy", false), ("run_cancel", true), ("run_steer", true)] {
+        value["features"][name] = json!(supported);
     }
     value
 }
@@ -87,13 +89,13 @@ mod tests {
         assert_eq!(value["run_queue"], true);
         assert_eq!(
             value["features"],
-            json!({"run_if_busy":false,"run_cancel":false,
-            "run_steer":false,"run_unknown_resolution":false,"other_feature":true})
+            json!({"run_if_busy":false,"run_cancel":true,
+            "run_steer":true,"run_unknown_resolution":false,"other_feature":true})
         );
         let fresh = with_busy_controls(json!({"runs":true}));
         assert_eq!(
             fresh["features"],
-            json!({"run_if_busy":false,"run_cancel":false,"run_steer":false})
+            json!({"run_if_busy":false,"run_cancel":true,"run_steer":true})
         );
     }
 }

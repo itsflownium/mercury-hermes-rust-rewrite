@@ -3586,6 +3586,12 @@ impl Shared {
                 .cloned()
                 .ok_or_else(|| RpcError::new(4004, "not_found", "Admission is not retained"))?;
             receipt.check_controller(peer)?;
+            // Checked under the turn lock, so a run that starts first is never stopped by this.
+            if params["queued_only"] == true && !matches!(receipt.status.as_str(), "queued" | "parked") {
+                return Err(RpcError::new(
+                    4001, "run_not_cancellable", "This run already started or ended. Use stop to end a running one",
+                ));
+            }
             if receipt.status == "terminal" {
                 return Ok(receipt.value(&self.profile_id, &id, self.authority_epoch, false));
             }
