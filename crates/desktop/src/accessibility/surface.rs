@@ -94,6 +94,7 @@ pub(crate) struct Read {
     dialog: bool,
     anonymous: usize,
     preceding_label: Option<InputLabel>,
+    button: Option<String>,
     used: std::collections::HashSet<NodeId>,
     nodes: Vec<(NodeId, Node)>,
     focus: NodeId,
@@ -125,6 +126,7 @@ impl Read {
             dialog: false,
             anonymous: 0,
             preceding_label: None,
+            button: None,
             used: Default::default(),
             nodes: Vec::new(),
             focus: ROOT,
@@ -226,6 +228,10 @@ impl Operation for Read {
     fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
         if let Some(block) = state.downcast_ref::<Block>() {
             self.block = Some(*block);
+            return;
+        }
+        if let Some(label) = state.downcast_ref::<crate::focus_order::button::Label>() {
+            self.button = Some(label.0.clone());
             return;
         }
         if !self.view.main || self.fields.is_some() || !super::native::connected(self.connection) {
@@ -353,6 +359,7 @@ impl Operation for Read {
             return;
         }
         let preceding = self.preceding_label.take();
+        let button = self.button.take();
         // Count even the clipped and unfocused neighbours. Adjacent anonymous
         // controls can share a label, but Tab must still change their identity.
         if id.is_none() {
@@ -404,11 +411,15 @@ impl Operation for Read {
             // Clipped text never becomes a candidate in text().
             let label = preceding.and_then(|source| self.input_label(source, key));
             if focused {
-                // Unknown inputs never expose their value.
-                let mut node = Node::new(Role::TextInput);
-                node.set_read_only();
-                if let Some(label) = label {
-                    node.push_labelled_by(label);
+                let mut node = Node::new(if button.is_some() { Role::Button } else { Role::TextInput });
+                if let Some(name) = button {
+                    node.set_label(name);
+                } else {
+                    // Unknown inputs never expose their value.
+                    node.set_read_only();
+                    if let Some(label) = label {
+                        node.push_labelled_by(label);
+                    }
                 }
                 if let Some(bounds) = bounds {
                     node.set_bounds(self.rect(bounds));

@@ -2,6 +2,7 @@
 //! Merely opening this panel never discovers or reads a database.
 use crate::i18n::tr;
 use crate::appearance::text;
+use crate::focus_order::button::{pressable, styled};
 use mercury_library::{
     BatchImportReport, UpstreamHistory, UpstreamSession, ImportReport, Library, Project, SessionSummary,
 };
@@ -274,17 +275,15 @@ impl ImportPanel {
             .map(|project| crate::tr_format!("Destination workspace: {}", "目标工作区：{}", "目標工作區：{}", project.name))
             .unwrap_or_else(|| tr("Destination: chats without a workspace").into());
         let mut source_actions =
-            row![button(tr("Read history")).on_press_maybe((!busy).then_some(Message::Load)),]
+            row![pressable(tr("Read history"), (!busy).then_some(Message::Load)),]
                 .spacing(10);
         {
             source_actions = source_actions
-                .push(button(tr("Choose file…")).on_press_maybe((!busy).then_some(Message::Browse)));
+                .push(pressable(tr("Choose file…"), (!busy).then_some(Message::Browse)));
         }
         if self.source.is_some() {
             source_actions = source_actions.push(
-                button(tr("Clear source"))
-                    .style(button::text)
-                    .on_press_maybe((!busy).then_some(Message::Clear)),
+                styled(tr("Clear source"), (!busy).then_some(Message::Clear), button::text),
             );
         }
         let source_card = column![
@@ -298,8 +297,7 @@ impl ImportPanel {
         ].spacing(12);
         let mut content = column![
             text(tr("Import sessions")).size(14).font(semibold()),
-            button(tr("Bring a whole profile…"))
-                .on_press_maybe(can_import.then_some(Message::WholeProfile)),
+            pressable(tr("Bring a whole profile…"), can_import.then_some(Message::WholeProfile)),
             text(tr("Review projects, files and account actions, or copy only the sessions below."))
                 .size(12).style(muted),
             text(tr("Copy selected sessions into this library."))
@@ -360,8 +358,7 @@ impl ImportPanel {
                     .style(muted),
             );
             result = result.push(
-                button(tr("Open imported chat"))
-                    .on_press_maybe(can_import.then_some(Message::OpenImported)),
+                pressable(tr("Open imported chat"), can_import.then_some(Message::OpenImported)),
             );
             content = content.push(container(result).padding([10, 0]).width(Length::Fill));
         }
@@ -426,9 +423,7 @@ impl ImportPanel {
                     container(
                         row![
                             metadata,
-                            button(label).on_press_maybe(
-                                can_import.then(|| Message::Import(Selection::Single(session.id.clone())))
-                            ),
+                            pressable(label, can_import.then(|| Message::Import(Selection::Single(session.id.clone())))),
                         ]
                         .spacing(16)
                         .align_y(iced::Alignment::Center),
@@ -458,7 +453,7 @@ impl ImportPanel {
         let label = if self.query.trim().is_empty() { tr("Import all") } else { tr("Import matching") };
         row![
             text(tr("Sessions")).size(14).font(semibold()).width(Length::Fill),
-            button(label).on_press_maybe(enabled.then_some(Message::Import(Selection::Matching))),
+            pressable(label, enabled.then_some(Message::Import(Selection::Matching))),
         ].align_y(iced::Alignment::Center).into()
     }
 }

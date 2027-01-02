@@ -1,12 +1,13 @@
 use super::{Action, PAGE_SIZE, PATH_INPUT, Panel};
 use crate::{
     appearance::text,
+    focus_order::button::pressable,
     i18n::tr,
     imports::{Message, muted, semibold},
 };
 use iced::{
     Element, Length,
-    widget::{Column, button, column, container, row, scrollable, text_input},
+    widget::{Column, column, container, row, scrollable, text_input},
 };
 use mercury_library::{Disposition, PreviewItem, ProfileImportReport, ProfileReview};
 
@@ -17,7 +18,7 @@ impl Panel {
         let mut content = column![
             row![
                 text(tr("Bring a whole profile")).size(16).font(semibold()).width(Length::Fill),
-                button(tr("Back to history only")).on_press_maybe(idle.then_some(Message::Clear))
+                pressable(tr("Back to history only"), idle.then_some(Message::Clear))
             ].spacing(10),
             text(tr("Review before copying. Skills need approval, routines stay paused and accounts stay inactive.")).size(13),
             crate::wayland::ime_input(text_input("/path/to/profile", &self.source)
@@ -25,8 +26,8 @@ impl Panel {
                 .on_input_maybe(idle.then_some(|path| Message::Profile(Action::Source(path))))
                 .on_submit_maybe(active.then_some(Message::Profile(Action::Review)))),
             row![
-                button(tr("Choose profile…")).on_press_maybe(active.then_some(Message::Profile(Action::Choose(None)))),
-                button(tr("Review profile")).on_press_maybe((active && !self.source.trim().is_empty()).then_some(Message::Profile(Action::Review))),
+                pressable(tr("Choose profile…"), active.then_some(Message::Profile(Action::Choose(None)))),
+                pressable(tr("Review profile"), (active && !self.source.trim().is_empty()).then_some(Message::Profile(Action::Review))),
             ].spacing(8),
         ].spacing(12);
         for (old, new) in &self.choices {
@@ -35,9 +36,7 @@ impl Panel {
                     text(format!("{} → {}", old.display(), new.display()))
                         .size(13)
                         .width(Length::Fill),
-                    button(tr("Remove mapping")).on_press_maybe(
-                        active.then(|| Message::Profile(Action::Remove(old.clone())))
-                    )
+                    pressable(tr("Remove mapping"), active.then(|| Message::Profile(Action::Remove(old.clone()))))
                 ]
                 .spacing(8),
             );
@@ -78,8 +77,8 @@ impl Panel {
             };
             page = page.push(
                 row![
-                    button(label).on_press_maybe(active.then_some(Message::Profile(Action::Apply))),
-                    button(tr("Cancel")).on_press_maybe(idle.then_some(Message::Clear)),
+                    pressable(label, active.then_some(Message::Profile(Action::Apply))),
+                    pressable(tr("Cancel"), idle.then_some(Message::Clear)),
                 ]
                 .spacing(8),
             );
@@ -121,9 +120,7 @@ impl Panel {
                 let path = review.replacements().get(old).unwrap_or(old);
                 rows = rows.push(text(path.display().to_string()).size(12));
                 if review.missing().contains(old) {
-                    rows = rows.push(button(tr("Choose a replacement workspace")).on_press_maybe(
-                        active.then(|| Message::Profile(Action::Choose(Some(old.clone())))),
-                    ));
+                    rows = rows.push(pressable(tr("Choose a replacement workspace"), active.then(|| Message::Profile(Action::Choose(Some(old.clone()))))));
                 }
             }
         }
@@ -171,9 +168,7 @@ impl Panel {
                         for warning in &chat.warnings {
                             row = row.push(text(warning).size(12).style(muted));
                         }
-                        row.push(button(tr("Open imported chat")).on_press_maybe(
-                            active.then_some(Message::Profile(Action::Open(index))),
-                        ))
+                        row.push(pressable(tr("Open imported chat"), active.then_some(Message::Profile(Action::Open(index)))))
                     }),
             );
         for item in details.skip(self.page * PAGE_SIZE).take(PAGE_SIZE) {
@@ -188,13 +183,9 @@ impl Panel {
             return column![].into();
         }
         row![
-            button(tr("Previous")).on_press_maybe(
-                (self.page > 0).then(|| Message::Profile(Action::Page(self.page - 1)))
-            ),
+            pressable(tr("Previous"), (self.page > 0).then(|| Message::Profile(Action::Page(self.page - 1)))),
             text(format!("{} / {pages}", self.page + 1)).size(12),
-            button(tr("Next")).on_press_maybe(
-                (self.page + 1 < pages).then(|| Message::Profile(Action::Page(self.page + 1)))
-            ),
+            pressable(tr("Next"), (self.page + 1 < pages).then(|| Message::Profile(Action::Page(self.page + 1)))),
         ]
         .spacing(8)
         .into()
