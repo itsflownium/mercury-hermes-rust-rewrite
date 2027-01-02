@@ -395,6 +395,25 @@ fn only_trustedrouter_requests_name_the_app() {
     }
 }
 
+#[test]
+fn aimlapi_catalog_asks_for_chat_models_with_the_key_only_on_its_host() {
+    let provider = Provider::new(Config { api_key: "aimlapi-fixture-key".into(), ..config(AIMLAPI) }).unwrap();
+    let mut requests = provider.catalog_requests().unwrap();
+    assert_eq!(requests.len(), 1);
+    let request = requests.remove(0).build().unwrap();
+    assert_eq!(request.url().as_str(), "https://api.aimlapi.com/v1/models?type=openai%2Fchat-completions");
+    assert_eq!(request.headers()["authorization"], "Bearer aimlapi-fixture-key");
+
+    for base in ["https://api.aimlapi.com.evil.example/v1", "https://evil.example/api.aimlapi.com/v1"] {
+        let provider = Provider::new(Config { api_key: "other-fixture-key".into(), ..config(base) }).unwrap();
+        let request = provider.catalog_requests().unwrap().remove(0).build().unwrap();
+        assert_eq!(request.url().query(), None, "{base}");
+    }
+
+    let missing = Provider::new(Config { api_key: String::new(), ..config(AIMLAPI) });
+    assert!(missing.err().unwrap().to_string().contains("Enter your provider API key"));
+}
+
 #[tokio::test]
 async fn structured_completion_uses_the_native_provider_request() {
     let router = Router::new()
@@ -498,6 +517,11 @@ fn endpoint_detection_preserves_explicit_paths_and_supports_ipv6_loopback() {
             "https://api.trustedrouter.com/v1/chat/completions",
         ),
         (
+            AIMLAPI,
+            Protocol::OpenAi,
+            "https://api.aimlapi.com/v1/chat/completions",
+        ),
+        (
             "https://api.anthropic.com",
             Protocol::Anthropic,
             "https://api.anthropic.com/v1/messages",
@@ -565,6 +589,11 @@ fn credential_fallback_is_limited_to_exact_official_origins_and_paths() {
         official_key_env("https://api.trustedrouter.com/v1/chat/completions"),
         Some("TRUSTEDROUTER_API_KEY")
     );
+    assert_eq!(official_key_env(AIMLAPI), Some("AIMLAPI_API_KEY"));
+    assert_eq!(
+        official_key_env("https://api.aimlapi.com/v1/chat/completions"),
+        Some("AIMLAPI_API_KEY")
+    );
     assert_eq!(official_key_env(OPENCODE_GO), Some("OPENCODE_GO_API_KEY"));
     assert_eq!(official_key_env("https://opencode.ai/zen/go/v1/"), Some("OPENCODE_GO_API_KEY"));
     for base in [
@@ -578,6 +607,9 @@ fn credential_fallback_is_limited_to_exact_official_origins_and_paths() {
         "https://generativelanguage.googleapis.com/v1beta/models",
         "https://api.trustedrouter.com/custom",
         "https://api.trustedrouter.com.evil.example/v1",
+        "https://api.aimlapi.com/custom",
+        "https://api.aimlapi.com.evil.example/v1",
+        "http://api.aimlapi.com/v1",
         crate::portal::INFERENCE,
     ] {
         assert_eq!(official_key_env(base), None);

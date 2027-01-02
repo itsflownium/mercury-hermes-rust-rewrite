@@ -80,8 +80,9 @@ impl Model {
             .any(|name| name == parameter)
     }
 
+    /// AI/ML API names its chat rows by their route, `openai/chat-completions`.
     pub fn is_chat(&self) -> bool {
-        self.model_type.as_deref().is_none_or(|kind| kind == "chat")
+        self.model_type.as_deref().is_none_or(|kind| matches!(kind, "chat" | "openai/chat-completions"))
     }
 
     pub fn reasoning_field(&self, protocol: &str) -> Option<&str> {
@@ -1505,6 +1506,17 @@ mod opencode_go_catalog_tests {
         assert_eq!((go.training, go.zdr, go.limited_regions), (Some(false), Some(true), Some(false)));
         let decision = models.iter().find(|model| model.id == "jev-1.14").unwrap();
         assert!(!decision.is_chat());
+    }
+
+    #[test]
+    fn aimlapi_route_types_mark_only_chat_completions_rows_as_chat() {
+        let entries = json!([
+            {"id": "openai/gpt-4.1-mini", "type": "openai/chat-completions"},
+            {"id": "flux/schnell", "type": "openai/image-generations"},
+        ]);
+        let models = catalog_entries(entries.as_array().unwrap(), &|_, _| None, true).unwrap();
+        let chat: Vec<_> = models.iter().filter(|model| model.is_chat()).map(|model| model.id.as_str()).collect();
+        assert_eq!(chat, ["openai/gpt-4.1-mini"]);
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub const GOOGLE_AI_STUDIO: &str = "https://generativelanguage.googleapis.com/v1
 pub const MARTLLM: &str = "https://api.martllm.com/v1";
 pub const HARYAI: &str = "https://api.haryai.com/v1";
 pub const TRUSTEDROUTER: &str = "https://api.trustedrouter.com/v1";
+pub const AIMLAPI: &str = "https://api.aimlapi.com/v1";
 pub const CLIPROXYAPI: &str = "http://127.0.0.1:8317/v1";
 pub const OPENCODE_GO: &str = "https://opencode.ai/inference/go";
 pub const COMMANDCODE: &str = "https://api.commandcode.ai/provider/v1";
@@ -247,6 +248,7 @@ impl Config {
                     | "api.martllm.com"
                     | "api.haryai.com"
                     | "api.trustedrouter.com"
+                    | "api.aimlapi.com"
             )
         ) {
             ensure!(
@@ -530,6 +532,10 @@ fn is_trustedrouter(url: &Url) -> bool {
     url.host_str() == Some("api.trustedrouter.com")
 }
 
+fn is_aimlapi(url: &Url) -> bool {
+    url.host_str() == Some("api.aimlapi.com")
+}
+
 fn is_loopback(url: &Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;
@@ -563,6 +569,7 @@ fn official_key_env(base_url: &str) -> Option<&'static str> {
         ("api.martllm.com", "/v1" | "/v1/chat/completions") => Some("MARTLLM_API_KEY"),
         ("api.haryai.com", "/v1" | "/v1/chat/completions") => Some("HARYAI_API_KEY"),
         ("api.trustedrouter.com", "/v1" | "/v1/chat/completions") => Some("TRUSTEDROUTER_API_KEY"),
+        ("api.aimlapi.com", "/v1" | "/v1/chat/completions") => Some("AIMLAPI_API_KEY"),
         ("opencode.ai", "/inference/go" | "/zen/go" | "/zen/go/v1") => Some("OPENCODE_GO_API_KEY"),
         ("api.commandcode.ai", "/provider/v1" | "/provider") => Some("COMMAND_CODE_API_KEY"),
         _ => None,
@@ -2615,6 +2622,10 @@ impl Provider {
             let public = is_trustedrouter(&endpoint);
             if public {
                 endpoint.query_pairs_mut().append_pair("output_modalities", "text");
+            }
+            // AI/ML API lists image, video and audio models too: ask for the chat models only.
+            if is_aimlapi(&endpoint) {
+                endpoint.query_pairs_mut().append_pair("type", "openai/chat-completions");
             }
             let request = self.client.get(endpoint.clone())
                 .header("accept", "application/json")
