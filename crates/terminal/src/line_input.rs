@@ -11,6 +11,7 @@ use crossterm::{
 };
 use futures_util::StreamExt;
 use std::{
+    borrow::Cow,
     io::{self, Write},
     sync::{Mutex, OnceLock},
 };
@@ -20,6 +21,8 @@ use unicode_width::UnicodeWidthStr;
 
 const LIMIT: usize = 128 * 1024;
 const HISTORY_LIMIT: usize = 500;
+const INLINE_NEWLINE: &str = "↵";
+const INLINE_TAB: &str = "    ";
 static DISPLAY: OnceLock<Mutex<Display>> = OnceLock::new();
 
 fn display() -> &'static Mutex<Display> {
@@ -818,7 +821,8 @@ impl Editor {
     fn viewport(&self, width: usize) -> (String, usize) {
         // Inserting a base before a combining mark can leave the cursor
         // inside a grapheme. Only walk the prefix, never past that cursor.
-        let left = visible(&self.text[..self.cursor]);
+        let (draft, expanded_cursor) = visible_draft(&self.text, self.cursor);
+        let left = &draft[..expanded_cursor];
         let mut start = left.len();
         let mut cursor = 0;
         for (index, part) in left.grapheme_indices(true).rev() {
@@ -829,7 +833,6 @@ impl Editor {
             cursor += cells;
             start = index;
         }
-        let draft = visible(&self.text);
         // If the first hidden cluster crosses the cursor, hide its marks too.
         if start == left.len() {
             start = draft
@@ -848,7 +851,36 @@ fn clean(text: &str) -> String {
 }
 
 fn visible(text: &str) -> String {
-    text.replace('\n', "↵").replace('\t', "    ")
+    text.replace('\n', INLINE_NEWLINE).replace('\t', INLINE_TAB)
+}
+
+fn visible_draft(text: &str, cursor: usize) -> (Cow<'_, str>, usize) {
+    let bytes = text.as_bytes();
+    if !bytes.contains(&b'\n') && !bytes.contains(&b'\t') {
+        return (Cow::Borrowed(text), cursor);
+    }
+    let (left, right) = text.split_at(cursor);
+    let mut draft = String::with_capacity(text.len());
+    append_visible(&mut draft, left);
+    let cursor = draft.len();
+    append_visible(&mut draft, right);
+    (Cow::Owned(draft), cursor)
+}
+
+fn append_visible(draft: &mut String, text: &str) {
+    for line in text.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        let mut start = 0;
+        for (index, _) in body.match_indices('\t') {
+            draft.push_str(&body[start..index]);
+            draft.push_str(INLINE_TAB);
+            start = index + 1;
+        }
+        draft.push_str(&body[start..]);
+        if body.len() < line.len() {
+            draft.push_str(INLINE_NEWLINE);
+        }
+    }
 }
 
 /// Commit complete rows to scrollback. Keep only the unfinished tail in
@@ -1159,6 +1191,24 @@ mod tests {
         let (text, cursor) = editor.viewport(5);
         assert!(UnicodeWidthStr::width(text.as_str()) <= 5);
         assert!(cursor <= 5);
+    }
+
+    #[test]
+    fn inline_viewport_maps_tabs_and_newlines_before_the_cursor() {
+        let mut editor = Editor {
+            text: "a\t界\nb".into(),
+            cursor: 2,
+            ..Default::default()
+        };
+        assert_eq!(editor.viewport(3), ("   ".into(), 3));
+        editor.cursor += '界'.len_utf8();
+        assert_eq!(editor.viewport(4), ("  界".into(), 4));
+        editor.cursor = editor.text.len();
+        assert_eq!(editor.viewport(4), ("界↵b".into(), 4));
+
+        editor.replace("a\t\u{301}x".into());
+        editor.cursor = 2;
+        assert_eq!(editor.viewport(1), (" \u{301}".into(), 1));
     }
 
     #[test]
