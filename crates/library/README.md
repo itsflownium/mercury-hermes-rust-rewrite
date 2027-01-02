@@ -515,6 +515,10 @@ The manifest keeps the authored `name`, `version`, `description`, `author`, `lic
 
 ## Run the tests
 
+The session directory tests cover missing paths, regular files, restored
+directories and Unix symbolic links. Each check reads the entry type once
+without following a link or caching the result for the next access.
+
 Run `cargo test --locked -p mercury-library` from the repository root. The
 [contributor guide](../../CONTRIBUTING.md#run-your-first-test) walks through a
 single test. The import tests use synthetic SQLite databases and check that

@@ -1040,17 +1040,11 @@ impl Library {
         let directory = self.root.join("sessions").join(id);
         #[cfg(test)]
         storage_probe::DIRECTORY_CHECKS.with(|checks| checks.set(checks.get() + 1));
-        ensure!(
-            !fs::symlink_metadata(&directory)
-                .context("The conversation directory is missing")?
-                .file_type()
-                .is_symlink(),
-            "The conversation directory must not be a symbolic link"
-        );
-        ensure!(
-            directory.is_dir(),
-            "The conversation path is not a directory"
-        );
+        let kind = fs::symlink_metadata(&directory)
+            .context("The conversation directory is missing")?
+            .file_type();
+        ensure!(!kind.is_symlink(), "The conversation directory must not be a symbolic link");
+        ensure!(kind.is_dir(), "The conversation path is not a directory");
         Ok(directory)
     }
 
