@@ -75,7 +75,9 @@ impl Interpreter {
             } else {
                 option
             };
-            if self.exec.iter().any(|flag| flag == option) {
+            if self.exec.iter().any(|flag| flag == option)
+                || (powershell && super::stock::is_powershell_encoded_switch(token))
+            {
                 return true;
             }
             let has_attached_argument = self.argument.iter().any(|flag| {
