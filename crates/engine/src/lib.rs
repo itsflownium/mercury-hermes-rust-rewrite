@@ -41,6 +41,7 @@ mod plugin_worker;
 mod plugin_hooks;
 pub mod connector;
 pub mod mcp_store;
+pub mod skill_blocklist;
 pub mod skill_catalog;
 mod skill_description;
 pub mod managed_skills;

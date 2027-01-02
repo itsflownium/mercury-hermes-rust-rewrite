@@ -400,6 +400,10 @@ fn apply_catalog(profile: &(impl ProfileTarget + ?Sized), fetched: Result<Fetche
 /// Refresh the catalog and move installed plugins to its pins. Only a complete cached copy
 /// can use a conditional request. Missing or older caches require a full download.
 pub async fn run(profile: impl ProfileTarget + Clone + Send + 'static) -> Result<Status> {
+    let target = profile.clone();
+    let root = tokio::task::spawn_blocking(move || anyhow::Ok(target.lock_for_write()?.root.to_owned())).await??;
+    // The harmful skill list follows the same schedule. Without a newer one, the saved list applies.
+    let _ = crate::skill_blocklist::refresh(&root).await;
     run_with_fetch(profile, async |etag| fetch(etag.as_deref()).await).await
 }
 
