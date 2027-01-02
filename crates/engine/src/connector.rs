@@ -53,7 +53,7 @@ fn read(root:&Path)->Result<Option<Endpoint>>{
     match fs::symlink_metadata(&path){
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),
         Err(e)=>Err(e.into()),
-        Ok(metadata)=>{ensure!(metadata.is_file()&&metadata.len()<=32768,"Invalid MCP configuration file");Ok(Some(serde_json::from_reader(fs::File::open(path)?)?))}
+        Ok(metadata)=>{ensure!(metadata.is_file()&&metadata.len()<=32768,"Invalid MCP configuration file");Ok(Some(crate::json_file::read(fs::File::open(path)?)?))}
     }
 }
 fn remove_legacy_endpoint(root: &Path) -> Result<()> {

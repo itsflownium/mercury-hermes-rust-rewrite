@@ -29,7 +29,7 @@ impl State{
     }
     fn refresh(&mut self,root:&Path){
         match std::fs::File::open(root.join("desktop-notifications.json")){
-            Ok(file)=>match serde_json::from_reader(file){Ok(p)=>self.prefs=p,Err(e)=>self.feedback=Some(Err(e.to_string()))},
+            Ok(file)=>match mercury_engine::json_file::read(file){Ok(p)=>self.prefs=p,Err(e)=>self.feedback=Some(Err(e.to_string()))},
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>self.prefs=Prefs::default(),
             Err(e)=>self.feedback=Some(Err(e.to_string())),
         }

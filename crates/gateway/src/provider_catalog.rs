@@ -122,7 +122,7 @@ pub(super) fn profile_model(home: &Path, provider: &Config) -> Selection {
     let file = home.join("default-cpa-model.json");
     let saved: Option<DefaultModel> = fs::File::open(file)
         .ok()
-        .and_then(|file| serde_json::from_reader(file.take(4096)).ok());
+        .and_then(|file| mercury_engine::json_file::read(file.take(4096)).ok());
     if let Some(saved) = saved {
         let config = match &saved.endpoint {
             Some(endpoint) => endpoint.load(home, provider).ok(),

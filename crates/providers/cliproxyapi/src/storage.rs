@@ -100,7 +100,7 @@ pub(super) fn read_index<T: DeserializeOwned>(path: &Path) -> Result<Index<T>> {
                 file.metadata()?.len() <= MAX_BYTES,
                 "Catalog storage is too large"
             );
-            Ok(serde_json::from_reader(file)?)
+            Ok(mercury_engine::json_file::read(file)?)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Index::new(),
         Err(error) => Err(error.into()),

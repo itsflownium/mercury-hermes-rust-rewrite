@@ -295,7 +295,7 @@ fn private_json<T: serde::de::DeserializeOwned>(path: &Path, max: u64) -> Result
         }
     }
     let file = File::open(path).map_err(|error| error.to_string())?;
-    serde_json::from_reader(file.take(max + 1))
+    mercury_engine::json_file::read(file.take(max + 1))
         .map_err(|_| "Could not read native Telegram storage".to_owned())
 }
 fn atomic_json(path: &Path, value: &impl Serialize) -> Result<(), String> {

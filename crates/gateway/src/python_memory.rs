@@ -1009,7 +1009,7 @@ impl Shared {
 
     fn read_python_fence(&self, id: &str) -> Result<Option<TerminalFence>> {
         match File::open(self.python_fence_path(id)?) {
-            Ok(file) => Ok(Some(serde_json::from_reader(file)?)),
+            Ok(file) => Ok(Some(mercury_engine::json_file::read(file)?)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error.into()),
         }

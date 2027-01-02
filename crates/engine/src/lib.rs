@@ -11,6 +11,7 @@ pub mod environment;
 pub mod language;
 pub mod text;
 pub mod herdr;
+pub mod json_file;
 mod history;
 pub mod native_root;
 pub mod history_search;
