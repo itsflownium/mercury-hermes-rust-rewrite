@@ -1350,6 +1350,8 @@ For long chats, `session.transcript` and `GET /api/sessions/{id}/messages` turn 
 
 The messaging store creates missing tables and indexes and clears enrollment leases from the prior process in one transaction. If startup fails during cleanup, SQLite rolls back the schema changes too. Reopening retries the entire operation with the existing durability settings.
 
+Interactive reply chunks, including chunks after a human steer, are borrowed by the silence hold until the caller serializes them. The hold retains only withheld automation text. Run `cargo test --locked -p mercury-gateway-core --lib reply_hold::tests` to check split silence markers, authoritative snapshots, tool boundaries, steering and single delivery. The `released_chunks_borrow_the_input_without_copying_large_text` regression also checks that large interactive chunks reuse the caller's text rather than allocate another copy.
+
 Run the paging and statistics checks with the following commands.
 
 ```sh
