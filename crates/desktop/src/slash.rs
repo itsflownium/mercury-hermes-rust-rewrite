@@ -5,6 +5,7 @@
 use crate::i18n::tr;
 use super::{Mercury, Message, Screen, models, reasoning, settings, ui};
 use crate::appearance::text;
+use mercury_engine::text::completion_key;
 use iced::{Alignment, Element, Fill, Task, widget::{Space, button, column, container, row, scrollable, text_editor}};
 use std::sync::Arc;
 
@@ -223,9 +224,9 @@ fn reference_items(app: &Mercury, line: &str) -> Option<Vec<Item>> {
     let mut entries: Vec<(String, bool)> = std::fs::read_dir(&dir).ok()?.flatten().filter_map(|e| {
         let name = e.file_name().to_string_lossy().into_owned();
         let is_dir = e.file_type().ok()?.is_dir();
-        (!name.starts_with('.') && name.to_lowercase().starts_with(&name_part.to_lowercase()) && (is_dir || kind == "file")).then_some((name, is_dir))
+        (!name.starts_with('.') && completion_key(&name).starts_with(&completion_key(name_part)) && (is_dir || kind == "file")).then_some((name, is_dir))
     }).collect();
-    entries.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+    entries.sort_by(|a, b| b.1.cmp(&a.1).then(completion_key(&a.0).cmp(&completion_key(&b.0))));
     entries.truncate(30);
     Some(entries.into_iter().map(|(name, is_dir)| {
         let path = format!("{dir_part}{name}{}", if is_dir { "/" } else { "" });
