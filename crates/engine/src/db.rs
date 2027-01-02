@@ -401,14 +401,15 @@ pub(crate) fn write_document_in(change: &Transaction<'_>, name: &str, before: Op
     if before == Some(after) {
         return Ok(());
     }
-    let positioned = |document: &Document| {
-        let mut next = HashMap::<String, i64>::new();
+    // These maps live only for this write; borrow record text rather than copying every body.
+    fn positioned(document: &Document) -> HashMap<(&str, &str), (i64, &str)> {
+        let mut next = HashMap::<&str, i64>::new();
         document.records.iter().map(|(kind, id, body)| {
-            let position = next.entry(kind.clone()).or_default();
+            let position = next.entry(kind.as_str()).or_default();
             *position += 1;
-            ((kind.clone(), id.clone()), (*position, body.clone()))
-        }).collect::<HashMap<_, _>>()
-    };
+            ((kind.as_str(), id.as_str()), (*position, body.as_str()))
+        }).collect()
+    }
     let old = before.map(positioned).unwrap_or_default();
     let new = positioned(after);
     ensure!(new.len() == after.records.len(), "Duplicate record in {name}");
@@ -419,15 +420,15 @@ pub(crate) fn write_document_in(change: &Transaction<'_>, name: &str, before: Op
     )?;
     {
         let mut remove = change.prepare("DELETE FROM records WHERE document = ?1 AND kind = ?2 AND id = ?3")?;
-        for (kind, id) in old.keys().filter(|key| !new.contains_key(*key)) {
+        for &(kind, id) in old.keys().filter(|key| !new.contains_key(*key)) {
             remove.execute([name, kind, id])?;
         }
         let mut save = change.prepare(
             "INSERT INTO records (document, kind, id, position, body) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (document, kind, id) DO UPDATE SET position = excluded.position, body = excluded.body",
         )?;
-        for ((kind, id), (position, body)) in &new {
-            if old.get(&(kind.clone(), id.clone())) != Some(&(*position, body.clone())) {
+        for (&(kind, id), &(position, body)) in &new {
+            if old.get(&(kind, id)) != Some(&(position, body)) {
                 save.execute(params![name, kind, id, position, body])?;
             }
         }
@@ -584,6 +585,46 @@ mod tests {
         let twice = Document { body: "{}".into(), records: vec![row("a", "1", "x"), row("a", "1", "x")] };
         assert!(write_document(&mut db, "d", Some(&second), &twice).is_err());
         assert_eq!(read_document(&mut db, "d").unwrap(), Some(second));
+    }
+
+    #[test]
+    fn document_diffs_compare_text_and_positions_without_rewriting_unchanged_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let row = |kind: &str, id: &str, body: &str| (kind.to_owned(), id.to_owned(), body.to_owned());
+        let first = Document {
+            body: "old header".into(),
+            records: vec![row("a", "same", &"large".repeat(4096)), row("a", "second", ""), row("b", "same", "other kind")],
+        };
+        let mut db = open(dir.path()).unwrap();
+        write_document(&mut db, "d", None, &first).unwrap();
+
+        // Separately allocated strings must compare by value; a header edit writes no records.
+        let mut second = first.clone();
+        second.body = "new header".into();
+        let changes = db.total_changes();
+        write_document(&mut db, "d", Some(&first), &second).unwrap();
+        assert_eq!(db.total_changes() - changes, 1);
+
+        let mut third = second.clone();
+        third.records[1].2 = "changed".into();
+        let changes = db.total_changes();
+        write_document(&mut db, "d", Some(&second), &third).unwrap();
+        assert_eq!(db.total_changes() - changes, 2);
+        assert_eq!(read_document(&mut db, "d").unwrap(), Some(third.clone()));
+
+        // Only positions within each kind matter: moving kind b must not rewrite its row.
+        let fourth = Document {
+            body: third.body.clone(),
+            records: vec![third.records[2].clone(), third.records[1].clone(), third.records[0].clone()],
+        };
+        let changes = db.total_changes();
+        write_document(&mut db, "d", Some(&third), &fourth).unwrap();
+        assert_eq!(db.total_changes() - changes, 3);
+        let expected = Document {
+            body: fourth.body.clone(),
+            records: vec![fourth.records[1].clone(), fourth.records[2].clone(), fourth.records[0].clone()],
+        };
+        assert_eq!(read_document(&mut db, "d").unwrap(), Some(expected));
     }
 
     #[test]
