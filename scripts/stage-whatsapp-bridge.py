@@ -12,9 +12,9 @@ DEVELOPMENT_SUFFIXES = (
     ".d.ts", ".d.mts", ".d.cts", ".js.map", ".mjs.map", ".cjs.map",
     ".d.ts.map", ".d.mts.map", ".d.cts.map",
 )
-BRIDGE_ASSETS = ("bridge.mjs", "package.json", "package-lock.json")
+BRIDGE_ASSETS = ("bridge.mjs", "package.json", "bun.lock")
 REQUIRED_FILES = (
-    "bridge.mjs", "package.json", "package-lock.json",
+    "bridge.mjs", "package.json", "bun.lock",
     "node_modules/@whiskeysockets/baileys/lib/index.js",
     "node_modules/@whiskeysockets/baileys/WAProto/index.js",
     "node_modules/@whiskeysockets/baileys/WAProto/WAProto.proto",
@@ -28,6 +28,18 @@ assert.equal(typeof makeSocket, 'function');
 assert.ok(initAuthCreds().registrationId >= 0);
 const message = { conversation: 'Mercury packaging probe' };
 assert.equal(proto.Message.decode(proto.Message.encode(message).finish()).conversation, message.conversation);
+const raw = proto.WebMessageInfo.fromObject({
+  key: { remoteJid: '15550001111@s.whatsapp.net', id: 'PROBE', fromMe: false },
+  message, messageTimestamp: 1, status: proto.WebMessageInfo.Status.SERVER_ACK,
+});
+assert.equal(proto.WebMessageInfo.decode(proto.WebMessageInfo.encode(raw).finish()).key.id, 'PROBE');
+const { parseBuffer } = await import('music-metadata');
+const wave = Buffer.alloc(44 + 16000);
+wave.write('RIFF', 0); wave.writeUInt32LE(36 + 16000, 4); wave.write('WAVE', 8);
+wave.write('fmt ', 12); wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
+wave.writeUInt32LE(8000, 24); wave.writeUInt32LE(16000, 28); wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34);
+wave.write('data', 36); wave.writeUInt32LE(16000, 40);
+assert.ok(Math.abs((await parseBuffer(wave, undefined, { duration: true })).format.duration - 1) < 0.05);
 const { default: sharp } = await import('sharp');
 const image = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#123456' } })
   .png().toBuffer();
@@ -65,7 +77,7 @@ def validate_destination(destination: Path, source: Path) -> None:
     entries = list(destination.iterdir())
     if not entries:
         return
-    allowed = {*BRIDGE_ASSETS, "node_modules", "bun.lock", "bun.lockb"}
+    allowed = {*BRIDGE_ASSETS, "node_modules", "bun.lockb"}
     if any(path.name not in allowed or linked(path) for path in entries):
         raise RuntimeError("Refusing to replace an unrecognized WhatsApp staging destination")
     for asset in BRIDGE_ASSETS:

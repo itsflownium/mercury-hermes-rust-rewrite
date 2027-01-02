@@ -164,26 +164,31 @@ impl Settings {
             dir.join("../Resources/whatsapp-bridge"),
             Path::new(env!("CARGO_MANIFEST_DIR")).join("bridge"),
         ];
-        for package in candidates {
-            let file = package.join("bridge.mjs");
-            if std::fs::read(&file).as_deref().ok() != Some(include_bytes!("../bridge/bridge.mjs"))
-                || std::fs::read(package.join("package-lock.json"))
-                    .as_deref()
-                    .ok()
-                    != Some(include_bytes!("../bridge/package-lock.json"))
-            {
-                continue;
-            }
-            let manifest = package.join("node_modules/@whiskeysockets/baileys/package.json");
-            let version = std::fs::read(manifest)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-            if version.is_some_and(|manifest| manifest["version"] == "7.0.0-rc13") {
-                return Ok(file);
-            }
-        }
-        Err(ConnectionFailure::Configuration)
+        locate_bridge(&candidates)
     }
+}
+
+fn bridge_assets_match(package: &Path) -> bool {
+    std::fs::read(package.join("bridge.mjs")).as_deref().ok()
+        == Some(include_bytes!("../bridge/bridge.mjs"))
+        && std::fs::read(package.join("bun.lock")).as_deref().ok()
+            == Some(include_bytes!("../bridge/bun.lock"))
+}
+
+fn locate_bridge(candidates: &[PathBuf]) -> Result<PathBuf, ConnectionFailure> {
+    for package in candidates {
+        if !bridge_assets_match(package) {
+            continue;
+        }
+        let manifest = package.join("node_modules/@whiskeysockets/baileys/package.json");
+        let version = std::fs::read(manifest)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        if version.is_some_and(|manifest| manifest["version"] == "7.0.0-rc13") {
+            return Ok(package.join("bridge.mjs"));
+        }
+    }
+    Err(ConnectionFailure::Configuration)
 }
 
 fn configure(root: &Path, settings: Value) -> Result<StockConfiguration> {
@@ -678,5 +683,62 @@ mod web_build_tests {
         }
         let waits: Vec<_> = [1, 2, 3, 7, 8, 40].map(refused_wait).to_vec();
         assert_eq!(waits, [3, 6, 12, 192, 300, 300].map(Duration::from_secs).to_vec());
+    }
+}
+
+#[cfg(test)]
+mod bridge_source_tests {
+    use super::{ConnectionFailure, locate_bridge};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn package(root: &Path, bridge: &[u8], lock: &[u8], version: &str) -> PathBuf {
+        let package = root.join("whatsapp-bridge");
+        fs::create_dir_all(package.join("node_modules/@whiskeysockets/baileys")).unwrap();
+        fs::write(package.join("bridge.mjs"), bridge).unwrap();
+        fs::write(package.join("bun.lock"), lock).unwrap();
+        fs::write(
+            package.join("node_modules/@whiskeysockets/baileys/package.json"),
+            format!(r#"{{"version":"{version}"}}"#),
+        )
+        .unwrap();
+        package
+    }
+
+    #[test]
+    fn a_packaged_bridge_matches_both_assets_and_the_pinned_baileys_version() {
+        let root = tempfile::tempdir().unwrap();
+        let valid = package(
+            root.path(),
+            include_bytes!("../bridge/bridge.mjs"),
+            include_bytes!("../bridge/bun.lock"),
+            "7.0.0-rc13",
+        );
+        assert_eq!(locate_bridge(&[valid.clone()]).unwrap(), valid.join("bridge.mjs"));
+        assert_eq!(locate_bridge(&[]).unwrap_err(), ConnectionFailure::Configuration);
+
+        let stale_lock = package(
+            root.path(),
+            include_bytes!("../bridge/bridge.mjs"),
+            b"stale",
+            "7.0.0-rc13",
+        );
+        assert_eq!(locate_bridge(&[stale_lock]).unwrap_err(), ConnectionFailure::Configuration);
+
+        let stale_bridge = package(
+            root.path(),
+            b"stale",
+            include_bytes!("../bridge/bun.lock"),
+            "7.0.0-rc13",
+        );
+        assert_eq!(locate_bridge(&[stale_bridge]).unwrap_err(), ConnectionFailure::Configuration);
+
+        let other_version = package(
+            root.path(),
+            include_bytes!("../bridge/bridge.mjs"),
+            include_bytes!("../bridge/bun.lock"),
+            "7.0.0-rc12",
+        );
+        assert_eq!(locate_bridge(&[other_version]).unwrap_err(), ConnectionFailure::Configuration);
     }
 }
