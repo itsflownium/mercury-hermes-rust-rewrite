@@ -204,6 +204,10 @@ fn reference_path_value(path: &str) -> Option<(String, bool)> {
 
 const UNSUPPORTED_REFERENCE_NAME: &str = "This name cannot be used in a reference. Rename it to remove newlines or one of its quote styles.";
 
+/// Comparable form of a name or typed query: NFC + lowercase, so composed typing finds decomposed
+/// on-disk names (macOS accents, Hangul jamo) while offers keep the on-disk spelling.
+fn completion_key(text: &str) -> String { mercury_engine::text::nfc(text).to_lowercase() }
+
 /// `@` completions (app/chat/composer: kinds, then workspace paths for @file:/@folder:).
 fn reference_items(app: &Mercury, line: &str) -> Option<Vec<Item>> {
     let token = reference_token(line)?;
@@ -223,9 +227,9 @@ fn reference_items(app: &Mercury, line: &str) -> Option<Vec<Item>> {
     let mut entries: Vec<(String, bool)> = std::fs::read_dir(&dir).ok()?.flatten().filter_map(|e| {
         let name = e.file_name().to_string_lossy().into_owned();
         let is_dir = e.file_type().ok()?.is_dir();
-        (!name.starts_with('.') && name.to_lowercase().starts_with(&name_part.to_lowercase()) && (is_dir || kind == "file")).then_some((name, is_dir))
+        (!name.starts_with('.') && completion_key(&name).starts_with(&completion_key(name_part)) && (is_dir || kind == "file")).then_some((name, is_dir))
     }).collect();
-    entries.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+    entries.sort_by(|a, b| b.1.cmp(&a.1).then(completion_key(&a.0).cmp(&completion_key(&b.0))));
     entries.truncate(30);
     Some(entries.into_iter().map(|(name, is_dir)| {
         let path = format!("{dir_part}{name}{}", if is_dir { "/" } else { "" });

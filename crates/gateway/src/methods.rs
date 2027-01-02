@@ -1608,6 +1608,10 @@ fn turn_times(authority: Option<&Value>) -> std::collections::HashMap<usize, f64
         .map(|(index, ns)| (index, ns as f64 / 1e9)).collect()
 }
 
+/// Comparable form of a file name or typed query: NFC + lowercase. macOS stores many names
+/// decomposed (NFD) while keyboards type them composed, so a raw comparison misses accents and Hangul.
+pub(super) fn completion_key(text: &str) -> String { mercury_engine::text::nfc(text).to_lowercase() }
+
 fn complete_path(base: &Path, word: &str) -> Vec<Value> {
     let word = word.trim_start_matches('@');
     // "/name" lists the root folder: split at its only slash, the folder would read as empty,
@@ -1617,9 +1621,10 @@ fn complete_path(base: &Path, word: &str) -> Vec<Value> {
         Some(pair) => pair,
         None => ("", word),
     };
+    let key = completion_key(prefix);
     let mut names: Vec<_> = fs::read_dir(base.join(folder)).into_iter().flatten().flatten()
         .map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry.path().is_dir()))
-        .filter(|(name, _)| name.to_lowercase().starts_with(&prefix.to_lowercase()) && (prefix.starts_with('.') || !name.starts_with('.')))
+        .filter(|(name, _)| completion_key(name).starts_with(&key) && (prefix.starts_with('.') || !name.starts_with('.')))
         .collect();
     names.sort();
     names.into_iter().take(50).map(|(name, dir)| {
@@ -1658,6 +1663,31 @@ fn battery() -> Option<Value> {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn battery() -> Option<Value> {
     None
+}
+
+#[cfg(test)]
+mod complete_path_tests {
+    use super::*;
+
+    #[test]
+    fn complete_path_matches_decomposed_names_with_composed_typing() {
+        let dir = tempfile::tempdir().unwrap();
+        let accented = "Re\u{301}sume\u{301}.pdf";
+        let hangul = "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}\u{1106}\u{1165}\u{11ab}\u{1109}\u{1165}\u{11bc}.md";
+        let folder = "E\u{301}bauches";
+        fs::write(dir.path().join(accented), "x").unwrap();
+        fs::write(dir.path().join(hangul), "x").unwrap();
+        fs::create_dir(dir.path().join(folder)).unwrap();
+        let one = complete_path(dir.path(), "@r\u{e9}su");
+        assert_eq!(one.len(), 1, "{one:?}");
+        assert_eq!(one[0]["text"], "Re\u{301}sume\u{301}.pdf", "the offered text keeps the on-disk spelling");
+        let two = complete_path(dir.path(), "@\u{d55c}\u{ae00}");
+        assert_eq!(two.len(), 1, "{two:?}");
+        assert_eq!(two[0]["text"], hangul);
+        let three = complete_path(dir.path(), "@\u{e9}bau");
+        assert_eq!(three.len(), 1, "{three:?}");
+        assert_eq!(three[0]["text"], format!("{folder}/"));
+    }
 }
 
 #[cfg(test)]

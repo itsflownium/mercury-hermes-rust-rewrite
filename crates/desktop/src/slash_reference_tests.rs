@@ -32,6 +32,23 @@ fn pick(app: &mut Mercury, typed: &str, expected: &str) {
 }
 
 #[tokio::test]
+async fn composed_mention_finds_decomposed_names() {
+    if !crate::interaction_tests::in_isolated_profile() { return; }
+    let (mut app, workspace) = local_composer();
+    let accented = "Re\u{301}sume\u{301}.pdf";
+    let hangul = "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}\u{1106}\u{1165}\u{11ab}\u{1109}\u{1165}\u{11bc}.md";
+    let folder = "E\u{301}bauches";
+    std::fs::write(workspace.join(accented), "x").unwrap();
+    std::fs::write(workspace.join(hangul), "x").unwrap();
+    std::fs::create_dir(workspace.join(folder)).unwrap();
+    for (typed, expected) in [("@file:r\u{e9}su", format!("@file:{accented}")), ("@file:\u{d55c}\u{ae00}", format!("@file:{hangul}")), ("@folder:\u{e9}bau", format!("@folder:{folder}/"))] {
+        app.composer = text_editor::Content::with_text(typed);
+        let rows = items(&app);
+        assert!(rows.iter().any(|item| item.name == expected), "{typed} missing {expected}: {rows:?}");
+    }
+}
+
+#[tokio::test]
 async fn picked_files_with_spaces_and_quotes_expand_the_selected_contents() {
     if !crate::interaction_tests::in_isolated_profile() {
         return;
