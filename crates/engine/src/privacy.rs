@@ -7,14 +7,125 @@ use serde_json::Value;
 use std::{borrow::Cow,sync::LazyLock};
 
 const HIDDEN:&str="[REDACTED]";
-static BLOCK:LazyLock<Regex>=LazyLock::new(||Regex::new(r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----").unwrap());
-static TOKEN:LazyLock<Regex>=LazyLock::new(||Regex::new(r"\b(?:sk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{26,}|AKIA[A-Z0-9]{16}|xox[a-ceprs]-[A-Za-z0-9-]{12,}|AIza[A-Za-z0-9_-]{30,})\b|\bxoxd-[A-Za-z0-9%+/=-]{12,}").unwrap());
-static BEARER:LazyLock<Regex>=LazyLock::new(||Regex::new(r"(?i)(\b(?:Bearer|Basic)[ \t]+)[A-Za-z0-9._~+/=-]{8,}").unwrap());
-static ASSIGN:LazyLock<Regex>=LazyLock::new(||Regex::new(r#"(?im)(\b[A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?token|secret|password|passwd|refresh[_-]?token|auth[_-]?token|private[_-]?key)["']?\s*[:=]\s*)(?:"[^"\r\n]+"|'[^'\r\n]+'|[^,;\s}\]]+)"#).unwrap());
+static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----|",
+        r"-----BEGIN PGP PRIVATE KEY BLOCK-----.*?-----END PGP PRIVATE KEY BLOCK-----|",
+        r"\bAGE-SECRET-KEY-1[0-9A-Z]{50,}\b"
+    ))
+    .unwrap()
+});
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"\b(?:sk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}|",
+        r"gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{26,}|",
+        r"AKIA[A-Z0-9]{16}|xox[a-ceprs]-[A-Za-z0-9-]{12,}|xapp-\d+-[A-Za-z0-9-]{20,}|",
+        r"AIza[A-Za-z0-9_-]{30,}|GOCSPX-[A-Za-z0-9_-]{24,}|ya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{30,}|",
+        r"AQ\.[A-Za-z0-9_-]{40,}|1//0[A-Za-z0-9_-]{35,}|",
+        r"SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{30,}|",
+        r"fc-[0-9a-fA-F]{32}|r8_[A-Za-z0-9]{32,}|",
+        r"(?:hf_|gsk_|npm_|pplx-|xai-)[A-Za-z0-9]{30,}|",
+        r"tvly-(?:(?:dev|prod)-)?[A-Za-z0-9]{24,}|rk_live_[A-Za-z0-9]{24,}|",
+        r"pypi-[A-Za-z0-9_-]{32,}|do[po]_v1_[0-9a-fA-F]{64}|",
+        r"gl(?:pat|oas|rt)-[A-Za-z0-9_-]{20,}|glsa_[A-Za-z0-9]{32}_[0-9a-fA-F]{8})\b|",
+        r"\b(?:xoxd-[A-Za-z0-9%+/=-]{12,}|glc_eyJ[A-Za-z0-9+/]{29,}={0,3}|gAAAA[A-Za-z0-9_=-]{40,})"
+    ))
+    .unwrap()
+});
+static JWT_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b").unwrap()
+});
+static URL_LOGIN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s?#@"'<>]*:[^/\s?#@"'<>]+)@"#).unwrap()
+});
+static BEARER:LazyLock<Regex>=LazyLock::new(||Regex::new(r"(?i)(\b(?:Bearer|Basic)[ \t]+)([A-Za-z0-9._~+/=-]{8,})").unwrap());
+static ASSIGN:LazyLock<Regex>=LazyLock::new(||Regex::new(r#"(?im)(\b[A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?token|secret|password|passwd|refresh[_-]?token|auth[_-]?token|private[_-]?key)["']?\s*[:=]\s*)("[^"\r\n]+"|'[^'\r\n]+'|[^,;\s}\]]+)"#).unwrap());
 
-pub(crate) fn contains_secret(text:&str)->bool{
-    BLOCK.is_match(text)||TOKEN.is_match(text)||BEARER.is_match(text)||ASSIGN.is_match(text)
+/// Byte ranges in `text` that [`redact`] replaces with `[REDACTED]`.
+///
+/// Both [`redact`] and [`preserves_masked_secrets`] derive their spans from this
+/// single function so masking and edit protection cannot drift apart.
+fn secret_value_spans(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut spans = Vec::new();
+    if text.contains("-----BEGIN") || text.contains("AGE-SECRET-KEY-1") {
+        spans.extend(BLOCK.find_iter(text).map(|m| m.range()));
+    }
+    spans.extend(TOKEN.find_iter(text).map(|m| m.range()));
+    if text.contains("eyJ") {
+        spans.extend(JWT_TOKEN.find_iter(text).map(|m| m.range()));
+    }
+    if text.contains("://") {
+        spans.extend(
+            URL_LOGIN
+                .captures_iter(text)
+                .filter_map(|c| c.get(2).map(|m| m.range())),
+        );
+    }
+    spans.extend(
+        BEARER
+            .captures_iter(text)
+            .filter_map(|c| c.get(2).map(|m| m.range())),
+    );
+    spans.extend(
+        ASSIGN
+            .captures_iter(text)
+            .filter_map(|c| c.get(2).map(|m| m.range())),
+    );
+    if spans.len() <= 1 {
+        return spans;
+    }
+    spans.sort_unstable_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(spans.len());
+    for range in spans {
+        if let Some(last) = merged.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+        } else {
+            merged.push(range);
+        }
+    }
+    merged
 }
+
+pub(crate) fn contains_secret(text: &str) -> bool {
+    contains_definition_secret(text) || (text.contains("://") && URL_LOGIN.is_match(text))
+}
+
+/// Credential check for tool definitions, which may document example URLs such as
+/// `postgres://user:pass@host` in parameter descriptions.
+pub(crate) fn contains_definition_secret(text: &str) -> bool {
+    ((text.contains("-----BEGIN") || text.contains("AGE-SECRET-KEY-1")) && BLOCK.is_match(text))
+        || TOKEN.is_match(text)
+        || (text.contains("eyJ") && JWT_TOKEN.is_match(text))
+        || BEARER.is_match(text)
+        || ASSIGN.is_match(text)
+}
+
+/// True when `updated` keeps every exact value [`redact`] would hide in `original`
+/// (at least as many times as in `original`) and introduces no new `[REDACTED]` markers.
+pub(crate) fn preserves_masked_secrets(original: &str, updated: &str) -> bool {
+    let spans = secret_value_spans(original);
+    if spans.is_empty() {
+        return true;
+    }
+    if updated.matches(HIDDEN).count() > original.matches(HIDDEN).count() {
+        return false;
+    }
+    // Count values where they are still masked. A short value also occurs inside ordinary words.
+    let mut kept = std::collections::HashMap::<&str, usize>::new();
+    for range in secret_value_spans(updated) {
+        *kept.entry(&updated[range]).or_insert(0) += 1;
+    }
+    spans.into_iter().all(|range| {
+        kept.get_mut(&original[range]).is_some_and(|left| {
+            let found = *left > 0;
+            *left = left.saturating_sub(1);
+            found
+        })
+    })
+}
+
 pub fn redacted_request_error(
     context: &str,
     error: impl std::fmt::Display,
@@ -22,12 +133,20 @@ pub fn redacted_request_error(
 ) -> anyhow::Error {
     anyhow::anyhow!("{context}: {}", redact_capture(&error.to_string(), secrets))
 }
-pub(crate) fn redact(text:&mut String){
-    let block=BLOCK.replace_all(text,HIDDEN);
-    let token=TOKEN.replace_all(&block,HIDDEN);
-    let bearer=BEARER.replace_all(&token,"${1}[REDACTED]");
-    let result=ASSIGN.replace_all(&bearer,"${1}[REDACTED]");
-    if matches!(result,Cow::Owned(_))||matches!(bearer,Cow::Owned(_))||matches!(token,Cow::Owned(_))||matches!(block,Cow::Owned(_)){*text=result.to_string();}
+pub(crate) fn redact(text: &mut String) {
+    let spans = secret_value_spans(text);
+    if spans.is_empty() {
+        return;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for range in spans {
+        out.push_str(&text[cursor..range.start]);
+        out.push_str(HIDDEN);
+        cursor = range.end;
+    }
+    out.push_str(&text[cursor..]);
+    *text = out;
 }
 /// Redact the complete captured stream before the caller takes its tail.
 pub(crate) fn redact_capture(text: &str, protected: &[&str]) -> String {
@@ -767,6 +886,144 @@ pub(crate) fn redact_messages(messages:&mut [Value]){
                     redact_value(&mut data);*args=data.to_string();
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod redact_tests {
+    use super::{
+        contains_definition_secret, contains_secret, preserves_masked_secrets, redact,
+        redact_messages,
+    };
+    use serde_json::{Value, json};
+
+    #[test]
+    fn masks_vendor_keys_private_keys_jwts_and_url_logins_in_tool_results() {
+        let pgp = "-----BEGIN PGP PRIVATE KEY BLOCK-----\nfixture-body\n-----END PGP PRIVATE KEY BLOCK-----";
+        let age = format!("AGE-SECRET-KEY-1{}", "Q".repeat(58));
+        let jwt = format!(
+            "eyJ{}.eyJ{}.{}",
+            "abcdefghij1234", "klmnopqrst5678", "uvwxyz90123456"
+        );
+        let tokens = [
+            format!("fc-{}", "0123456789abcdef".repeat(2)),
+            format!("r8_{}", "A1b2C3d4".repeat(5)),
+            format!("SG.{}.{}", "a".repeat(22), "b".repeat(43)),
+            format!("AQ.{}", "C3d4E5f6".repeat(6)),
+            format!("1//0{}", "G7h8I9j0".repeat(5)),
+            format!("xapp-1-{}", "A0B1C2D3E4F5G6H7I8J9K0"),
+            format!("GOCSPX-{}", "aB1cD2eF3gH4iJ5kL6mN7oP8"),
+            format!("ya29.a.{}", "X1y2Z3a4B5".repeat(4)),
+            format!("hf_{}", "aBcDeFgHiJ".repeat(4)),
+            format!("gsk_{}", "kLmNoPqRsT".repeat(4)),
+            format!("npm_{}", "uVwXyZ0123".repeat(4)),
+            format!("pplx-{}", "a1b2c3d4e5".repeat(4)),
+            format!("xai-{}", "f6g7h8i9j0".repeat(4)),
+            format!("tvly-prod-{}", "1234567890abcdef".repeat(2)),
+            format!("rk_live_{}", "9876543210fedcba".repeat(2)),
+            format!("pypi-{}", "AgEIcHlwaS5vcmcC".repeat(3)),
+            format!("dop_v1_{}", "0123456789abcdef".repeat(4)),
+            format!("glpat-{}", "abcdefghij0123456789"),
+            format!("glsa_{}_deadbeef", "a1b2c3d4".repeat(4)),
+            format!("glc_eyJ{}=", "A".repeat(32)),
+            format!("gAAAA{}", "B".repeat(44)),
+        ];
+
+        for sample in [
+            pgp,
+            age.as_str(),
+            jwt.as_str(),
+            "https://alice:s3cr3t@example.test/api",
+            "postgres://:tok123@db.internal:5432/app",
+            "Authorization: Bearer synthetic_bearer_value_1234",
+            "api_key=synthetic_assignment_value",
+        ] {
+            assert!(contains_secret(sample), "contains_secret missed {sample}");
+            let mut text = sample.to_owned();
+            redact(&mut text);
+            assert!(text.contains("[REDACTED]"), "redact missed {sample}: {text}");
+            assert_ne!(text, sample, "redact left {sample} unchanged");
+        }
+        // Overlapping spans (assignment wrapping a vendor token, or extending into a key block) merge cleanly.
+        let mut overlap = format!("api_key=\"{}\"", tokens[0]);
+        redact(&mut overlap);
+        assert_eq!(overlap, "api_key=[REDACTED]");
+        let mut extend = "api_key=x-----BEGIN PRIVATE KEY-----\nbody\n-----END PRIVATE KEY-----".to_owned();
+        redact(&mut extend);
+        assert_eq!(extend, "api_key=[REDACTED]");
+
+        let mut url = "https://alice:s3cr3t@example.test:8443/@alice/posts".to_owned();
+        redact(&mut url);
+        assert_eq!(url, "https://[REDACTED]@example.test:8443/@alice/posts");
+
+        // Tool definition checks exclude URL logins so example connection strings stay allowed.
+        assert!(!contains_definition_secret("Connect with postgres://user:pass@host:5432/db"));
+        assert!(contains_secret("Connect with postgres://user:pass@host:5432/db"));
+        assert!(contains_definition_secret(&tokens[0]));
+        assert!(contains_definition_secret(&jwt));
+
+        for token in &tokens {
+            assert!(contains_secret(token), "contains_secret missed {token}");
+            let mut text = format!("before {token} after");
+            redact(&mut text);
+            assert_eq!(text, "before [REDACTED] after", "redact missed {token}");
+        }
+
+        // JSON tool results stay valid JSON with keys masked and ordinary fields preserved.
+        let payload = json!({
+            "body": format!("token={} jwt={} db=postgres://admin:secret@db.test:5432/main", tokens[0], jwt),
+            "next_cursor": "eyJwYWdlIjoyLCJsaW1pdCI6NTB9",
+            "phone": "+14155550199",
+            "page_url": "https://example.test:8443/@handle/feed"
+        });
+        let mut messages = vec![json!({"role": "tool", "content": payload.to_string()})];
+        redact_messages(&mut messages);
+        let parsed: Value = serde_json::from_str(messages[0]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            parsed["body"],
+            "token=[REDACTED] jwt=[REDACTED] db=postgres://[REDACTED]@db.test:5432/main"
+        );
+        assert_eq!(parsed["next_cursor"], "eyJwYWdlIjoyLCJsaW1pdCI6NTB9");
+        assert_eq!(parsed["phone"], "+14155550199");
+        assert_eq!(parsed["page_url"], "https://example.test:8443/@handle/feed");
+
+        // Multiplicity check: dropping one of two identical secrets is rejected.
+        let pair = format!("a={}\nb={}\n", tokens[0], tokens[0]);
+        assert!(preserves_masked_secrets(&pair, &format!("x=1\n{pair}")));
+        assert!(!preserves_masked_secrets(&pair, &format!("a={}\n", tokens[0])));
+        // A short value is not kept just because its letters occur elsewhere.
+        let short = "password=ab\nname=cabin\n";
+        assert!(preserves_masked_secrets(short, "password=ab\nname=tablet\n"));
+        assert!(!preserves_masked_secrets(short, "password=zz\nname=cabin\n"));
+    }
+
+    #[test]
+    fn leaves_ordinary_text_and_near_misses_unmasked() {
+        let near_misses = [
+            "class=\"fc-toolbar-chunk fc-daygrid-day-number fc-button-primary\"",
+            "fc-1234567890abcdef fc-0123456789abcdef0123456789abcdeg",
+            "r8_register r8_mode_default_value",
+            "SG.short SG.config.default_name SG.12345678901234567890.short",
+            "AQ.status AQ.index_score_2027",
+            "1//0 1//0short_value",
+            "AGE-SECRET-KEY-1SHORT",
+            "@types/node @scope/package-name @org/ui-kit",
+            "commit a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "eyJwYWdlIjoyLCJsaW1pdCI6NTB9",
+            "https://api.example.test/items?cursor=eyJjdXJzb3IiOiIxMjM0NSJ9==",
+            "+14155550199 +442079460958",
+            "http://localhost:8080/api/v1/health",
+            "https://example.test/@alice/posts",
+            "https://example.test:8443/@alice/posts",
+            "https://registry.npmjs.org/@types/node",
+            "https://git@github.com/org/repo.git",
+        ];
+        for text in near_misses {
+            assert!(!contains_secret(text), "false positive in contains_secret: {text}");
+            let mut copy = text.to_owned();
+            redact(&mut copy);
+            assert_eq!(copy, text, "false positive in redact: {text}");
         }
     }
 }
