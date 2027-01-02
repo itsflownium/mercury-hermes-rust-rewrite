@@ -403,7 +403,7 @@ pub async fn run(profile: impl ProfileTarget + Clone + Send + 'static) -> Result
     let target = profile.clone();
     let root = tokio::task::spawn_blocking(move || anyhow::Ok(target.lock_for_write()?.root.to_owned())).await??;
     // The harmful skill list follows the same schedule. Without a newer one, the saved list applies.
-    let _ = crate::skill_blocklist::refresh(&root).await;
+    let _ = crate::skill_blocklist::refresh(&root, &crate::skill_blocklist::LIVE).await;
     run_with_fetch(profile, async |etag| fetch(etag.as_deref()).await).await
 }
 

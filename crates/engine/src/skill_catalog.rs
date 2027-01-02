@@ -300,7 +300,7 @@ pub async fn install(root:&Path,id:&str)->Result<Status>{
         if let Some(reason)=Blocklist::load(root).source(id){bail!(reason);}
         let url=raw_url(id).context("This skill installs from its publisher's hub; open its page to add it")?;
         // Without a newer list, the saved and shipped ones still apply.
-        let _=crate::skill_blocklist::refresh(root).await;
+        let _=crate::skill_blocklist::refresh(root,&crate::skill_blocklist::LIVE).await;
         if let Some(reason)=Blocklist::load(root).source(id){bail!(reason);}
         let mut resp=reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(25)).build()?
             .get(url).send().await?.error_for_status().context("The publisher did not return this skill")?;

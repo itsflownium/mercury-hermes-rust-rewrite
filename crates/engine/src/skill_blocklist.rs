@@ -15,11 +15,8 @@ use std::{
     time::Duration,
 };
 
-const LIVE_URL: &str = "https://hermes-agent.nousresearch.com/docs/api/revoked-skills.json";
-const LIVE_HOSTS: [&str; 2] = ["hermes-agent.nousresearch.com", "nousresearch.github.io"];
-const MAX_BYTES: u64 = 8 * 1024 * 1024;
-/// An install asks for a copy at most this old.
-const FRESH: Duration = Duration::from_secs(5 * 60);
+/// 8 MiB.
+const MAX_BYTES: u64 = 8_388_608;
 /// Identifiers these registries own. Their second part is a category or host, not a repository.
 const REGISTRIES: [&str; 4] = ["official", "clawhub", "lobehub", "browse-sh"];
 
@@ -108,7 +105,7 @@ impl Blocklist {
         for (name, record) in lock["installed"].as_object().into_iter().flatten() {
             let mut repos = BTreeSet::new();
             let source = record["source"].as_str().unwrap_or_default();
-            if source == "github" || !REGISTRIES.contains(&source) {
+            if !REGISTRIES.contains(&source) {
                 repos.extend(repositories(record["identifier"].as_str().unwrap_or_default()));
             }
             for key in ["source_url", "repo_url", "upstream_repo"] {
@@ -177,7 +174,7 @@ fn repositories(identifier: &str) -> BTreeSet<String> {
     let text = ["skills-sh/", "skills.sh/"].iter().find_map(|hub| text.strip_prefix(hub)).unwrap_or(text);
     let found = if text.contains("://") {
         from_address(text)
-    } else if text.starts_with('@') || text.split('/').next().is_some_and(|first| REGISTRIES.contains(&first)) {
+    } else if text.split('/').next().is_some_and(|first| REGISTRIES.contains(&first)) {
         Vec::new()
     } else {
         first_two(text.split('/').filter(|part| !part.is_empty())).into_iter().collect()
@@ -211,25 +208,45 @@ fn from_address(text: &str) -> Vec<String> {
     repo.into_iter().collect()
 }
 
+/// Where a newer list comes from.
+pub struct Source<'a> {
+    url: &'a str,
+    /// Hosts a redirect may lead to.
+    hosts: &'a [&'a str],
+    limit: u64,
+    /// A saved list younger than this is not asked for again.
+    fresh: Duration,
+}
+
+/// The published list. An install asks for a copy at most five minutes old.
+pub const LIVE: Source<'static> = Source {
+    url: "https://hermes-agent.nousresearch.com/docs/api/revoked-skills.json",
+    hosts: &["hermes-agent.nousresearch.com", "nousresearch.github.io"],
+    limit: MAX_BYTES,
+    fresh: Duration::from_secs(300),
+};
+
 /// Save a newer list in the profile unless the saved one is recent.
-pub async fn refresh(profile: &Path) -> Result<()> {
-    let recent = fs::metadata(path(profile)).and_then(|file| file.modified()).ok().and_then(|time| time.elapsed().ok());
-    if recent.is_some_and(|age| age < FRESH) {
+pub async fn refresh(profile: &Path, source: &Source<'_>) -> Result<()> {
+    let age = fs::metadata(path(profile)).and_then(|file| file.modified()).ok().and_then(|time| time.elapsed().ok());
+    if age.is_some_and(|age| age.checked_sub(source.fresh).is_none()) {
         return Ok(());
     }
-    let allowed = |url: &reqwest::Url| url.scheme() == "https" && url.host_str().is_some_and(|host| LIVE_HOSTS.contains(&host));
+    let start = reqwest::Url::parse(source.url)?;
+    let (scheme, hosts) = (start.scheme().to_owned(), source.hosts.iter().map(|host| (*host).to_owned()).collect::<Vec<_>>());
+    let allowed = move |url: &reqwest::Url| url.scheme() == scheme && hosts.iter().any(|host| url.host_str() == Some(host));
     let redirects = reqwest::redirect::Policy::custom(move |attempt| {
         if attempt.previous().len() < 5 && allowed(attempt.url()) { attempt.follow() } else { attempt.stop() }
     });
     let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(redirects).build()?;
-    let mut response = client.get(LIVE_URL).send().await?;
+    let mut response = client.get(start).send().await?;
     if !response.status().is_success() {
         bail!("The skill block list answered {}", response.status());
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
-        ensure!((body.len() + chunk.len()) as u64 <= MAX_BYTES, "The skill block list is too large");
         body.extend_from_slice(&chunk);
+        ensure!(body.len() as u64 <= source.limit, "The skill block list is too large");
     }
     save(profile, &body)
 }
@@ -304,6 +321,69 @@ mod tests {
     }
 
     #[test]
+    fn repositories_and_hashes_are_recognized_by_their_exact_shape() {
+        for good in ["a/b", "a-b/c", "A1/b", "a/.x_y-z.w", "a/-b"] { assert!(is_repository(good), "{good}"); }
+        for bad in ["a", "-a/b", "a_b/c", "a.b/c", "a b/c", "a/b c", "a/b/c", "/b", "a/"] { assert!(!is_repository(bad), "{bad}"); }
+        assert!(is_hash("sha256:0123456789abcdef"));
+        for bad in ["0123456789abcdef", "sha256:0123456789abcde", "sha256:0123456789abcdeg", "sha256:", ""] { assert!(!is_hash(bad), "{bad}"); }
+        assert_eq!(repositories("Owner/Repo.git/skill").into_iter().collect::<Vec<_>>(), ["owner/repo"]);
+        for other in ["official/a/b", "lobehub/a", "@a/b"] { assert!(repositories(other).is_empty(), "{other}"); }
+    }
+
+    const NEWER: &str = r#"{"revoked":[{"repo":"new/bad","reason":"Steals keys"}]}"#;
+
+    /// A server with the list at `/list`, and how many requests it answered.
+    async fn publisher() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use axum::{Router, extract::Path, http::StatusCode, response::{IntoResponse, Redirect}, routing::get};
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        let router = Router::new()
+            .route("/list", get(move || async move { seen.fetch_add(1, Ordering::SeqCst); NEWER }))
+            .route("/broken", get(|| async { (StatusCode::INTERNAL_SERVER_ERROR, NEWER) }))
+            .route("/away", get(move || async move { Redirect::temporary(&format!("http://localhost:{port}/list")) }))
+            .route("/hop/{left}", get(|Path(left): Path<usize>| async move {
+                match left.checked_sub(1) { Some(left) => Redirect::temporary(&format!("/hop/{left}")).into_response(), None => NEWER.into_response() }
+            }));
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        (format!("http://127.0.0.1:{port}"), count)
+    }
+
+    async fn fetched(url: &str, limit: usize) -> bool {
+        let root = tempfile::tempdir().unwrap();
+        let source = Source { url, hosts: &["127.0.0.1"], limit: limit as u64, fresh: Duration::ZERO };
+        let saved = refresh(root.path(), &source).await.is_ok();
+        assert_eq!(Blocklist::load(root.path()).source("new/bad").is_some(), saved, "{url}");
+        saved
+    }
+
+    #[tokio::test]
+    async fn a_newer_list_is_saved_only_from_a_whole_answer_of_an_allowed_host() {
+        let (base, _) = publisher().await;
+        assert!(fetched(&format!("{base}/list"), NEWER.len()).await);
+        assert!(!fetched(&format!("{base}/list"), NEWER.len() - 1).await, "over the size limit");
+        assert!(!fetched(&format!("{base}/broken"), 1000).await, "a failed answer is not a list");
+        assert!(!fetched(&format!("{base}/away"), 1000).await, "a redirect to another host");
+        assert!(fetched(&format!("{base}/hop/4"), 1000).await);
+        assert!(!fetched(&format!("{base}/hop/5"), 1000).await, "too many redirects");
+    }
+
+    #[tokio::test]
+    async fn a_recent_list_is_not_asked_for_again() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (base, count) = publisher().await;
+        let url = format!("{base}/list");
+        let root = tempfile::tempdir().unwrap();
+        let source = |fresh| Source { url: &url, hosts: &["127.0.0.1"], limit: MAX_BYTES, fresh };
+        for (fresh, requests) in [(Duration::from_secs(300), 1), (Duration::from_secs(300), 1), (Duration::ZERO, 2)] {
+            refresh(root.path(), &source(fresh)).await.unwrap();
+            assert_eq!(count.load(SeqCst), requests);
+        }
+    }
+
+    #[test]
     fn content_hashes_match_the_upstream_agent() {
         // sha256("SKILL.md\0hello" + "a/b.md\0x"), shortened as upstream does.
         let files = BTreeMap::from([("a/b.md".to_owned(), "x".to_owned()), ("SKILL.md".to_owned(), "hello".to_owned())]);
@@ -318,6 +398,7 @@ mod tests {
             "kit": {"identifier": format!("{LISTED}/kit"), "source": "github", "install_path": "web/kit"},
             "moved": {"identifier": "clawhub/x/y", "source": "clawhub", "metadata": {"repo_url": format!("https://github.com/{LISTED}")}},
             "fine": {"identifier": "someone/else/fine", "source": "github"},
+            "same-words": {"identifier": format!("{LISTED}/kit"), "source": "clawhub"},
         }});
         fs::write(skills.path().join(".hub/lock.json"), lock.to_string()).unwrap();
         let refused = Blocklist::shipped().hub_folders(skills.path());
