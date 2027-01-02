@@ -58,7 +58,7 @@ pub(super) fn paced(
                     }
                 }
                 Some(
-                    update @ (Update::PolicyChanged | Update::AccessWithdrawn | Update::SignedOut),
+                    update @ (Update::PolicyChanged | Update::SignInRequired | Update::AccessWithdrawn | Update::SignedOut),
                 ) => {
                     pending.clear();
                     if out.send(update).await.is_err() {

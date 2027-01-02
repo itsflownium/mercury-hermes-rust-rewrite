@@ -7,6 +7,7 @@ pub(crate) mod submission;
 pub(crate) use self::submission::{Delivery, Origin, PendingSubmission, kept_target, retry_interrupt};
 pub(super) mod listing;
 pub(super) mod machines;
+pub(super) mod sign_in;
 mod redirect;
 mod rules;
 use self::rules::{draft_after_open, has_workspace, scope_flags, still_draft};
@@ -85,6 +86,7 @@ pub(super) struct View {
     /// The open chat's machine dropped and its reconnect has not answered yet. The painted
     /// transcript and draft stay; Send is held and the composer strip names the machine.
     pub offline: bool,
+    pub(super) sign_in: Option<sign_in::Pending>,
     pub(super) pause: super::reply_pause::ReplyPause,
     draft_loaded: bool,
     pub remote_projects: Vec<(String, String)>,
@@ -641,6 +643,7 @@ impl Mercury {
         self.run_id = self.run_id.wrapping_add(1);
         if let Some(pending)=self.chat.pending_plugin.as_mut(){pending.epoch=self.run_id;}
         self.chat.mark_unready();
+        self.chat.sign_in = None;
         self.chat.draft_loaded = false;
         self.chat.generation = 0;
         self.chat.held = Default::default();
@@ -1194,6 +1197,8 @@ impl Mercury {
         use remote::Update;
         let mut followup = Task::none();
         match update {
+            Update::SignInRequired => return self.require_gateway_sign_in(),
+            Update::Reauthenticated(result) => return self.finish_sign_in(result),
             Update::PolicyChanged | Update::AccessWithdrawn | Update::SignedOut => {
                 crate::accounts::sign_in::gateway_down(self);
                 if let Some(connection) = &self.chat.connection {
@@ -1215,7 +1220,7 @@ impl Mercury {
                 if let Some(detach) = self.chat.detach.take() { detach.cancel(); }
                 self.run_id = self.run_id.wrapping_add(1);
                 self.chat.held = Default::default();
-                self.chat.sid = None; self.chat.mark_unready(); self.chat.draft_loaded = false;
+                self.chat.sid = None; self.chat.sign_in = None; self.chat.mark_unready(); self.chat.draft_loaded = false;
                 self.chat.creating = false; self.chat.create_params = None; self.chat.pending = None; self.chat.pending_plugin = None;
                 self.chat.pending_queue.clear(); self.chat.submitting=false; self.chat.generation=0; self.chat.terminal_status=None; self.chat.pause=Default::default(); self.chat.quick_prompt=None;
                 self.chat.scope = None; self.chat.roster_audience = None; self.chat.scopes_available = false; self.chat.audience_available = false; self.chat.remote_projects.clear();
@@ -1397,6 +1402,7 @@ impl Mercury {
             Update::Snapshot { fields: snapshot, history } => {
                 let was_running = self.running;
                 let was_ready = self.chat.ready;
+                self.chat.sign_in = None;
                 if matches!(self.chat.connection.as_ref().map(|c| &c.route), Some(remote::Route::Remote { .. })) {
                     if !remote::snapshot_in_scope(&snapshot,self.chat.scope.as_deref(),self.chat.roster_audience.as_ref(),self.chat.audience_available) {
                         return self.gateway_update(Update::PolicyChanged);
