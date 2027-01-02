@@ -44,14 +44,39 @@ pub struct Entry{pub id:String,pub name:String,pub description:String,pub catego
 /// The bundled snapshot is Brotli-compressed (`brotli -q 11`) to keep the executable smaller.
 static ENTRIES:LazyLock<Vec<Entry>>=LazyLock::new(||{
     let rows:Vec<Vec<Value>>=serde_json::from_reader(Decompressor::new(include_bytes!("../assets/catalog/skills.json.br").as_slice(),4096)).unwrap_or_default();
-    let text=|v:Option<&Value>|v.and_then(Value::as_str).unwrap_or_default().to_owned();
-    workspace::entries(rows).into_iter().map(|r|{
-        let id=text(r.first());
+    workspace::entries(rows).into_iter().map(|row|{
+        let mut fields = row.into_iter();
+        let id = next_text(&mut fields);
         let featured=FEATURED.iter().position(|key|id==format!("NousResearch/hermes-agent/skills/{key}")).map_or(0,|i|i+1);
-        Entry{name:text(r.get(1)),description:text(r.get(2)),category:text(r.get(3)),source:text(r.get(4)),author:text(r.get(5)),version:text(r.get(6)),docs:text(r.get(7)),
-            platforms:r.get(8).and_then(Value::as_array).map(|a|a.iter().filter_map(|v|v.as_str().map(str::to_owned)).collect()).unwrap_or_default(),featured,id}
+        Entry {
+            name: next_text(&mut fields),
+            description: next_text(&mut fields),
+            category: next_text(&mut fields),
+            source: next_text(&mut fields),
+            author: next_text(&mut fields),
+            version: next_text(&mut fields),
+            docs: next_text(&mut fields),
+            platforms: platforms(fields.next()),
+            featured,
+            id,
+        }
     }).collect()
 });
+
+fn next_text(fields: &mut impl Iterator<Item = Value>) -> String {
+    match fields.next() {
+        Some(Value::String(text)) => text,
+        _ => String::new(),
+    }
+}
+
+fn platforms(value: Option<Value>) -> Vec<String> {
+    let Some(Value::Array(names)) = value else { return Vec::new() };
+    names.into_iter().filter_map(|name| match name {
+        Value::String(text) => Some(text),
+        _ => None,
+    }).collect()
+}
 /// `shared/src/catalog-curation.json`: the editorially featured skills, in hero order.
 pub const FEATURED:[&str;4]=["autonomous-ai-agents/hermes-agent","autonomous-ai-agents/computer-use","autonomous-ai-agents/codex","autonomous-ai-agents/claude-code"];
 /// The whole published catalog, decoded once on first use (call off the UI thread).
@@ -399,6 +424,22 @@ pub(crate) fn merge(root:&Path,name:&str,args:&Value,local:Result<Value>)->Resul
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn catalog_moves_strings_and_keeps_sparse_columns_aligned() {
+        let name = String::from("demo");
+        let pointer = name.as_ptr();
+        let mut fields = [Value::String(name), Value::Null, json!("source")].into_iter();
+        let moved = next_text(&mut fields);
+        assert_eq!(moved.as_ptr(), pointer);
+        assert_eq!(moved, "demo");
+        assert_eq!(next_text(&mut fields), "");
+        assert_eq!(next_text(&mut fields), "source");
+        assert_eq!(next_text(&mut fields), "");
+        assert_eq!(platforms(Some(json!(["linux", null, 4, "macos"]))), ["linux", "macos"]);
+        assert!(platforms(Some(json!("linux"))).is_empty());
+        assert!(platforms(None).is_empty());
+    }
+
     #[test]
     fn installed_store_reads_documents_in_blocks_without_caching_revisions() -> Result<()> {
         struct Counted<'a>(&'a [u8], usize);
