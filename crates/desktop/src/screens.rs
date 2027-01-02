@@ -31,6 +31,21 @@ async fn shoot_at_width(
     image::save_buffer(out.join(format!("{name}.png")), &pixels, width, 800, image::ColorType::Rgba8).unwrap();
 }
 
+/// The marketplace list and one agent's review, in both themes.
+async fn capture_agents(app: &mut Mercury, renderer: &mut iced::Renderer) {
+    use capabilities::{Action, Page, agents};
+    let before = app.dark;
+    let _ = app.update(Message::Capability(Action::Search(String::new())));
+    for (dark, theme) in [(false, "light"), (true, "dark")] {
+        app.dark = dark;
+        let _ = app.update(Message::Capability(Action::Show(Page::Agents)));
+        shoot(app, renderer, &format!("03g-agents-{theme}")).await;
+        let _ = app.update(Message::Capability(Action::Agents(agents::Action::Open("competitor-watch".into()))));
+        shoot(app, renderer, &format!("03h-agent-review-{theme}")).await;
+    }
+    app.dark = before;
+}
+
 #[tokio::test]
 #[ignore = "writes PNG captures of the main screens"]
 async fn capture_screens() {
@@ -78,6 +93,7 @@ async fn capture_screens() {
     shoot(&app, &mut renderer, "03c-capabilities-detail").await;
     let _ = app.update(Message::Capability(capabilities::Action::Show(capabilities::Page::Plugins)));
     shoot(&app, &mut renderer, "03d-capabilities-plugins").await;
+    capture_agents(&mut app, &mut renderer).await;
     let _ = app.update(Message::Capability(capabilities::Action::Show(capabilities::Page::Toolsets)));
     let _ = app.update(Message::Capability(capabilities::Action::Toolset("file_tools", false)));
     assert!(!mercury_engine::settings::ProfileSettings::load(&root).unwrap().file_tools, "toolset switch is saved");

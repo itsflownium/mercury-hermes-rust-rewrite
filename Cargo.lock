@@ -5761,6 +5761,7 @@ dependencies = [
  "flate2",
  "fs2",
  "mercury-engine",
+ "reqwest",
  "ring",
  "rusqlite",
  "serde",
@@ -5768,6 +5769,7 @@ dependencies = [
  "serde_yaml",
  "tar",
  "tempfile",
+ "tokio",
  "url",
  "windows-sys 0.61.2",
 ]

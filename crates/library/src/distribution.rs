@@ -1266,6 +1266,16 @@ impl Library {
     /// operators can run the same distribution side by side.
     pub fn install_distribution(&self, source: &str, name: Option<&str>) -> Result<Report> {
         let staged = Staged::resolve(source)?;
+        self.install_staged(&staged, source, name)
+    }
+
+    /// Install a checked package folder whose files do not stay on disk.
+    pub(crate) fn install_package(&self, root: &Path, provenance: String, name: &str) -> Result<Report> {
+        let staged = Staged { root: root.to_owned(), provenance, _clone: None };
+        self.install_staged(&staged, "The package", Some(name))
+    }
+
+    fn install_staged(&self, staged: &Staged, source: &str, name: Option<&str>) -> Result<Report> {
         let mut manifest = Manifest::read(&staged.root)?.with_context(|| format!("{source} ships no {MANIFEST_FILE}, so it is not a profile distribution"))?;
         let name = name.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&manifest.name);
         ensure!(
@@ -1302,6 +1312,7 @@ impl Library {
         ensure!(home.is_dir(), "No such profile");
         let existing = Manifest::read(&home)?.with_context(|| format!("{name} is not a distribution: it has no {MANIFEST_FILE}"))?;
         ensure!(!existing.source.trim().is_empty(), "{name} records no source; install it again from its repository");
+        crate::agents::refuse_update(&existing.source)?;
         let staged = Staged::resolve(&existing.source)?;
         let mut manifest = Manifest::read(&staged.root)?.with_context(|| format!("{} ships no {MANIFEST_FILE}", existing.source))?;
         manifest.name = name.to_owned();

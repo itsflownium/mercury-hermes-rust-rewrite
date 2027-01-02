@@ -14,7 +14,7 @@ use std::{collections::BTreeSet, sync::LazyLock};
 mod review;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Page { #[default] Skills, Plugins, Connectors, Toolsets }
+pub(super) enum Page { #[default] Skills, Agents, Plugins, Connectors, Toolsets }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) enum Sort { #[default] Featured, Name, Installed }
@@ -51,7 +51,7 @@ pub(super) enum Action {
     PluginOpen(String), PluginClose, PluginField(String, String), PluginClearSecret(String), PluginSaveConfig, PluginSignIn(String), PluginSignedIn(String, Result<usize, String>),
     DiscoverSkills, SkillsReady(u64, Result<Value, String>), RuntimePlugins(Result<Value,String>),
     Url(String), Token(String), Save(bool), DiscoverTools, ToolsReady(u64, Result<Vec<String>, String>),
-    Review(review::Action),
+    Review(review::Action), Agents(agents::Action),
 }
 
 /// A filter value shown in a pick list; `None` is the "All …" row.
@@ -80,7 +80,7 @@ pub(super) struct State {
     plugin_detail: Option<String>,
     plugin_review: Option<PluginReview>,
     plugin_form: std::collections::BTreeMap<String, String>, plugin_clear_secrets: BTreeSet<String>, gateway_plugins: Vec<Value>,
-    review: review::State,
+    review: review::State, agents: agents::State,
     #[cfg(feature = "warlock")]
     warlock_bundle: String,
     #[cfg(feature = "warlock")]
@@ -181,6 +181,25 @@ fn refresh_runtime_plugins(app:&mut Mercury)->Task<Message>{
     Task::perform(async move{conn.request("commands.catalog",json!({})).await},|result|Message::Capability(Action::RuntimePlugins(result)))
 }
 
+fn catalog_loaded(state: &mut State, result: Result<usize, String>) {
+    state.loading = false;
+    match result {
+        Ok(_) => {
+            state.loaded = true;
+            let mut sources = std::collections::BTreeMap::<&str, usize>::new();
+            let mut categories = std::collections::BTreeMap::<&str, usize>::new();
+            for e in skill_catalog::entries() { *sources.entry(&e.source).or_default() += 1; *categories.entry(&e.category).or_default() += 1; }
+            let mut sources: Vec<_> = sources.into_iter().collect(); sources.sort_by(|a, b| b.1.cmp(&a.1));
+            let mut categories: Vec<_> = categories.into_iter().collect(); categories.sort_by(|a, b| b.1.cmp(&a.1));
+            let official = sources.iter().filter(|(s, _)| skill_catalog::is_official(s)).map(|(_, n)| n).sum();
+            state.sources = std::iter::once(all("All sources")).chain(std::iter::once(facet("Official", official)))
+                .chain(sources.iter().map(|(s, n)| facet(s, *n))).collect();
+            state.categories = std::iter::once(all("All categories")).chain(categories.iter().map(|(c, n)| facet(c, *n))).collect();
+        }
+        Err(e) => state.error = Some(crate::tr_format!("Could not load the skills catalog: {e}", "无法加载技能目录。{e}", "無法載入技能目錄。{e}")),
+    }
+}
+
 pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
     let status_conn = if matches!(&action,Action::Show(Page::Plugins)){app.chat_connection().ok()}else{None};
     let root = app.library.as_ref().map(|lib| lib.root().to_owned());
@@ -192,6 +211,7 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
             state.revision = state.revision.wrapping_add(1); state.busy = false; state.page = page; state.error = None; state.notice = None;
             reset_paging(state);
             if page == Page::Skills { review::refresh(state, review_root); return update(app, Action::DiscoverSkills); }
+            if page == Page::Agents { return agents::show(app); }
             if page == Page::Plugins {
                 if let Some(root) = &root { load_plugins(state, root); }
                 if let Some(conn)=status_conn {return Task::perform(async move{conn.request("commands.catalog",json!({})).await},|r|Message::Capability(Action::RuntimePlugins(r)));}
@@ -199,24 +219,8 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
         }
         Action::RuntimePlugins(result)=>match result{Ok(value)=>{state.gateway_plugins=value["plugin_status"].as_array().cloned().unwrap_or_default();return super::slash::refresh(app);},Err(error)=>state.error=Some(crate::tr_format!("Could not refresh plugin status: {error}", "无法刷新插件状态。{error}", "無法重新整理外掛程式狀態。{error}"))},
         Action::Search(s) => { state.search = s; reset_paging(state); }
-        Action::Loaded(result) => {
-            state.loading = false;
-            match result {
-                Ok(_) => {
-                    state.loaded = true;
-                    let mut sources = std::collections::BTreeMap::<&str, usize>::new();
-                    let mut categories = std::collections::BTreeMap::<&str, usize>::new();
-                    for e in skill_catalog::entries() { *sources.entry(&e.source).or_default() += 1; *categories.entry(&e.category).or_default() += 1; }
-                    let mut sources: Vec<_> = sources.into_iter().collect(); sources.sort_by(|a, b| b.1.cmp(&a.1));
-                    let mut categories: Vec<_> = categories.into_iter().collect(); categories.sort_by(|a, b| b.1.cmp(&a.1));
-                    let official = sources.iter().filter(|(s, _)| skill_catalog::is_official(s)).map(|(_, n)| n).sum();
-                    state.sources = std::iter::once(all("All sources")).chain(std::iter::once(facet("Official", official)))
-                        .chain(sources.iter().map(|(s, n)| facet(s, *n))).collect();
-                    state.categories = std::iter::once(all("All categories")).chain(categories.iter().map(|(c, n)| facet(c, *n))).collect();
-                }
-                Err(e) => state.error = Some(crate::tr_format!("Could not load the skills catalog: {e}", "无法加载技能目录。{e}", "無法載入技能目錄。{e}")),
-            }
-        }
+        Action::Loaded(result) => catalog_loaded(state, result),
+        Action::Agents(action) => return agents::update(app, action),
         Action::Source(f) => { state.source = f.value; reset_paging(state); }
         Action::Category(f) => { state.category = f.value; reset_paging(state); }
         Action::InstalledOnly(on) => { state.installed_only = on; reset_paging(state); }
@@ -526,7 +530,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     // The Tools page lists toolsets, so its badge counts the toolsets that are switched on.
     let saved = serde_json::to_value(&app.profile_settings.saved).unwrap_or_default();
     let tools_count = TOOLSETS.iter().filter(|(key, _, _)| saved[*key].as_bool().unwrap_or(false)).count();
-    let pages = [(Page::Skills, tr("Skills"), Some(skills_count)), (Page::Plugins, tr("Plugins"), None), (Page::Connectors, tr("Connectors"), None), (Page::Toolsets, tr("Tools"), Some(tools_count))];
+    let pages = [(Page::Skills, tr("Skills"), Some(skills_count)), (Page::Agents, tr("Agents"), None), (Page::Plugins, tr("Plugins"), None), (Page::Connectors, tr("Connectors"), None), (Page::Toolsets, tr("Tools"), Some(tools_count))];
     let mut tabs = row![].spacing(4).align_y(Alignment::Center);
     for (page, name, meta) in pages {
         let active = state.page == page;
@@ -546,6 +550,7 @@ pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     if let Some(note) = &state.notice { body = body.push(banner(note, p.muted, p)); }
     body = body.push(match state.page {
         Page::Skills => skills(app),
+        Page::Agents => agents::view(app),
         Page::Plugins => plugins(app),
         Page::Connectors => connectors(app),
         Page::Toolsets => toolsets(app),
@@ -1166,6 +1171,271 @@ fn toolsets(app: &Mercury) -> Element<'_, Message> {
         col = col.push(container(warlock).padding(14).width(Fill).style(move |_| ui::panel(p.card, 10.0, Some(p.border))));
     }
     col.into()
+}
+
+fn local_root(app: &Mercury) -> Option<&std::path::Path> { review::local_root(app) }
+
+/// Ready-made agents from the upstream marketplace: browse, review, then add one as a new profile.
+pub(crate) mod agents {
+    use super::{Action as Capability, Mercury, Message, local_root, pressed, search_bar, ui};
+    use crate::{appearance::text, i18n::tr, profiles};
+    use iced::{Alignment, Element, Fill, Task, widget::{Space, button, column, container, row, text_input}};
+    use mercury_library::agents::{self, Agent, Offer, Part};
+
+    #[derive(Default)]
+    pub(super) struct State { offers: Vec<Offer>, open: Option<String>, name: String, adding: bool, added: Option<String> }
+
+    #[derive(Clone, Debug)]
+    pub(crate) enum Action { Refreshed(Result<(), String>), Open(String), Close, Name(String), Add, Added(Result<String, String>) }
+
+    fn message(action: Action) -> Message { pressed(Capability::Agents(action)) }
+
+    /// Show the saved list at once, then ask the marketplace for withdrawn and new agents.
+    pub(super) fn show(app: &mut Mercury) -> Task<Message> {
+        let Some(root) = local_root(app).map(ToOwned::to_owned) else { return Task::none() };
+        let state = &mut app.capabilities.agents;
+        state.offers = agents::offers(&root);
+        state.open = None;
+        Task::perform(async move { agents::refresh(&root, agents::FEEDS).await.map_err(|e| format!("{e:#}")) }, |result| message(Action::Refreshed(result)))
+    }
+
+    pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
+        let Some(library) = app.library.clone().filter(|_| local_root(app).is_some()) else { return Task::none() };
+        let page = &mut app.capabilities;
+        let state = &mut page.agents;
+        match action {
+            // The shipped list still works offline, so a failed refresh is not an error to fix.
+            Action::Refreshed(result) => if result.is_ok() { state.offers = agents::offers(library.root()); },
+            Action::Open(name) => {
+                page.error = None;
+                state.name = library.free_agent_name(&name).unwrap_or_else(|_| name.clone());
+                state.added = None;
+                state.open = Some(name);
+            }
+            Action::Close => state.open = None,
+            Action::Name(name) => state.name = name.to_lowercase(),
+            Action::Add => {
+                let Some(agent) = state.open.clone().filter(|_| !state.adding) else { return Task::none() };
+                let name = state.name.trim().to_owned();
+                state.adding = true;
+                page.error = None;
+                return Task::perform(async move { add(library, agent, name).await.map_err(|e| format!("{e:#}")) }, |result| message(Action::Added(result)));
+            }
+            Action::Added(result) => {
+                state.adding = false;
+                match result {
+                    Ok(name) => { state.added = Some(name); return app.update(Message::Profile(profiles::Action::Refresh)); }
+                    Err(error) => page.error = Some(crate::tr_format!("Could not add the agent. {error}", "无法添加智能体。{error}", "無法新增代理程式。{error}")),
+                }
+            }
+        }
+        Task::none()
+    }
+
+    async fn add(library: mercury_library::Library, agent: String, name: String) -> anyhow::Result<String> {
+        let checked = agents::fetch(&agent).await?;
+        tokio::task::spawn_blocking(move || library.add_agent(&checked, &name).map(|report| report.name)).await?
+    }
+
+    pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
+        let p = ui::palette(app.dark);
+        if local_root(app).is_none() {
+            return text(tr("Agents are added on the computer that runs them. Switch to the local gateway to add one.")).size(13).color(p.muted).into();
+        }
+        let state = &app.capabilities.agents;
+        if let Some(offer) = state.open.as_ref().and_then(|name| state.offers.iter().find(|offer| offer.agent.name == *name)) {
+            return detail(state, offer, p);
+        }
+        let words = app.capabilities.search.to_lowercase();
+        let mut list = column![
+            search_bar(tr("Search agents…"), &app.capabilities.search, p, Space::new().into()),
+            text(tr("Each agent is your own separate copy, with its own chats and settings. Its routines stay paused until you start them.")).size(12).color(p.muted),
+        ].spacing(12);
+        let found: Vec<_> = state.offers.iter().filter(|offer| matches(&offer.agent, &words)).collect();
+        if found.is_empty() { list = list.push(text(tr("No agents match.")).size(13).color(p.muted)); }
+        for pair in found.chunks(2) {
+            let mut line = row![].spacing(12);
+            for offer in pair { line = line.push(card(offer, p)); }
+            for _ in pair.len()..2 { line = line.push(Space::new().width(Fill)); }
+            list = list.push(line);
+        }
+        list.into()
+    }
+
+    fn matches(agent: &Agent, words: &str) -> bool {
+        [&agent.title, &agent.description, &agent.category, &agent.job].iter().any(|field| field.to_lowercase().contains(words))
+    }
+
+    fn maker(agent: &Agent) -> String {
+        let tier = match agent.tier.as_str() { "official" => tr("Official"), "verified" => tr("Verified"), _ => tr("Community") };
+        format!("{tier} · {} · {}", agent.maintainer, agent.version)
+    }
+
+    fn card_style(p: ui::Palette) -> button::Style {
+        let border = iced::Border { radius: 10.0.into(), width: 1.0, color: p.border };
+        button::Style { text_color: p.foreground, background: Some(p.card.into()), border, ..Default::default() }
+    }
+
+    fn card(offer: &Offer, p: ui::Palette) -> Element<'_, Message> {
+        let agent = &offer.agent;
+        let body = column![
+            text(agent.title.clone()).size(15).font(ui::medium()),
+            text(agent.description.clone()).size(12).color(p.muted),
+            text(if offer.available { maker(agent) } else { tr("Needs a newer Mercury").to_owned() }).size(11).color(p.muted),
+        ].spacing(5);
+        button(body).width(Fill).padding(14).on_press(message(Action::Open(agent.name.clone())))
+            .style(move |_, _| card_style(p)).into()
+    }
+
+    /// A daily or weekly cron schedule in words. Any other schedule is shown as written.
+    fn when(schedule: &str) -> String { in_words(schedule).unwrap_or_else(|| schedule.to_owned()) }
+
+    fn in_words(schedule: &str) -> Option<String> {
+        let fields: Vec<_> = schedule.split_whitespace().collect();
+        let [minute, hours, "*", "*", day] = fields[..] else { return None };
+        let minute: u8 = minute.parse().ok()?;
+        let at = |hour: &str| Some(format!("{}:{minute:02}", hour.parse::<u8>().ok()?));
+        let days = match day {
+            "*" => tr("Every day"), "1-5" => tr("Weekdays"), "0" | "7" => tr("Sundays"), "1" => tr("Mondays"), "2" => tr("Tuesdays"),
+            "3" => tr("Wednesdays"), "4" => tr("Thursdays"), "5" => tr("Fridays"), "6" => tr("Saturdays"), _ => return None,
+        };
+        let times = match hours.split_once('-') {
+            Some((first, last)) => format!("{} {}–{}", tr("hourly"), at(first)?, at(last)?),
+            None => hours.split(',').map(at).collect::<Option<Vec<_>>>()?.join(", "),
+        };
+        Some(format!("{days}, {times}"))
+    }
+
+    /// One titled list in the review, or nothing when the agent has none.
+    fn parts<'a>(title: &'a str, parts: &'a [Part], p: ui::Palette) -> Option<Element<'a, Message>> {
+        if parts.is_empty() { return None; }
+        let mut list = column![text(title).size(13).font(ui::medium())].spacing(5);
+        for part in parts {
+            let name = if part.title.is_empty() { &part.name } else { &part.title };
+            let when = if part.schedule.is_empty() { String::new() } else { format!(" · {}", when(&part.schedule)) };
+            list = list.push(column![text(format!("{name}{when}")).size(13), text(part.description.clone()).size(12).color(p.muted)].spacing(1));
+        }
+        Some(list.into())
+    }
+
+    fn detail<'a>(state: &'a State, offer: &'a Offer, p: ui::Palette) -> Element<'a, Message> {
+        let agent = &offer.agent;
+        let mut body = column![
+            row![column![text(agent.title.clone()).size(20).font(ui::medium()), text(maker(agent)).size(12).color(p.muted)].spacing(3).width(Fill),
+                button(text(tr("Back")).size(12)).padding([5, 10]).style(ui::quiet_button).on_press(message(Action::Close))].align_y(Alignment::Center),
+            text(agent.job.clone()).size(14),
+            text(agent.not_my_job.clone()).size(13).color(p.muted),
+        ].spacing(14);
+        let tools = agent.toolsets.join(", ");
+        body = body.push(text(crate::tr_format!("Made to use: {tools}", "设计使用的工具：{tools}", "設計使用的工具：{tools}")).size(12).color(p.muted));
+        let lists = [(tr("Skills"), &agent.playbooks), (tr("Routines, added paused"), &agent.routines), (tr("Optional connections. Mercury does not set these up"), &agent.connectors),
+            (tr("Optional plugins. Mercury does not install these"), &agent.plugins), (tr("Optional keys"), &agent.env_requires)];
+        for (title, list) in lists {
+            if let Some(list) = parts(title, list, p) { body = body.push(list); }
+        }
+        if let Some(version) = &offer.newer {
+            body = body.push(text(crate::tr_format!("Version {version} is out. A newer Mercury is needed to add it.", "版本 {version} 已发布，需要更新的 Mercury 才能添加。", "版本 {version} 已發布，需要更新的 Mercury 才能新增。")).size(12).color(p.muted));
+        }
+        container(body.push(controls(state, offer, p))).padding(18).width(Fill).style(move |_| ui::panel(p.card, 10.0, Some(p.border))).into()
+    }
+
+    fn controls<'a>(state: &'a State, offer: &'a Offer, p: ui::Palette) -> Element<'a, Message> {
+        if let Some(name) = &state.added {
+            return row![text(crate::tr_format!("Added as {name}. Choose its model before your first chat.", "已添加为 {name}。首次聊天前请选择模型。", "已新增為 {name}。首次聊天前請選擇模型。")).size(13).width(Fill),
+                button(text(tr("Open agent")).size(12)).padding([6, 14]).on_press(Message::Profile(profiles::Action::Open(name.clone())))].align_y(Alignment::Center).into();
+        }
+        if !offer.available { return text(tr("Needs a newer Mercury")).size(13).color(p.muted).into(); }
+        let ready = !state.adding && !state.name.trim().is_empty();
+        let form = row![
+            crate::wayland::ime_input(text_input("study-coach", &state.name).on_input(|name| message(Action::Name(name))).size(13).padding([7, 10])),
+            button(text(if state.adding { tr("Adding…") } else { tr("Add agent") }).size(12)).padding([7, 14]).on_press_maybe(ready.then(|| message(Action::Add))),
+        ].spacing(10).align_y(Alignment::Center);
+        column![text(tr("Name your copy")).size(12).color(p.muted), form].spacing(6).into()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn search_covers_what_an_agent_does() {
+            let agent = Agent { title: "Study Coach".into(), job: "Pick a practice question".into(), ..Agent::default() };
+            assert!(matches(&agent, "") && matches(&agent, "practice") && matches(&agent, "study"));
+            assert!(!matches(&agent, "invoice"));
+        }
+
+        #[test]
+        fn simple_schedules_are_shown_in_words() {
+            for (schedule, words) in [
+                ("0 9 * * 1", "Mondays, 9:00"), ("30 18 * * *", "Every day, 18:30"), ("5 8 * * 1-5", "Weekdays, 8:05"),
+                ("0 0 * * 0", "Sundays, 0:00"), ("0 0 * * 7", "Sundays, 0:00"), ("0 7 * * 2", "Tuesdays, 7:00"), ("0 7 * * 3", "Wednesdays, 7:00"),
+                ("0 7 * * 4", "Thursdays, 7:00"), ("0 7 * * 5", "Fridays, 7:00"), ("0 7 * * 6", "Saturdays, 7:00"),
+                ("0 9,14 * * 1-5", "Weekdays, 9:00, 14:00"), ("0 9-18 * * 1-5", "Weekdays, hourly 9:00–18:00"),
+            ] {
+                assert_eq!(when(schedule), words, "{schedule}");
+            }
+            for schedule in ["*/15 * * * *", "0 */2 * * *", "0 9-x * * *", "0 9 1 * *", "0 9 * 2 *", "0 9 * * 1,3", "every 2h", "@daily"] {
+                assert_eq!(when(schedule), schedule);
+            }
+        }
+
+        #[tokio::test]
+        async fn a_card_names_its_maker_and_an_unknown_agent_is_not_added() {
+            let by = |tier: &str| maker(&Agent { tier: tier.into(), maintainer: "Nous".into(), version: "1.0".into(), ..Agent::default() });
+            assert_eq!([by("official"), by("verified"), by("other")], ["Official · Nous · 1.0", "Verified · Nous · 1.0", "Community · Nous · 1.0"]);
+            let p = ui::palette(true);
+            let style = card_style(p);
+            assert_eq!((style.text_color, style.background, style.border.color), (p.foreground, Some(p.card.into()), p.border));
+            let directory = tempfile::tempdir().unwrap();
+            let library = mercury_library::Library::open(directory.path().join("mercury")).unwrap();
+            assert!(add(library, "not-listed".into(), "copy".into()).await.unwrap_err().to_string().contains("cannot add not-listed"));
+        }
+
+        #[test]
+        fn the_review_shows_the_opened_agent_and_adds_it_only_when_ready() {
+            use crate::interaction_tests::{click_label, element_texts};
+            if !crate::interaction_tests::in_isolated_profile() { return; }
+            let (mut app, _) = Mercury::new();
+            let _ = app.update(pressed(Capability::Show(crate::capabilities::Page::Agents)));
+            let _ = app.update(pressed(Capability::Search("competitor".into())));
+            assert!(element_texts(view(&app)).iter().any(|text| text == "Competitor Watch"));
+            assert!(!element_texts(view(&app)).iter().any(|text| text == "Study Coach"), "the search narrows the list");
+            let _ = app.update(message(Action::Open("competitor-watch".into())));
+            let texts = element_texts(view(&app));
+            for shown in ["Competitor Watch", "Compare offers", "Weekly changes · Mondays, 9:00"] {
+                assert!(texts.iter().any(|text| text == shown), "{shown}: {texts:?}");
+            }
+            let adds = |app: &Mercury, label| !click_label(view(app), label).is_empty();
+            assert!(adds(&app, "Add agent"));
+            app.capabilities.agents.adding = true;
+            assert!(!adds(&app, "Adding…"));
+            app.capabilities.agents.adding = false;
+            app.capabilities.agents.name = " ".into();
+            assert!(!adds(&app, "Add agent"));
+            for offer in &mut app.capabilities.agents.offers { offer.available = false; }
+            let texts = element_texts(view(&app));
+            assert!(texts.iter().any(|text| text == "Needs a newer Mercury") && !texts.iter().any(|text| text == "Add agent"));
+        }
+
+        #[test]
+        fn adding_needs_an_open_agent_and_never_starts_twice() {
+            if !crate::interaction_tests::in_isolated_profile() { return; }
+            let (mut app, _) = Mercury::new();
+            let send = |app: &mut Mercury, action| { let _ = app.update(message(action)); };
+            let _ = app.update(pressed(Capability::Show(crate::capabilities::Page::Agents)));
+            assert_eq!(app.capabilities.agents.offers.len(), 13);
+            send(&mut app, Action::Add);
+            assert!(!app.capabilities.agents.adding, "nothing is open");
+            send(&mut app, Action::Open("study-coach".into()));
+            assert_eq!(app.capabilities.agents.name, "study-coach");
+            send(&mut app, Action::Add);
+            assert!(app.capabilities.agents.adding);
+            send(&mut app, Action::Added(Err("offline".into())));
+            assert!(!app.capabilities.agents.adding && app.capabilities.error.as_deref().is_some_and(|error| error.contains("offline")));
+            send(&mut app, Action::Added(Ok("study-coach".into())));
+            assert_eq!(app.capabilities.agents.added.as_deref(), Some("study-coach"));
+        }
+    }
 }
 
 #[cfg(test)]

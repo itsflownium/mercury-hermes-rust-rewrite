@@ -3,6 +3,7 @@
 //! The catalog never holds an engine conversation lock. Callers open the directory
 //! returned by [`Library::session_dir`] with `mercury_engine::Session` and call
 //! [`Library::touch_session`] after a turn to refresh its title and activity time.
+pub mod agents;
 mod bots;
 mod branches;
 mod candidates;
