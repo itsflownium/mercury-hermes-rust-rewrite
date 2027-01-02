@@ -79,6 +79,8 @@ Persist a deferred input under its original identity when verified content or a 
 
 The route orders ordinary inputs and replies. Authorized controls for a running turn can reach the authority while that turn is awaiting an answer. An uncertain execution fences further ordinary turns in its route until the owning authority resolves it. Other routes remain eligible for work. A restart reconciles durable intake, queued receipts, and committed results. A claim with an uncertain execution outcome enters the existing native unknown-resolution path. Retain deduplication identities through the adapter's supported replay window and for all unsettled work.
 
+Gateway polling uses a SQLite index of unsettled inputs, including in-progress admissions and preparations. Completed and refused receipts remain available for replay deduplication.
+
 ## Delivery and recovery
 
 A reply intent references a committed turn result or a durable, authorized producer notification. The intent records the approved destination, any conversational reply anchor, and stable delivery identity. The gateway validates the rendered plan against the authorized destination and records each part with its own durable attempt and platform receipt. Parts for the same destination are sent in order. Negotiated display operations can track progress, stream previews, or update an existing platform message under the authorization of the same intent. The committed outcome determines the final reply. Expiring transport signals such as typing and native drafts carry no receipt for a durable message and do not hold destination order. A display operation that can create or mutate a durable message uses the same attempt and uncertainty rules as any other durable effect.
