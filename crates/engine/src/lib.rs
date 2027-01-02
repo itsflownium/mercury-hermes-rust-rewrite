@@ -584,6 +584,7 @@ impl Session {
                 self.publish(&events, controls.defer_history())?;
             }
         }
+        let submitted = config.clone();
         let result = hosted_effects::drive(controls.hosted_lease_expires_at_ms, &cancel, async {
             hosted_effects::check()?;
             let original = config.clone();
@@ -681,7 +682,7 @@ impl Session {
         let status = match result {
             None => Status::Interrupted,
             Some(Ok(())) => Status::Complete,
-            Some(Err(err)) => Status::Failed(format!("{err:#}")),
+            Some(Err(err)) => Status::Failed(privacy::redact_failure(&format!("{err:#}"), &submitted)),
         };
         let completed = matches!(status, Status::Complete);
         self.history.turns[index].status = status;

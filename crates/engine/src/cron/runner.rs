@@ -322,4 +322,69 @@ mod tests {
         assert!(is_quiet_reply(&format!("[{}SILENT]", " ".repeat(88))));
         assert!(!is_quiet_reply(&format!("[{}SILENT]", " ".repeat(89))));
     }
+
+    #[test]
+    fn persisted_cron_errors_scrub_secrets_before_truncation_and_keep_ordinary_text() {
+        use super::super::Draft;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let now = Utc::now();
+        let job = store
+            .create(
+                Draft {
+                    prompt: "check".into(),
+                    schedule: "every 1h".into(),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
+
+        let key = "sk-proj-syntheticCronSecretValue0123456789";
+        let raw_error = format!(
+            "HTTP 401: Key limit exceeded (Authorization: Bearer {key}) at https://bot:plainpass123@host.example/x?api_key=querysecret"
+        );
+        let claim = store.claim_now(&job.id, now).unwrap();
+        store
+            .finish(&claim, Outcome::Failed { error: raw_error }, now)
+            .unwrap();
+
+        let saved_job = store.jobs().unwrap().into_iter().find(|j| j.id == job.id).unwrap();
+        let saved_run = store.runs(&job.id).unwrap().into_iter().find(|r| r.id == claim.run.id).unwrap();
+        for text in [saved_job.last_error.as_deref().unwrap(), saved_run.error.as_deref().unwrap()] {
+            assert!(text.contains("HTTP 401: Key limit exceeded"), "{text}");
+            assert!(!text.contains(key), "provider key leaked: {text}");
+            assert!(!text.contains("plainpass123"), "URL password leaked: {text}");
+            assert!(!text.contains("querysecret"), "query credential leaked: {text}");
+        }
+
+        // A secret sitting across the 4,096-character boundary is redacted before truncation.
+        let boundary_key = "ghp_Q7wE9rT2yU5iO8pA3sD6fG1hJ4kL0zXcVbNm";
+        let padded = format!("{} {boundary_key} tail", "a".repeat(4080));
+        let claim2 = store.claim_now(&job.id, now).unwrap();
+        store
+            .finish(&claim2, Outcome::Failed { error: padded }, now)
+            .unwrap();
+        let saved_run2 = store.runs(&job.id).unwrap().into_iter().find(|r| r.id == claim2.run.id).unwrap();
+        let err2 = saved_run2.error.as_deref().unwrap();
+        assert!(err2.chars().count() <= 4096);
+        assert!(!err2.contains("Q7wE9rT2yU5iO8"), "cut secret leaked: {err2}");
+
+        // Cancelled reasons are scrubbed too, including ANSI-split tokens.
+        let claim3 = store.claim_now(&job.id, now).unwrap();
+        store
+            .finish(
+                &claim3,
+                Outcome::Cancelled {
+                    reason: "Stopped while calling https://u:cancelpass99@host.example/y with ghp_12345\x1b[31m67890abcdefghi".into(),
+                },
+                now,
+            )
+            .unwrap();
+        let saved_run3 = store.runs(&job.id).unwrap().into_iter().find(|r| r.id == claim3.run.id).unwrap();
+        let err3 = saved_run3.error.as_deref().unwrap();
+        assert!(!err3.contains("cancelpass99"), "cancelled reason leaked: {err3}");
+        assert!(!err3.contains("67890abcdef"), "cancelled reason leaked ANSI token: {err3}");
+    }
 }
