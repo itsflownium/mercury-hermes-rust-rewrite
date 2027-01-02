@@ -37,7 +37,13 @@ pub fn plan(model: &Footprint, kv_bytes_per_token: u64, memory: Memory) -> Resul
     Ok(best.expect("checked above"))
 }
 
-fn place(model: &Footprint, kv_bytes_per_token: u64, context: u32, memory: Memory) -> Option<Plan> {
+/// Place the model at one context size, or `None` when it does not fit.
+pub fn place(
+    model: &Footprint,
+    kv_bytes_per_token: u64,
+    context: u32,
+    memory: Memory,
+) -> Option<Plan> {
     let kv = kv_bytes_per_token.checked_mul(u64::from(context))?;
     let total = model.total_bytes.checked_add(kv)?;
     let (vram, ram) = match memory {
