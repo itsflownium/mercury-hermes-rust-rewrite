@@ -442,4 +442,38 @@ mod tests {
         }
         assert_eq!(checked, [true; 2]);
     }
+
+    #[test]
+    fn an_export_leaves_out_plugin_staging_folders_and_keeps_the_install_record() {
+        use crate::profiles::{Library, plugin_staging_entry};
+        use std::process::Command;
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = Library::open(dir.path().join("source")).unwrap();
+        let named = source.create_profile("work").unwrap();
+        let plugins = named.path.join("plugins");
+        fs::create_dir_all(plugins.join("notes")).unwrap();
+        fs::write(plugins.join("notes/plugin.yaml"), "name: notes\n").unwrap();
+        fs::write(plugins.join("plugins.json"), "{}").unwrap();
+        for staging in [".checkout-k3j9x_q1", ".previous-k3j9x_q1"] {
+            fs::create_dir_all(plugins.join(staging).join("plugin")).unwrap();
+            fs::write(plugins.join(staging).join("plugin/plugin.yaml"), "name: notes\n").unwrap();
+        }
+        // A vanished staging folder is left out without reading it; an ordinary file
+        // sharing the prefix still travels.
+        fs::write(plugins.join(".checkout-notes"), "user file").unwrap();
+        assert!(plugin_staging_entry(&named.path, Path::new("plugins/.checkout-gone")));
+        assert!(!plugin_staging_entry(&named.path, Path::new("plugins/.checkout-notes")));
+
+        let archive = dir.path().join("work.tar.gz");
+        source.export_profile("work", &archive).unwrap();
+        let output = Command::new("tar").arg("-tzf").arg(&archive).output().unwrap();
+        assert!(output.status.success());
+        let listed = String::from_utf8_lossy(&output.stdout);
+        assert!(listed.lines().any(|line| line == "work/plugins/notes/plugin.yaml"), "{listed}");
+        assert!(listed.lines().any(|line| line == "work/plugins/.checkout-notes"), "{listed}");
+        assert!(listed.lines().any(|line| line == "work/plugins/plugins.json"), "{listed}");
+        assert!(!listed.contains(".checkout-k3j9x_q1"), "{listed}");
+        assert!(!listed.contains(".previous-k3j9x_q1"), "{listed}");
+    }
 }
