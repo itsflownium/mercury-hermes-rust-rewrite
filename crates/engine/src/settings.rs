@@ -631,27 +631,31 @@ impl ProfileSettings {
     }
     /// The visible window over one text field, or `None` when the whole field fits.
     fn preview_text(&self,text:&str,window:usize,hint:Option<&str>)->Option<String> {
-        let lines:Vec<&str>=text.split_inclusive('\n').collect();
-        let over_lines=lines.len()>self.tool_output_lines;
-        let over_columns=lines.iter().any(|line|line.trim_end_matches('\n').chars().count()>self.tool_output_line_length);
-        if !over_lines && !over_columns && text.len()<=window { return None; }
+        let lines = text.split_inclusive('\n');
+        let count = lines.clone().count();
+        let over_lines = count > self.tool_output_lines;
+        if !over_lines && text.len() <= window && lines.clone().all(|line| {
+            line.trim_end_matches('\n').chars().count() <= self.tool_output_line_length
+        }) {
+            return None;
+        }
         let hint=hint.map(|hint|format!("; {hint}")).unwrap_or_default();
         let budget=window.saturating_sub(PREVIEW_MARKER_BYTES+hint.len());
         // The end of the output carries the diagnostic and the start its
         // provenance, so the window is split instead of truncated at the head.
         let tail_cap=if over_lines {(self.tool_output_lines/PREVIEW_TAIL_SHARE).max(1)}else{usize::MAX};
         // The marker takes a line of its own below the configured line limit.
-        let head_cap=if over_lines {self.tool_output_lines.saturating_sub(tail_cap.min(self.tool_output_lines)+1)}else{lines.len()};
+        let head_cap=if over_lines {self.tool_output_lines.saturating_sub(tail_cap.min(self.tool_output_lines)+1)}else{count};
         let tail_budget=budget/PREVIEW_TAIL_SHARE;
         let head_budget=budget-tail_budget;
         let (mut head,mut kept)=(String::new(),0);
-        for line in lines.iter().take(head_cap.min(lines.len())) {
+        for line in lines.clone().take(head_cap) {
             let line=clip_line(line,self.tool_output_line_length);
             if head.len()+line.len()>head_budget { break; }
             head.push_str(&line);kept+=1;
         }
         let (mut tail,mut kept_tail)=(String::new(),0);
-        for line in lines.iter().rev().take(tail_cap.min(lines.len()-kept)) {
+        for line in lines.rev().take(tail_cap.min(count-kept)) {
             let line=clip_line(line,self.tool_output_line_length);
             if tail.len()+line.len()>tail_budget { break; }
             tail.insert_str(0,&line);kept_tail+=1;
@@ -663,13 +667,13 @@ impl ProfileSettings {
             tail=tail_of(text,room).to_owned();
         }
         let omitted=text.len().saturating_sub(head.len()+tail.len());
-        let skipped=lines.len()-kept-kept_tail;
+        let skipped=count-kept-kept_tail;
         let mut marker=String::new();
         if !head.is_empty() && !head.ends_with('\n') { marker.push('\n'); }
         marker.push_str(&format!("[… {omitted} bytes"));
         match skipped {
             0=>{},
-            skipped=>marker.push_str(&format!(" ({skipped} of {} lines)",lines.len())),
+            skipped=>marker.push_str(&format!(" ({skipped} of {count} lines)")),
         }
         marker.push_str(" omitted");
         marker.push_str(&hint);
@@ -1073,6 +1077,19 @@ mod tool_result_preview_tests {
         let omitted = marker.split(' ').next().unwrap().replace(',', "").parse::<usize>().expect("omitted bytes");
         let end = close + " …]\n".len();
         (text[..open].to_owned(), omitted, marker.to_owned(), text[end..].to_owned())
+    }
+
+    #[test]
+    fn preview_counts_uncollected_lines_and_keeps_the_last_diagnostic() {
+        let settings = ProfileSettings { tool_output_lines: 5, ..Default::default() };
+        for ending in ["", "\n"] {
+            let text = format!("one\ntwo\nthree\n{}診断{ending}", "x\n".repeat(10_000));
+            let shown = settings.preview_text(&text, 4096, None).unwrap();
+            assert!(shown.starts_with("one\ntwo\nthree\n"));
+            assert!(shown.contains("(10000 of 10004 lines)"));
+            assert!(shown.ends_with(&format!("診断{ending}")));
+        }
+        assert!(settings.preview_text("one\n\nthree\n", 4096, None).is_none());
     }
 
     #[test]
