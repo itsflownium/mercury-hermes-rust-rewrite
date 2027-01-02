@@ -2,6 +2,8 @@
 
 Use `mercury-cli chat` for interactive conversations and scripts. It connects to the native Mercury gateway for the selected profile. The gateway owns the model connection, tools, approvals and session history. You can close the client and resume a conversation later.
 
+Help, version, shell completions and the provider list run locally without starting an async runtime or opening a profile. Commands that use a profile run on a single terminal executor thread. The gateway keeps its own multithreaded runtime.
+
 ## Install from a stable release
 
 The first stable release containing the terminal will include a small Rust installer and a compressed CLI package. Until then, use the preview instructions below. The installer fetches the latest stable package over HTTPS, checks its SHA-256 checksum, runs the binary with `--version`, and installs it under `~/.local/bin`. It needs curl, tar and your platform's SHA-256 utility. No Rust toolchain or administrator privileges are required. Checksums verify the download against the same release. They are not independent signatures.
