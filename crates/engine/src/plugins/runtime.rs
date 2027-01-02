@@ -23,6 +23,133 @@ use std::{
 };
 use tokio::sync::{Mutex, OnceCell};
 use tokio_util::sync::CancellationToken;
+mod installation_lookup {
+    //! A fresh, borrowed index for one activation retirement pass.
+    use super::Installed;
+
+    pub(super) struct InstallationLookup<'a> {
+        listed: &'a [Installed],
+        entries: Option<Vec<&'a Installed>>,
+    }
+
+    impl<'a> InstallationLookup<'a> {
+        pub(super) fn new(listed: &'a [Installed], active_count: usize) -> Self {
+            // A few lookups are cheaper than indexing every installed (including disabled) plugin.
+            let entries = (active_count > 32).then(|| {
+                let mut entries: Vec<_> = listed.iter().collect();
+                // Stable ordering preserves the original short-circuit order for duplicate names.
+                entries.sort_by(|left, right| left.name.cmp(&right.name));
+                entries
+            });
+            Self { listed, entries }
+        }
+
+        pub(super) fn any(&self, name: &str, mut predicate: impl FnMut(&Installed) -> bool) -> bool {
+            let Some(entries) = &self.entries else {
+                return self
+                    .listed
+                    .iter()
+                    .any(|plugin| plugin.name == name && predicate(plugin));
+            };
+            let start = entries.partition_point(|plugin| plugin.name.as_str() < name);
+            entries[start..]
+                .iter()
+                .copied()
+                .take_while(|plugin| plugin.name == name)
+                .any(predicate)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn plugin(name: &str, revision: u64, enabled: bool) -> Installed {
+            Installed {
+                name: name.into(),
+                revision,
+                enabled,
+                ..Default::default()
+            }
+        }
+
+        fn revisions(lookup: &InstallationLookup<'_>, name: &str) -> Vec<u64> {
+            let mut revisions = Vec::new();
+            assert!(!lookup.any(name, |entry| {
+                revisions.push(entry.revision);
+                false
+            }));
+            revisions
+        }
+
+        #[test]
+        fn lookup_preserves_duplicate_order_and_exact_name_matching() {
+            let listed = vec![
+                plugin("z", 1, true),
+                plugin("same", 2, false),
+                plugin("Same", 3, true),
+                plugin("same", 4, true),
+                plugin("a", 5, true),
+                plugin("same", 6, true),
+            ];
+            for active_count in [1, 32, 33, 512] {
+                let lookup = InstallationLookup::new(&listed, active_count);
+                assert_eq!(lookup.entries.is_some(), active_count > 32);
+                assert_eq!(revisions(&lookup, "same"), [2, 4, 6]);
+                let mut visited = Vec::new();
+                assert!(lookup.any("same", |entry| {
+                    visited.push(entry.revision);
+                    entry.enabled
+                }));
+                assert_eq!(visited, [2, 4], "first successful duplicate ends the scan");
+                assert_eq!(revisions(&lookup, "Same"), [3]);
+                assert_eq!(revisions(&lookup, "a"), [5]);
+                assert_eq!(revisions(&lookup, "z"), [1]);
+                for absent in ["missing", "", "zz"] {
+                    assert!(revisions(&lookup, absent).is_empty());
+                }
+            }
+        }
+
+        #[test]
+        fn lookup_matches_a_linear_scan_after_each_installation_change() {
+            let mut listed: Vec<_> = (0..512)
+                .rev()
+                .map(|revision| {
+                    plugin(
+                        &format!("plugin-{}", revision % 127),
+                        revision,
+                        revision % 3 != 0,
+                    )
+                })
+                .collect();
+            for pass in 0..3 {
+                for active_count in [1, 512] {
+                    let lookup = InstallationLookup::new(&listed, active_count);
+                    for name in ["plugin-0", "plugin-9", "plugin-126", "absent"] {
+                        let expected: Vec<_> = listed
+                            .iter()
+                            .filter(|entry| entry.name == name)
+                            .map(|entry| entry.revision)
+                            .collect();
+                        assert_eq!(revisions(&lookup, name), expected);
+                        let predicate = |entry: &Installed| entry.enabled && entry.revision % 5 == 0;
+                        assert_eq!(
+                            lookup.any(name, predicate),
+                            listed
+                                .iter()
+                                .any(|entry| entry.name == name && predicate(entry))
+                        );
+                    }
+                }
+                listed.retain(|entry| entry.revision % 2 != pass);
+                listed.push(plugin("plugin-0", 999 + pass, false));
+            }
+            assert!(!InstallationLookup::new(&[], 512).any("absent", |_| true));
+        }
+    }
+}
+use installation_lookup::InstallationLookup;
 #[cfg(test)]
 use tokio::sync::Notify;
 
@@ -441,11 +568,11 @@ impl PluginRuntime {
         let (Ok(listed), Ok(settings)) = (installed(&self.root), ProfileSettings::load(&self.root)) else {
             return;
         };
+        let listed = InstallationLookup::new(&listed, registry.active.len());
         let mut retired = Vec::new();
         registry.active.retain(|id, slot| {
-            let configured = listed.iter().any(|plugin| {
-                plugin.name == *id
-                    && plugin.enabled
+            let configured = listed.any(id, |plugin| {
+                plugin.enabled
                     && (!slot.exclusive || settings.memory_provider == MemoryProvider::Plugin(id.clone()))
                     && slot.key == Revision::read(&self.root, plugin)
             });
