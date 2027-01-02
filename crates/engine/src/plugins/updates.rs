@@ -111,7 +111,11 @@ fn parse_table(gz: &[u8]) -> Result<CatalogTable> {
     let mut json = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(GzDecoder::new(gz), MAX_CATALOG_BYTES as u64 + 1), &mut json).context("The plugin catalog is not gzip")?;
     ensure!(json.len() <= MAX_CATALOG_BYTES, "The plugin catalog is too large");
-    let rows: Vec<Vec<Value>> = serde_json::from_slice(&json).context("The plugin catalog is not a list of rows")?;
+    parse_rows(&json)
+}
+
+fn parse_rows(json: &[u8]) -> Result<CatalogTable> {
+    let rows: Vec<Vec<Value>> = serde_json::from_slice(json).context("The plugin catalog is not a list of rows")?;
     let has_platforms = rows.iter().all(|row| row.get(8).is_some());
     let has_defaults = rows.iter().all(|row| row.get(9).is_some_and(Value::is_boolean));
     let rows: Vec<Row> = rows.iter().map(|r| Row {
@@ -226,7 +230,18 @@ fn parse_cache(bytes: &[u8]) -> Result<CatalogTable> {
     Ok(table)
 }
 
-fn bundled() -> Vec<Row> { parse(include_bytes!("../../assets/catalog/plugins.json.gz")).unwrap_or_default() }
+fn bundled_table(bytes: &[u8]) -> Result<CatalogTable> {
+    let mut json = Vec::new();
+    let reader = brotli_decompressor::Decompressor::new(bytes, 4096);
+    std::io::Read::read_to_end(&mut std::io::Read::take(reader, MAX_CATALOG_BYTES as u64 + 1), &mut json)
+        .context("The bundled plugin catalog is not Brotli")?;
+    ensure!(json.len() <= MAX_CATALOG_BYTES, "The plugin catalog is too large");
+    parse_rows(&json)
+}
+
+fn bundled() -> Vec<Row> {
+    bundled_table(include_bytes!("../../assets/catalog/plugins.json.br")).map(|table| table.rows).unwrap_or_default()
+}
 
 /// The newest catalog this profile has: the last fetched copy, else the bundled one, without
 /// the plugins the catalog has since withdrawn or that do not run on this system.
@@ -507,6 +522,62 @@ mod tests {
     #[test]
     fn the_bundled_catalog_parses() {
         assert!(!bundled().is_empty());
+    }
+
+    #[test]
+    fn bundled_rows_survive_the_gzip_cache_without_changing_pins_or_platforms() {
+        let rows = bundled();
+        assert_eq!(parse(&encode(&rows).unwrap()).unwrap(), rows);
+        assert!(bundled_table(b"not Brotli").is_err());
+        assert!(parse(include_bytes!("../../assets/catalog/plugins.json.br")).is_err());
+    }
+
+    fn encode_bundled(rows: &[Row]) -> Vec<u8> {
+        let gz = encode(rows).unwrap();
+        let mut encoder = brotli::CompressorWriter::new(Vec::new(), 4096, 11, 22);
+        std::io::copy(&mut GzDecoder::new(gz.as_slice()), &mut encoder).unwrap();
+        encoder.into_inner()
+    }
+
+    /// Spaces after the rows keep a cut-off copy readable, so only reading one byte past the limit
+    /// tells an oversized snapshot from one that fits.
+    #[test]
+    fn a_bundled_snapshot_one_byte_over_the_limit_is_refused() {
+        let mut json = serde_json::to_vec(&serde_json::json!([
+            ["fixture", "", "", "", "Fixture", "https://github.com/a/b", sha('a'), "", [], false]
+        ])).unwrap();
+        let compress = |json: &[u8]| {
+            let mut encoder = brotli::CompressorWriter::new(Vec::new(), 4096, 1, 22);
+            std::io::Write::write_all(&mut encoder, json).unwrap();
+            encoder.into_inner()
+        };
+        json.resize(MAX_CATALOG_BYTES, b' ');
+        assert_eq!(bundled_table(&compress(&json)).unwrap().rows.len(), 1);
+        json.push(b' ');
+        let error = bundled_table(&compress(&json)).err().expect("an oversized snapshot is refused");
+        assert!(error.to_string().contains("too large"), "{error:#}");
+    }
+
+    #[test]
+    fn regenerating_a_bundled_snapshot_is_deterministic_and_keeps_all_fields() {
+        let rows = parse(&gz(serde_json::json!([
+            ["fixture", "Description", "Tools", "https://github.com/a/b", "Fixture",
+                "https://github.com/a/b", sha('a'), "plugin", ["linux", "macos"], true]
+        ]))).unwrap();
+        let compressed = encode_bundled(&rows);
+        assert_eq!(encode_bundled(&rows), compressed);
+        assert_eq!(bundled_table(&compressed).unwrap().rows, rows);
+    }
+
+    #[test]
+    fn bundled_compression_preserves_the_complete_snapshot() {
+        let mut decoded = Vec::new();
+        std::io::Read::read_to_end(&mut brotli_decompressor::Decompressor::new(
+            include_bytes!("../../assets/catalog/plugins.json.br").as_slice(), 4096), &mut decoded).unwrap();
+        assert_eq!(decoded.len(), 4_316_346);
+        let digest = ring::digest::digest(&ring::digest::SHA256, &decoded);
+        let actual: String = digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(actual, "f1ce6e25e041c7197bc46f88c8e299e6cd408afc9db39ab0b318608ac0d14bd3");
     }
 
     #[test]
@@ -977,9 +1048,10 @@ mod tests {
         let body = fs::read(std::env::var("MERCURY_CATALOG_JSON").unwrap()).unwrap();
         let out = std::env::var("MERCURY_CATALOG_ASSET").unwrap();
         let (rows, _) = parse_live(&body).unwrap();
-        let gz = encode(&rows).unwrap();
-        fs::write(&out, &gz).unwrap();
-        println!("rows={} bytes={} generated_at={}", rows.len(), gz.len(), serde_json::from_slice::<Value>(&body).unwrap()["generated_at"]);
+        let compressed = encode_bundled(&rows);
+        assert_eq!(bundled_table(&compressed).unwrap().rows, rows);
+        fs::write(&out, &compressed).unwrap();
+        println!("rows={} bytes={} generated_at={}", rows.len(), compressed.len(), serde_json::from_slice::<Value>(&body).unwrap()["generated_at"]);
     }
 
     /// The bundled snapshot records each plugin's systems, so a fresh profile is offered only the

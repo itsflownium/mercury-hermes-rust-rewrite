@@ -307,7 +307,7 @@ pub fn create_conversation(dir: &Path, history: &History) -> Result<()> {
     let mut db = db::open(&root)?;
     let change = db::writing(&mut db)?;
     ensure!(!stored(&change, &id)?, "This conversation already exists");
-    write_changes(&change, &id, None, &NativeRecord { history: history.clone(), authority: None, prompt_snapshots: BTreeMap::new() })?;
+    write_changes(&change, &id, None, RecordRef { history, authority: None, prompt_snapshots: &BTreeMap::new() })?;
     change.commit().context("Could not save the conversation")
 }
 
@@ -324,7 +324,7 @@ pub fn restore_conversation(dir: &Path, saved: Value) -> Result<()> {
     let mut db = db::open(&root)?;
     let change = db::writing(&mut db)?;
     change.execute("DELETE FROM conversations WHERE id = ?1", [&id])?;
-    write_changes(&change, &id, None, &record)?;
+    write_changes(&change, &id, None, (&record).into())?;
     change.commit().context("Could not save the conversation")
 }
 
@@ -458,8 +458,8 @@ fn split(authority: Option<&Value>) -> (Option<Value>, &[Value]) {
 }
 
 /// Write what differs from `before`, what the database holds now.
-fn write_changes(change: &rusqlite::Transaction<'_>, id: &str, before: Option<&NativeRecord>, after: &NativeRecord) -> Result<()> {
-    let (head, receipts) = split(after.authority.as_ref());
+fn write_changes(change: &rusqlite::Transaction<'_>, id: &str, before: Option<&NativeRecord>, after: RecordRef<'_>) -> Result<()> {
+    let (head, receipts) = split(after.authority);
     let (old_head, old_receipts) = split(before.and_then(|record| record.authority.as_ref()));
     if before.is_none_or(|before| before.history.version != after.history.version || before.history.summary != after.history.summary || old_head != head) {
         change.execute(
@@ -473,10 +473,12 @@ fn write_changes(change: &rusqlite::Transaction<'_>, id: &str, before: Option<&N
         )?;
     }
     let old_turns = before.map_or(&[][..], |record| &record.history.turns);
-    write_rows(change, "turns", id, old_turns, &after.history.turns)?;
+    if !std::ptr::eq(old_turns, after.history.turns.as_slice()) {
+        write_rows(change, "turns", id, old_turns, &after.history.turns)?;
+    }
     write_rows(change, "receipts", id, old_receipts, receipts)?;
     let old_snapshots = before.map(|record| &record.prompt_snapshots);
-    if old_snapshots != Some(&after.prompt_snapshots) {
+    if old_snapshots != Some(after.prompt_snapshots) {
         if !after.prompt_snapshots.is_empty() {
             change.execute_batch("CREATE TABLE IF NOT EXISTS conversation_prompt_snapshots (
                 conversation TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -490,7 +492,7 @@ fn write_changes(change: &rusqlite::Transaction<'_>, id: &str, before: Option<&N
                 change.execute("DELETE FROM conversation_prompt_snapshots WHERE conversation = ?1 AND scope = ?2", rusqlite::params![id, scope])?;
             }
         }
-        for (scope, snapshot) in &after.prompt_snapshots {
+        for (scope, snapshot) in after.prompt_snapshots {
             if old_snapshots.and_then(|old| old.get(scope)) != Some(snapshot) {
                 change.execute("INSERT INTO conversation_prompt_snapshots (conversation, scope, body) VALUES (?1, ?2, ?3)
                     ON CONFLICT (conversation, scope) DO UPDATE SET body = excluded.body",
@@ -551,6 +553,19 @@ struct NativeRecord {
     prompt_snapshots: BTreeMap<String, PromptSnapshot>,
 }
 
+/// Fields to persist, borrowing unchanged transcript and prompt buffers from the writer.
+struct RecordRef<'a> {
+    history: &'a History,
+    authority: Option<&'a Value>,
+    prompt_snapshots: &'a BTreeMap<String, PromptSnapshot>,
+}
+
+impl<'a> From<&'a NativeRecord> for RecordRef<'a> {
+    fn from(record: &'a NativeRecord) -> Self {
+        Self { history: &record.history, authority: record.authority.as_ref(), prompt_snapshots: &record.prompt_snapshots }
+    }
+}
+
 /// Caller holds the conversation lock. Retire files only after verifying the moved copy.
 fn migrate_legacy(db: &mut rusqlite::Connection, id: &str, dir: &Path) -> Result<Option<NativeRecord>> {
     let record = load_record(db, id)?;
@@ -558,7 +573,7 @@ fn migrate_legacy(db: &mut rusqlite::Connection, id: &str, dir: &Path) -> Result
     let Some(legacy) = read_legacy(dir)? else { return Ok(None) };
     ensure!(legacy.history.version == 1, "Unsupported conversation format {}", legacy.history.version);
     let change = db::writing(db)?;
-    write_changes(&change, id, None, &legacy)?;
+    write_changes(&change, id, None, (&legacy).into())?;
     change.commit().context("Could not move the conversation into the chat database")?;
     let moved = load_record(db, id)?;
     ensure!(moved.as_ref() == Some(&legacy), "The conversation did not move into the chat database intact; its file was kept");
@@ -665,7 +680,7 @@ impl Store {
         let mut next = record.clone().unwrap_or_default();
         next.prompt_snapshots.insert(key.to_owned(), snapshot.clone());
         let change = db::writing(db)?;
-        write_changes(&change, &self.id, record.as_ref(), &next)?;
+        write_changes(&change, &self.id, record.as_ref(), (&next).into())?;
         change.commit().context("Could not save the conversation")?;
         *record = Some(next);
         Ok(snapshot)
@@ -679,7 +694,7 @@ impl Store {
         let mut next = current.clone();
         next.prompt_snapshots.clear();
         let change = db::writing(db)?;
-        write_changes(&change, &self.id, record.as_ref(), &next)?;
+        write_changes(&change, &self.id, record.as_ref(), (&next).into())?;
         change.commit().context("Could not save the conversation")?;
         *record = Some(next);
         Ok(true)
@@ -710,12 +725,17 @@ impl Store {
         let mut saved = time(StageName::DatabaseWait, || self.saved.lock().expect("conversation writer poisoned"));
         let _persist = stage(StageName::Persistence);
         let Saved { db, record } = &mut *saved;
-        let next = NativeRecord {
-            history: history.or(record.as_ref().map(|record| &record.history)).cloned().unwrap_or_default(),
-            authority: authority.or(record.as_ref().and_then(|record| record.authority.as_ref())).cloned(),
-            prompt_snapshots: if refresh_prompt { BTreeMap::new() } else { record.as_ref().map(|record| record.prompt_snapshots.clone()).unwrap_or_default() },
+        let empty = NativeRecord::default();
+        let current = record.as_ref().unwrap_or(&empty);
+        let next = RecordRef {
+            history: history.unwrap_or(&current.history),
+            authority: authority.or(current.authority.as_ref()),
+            prompt_snapshots: if refresh_prompt { &empty.prompt_snapshots } else { &current.prompt_snapshots },
         };
-        if record.as_ref() == Some(&next) && before_commit.is_none() {
+        if record.is_some() && history.is_none_or(|history| history == &current.history)
+            && next.authority == current.authority.as_ref()
+            && (!refresh_prompt || current.prompt_snapshots.is_empty()) && before_commit.is_none()
+        {
             return Ok(());
         }
         let rewound = record.as_ref().is_some_and(|record| next.history.turns.len() < record.history.turns.len());
@@ -733,10 +753,13 @@ impl Store {
             }
         }
         let change = db::writing(db)?;
-        write_changes(&change, &self.id, record.as_ref(), &next)?;
+        write_changes(&change, &self.id, record.as_ref(), next)?;
         if let Some(check) = before_commit { check()?; }
         change.commit().context("Could not save the conversation")?;
-        *record = Some(next);
+        let current = record.get_or_insert_with(NativeRecord::default);
+        if let Some(history) = history { current.history = history.clone(); }
+        if let Some(authority) = authority { current.authority = Some(authority.clone()); }
+        if refresh_prompt { current.prompt_snapshots.clear(); }
         Ok(())
     }
 }
@@ -749,6 +772,95 @@ mod storage_tests {
     fn running(text: &str) -> Turn {
         Turn { message_times: vec![], attachments: vec![], prompt: "p".into(), context: String::new(), model: "m".into(),
             entries: vec![Entry::Assistant { continuation: None, text: text.into(), calls: vec![] }], status: Status::Running }
+    }
+
+    #[test]
+    #[ignore = "manual populated-history commit measurement"]
+    fn measure_authority_only_commits_with_saved_history() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("sessions/chat");
+        let (store, mut history) = Store::open(&dir).unwrap();
+        history.turns = (0..1000).map(|_| Turn {
+            status: Status::Complete,
+            ..running(&"reply ".repeat(2048))
+        }).collect();
+        store.commit(Some(&history), &json!({"generation":0})).unwrap();
+        let mut samples = Vec::new();
+        for generation in 1..=31 {
+            let start = std::time::Instant::now();
+            store.commit(None, &json!({"generation":generation})).unwrap();
+            if generation > 1 { samples.push(start.elapsed()); }
+        }
+        samples.sort();
+        assert_eq!(read_history(&dir).unwrap(), history);
+        println!("authority-only 1000-turn commits median={:?} p95={:?}", samples[15], samples[28]);
+    }
+
+    fn retained_buffers(store: &Store) -> (usize, usize) {
+        let saved = store.saved.lock().unwrap();
+        let record = saved.record.as_ref().unwrap();
+        (record.history.turns.as_ptr() as usize, record.prompt_snapshots["native"].system.as_ptr() as usize)
+    }
+
+    #[test]
+    fn authority_only_commits_retain_transcript_and_prompt_buffers() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("sessions/chat");
+        let (store, mut history) = Store::open(&dir).unwrap();
+        history.turns.push(running("saved reply"));
+        let initial = json!({"generation":1,"receipts":[{"id":"one"}]});
+        store.commit(Some(&history), &initial).unwrap();
+        let snapshot = PromptSnapshot { system: "pinned system".into(), host_system: None,
+            plugin_prompt: String::new(), plugin_references: vec![], tools: vec![], owners: BTreeMap::new() };
+        store.pin_prompt_snapshot("native", snapshot.clone()).unwrap();
+        let buffers = retained_buffers(&store);
+        let next = json!({"generation":2,"receipts":[{"id":"one"},{"id":"two"}]});
+        store.commit(None, &next).unwrap();
+        assert_eq!(retained_buffers(&store), buffers);
+        assert_eq!(store.prompt_snapshot("native"), Some(snapshot));
+        assert_eq!(read_conversation(&dir).unwrap(), (history.clone(), Some(next.clone())));
+        store.commit_refreshing_prompt(None, &next).unwrap();
+        assert!(store.prompt_snapshot("native").is_none());
+        assert_eq!(store.saved.lock().unwrap().record.as_ref().unwrap().history.turns.as_ptr() as usize, buffers.0);
+        assert_eq!(read_conversation(&dir).unwrap(), (history, Some(next)));
+    }
+
+    /// Saving what is already saved returns before the write, which would replace the retained
+    /// transcript with a new copy of it.
+    #[test]
+    fn saving_an_unchanged_chat_with_pinned_prompts_keeps_its_buffers() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("sessions/chat");
+        let (store, mut history) = Store::open(&dir).unwrap();
+        history.turns.push(running("saved reply"));
+        store.save(&history).unwrap();
+        let snapshot = PromptSnapshot { system: "pinned system".into(), host_system: None,
+            plugin_prompt: String::new(), plugin_references: vec![], tools: vec![], owners: BTreeMap::new() };
+        store.pin_prompt_snapshot("native", snapshot).unwrap();
+        let buffers = retained_buffers(&store);
+        store.save(&history).unwrap();
+        assert_eq!(retained_buffers(&store), buffers);
+    }
+
+    #[test]
+    fn a_failed_authority_only_refresh_keeps_the_cached_transcript_and_prompts() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("sessions/chat");
+        let (store, mut history) = Store::open(&dir).unwrap();
+        history.turns.push(running("retained reply"));
+        let initial = json!({"generation":1});
+        store.commit(Some(&history), &initial).unwrap();
+        let snapshot = PromptSnapshot { system: "retained prompt".into(), host_system: None,
+            plugin_prompt: String::new(), plugin_references: vec![], tools: vec![], owners: BTreeMap::new() };
+        store.pin_prompt_snapshot("native", snapshot.clone()).unwrap();
+        let buffers = retained_buffers(&store);
+        let rejected = json!({"generation":2});
+        let error = store.replace(None, Some(&rejected), true, Some(|| anyhow::bail!("fence changed"))).unwrap_err();
+        assert!(error.to_string().contains("fence changed"));
+        assert_eq!(retained_buffers(&store), buffers);
+        assert_eq!(store.authority(), Some(initial.clone()));
+        assert_eq!(store.prompt_snapshot("native"), Some(snapshot));
+        assert_eq!(read_conversation(&dir).unwrap(), (history, Some(initial)));
     }
 
     /// A chat as an earlier version saved it.

@@ -12,13 +12,18 @@ reconciling it with an upstream checkpoint changed.
 The plugin page lists two catalogs. Hermes Agent publishes one at
 `https://hermes-agent.nousresearch.com/docs/api/plugin-catalog.json`; Mercury fetches it on launch and
 once a day, and caches it in the profile. A copy of that catalog ships inside the app as
-`crates/engine/assets/catalog/plugins.json.gz`, so a profile that has never reached the endpoint, or
+`crates/engine/assets/catalog/plugins.json.br`, so a profile that has never reached the endpoint, or
 could not reach it that day, still has installable plugins with reviewed pins.
 
 `crates/engine/src/plugins/updates.rs` owns both: `parse_live` reads the published JSON, `encode`
 writes the cache form, `bundled` reads the asset, and `catalog` returns the rows the plugin page
 shows — the cached copy when there is one, the bundled copy otherwise, minus the plugins the catalog
 withdrew and the ones that do not run on this system.
+
+The bundled asset uses Brotli compression. Downloaded profile caches still use gzip, including
+the public `parse` interface, so existing profiles keep the same cache format. The decoder already
+ships for the skills catalog. The Brotli encoder is a development dependency used only when
+regenerating the snapshot.
 
 ## Exact contract
 
@@ -98,12 +103,16 @@ written by `encode`, without the host-platform filter. The builder is an ignored
 it reproduces. From the repository root, with the download saved as `plugin-catalog.json`, run
 
 ```sh
-MERCURY_CATALOG_JSON="$PWD/plugin-catalog.json" MERCURY_CATALOG_ASSET="$PWD/crates/engine/assets/catalog/plugins.json.gz" \
+MERCURY_CATALOG_JSON="$PWD/plugin-catalog.json" MERCURY_CATALOG_ASSET="$PWD/crates/engine/assets/catalog/plugins.json.br" \
   cargo test --locked -p mercury-engine --lib refresh_the_bundled_catalog_from_a_download -- --ignored --nocapture
 ```
 
 Two runs over one download produce byte-identical output. The current asset is
-`sha256 df362e0916d98e71bac06f86bfe1f8981ab079b79f5a9d87964bdd52d6d1f699` (1,563,538 bytes).
+`sha256 dcf5dbe743e8fade332329b61649573c4640e013cc37882d659335c922780e17` (1,143,808 bytes).
+The decoded JSON is unchanged from the former 1,563,538-byte gzip asset. The snapshot digest test
+checks every decoded byte, and the gzip round-trip test checks pins, platform declarations and
+default flags across the current cache format. Update the decoded digest test when intentionally
+refreshing the catalog.
 
 To reconcile a new checkpoint, download the published catalog, diff its `name`/`repo`/`sha`/`subdir`/
 `platforms` against the asset, and check each added or moved pin names a real commit. Then regenerate,
