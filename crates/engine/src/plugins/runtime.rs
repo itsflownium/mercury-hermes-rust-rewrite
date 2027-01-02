@@ -1057,6 +1057,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retiring_stops_the_worker_of_a_removed_plugin() {
+        let home = tempdir().unwrap();
+        super::super::save(home.path(), &[]).unwrap();
+        let runtime = PluginRuntime::for_profile(home.path().into(), "test".into(), None);
+        let slot = activation("removed");
+        runtime.activations.lock().await.active.insert(slot.id.clone(), slot.clone());
+        runtime.retire_stale().await;
+        assert!(!slot.active.load(Ordering::Acquire));
+        assert!(runtime.activations.lock().await.active.is_empty());
+    }
+
+    #[tokio::test]
     async fn unload_revokes_startup_and_stale_handles_cannot_restart_it() {
         let home = tempdir().unwrap();
         let runtime = PluginRuntime::for_profile(home.path().into(), "test".into(), None);
