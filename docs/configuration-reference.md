@@ -80,6 +80,7 @@ Keep the existing formats. A third standalone archive would require a Zstandard 
   - configure the remote gateway's provider from the connected desktop over its authenticated JSON-RPC connection.
 - **Capabilities:**
   - skills and MCP servers (HTTP, stdio, OAuth 2.1);
+  - ready-made agents to review and add as separate profiles, from the app or [the terminal](../crates/gateway/README.md#add-a-ready-made-agent);
   - the plugin catalog, with Agent Plugins v1 packages running natively;
   - Python plugins, run in the built-in Python interpreter.
 - **Routines (cron):** templates, scripts that collect data or are the whole job, monitors that run only on a change, a sidebar section with countdowns, and one chat per routine that streams its run live. **Save paused** keeps a new routine without scheduling it until you resume it.

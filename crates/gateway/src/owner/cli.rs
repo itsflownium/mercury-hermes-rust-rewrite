@@ -2,6 +2,7 @@ mod admin;
 mod chat;
 mod client;
 mod import_sessions;
+mod agents;
 mod import_profile;
 mod operator;
 mod service;

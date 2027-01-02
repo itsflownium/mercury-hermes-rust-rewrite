@@ -473,6 +473,19 @@ and [transport qualification requirements](../gateway/ADAPTER_CONTRACT.md#packag
 - The gateway supports `projects.delete`. Move chats that depend on the
   project's workspace or memory before deleting it. See the [gateway API](../gateway/README.md#supported-operations).
 
+## Add a marketplace agent
+
+`agents::offers` lists the ready-made agents this version has reviewed. `agents::fetch` downloads one from a fixed commit and checks the size and SHA-256 of every file. `Library::add_agent` then installs the checked files as a new [profile distribution](#install-a-profile-distribution).
+
+- Nothing is written when a file is missing, extra or changed.
+- The agent's skills are turned on in its managed library. If that fails, the new profile is removed.
+- Routines arrive paused. No key, account or setting is copied from another profile.
+- `agents::refresh` saves the published feed in `cache/agent-catalog.json`. The feed can withdraw an agent or announce a newer version. It never changes which files are installed.
+- A withdrawal is kept even if a later feed omits it. A withdrawn agent cannot be added. Copies added earlier keep working.
+- `update_distribution` refuses these agents. Updating them is not supported yet.
+
+`crates/library/assets/agents.json.gz` holds the listing and the digests. To review a newer set, regenerate both from one upstream commit and read the changed files first.
+
 ## Install a profile distribution
 
 A distribution is a directory or repository whose root holds `distribution.yaml`. `Library::install_distribution` publishes a new profile from it, and `Library::update_distribution` refreshes that profile from the source the manifest records.

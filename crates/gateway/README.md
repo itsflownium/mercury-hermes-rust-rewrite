@@ -269,6 +269,15 @@ warnings and skill review IDs. Skills stay in review, routines stay paused and a
 sign-in. Inspect pending actions before using the imported work. See
 [whole-profile recovery](../../docs/local-runtime.md#recover-a-whole-profile-import).
 
+### Add a ready-made agent
+
+```bash
+mercury-gateway profile agents
+mercury-gateway profile add study-coach --name my-coach
+```
+
+`profile agents` lists the marketplace agents this version can add. `profile add` downloads one, checks every file and adds it as a new profile with its routines paused. Both accept `--json` and `--data-dir`. Choose the agent's model before its first chat. See [what is checked](../library/README.md#add-a-marketplace-agent).
+
 ### Install and update a profile distribution
 
 `profile install` and `profile update` work on the profile store before any gateway starts, so they need no running owner. `profile show` prints the distribution a profile came from.

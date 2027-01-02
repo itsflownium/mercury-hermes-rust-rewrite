@@ -8,12 +8,17 @@ use mercury_engine::settings::managed::Effective;
 use mercury_library::{Library, distribution::Report};
 use std::{path::{Path, PathBuf}};
 
-const HELP: &str = "Usage: mercury-gateway profile <install|update|show|settings> [options]
+const HELP: &str = "Usage: mercury-gateway profile <agents|add|install|update|show|settings> [options]
 
+  profile agents [--json]
+  profile add <agent> [--name NAME] [--json]
   profile install <source> [--name NAME] [--json]
   profile update <name> [--force-config] [--json]
   profile show <name> [--json]
   profile settings <name> [--key KEY] [--json]
+
+profile agents lists ready-made agents from the marketplace. profile add downloads one,
+checks every file and adds it as a new profile with its routines paused.
 
 <source> is a git URL (github.com/owner/repo, https://..., git@...) or a directory whose root
 holds distribution.yaml. Install copies the distribution's authored files into a new profile;
@@ -31,7 +36,8 @@ profile's own file, or the default.
 
 pub(super) async fn run(args: impl Iterator<Item = String>) -> Result<()> {
     let args: Vec<String> = args.collect();
-    let text = execute(&existing_dir()?, &args)?;
+    let root = existing_dir()?;
+    let text = if super::agents::owns(&args) { super::agents::run(&root, &args).await? } else { execute(&root, &args)? };
     if !text.is_empty() {
         println!("{text}");
     }
