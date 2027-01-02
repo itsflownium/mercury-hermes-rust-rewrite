@@ -1270,9 +1270,13 @@ impl Settings {
         Ok(())
     }
 
+    fn decode(reader: impl std::io::Read) -> Result<Self> {
+        serde_json::from_reader(std::io::BufReader::new(reader)).context("Invalid gateway session settings")
+    }
+
     fn read_for_move(dir: &Path) -> Result<Self> {
         match File::open(dir.join("gateway.json")) {
-            Ok(file) => serde_json::from_reader(file).context("Invalid gateway session settings"),
+            Ok(file) => Self::decode(file),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
@@ -5807,6 +5811,9 @@ mod socket_tests;
 
 #[cfg(test)]
 mod scoped_projection_tests;
+
+#[cfg(test)]
+mod settings_read_tests;
 
 #[cfg(test)]
 fn install_python_fixture(root: &Path, mut record: mercury_engine::plugins::Installed) {
