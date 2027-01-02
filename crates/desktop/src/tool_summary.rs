@@ -5,9 +5,58 @@
 //! "waiting": it may be queued or awaiting approval, and the history does not say it has started.
 use super::{Element, Message, ui};
 use crate::appearance::text;
-use mercury_engine::{Entry, Status, Turn};
+use mercury_engine::{Entry, History, Status, Turn};
 use iced::{Alignment, Border, Color, Fill, widget::{button, row}};
+use std::{borrow::Cow, cell::OnceCell, ops::Range};
 use ui::icon;
+
+/// The most of a result the transcript shows, in columns.
+const SHOWN: usize = 1600;
+
+/// What the transcript says about one result. Finding it means parsing the result's JSON, which can
+/// be megabytes, so it is done once for each mounted result and not for each redraw.
+struct Found { length: usize, failed: bool, text: OnceCell<String> }
+
+/// The results of the mounted turns, by turn from the first mounted one and by entry. They live as
+/// long as the turn stays mounted, like its Markdown, and only an opened run keeps any text.
+#[derive(Default)]
+pub(super) struct Mounted(Vec<Vec<Option<Found>>>);
+
+impl Mounted {
+    /// Follow the transcript from `old`, mounted from `start`, to the turns of `new` in `range`.
+    /// A result that is the same entry of the same turn keeps what was found.
+    pub(super) fn mount(&mut self, start: usize, old: &History, range: Range<usize>, new: &History) {
+        let mut before = std::mem::take(&mut self.0);
+        self.0 = range.map(|index| {
+            let mut row = index.checked_sub(start).and_then(|at| before.get_mut(at)).map(std::mem::take).unwrap_or_default();
+            let entries = &new.turns[index].entries;
+            row.resize_with(entries.len(), || None);
+            for (at, (slot, entry)) in row.iter_mut().zip(entries).enumerate() {
+                let known = slot.take().filter(|_| old.turns.get(index).and_then(|turn| turn.entries.get(at)) == Some(entry));
+                *slot = match entry {
+                    Entry::Tool { name, result, .. } => known.or_else(|| Some(Found { length: result.len(), failed: ui::tool_failed(name, result), text: OnceCell::new() })),
+                    _ => None,
+                };
+            }
+            row
+        }).collect();
+    }
+
+    fn get(&self, (turn, entry): (usize, usize), result: &str) -> Option<&Found> {
+        self.0.get(turn)?.get(entry)?.as_ref().filter(|found| found.length == result.len())
+    }
+
+    /// Whether the result at (mounted turn, entry) is a failure.
+    pub(super) fn failed(&self, at: (usize, usize), name: &str, result: &str) -> bool {
+        self.get(at, result).map_or_else(|| ui::tool_failed(name, result), |found| found.failed)
+    }
+
+    /// The readable start of the result at (mounted turn, entry).
+    pub(super) fn text(&self, at: (usize, usize), result: &str) -> Cow<'_, str> {
+        let read = || ui::short(&readable(result), SHOWN);
+        self.get(at, result).map_or_else(|| read().into(), |found| found.text.get_or_init(read).as_str().into())
+    }
+}
 
 /// Whether a run of tool calls starts at `index`: a tool row whose previous entry is not one.
 pub(super) fn starts_run(entries: &[Entry], index: usize) -> bool {
@@ -25,16 +74,20 @@ pub(super) struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    pub(super) fn of(turn: &'a Turn, start: usize) -> Self {
+    #[cfg(test)]
+    fn of(turn: &'a Turn, start: usize) -> Self { Self::with(turn, start, |_, name, result| ui::tool_failed(name, result)) }
+
+    /// The run from `start`. `failed` says whether the result of an entry, by its index, is a failure.
+    pub(super) fn with(turn: &'a Turn, start: usize, failed: impl Fn(usize, &str, &str) -> bool) -> Self {
         let calls: Vec<&Entry> = turn.entries[start..].iter().take_while(|entry| matches!(entry, Entry::Tool { .. })).collect();
         let mut names = Vec::new();
         let mut ids = Vec::new();
         let (mut failed_calls, mut refused) = (0, 0);
-        for entry in &calls {
+        for (at, entry) in (start..).zip(&calls) {
             if let Entry::Tool { id, name, approved, result, .. } = entry {
                 names.push(name.as_str());
                 ids.push(id.as_str());
-                if !approved { refused += 1 } else if ui::tool_failed(name, result) { failed_calls += 1 }
+                if !approved { refused += 1 } else if failed(at, name, result) { failed_calls += 1 }
             }
         }
         // A finished call has its row. The run is live only while the assistant message that asked

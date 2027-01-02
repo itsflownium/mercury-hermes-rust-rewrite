@@ -573,7 +573,7 @@ struct Mercury {
     project: Option<Project>, projects: Vec<Project>,
     session: Option<Arc<tokio::sync::Mutex<Session>>>, history: History,
     mounted_turns: Range<usize>,
-    rendered: Vec<MarkdownRow>, composer: text_editor::Content,
+    rendered: Vec<MarkdownRow>, tools: tool_summary::Mounted, composer: text_editor::Content,
     config: Config, screen: Screen, search: String, workspace_path: String,
     workspace_rename: Option<(String, String)>,
     archive_results: Option<(ArchiveScope, Vec<(String, String)>)>,
@@ -645,7 +645,7 @@ impl Mercury {
             journey: journey::Probe::from_env(),
             intro_width: 960.0, backdrop: Session::default_dir().ok().is_some_and(|dir|backdrop::enabled(&dir)), backdrop_image:None, portal_connected:portal::is_available(), draft_revision:0, draft_save_pending:false, draft_epoch:0,
             library: None, sessions: vec![], current: None, project: None, projects: vec![],
-            session: None, history: History::default(), mounted_turns: 0..0, rendered: vec![], composer: text_editor::Content::new(),
+            session: None, history: History::default(), mounted_turns: 0..0, rendered: vec![], tools: tool_summary::Mounted::default(), composer: text_editor::Content::new(),
             config: Preferences::load(), screen: Screen::Chat, search: String::new(), workspace_path: String::new(),
             workspace_rename: None,
             archive_results: None,
@@ -2830,11 +2830,12 @@ impl Mercury {
             update_row(&mut row, old, &self.history.turns[index]);
             row
         }).collect();
+        self.tools.mount(old_start, previous.unwrap_or(&self.history), range.clone(), &self.history);
         self.mounted_turns = range;
     }
 
     fn rebuild_markdown(&mut self) {
-        self.rendered.clear();
+        self.rendered.clear(); self.tools = Default::default();
         self.mount_turns(chat_scroll::latest(&self.history.turns), None);
     }
 

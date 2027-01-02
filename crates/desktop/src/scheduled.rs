@@ -18,6 +18,8 @@ use iced::{
 };
 use std::{collections::BTreeMap, fmt, path::PathBuf, time::Duration};
 
+mod watch;
+
 #[derive(Clone, Debug)]
 pub enum Action {
     Remote(RemoteAction),
@@ -196,6 +198,8 @@ pub struct Scheduled {
     loading: bool,
     busy: bool,
     ticking: bool,
+    /// The last read failed, so it is tried again whether or not anything was saved.
+    unread: bool,
     scope: u64,
     request: u64,
     /// Runs claimed or running now. The profile's gateway runs routines; this is its record of them.
@@ -228,6 +232,7 @@ impl Scheduled {
             loading: false,
             busy: false,
             ticking: false,
+            unread: false,
             scope: 0,
             request: 0,
             live: vec![],
@@ -361,8 +366,8 @@ impl Scheduled {
         Ok(id)
     }
     pub fn subscription(&self) -> Subscription<Action> {
-        if self.store.is_some() {
-            let ticks = iced::time::every(Duration::from_secs(15)).map(|_| Action::Tick);
+        if let Some(store) = &self.store {
+            let ticks = watch::subscription(store, self.scope, self.unread);
             if self.live.is_empty() { ticks } else { Subscription::batch([ticks, iced::time::every(Duration::from_secs(1)).map(|_| Action::Redraw)]) }
         } else {
             Subscription::none()
@@ -379,17 +384,15 @@ impl Scheduled {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let jobs = store.jobs().map_err(|error| format!("{error:#}"))?;
+                    let cron::Overview { jobs, runs: history, inbox } = store.overview().map_err(|error| format!("{error:#}"))?;
                     let selected = selected
                         .filter(|id| jobs.iter().any(|job| job.id == *id))
                         .or_else(|| jobs.first().map(|job| job.id.clone()));
-                    let history = store.all_runs().map_err(|error| format!("{error:#}"))?;
                     let live = history.iter().filter(|run| run.status.live()).cloned().collect();
                     let mut runs: BTreeMap<String, Vec<Run>> = BTreeMap::new();
                     for run in history {
                         runs.entry(run.job_id.clone()).or_default().push(run);
                     }
-                    let inbox = store.inbox_snapshot().map_err(|error| format!("{error:#}"))?;
                     Ok(Data { jobs, runs, live, selected, inbox })
                 })
                 .await
@@ -433,6 +436,7 @@ impl Scheduled {
             }
             Action::Loaded(request, result) if request == self.request => {
                 self.loading = false;
+                self.unread = result.is_err();
                 match result {
                     Ok(data) => {
                         self.jobs = data.jobs;
