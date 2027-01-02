@@ -171,6 +171,10 @@ fn folder() -> Result<PathBuf, String> {
     mercury_engine::Session::default_dir().map(|dir| dir.join("turbofit")).map_err(describe)
 }
 
+pub(super) fn message(action: Action) -> Message {
+    Message::Models(models::Action::Local(action))
+}
+
 pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
     if matches!(action, Action::Use) {
         // The preset and the save both refuse to change the provider during a reply.
@@ -180,13 +184,13 @@ pub(super) fn update(app: &mut Mercury, action: Action) -> Task<Message> {
         let chosen = app.update(Message::Models(models::Action::Preset(models::Preset::TurboFit)));
         return Task::batch([chosen, app.update(Message::Models(models::Action::SaveEndpoint))]);
     }
-    app.local_model.update(action, folder()).map(Message::LocalModel)
+    app.local_model.update(action, folder()).map(message)
 }
 
 pub(super) fn view(app: &Mercury) -> Element<'_, Message> {
     let (state, p) = (&app.local_model, ui::palette(app.dark));
     let act = |label: &'static str, action: Option<Action>| {
-        button(text(tr(label)).size(12)).padding([7, 10]).style(button::secondary).on_press_maybe(action.map(Message::LocalModel))
+        button(text(tr(label)).size(12)).padding([7, 10]).style(button::secondary).on_press_maybe(action.map(message))
     };
     let mut content = column![
         text(tr("Run a model on this computer")).size(14),
@@ -329,11 +333,11 @@ mod tests {
         crate::interaction_tests::isolated_ui_test(|| {
             let (mut app, _) = crate::Mercury::new();
             let before = app.config.base_url.clone();
-            let _ = app.update(Message::LocalModel(Action::Use));
+            let _ = app.update(message(Action::Use));
             assert_eq!(app.config.base_url, before, "nothing is running yet");
             let (state, _sender, _stopped) = running(Status::Ready { port: 1, model: "m".into(), context: 1 });
             app.local_model = state;
-            let _ = app.update(Message::LocalModel(Action::Use));
+            let _ = app.update(message(Action::Use));
             assert_eq!((app.config.base_url.as_str(), app.config.model.as_str()), ("http://localhost:8091/v1", "auto"));
             drop(view(&app));
         });

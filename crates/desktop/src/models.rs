@@ -42,6 +42,8 @@ pub(super) enum Action {
     Loaded(CatalogRequest, Result<(String, Vec<Model>), String>),
     Select(String, Option<String>),
     CliproxyApi(cliproxyapi::Action),
+    #[cfg(feature = "turbofit")]
+    Local(super::local_model::Action),
     Fallback(fallbacks::Action),
     Preset(Preset),
     Name(String),
@@ -111,6 +113,14 @@ impl Preset {
             Self::Vllm => "vLLM",
             Self::TurboFit => "TurboFit",
             Self::CliProxyApi => "CLIProxyAPI",
+        }
+    }
+    fn starting_model(self) -> &'static str {
+        match self {
+            Self::Nous => portal::AUTO_MODEL,
+            Self::OpenRouter => mercury_engine::DEFAULT_MODEL,
+            Self::TurboFit => "auto",
+            _ => "",
         }
     }
     /// The settings page a preset is set up on. Servers the user runs or names belong to Custom
@@ -1251,6 +1261,8 @@ impl Mercury {
             Action::CliproxyApi(action) if !self.running && self.config.kind == ProviderKind::CliProxyApi => {
                 cliproxyapi::update(self, action);
             }
+            #[cfg(feature = "turbofit")]
+            Action::Local(action) => return super::local_model::update(self, action),
             Action::Fallback(action) if !self.running => fallbacks::update(self, action),
             Action::Preset(preset) if !self.running => {
                 self.settings_view = preset.page();
@@ -1260,15 +1272,7 @@ impl Mercury {
                     commandcode_env_zdr: None,
                     cliproxyapi: None,
                     base_url: preset.base().into(),
-                    model: if preset == Preset::Nous {
-                        portal::AUTO_MODEL.into()
-                    } else if preset == Preset::OpenRouter {
-                        mercury_engine::DEFAULT_MODEL.into()
-                    } else if preset == Preset::TurboFit {
-                        "auto".into()
-                    } else {
-                        String::new()
-                    },
+                    model: preset.starting_model().into(),
                     api_key: String::new(),
                 };
                 self.models.selected_endpoint = None;
