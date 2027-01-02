@@ -3,10 +3,11 @@ use super::*;
 use mercury_engine::plugins::{self, PluginSource, ProvenanceState};
 use serde_yaml::Value as Yaml;
 
-const CATALOG: [(&str, &str, &[&str]); 3] = [
+const CATALOG: [(&str, &str, &[&str]); 4] = [
     ("feishu", "Feishu/Lark", &["FEISHU_", "LARK_"]),
     ("weixin", "Weixin", &["WEIXIN_"]),
     ("qqbot", "QQ Bot", &["QQ_", "QQBOT_"]),
+    ("buzz", "Buzz", &["BUZZ_"]),
 ];
 
 const LABS: [(&str, &str, &str); 4] = [
