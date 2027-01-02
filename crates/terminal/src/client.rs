@@ -295,12 +295,28 @@ struct Session {
     admission: Option<String>,
     running: bool,
     streamed: String,
+    streamed_units: u64,
     staged: Vec<Value>,
     questions: Vec<String>,
     segment: Option<u64>,
 }
 
 impl Session {
+    fn clear_streamed(&mut self) {
+        self.streamed.clear();
+        self.streamed_units = 0;
+    }
+
+    fn replace_streamed(&mut self, text: String) {
+        self.streamed_units = utf16_len(&text);
+        self.streamed = text;
+    }
+
+    fn append_streamed(&mut self, text: &str) {
+        self.streamed_units += utf16_len(text);
+        self.streamed.push_str(text);
+    }
+
     // Receipt reconciliation can finish a turn before its buffered stream
     // reaches this client. Never reopen a completed turn with a late delta.
     fn accepts_output(&self, frame: &Value) -> bool {
@@ -324,7 +340,7 @@ impl Session {
         self.generation = generation;
         self.admission = frame["admission_id"].as_str().map(str::to_owned);
         self.running = true;
-        self.streamed.clear();
+        self.clear_streamed();
         self.segment = None;
         emit(backend, Event::Busy(true));
         emit(backend, Event::Status("Following the active turn".into()));
@@ -368,6 +384,11 @@ impl Session {
             })
             .and_then(|receipt| receipt["admission_id"].as_str())
             .map(str::to_owned);
+        let streamed = if snapshot["running"] == true {
+            reply_prefix(snapshot).to_owned()
+        } else {
+            String::new()
+        };
         Ok(Self {
             id: snapshot["session_id"]
                 .as_str()
@@ -378,11 +399,8 @@ impl Session {
             generation,
             admission,
             running: snapshot["running"] == true,
-            streamed: if snapshot["running"] == true {
-                reply_prefix(snapshot).into()
-            } else {
-                String::new()
-            },
+            streamed_units: utf16_len(&streamed),
+            streamed,
             staged: Vec::new(),
             questions: Vec::new(),
             segment: None,
@@ -498,7 +516,7 @@ fn adopt_snapshot(session: &mut Session, snapshot: &Value) -> Option<String> {
     let tail = text
         .strip_prefix(session.streamed.as_str())
         .map(str::to_owned);
-    session.streamed = text;
+    session.replace_streamed(text);
     session.segment = None;
     tail.filter(|tail| !tail.is_empty())
 }
@@ -977,7 +995,7 @@ async fn submit_text(
         !session.running,
         "This session already has an active turn; cancel it or wait for completion"
     );
-    session.streamed.clear();
+    session.clear_streamed();
     session.segment = None;
     let receipt = connection.client.request("prompt.submit", json!({
                 "session_id":session.id,"submission_id":uuid::Uuid::new_v4().to_string(),"text":text,"attachments":session.staged,
@@ -1255,7 +1273,7 @@ async fn session_event(
                 backend,
                 Event::Status("The active turn received a steer".into()),
             );
-            session.streamed.clear();
+            session.clear_streamed();
             session.segment = payload["segment"]
                 .as_u64()
                 .and_then(|segment| segment.checked_add(1));
@@ -1344,13 +1362,13 @@ fn delta(payload: &Value, session: &mut Session, backend: &Backend) -> bool {
         if !session.streamed.is_empty() {
             emit(backend, Event::Delta("\n\n".into()));
         }
-        session.streamed.clear();
+        session.clear_streamed();
     }
     session.segment = segment;
     let Some(text) = payload["text"].as_str() else {
         return false;
     };
-    let held = utf16_len(&session.streamed);
+    let held = session.streamed_units;
     let text = match payload["offset"].as_u64() {
         Some(offset) if offset > held => return true,
         Some(offset) => match utf16_skip(text, held - offset) {
@@ -1362,7 +1380,7 @@ fn delta(payload: &Value, session: &mut Session, backend: &Backend) -> bool {
     if text.is_empty() {
         return false;
     }
-    session.streamed.push_str(text);
+    session.append_streamed(text);
     emit(backend, Event::Delta(text.into()));
     false
 }
@@ -1374,7 +1392,7 @@ fn interim(payload: &Value, session: &mut Session, backend: &Backend) {
         emit(backend, Event::Delta(text.into()));
     }
     emit(backend, Event::Delta("\n\n".into()));
-    session.streamed.clear();
+    session.clear_streamed();
     session.segment = payload["segment"]
         .as_u64()
         .and_then(|segment| segment.checked_add(1));
