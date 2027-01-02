@@ -31,6 +31,8 @@ The route is captured once from the provider the turn selected, before a chat fa
 
 An image or speech result is an MCP-shaped tool-media block, so the existing turn path saves the bytes as a tool attachment and the next request carries them to the model. On a messaging connection that allows attachments, the reply for the originating turn also delivers those generated image and audio files as attachments. Files are read from the turn named by the receipt, never the newest turn. The desktop transcript shows the text part of a media tool result; the attachment is available from the saved turn.
 
+When a tool returns media alongside captions, the engine applies the profile's tool output limits to the captions before copying the retained text into the transcript. It reads both caption text and the text of MCP resource blocks from the original result.
+
 ## Limits
 
 - Web extraction reads HTML and plain text only, caps extracted text at 60,000 characters and reports content type rather than guessing around login walls or scripts.

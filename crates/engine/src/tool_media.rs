@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -78,8 +78,8 @@ impl ToolContent {
                 let text = block["text"]
                     .as_str()
                     .or_else(|| block["resource"]["text"].as_str())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| block.to_string());
+                    .map(Cow::Borrowed)
+                    .unwrap_or_else(|| Cow::Owned(block.to_string()));
                 let mut kept = String::new();
                 for (i, line) in text
                     .split('\n')
@@ -283,6 +283,39 @@ pub(crate) fn chat_messages(messages: Vec<Value>) -> Vec<Value> {
 mod tests {
     use super::*;
     use crate::provider::Protocol;
+
+    #[test]
+    fn media_capture_bounds_direct_and_resource_captions() {
+        let home = tempfile::tempdir().unwrap();
+        let pdf = STANDARD.encode(b"%PDF-1.7\nfixture");
+        let raw = json!({"content": [
+            {"type": "text", "text": "é猫ABrest\ntail after\nignored", "resource": {"text": "wrong"}},
+            {"type": "resource", "resource": {"mimeType": "application/pdf", "blob": pdf}},
+            {"type": "resource", "resource": {"text": "文稿CDrest\nnext after\nignored"}},
+            {"type": "text", "text": "", "resource": {"text": "wrong"}},
+            {"type": "unknown"}
+        ]});
+        let settings = ProfileSettings {
+            tool_output_bytes: 512,
+            tool_output_lines: 2,
+            tool_output_line_length: 4,
+            ..Default::default()
+        };
+        let (_, saved) = ToolContent::capture(&raw, home.path(), &settings).unwrap();
+        let [
+            ToolBlock::Text { text: direct },
+            ToolBlock::Media { file },
+            ToolBlock::Text { text: resource },
+            ToolBlock::Text { text: fallback },
+        ] = saved.blocks.as_slice()
+        else {
+            panic!("expected two captions, a PDF, and the fallback text");
+        };
+        assert_eq!(direct, "é猫AB\ntail");
+        assert_eq!(file.media_type, "application/pdf");
+        assert_eq!(resource, "文稿CD\nnext");
+        assert_eq!(fallback, "{\"ty");
+    }
 
     #[test]
     fn tool_audio_and_documents_survive_text_limits_and_keep_their_call_identity() {
