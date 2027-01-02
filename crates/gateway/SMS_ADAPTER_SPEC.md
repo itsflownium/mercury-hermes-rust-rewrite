@@ -2,6 +2,12 @@
 
 Register Twilio SMS as a bundled Rust adapter with platform key `sms`. Start after Email and the shared gate. A headless profile receives signed inbound SMS on a verified Twilio number, admits authorized plain-text interactions, and sends replies and scheduled results under the same provider account and recipient policy. [Shared gateway contract](ADAPTER_CONTRACT.md#shared-requirements-for-stock-plugins) · [Email spec](EMAIL_ADAPTER_SPEC.md) · [Hermes SMS guide](https://github.com/NousResearch/hermes-agent/blob/v0.23.4/website/docs/user-guide/messaging/sms.md) · [Next adapter, ntfy](NTFY_ADAPTER_SPEC.md)
 
+## Optional native plugin
+
+The optional [Twilio SMS plugin](../plugins/sms/src/lib.rs) registers platform `sms` when the gateway is built with `--features sms`. It is not part of the default build. The plugin owns Twilio REST verification, signed inbound and status webhooks, opt-out consent state, GSM-7 and Unicode segment splitting, and provider message SID tracking. The gateway owns admission, durable receipts, outbox retries and revocation; disabling the connection stops its webhook listener and later input.
+
+Run `cargo test --locked -p mercury-sms-plugin --lib -- --test-threads=1` for the loopback fixture. It covers invalid signatures and account mismatches, signed inbound text, STOP/START opt-out enforcement, a multi-segment reply, repeated and out-of-order status callbacks, a status callback after restart, and an uncertain send that is not retried after restart. The fixture uses a loopback Twilio REST server and signed form callbacks, not a live Twilio number. Record the Mercury revision, plugin version and date with any live result. MMS, RCS, proactive tokenless sends and provider-side callback settlement of uncertain sends are not implemented by this plugin.
+
 ## Registration and signed callbacks
 
 Put the factory and REST client in a separate stock plugin crate. Bind the Twilio account or subaccount SID, webhook verification secret, approved E.164 owner number and the verified send credential to the profile. Verify number ownership and mode, TLS receiver endpoints and authorized outbound eligibility. Use a scoped REST credential where supported. Keep webhook authentication material private and separate from any application-level actor grants. Use one verified lease per account and number with independent inbound, outbound and status health. [Mercury adapter types](src/messaging/types.rs) · [Twilio Message API](https://www.twilio.com/docs/messaging/api/message-resource)

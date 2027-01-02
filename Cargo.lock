@@ -5916,6 +5916,7 @@ dependencies = [
  "mercury-signal-plugin",
  "mercury-simplex-plugin",
  "mercury-slack-plugin",
+ "mercury-sms-plugin",
  "mercury-subscription-proxy-plugin",
  "mercury-teams-plugin",
  "mercury-telegram-plugin",
@@ -6342,6 +6343,27 @@ dependencies = [
  "tokio-util",
  "unicode-segmentation",
  "url",
+]
+
+[[package]]
+name = "mercury-sms-plugin"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "form_urlencoded",
+ "futures-util",
+ "mercury-engine",
+ "mercury-gateway-core",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

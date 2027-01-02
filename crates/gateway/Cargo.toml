@@ -24,6 +24,7 @@ signal-delivery = ["dep:mercury-signal-plugin"]
 relay = ["dep:mercury-relay-plugin"]
 irc = ["dep:mercury-irc-plugin"]
 signal = ["signal-delivery"]
+sms = ["dep:mercury-sms-plugin"]
 feishu = ["dep:mercury-feishu-plugin"]
 qqbot = ["dep:mercury-qqbot-plugin"]
 simplex = ["dep:mercury-simplex-plugin"]
@@ -64,6 +65,7 @@ mercury-discord-plugin = { path = "../plugins/discord" }
 mercury-telegram-plugin = { path = "../plugins/telegram" }
 mercury-irc-plugin = { path = "../plugins/irc", optional = true }
 mercury-signal-plugin = { path = "../plugins/signal", optional = true }
+mercury-sms-plugin = { path = "../plugins/sms", optional = true }
 mercury-feishu-plugin = { path = "../plugins/feishu", optional = true }
 mercury-qqbot-plugin = { path = "../plugins/qqbot", optional = true }
 mercury-simplex-plugin = { path = "../plugins/simplex", optional = true }

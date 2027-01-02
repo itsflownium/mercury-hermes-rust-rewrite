@@ -34,6 +34,8 @@ const STOCK_MESSENGERS: &[messaging::StockAdapter] = &[
     mercury_irc_plugin::STOCK_ADAPTER,
     #[cfg(feature = "signal")]
     mercury_signal_plugin::STOCK_ADAPTER,
+    #[cfg(feature = "sms")]
+    mercury_sms_plugin::STOCK_ADAPTER,
     #[cfg(feature = "feishu")]
     mercury_feishu_plugin::STOCK_ADAPTER,
     #[cfg(feature = "qqbot")]
