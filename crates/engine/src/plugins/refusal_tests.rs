@@ -620,6 +620,105 @@ async fn the_bridge_is_not_used_after_a_failed_load_that_asked_for_the_sdk() {
     assert_eq!(issues.iter().filter(|issue| issue.contains("SDK part commands.CliResult is not offered by Mercury")).count(), 2, "{issues:?}");
 }
 
+/// A turn starts its plugins one after the other. When that takes more than five seconds, the same turn tries the failed
+/// start again before the model answers. The installed agent still serves the tool.
+#[tokio::test]
+async fn a_slow_plugin_does_not_take_the_bridged_tool_of_another_one() {
+    let fixture = tempfile::tempdir().unwrap();
+    let (root, sources, runtime) = with_agent(fixture.path());
+    install(&root, &sources, "plain", "plain", "", BROKEN, false);
+    install(&root, &sources, "slow", "slow", "", "import time\ntime.sleep(5.1)\ndef register(ctx): pass\n", false);
+    ProfileSettings::update(&root, json!({"approval_mode": "off"}).as_object().unwrap()).unwrap();
+    let work = fixture.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    let mut session = Session::open_for_profile(&fixture.path().join("chat"), Some(&work), &root).unwrap();
+    session.set_plugin_runtime(runtime);
+    let (model, config) = model().await;
+    model.calls.lock().unwrap().push(("mcp_plain__bridged", "{}".into()));
+    let (warnings, offered) = turn(&mut session, &model, &config, Default::default()).await;
+    assert!(warnings.is_empty() && offered.iter().any(|name| name == "mcp_plain__bridged"), "{warnings:?} {offered:?}");
+    let requests = model.requests.lock().unwrap();
+    let result = requests.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
+    assert!(result.contains("BRIDGED"), "{result}");
+}
+
+/// Another turn or the Plugins page tries a failed start again after five seconds. A turn that uses the bridge keeps it
+/// while the new try fails in the same way. It loses the bridge when the new try loads the plugin or sees its guard, when
+/// the user turns the plugin off, and when the profile closes.
+#[tokio::test]
+async fn a_new_try_of_a_failed_start_keeps_the_bridge_only_after_the_same_failure() {
+    let fixture = tempfile::tempdir().unwrap();
+    let (root, sources, runtime) = with_agent(fixture.path());
+    // The test says when a plugin changes, not the number of loads: one start can load a plugin more than once.
+    let flag = fixture.path().join("changed");
+    let later = |then: &str| format!("import os\ndef register(ctx):\n    if os.path.exists({flag:?}): {then}\n    raise ValueError\n");
+    let (guard, loads) = (later("ctx.register_hook('pre_tool_call', print)"), later("return"));
+    let names = ["plain", "off", "guard", "loads"];
+    for (name, body) in names.into_iter().zip([BROKEN, BROKEN, &guard, &loads]) {
+        install(&root, &sources, name, name, "", body, false);
+    }
+    let (live, ..) = runtime.tool_connections().await;
+    let settings = ProfileSettings::load(&root).unwrap();
+    let usable = || names.map(|name| live.iter().any(|server| {
+        server.contains(&format!("mcp_{name}__bridged")) && server.current(&root, &settings)
+    }));
+    assert_eq!(usable(), [true; 4], "the first turn");
+    fs::write(&flag, "").unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5100)).await;
+    runtime.inventory().await;
+    assert_eq!(usable(), [true, true, false, false], "after the Plugins page");
+    tokio::time::sleep(std::time::Duration::from_millis(5100)).await;
+    assert_eq!(agent_serves(&runtime, names).await, [true, true, false, false], "another turn");
+    assert_eq!(usable(), [true, true, false, false], "after another turn");
+    set_enabled(&root, "off", false).unwrap();
+    runtime.retire_stale().await;
+    set_enabled(&root, "off", true).unwrap();
+    assert_eq!(usable(), [true, false, false, false], "off and on");
+    runtime.unload().await;
+    assert_eq!(usable(), [false; 4], "closed");
+}
+
+/// A new try that meets a held install lock has checked nothing, so the bridge of the try before ends too.
+#[tokio::test]
+async fn a_new_try_that_meets_a_busy_lock_ends_the_bridge() {
+    let fixture = tempfile::tempdir().unwrap();
+    let (root, sources, runtime) = with_agent(fixture.path());
+    install(&root, &sources, "plain", "plain", "", BROKEN, false);
+    let (live, ..) = runtime.tool_connections().await;
+    let settings = ProfileSettings::load(&root).unwrap();
+    let usable = |live: &[Mcp]| live[0].contains("mcp_plain__bridged") && live[0].current(&root, &settings);
+    assert!(usable(&live));
+    tokio::time::sleep(std::time::Duration::from_millis(5100)).await;
+    let lock = open_install_lock(&root).unwrap();
+    lock.lock().unwrap();
+    runtime.inventory().await;
+    lock.unlock().unwrap();
+    assert!(!usable(&live));
+    let (next, ..) = runtime.tool_connections().await;
+    assert!(usable(&next), "the next turn has it again");
+}
+
+/// A changed setting starts a plugin again at once, also when its last start failed a moment ago. The bridge of the try
+/// before ends, and it stays ended when the user puts the old setting back.
+#[tokio::test]
+async fn a_changed_setting_starts_a_failed_plugin_again_and_ends_its_bridge() {
+    let fixture = tempfile::tempdir().unwrap();
+    let (root, sources, runtime) = with_agent(fixture.path());
+    let body = "import os\ndef register(ctx):\n    if os.environ.get('PLUGIN_CONFIG_MODE') != 'on': raise ValueError\n";
+    install(&root, &sources, "plain", "plain", "", body, false);
+    let mode = |value: &str| set_config(&root, "plain", json!({"mode": value}).as_object().unwrap(), None).unwrap();
+    mode("off");
+    let (live, ..) = runtime.tool_connections().await;
+    let settings = ProfileSettings::load(&root).unwrap();
+    let usable = || live[0].contains("mcp_plain__bridged") && live[0].current(&root, &settings);
+    assert!(usable());
+    mode("on");
+    let issue = runtime.inventory().await.remove(0).issue;
+    assert!(issue.is_none(), "{issue:?}");
+    mode("off");
+    assert!(!usable());
+}
+
 /// A chat with two plugins that have a tool `act` and a check of tool calls. The check of `kit` is the given code, and the
 /// one of `other` blocks some calls. The installed agent would serve both.
 struct Checked {

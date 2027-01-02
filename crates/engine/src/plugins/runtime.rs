@@ -290,6 +290,9 @@ struct Activation {
     exclusive: bool,
     admission: PluginAdmission,
     active: AtomicBool,
+    /// Whether a turn may still use the installed agent's bridge to this plugin. A new try of a failed start shares it
+    /// with the try before, so a turn that runs keeps the tools that it has.
+    bridges: Arc<AtomicBool>,
     allow_unload: AtomicBool,
     created: Instant,
     running: OnceCell<Result<Running, anyhow::Error>>,
@@ -415,9 +418,10 @@ impl PluginRuntime {
             let activation = if policy_issue.is_none() && installed.enabled && (!exclusive || selected.as_ref() == Some(&id)) {
                 present.insert(id.clone());
                 let key = Revision::read(&self.root, &installed);
-                let reusable = active.get(&id).filter(|slot| {
-                    slot.key == key && slot.admission.check().is_ok() && slot.reusable()
-                }).cloned();
+                let unchanged = active.get(&id).filter(|slot| slot.key == key && slot.admission.check().is_ok());
+                let bridges = unchanged.filter(|slot| slot.bridges.load(Ordering::Acquire))
+                    .map_or_else(|| Arc::new(true.into()), |slot| slot.bridges.clone());
+                let reusable = unchanged.filter(|slot| slot.reusable()).cloned();
                 Some(reusable.unwrap_or_else(|| {
                     let activation = Arc::new(Activation {
                         id: id.clone(),
@@ -425,6 +429,7 @@ impl PluginRuntime {
                         exclusive,
                         admission: PluginAdmission::new(&self.root, &installed),
                         active: true.into(),
+                        bridges,
                         allow_unload: true.into(),
                         created: Instant::now(),
                         running: OnceCell::new(),
@@ -457,7 +462,11 @@ impl PluginRuntime {
             if blocked.contains(&slot.id) {
                 slot.allow_unload.store(false, Ordering::Release);
             }
-            slot.revoke();
+            if active.get(&slot.id).is_some_and(|next| Arc::ptr_eq(&next.bridges, &slot.bridges)) {
+                slot.end();
+            } else {
+                slot.revoke();
+            }
         }
         registry.retired.extend(retired.iter().cloned());
         drop(registry);
@@ -612,13 +621,15 @@ impl PluginRuntime {
                 }
             };
             if let Some(connection) = connection {
+                let bridged = slot.running.get().is_some_and(Result::is_err);
                 let plugin = candidate.installed;
                 let exclusive = candidate.exclusive;
                 let stamp = super::tool_config_stamp(&self.root, &plugin.name).ok();
                 let owner = super::tool_owner(&plugin.name, "python", &plugin.sha, plugin.revision,
                     stamp.as_ref().and_then(|expected| expected.as_deref()));
                 live.push(connection.bound(&self.root, owner, move |root, settings| {
-                    slot.active.load(Ordering::Acquire)
+                    let served = if bridged { slot.bridges.load(Ordering::Acquire) } else { slot.active.load(Ordering::Acquire) };
+                    served
                         && super::tool_install_is_current(root, &plugin)
                         && stamp.as_ref().is_some_and(|expected| {
                             super::tool_config_stamp(root, &plugin.name).is_ok_and(|actual| actual == *expected)
@@ -708,6 +719,11 @@ impl Activation {
         let result = self.running.get_or_init(|| self.start(runtime)).await;
         if matches!(result, Err(error) if error.is::<GuardOff>()) {
             runtime.guards_off.lock().await.insert(self.commit());
+        }
+        // Only after a plain failure can the installed agent serve the plugin. So any other result of a new try also
+        // ends the bridges of the tries before.
+        if !matches!(result, Err(error) if !error.is::<GuardOff>() && !error.is::<StalePackages>() && !error.is::<StartupBusy>()) {
+            self.bridges.store(false, Ordering::Release);
         }
         #[cfg(test)]
         if result.is_err() && let Some(then) = runtime.test_start_failed.get() {
@@ -852,6 +868,12 @@ impl Activation {
     }
 
     fn revoke(&self) {
+        self.bridges.store(false, Ordering::Release);
+        self.end();
+    }
+
+    /// Stop this try only. The next try decides about the bridges.
+    fn end(&self) {
         self.active.store(false, Ordering::Release);
         self.startup_cancel.cancel();
     }
@@ -908,6 +930,7 @@ mod tests {
                 env: vec![],
             },
             active: true.into(),
+            bridges: Arc::new(true.into()),
             allow_unload: true.into(),
             created: Instant::now(),
             running: OnceCell::new(),
