@@ -44,6 +44,7 @@ mod limits;
 mod dialing;
 pub(crate) use responses_reasoning::{clear_opaque_replay, clear_replay};
 mod responses_reasoning;
+mod request_body;
 
 pub(crate) use responses_reasoning::Part as ResponsePart;
 
@@ -2320,8 +2321,7 @@ impl Provider {
         }
         let mut body = match self.protocol {
             Protocol::OpenAi => {
-                let mut body =
-                    json!({"model":self.config.model.trim(),"messages":crate::tool_media::chat_messages(messages),"stream":true});
+                let mut body = request_body::chat(self.config.model.trim(), crate::tool_media::chat_messages(messages));
                 // OpenAI sends usage on a stream only when asked. Some strict endpoints refuse the
                 // extension, so it is asked only of the hosts known to accept it.
                 if matches!(self.endpoint.host_str(), Some("api.openai.com" | "openrouter.ai")) {

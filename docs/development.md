@@ -256,6 +256,22 @@ $env:MERCURY_JOURNEY_LIMITS = (Resolve-Path "crates/desktop/tests/desktop_journe
 cargo test --locked -p mercury-desktop --features ui-test --test desktop_journey -- --ignored --nocapture --test-threads=1
 ```
 
+## Measure chat request construction
+
+The [chat request envelope](../crates/engine/src/provider/request_body.rs) takes ownership of normalized messages. It inserts the message array directly, avoiding a second serialization into an intermediate JSON value. The initial conversation copy, media normalization, cache metadata and final HTTP serialization remain part of their existing paths.
+
+Run the focused regression tests with:
+
+```sh
+cargo test --locked -p mercury-engine --lib provider::request_body::tests
+```
+
+Require three passing cases. They compare serialized bytes against the previous envelope expression for text, Unicode, media, tool calls, reasoning and unknown fields, check that a four MiB payload and its message array retain their allocations, and preserve an empty message array. Repeat with `serde_json/preserve_order` enabled to check insertion order as well as the default map ordering.
+
+To isolate construction cost, use a standalone Rust harness with the lockfile's JSON library version. Clone a synthetic normalized conversation before starting each timer, then compare the previous `json!` envelope expression with the source module's `chat` function. Count allocations only during construction; exclude input setup, output serialization and output destruction. Alternate the order across four rounds of 50 samples and compare serialized bytes outside the timer.
+
+A native arm64 macOS run with Rust 1.100.1 and JSON library 1.0.157 used 68 messages yielding 9,963,905 serialized bytes, including a four MiB media string. Default-map construction medians were 496–512 microseconds before and 0.208–0.209 microseconds after; allocations fell from 371 allocations requesting 9,749,722 bytes to six requesting 672 bytes. These measure only envelope construction, not full prompt assembly, network latency, retained memory or model throughput. Full provider and loopback tests remain necessary before a release claim.
+
 ## Measure interactive chat latency
 
 `benchmarks/chat_latency.py` drives one persistent `mercury-gateway gateway chat --interactive` connection against a loopback OpenAI-compatible fixture that answers `OK` immediately. It needs no account: the script starts the built gateway on a throwaway profile, records provider arrival in its own process and reads the CLI's JSON Lines. Build the gateway binary first, then measure a short and a long conversation and summarize both:
