@@ -357,6 +357,27 @@ fn live_jump_arrow_is_only_shown_while_reading_away_from_a_running_reply() {
 }
 
 #[test]
+fn copy_action_requires_a_finished_nonempty_reply() {
+    isolated_ui_test(|| {
+        let (mut app, _) = Mercury::new();
+        app.accept_snapshot(conversation(1));
+        for (status, body, expected) in [
+            (Status::Running, "partial", false),
+            (Status::Complete, "", false),
+            (Status::Complete, "final", true),
+        ] {
+            let turn = &mut app.history.turns[0];
+            turn.status = status;
+            turn.entries = vec![Entry::Assistant {
+                text: body.into(), calls: vec![], continuation: None,
+            }];
+            let labels = element_texts(app.transcript(false));
+            assert_eq!(labels.iter().any(|text| text == "\u{ebcc}"), expected, "{body:?}");
+        }
+    });
+}
+
+#[test]
 fn transcript_actions_copy_and_speak_the_complete_displayed_text() {
     isolated_ui_test(|| {
         let (mut app, _) = Mercury::new();
