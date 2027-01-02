@@ -486,12 +486,20 @@ jobs:
             x86_64-pc-windows-msvc) platform=Windows-x86_64; suffix=.exe ;;
             *) echo "::error::Unsupported terminal build host"; exit 1 ;;
           esac
-          cargo build --locked --profile "$TERMINAL_PROFILE" -p mercury-cli
+          if [[ "$platform" == Linux-x86_64 && "$TERMINAL_PROFILE" == release ]]; then
+            cargo rustc --locked --profile "$TERMINAL_PROFILE" -p mercury-cli --bin mercury-cli -- \
+              -C link-arg=-Wl,-z,pack-relative-relocs
+          else
+            cargo build --locked --profile "$TERMINAL_PROFILE" -p mercury-cli
+          fi
           out=release
           if [[ "$TERMINAL_PROFILE" == dev ]]; then out=debug; fi
           bin="mercury-cli$suffix"
           folder=$(mktemp -d)
           cp "${CARGO_TARGET_DIR:-target}/$out/$bin" "$folder/$bin"
+          if [[ "$platform" == Linux-x86_64 && "$TERMINAL_PROFILE" == release ]]; then
+            readelf -d "$folder/$bin" | grep '(RELR)'
+          fi
           "$folder/$bin" --version
           "$folder/$bin" providers > "$folder/providers.txt"
           grep -q openrouter "$folder/providers.txt"
