@@ -1862,3 +1862,29 @@ fn compare_legacy_catalog_file_reads() {
         );
     }
 }
+
+#[test]
+fn reopening_checks_legacy_turns_before_reusing_an_inactive_chat() {
+    let temporary = tempfile::tempdir().unwrap();
+    let library = Library::open(temporary.path()).unwrap();
+    let chat = library.with_catalog(true, |catalog| {
+        let record = library.new_record(None, None, SessionSource::Native);
+        library.create_directory(&record.id)?;
+        let chat = library.summary(&record);
+        catalog.sessions.push(record);
+        Ok(chat)
+    }).unwrap();
+    let legacy = chat.directory.join("conversation.json");
+    let mut history = History::default();
+    atomic_json(&legacy, &history).unwrap();
+    let reopened = Library::open(temporary.path()).unwrap();
+    assert!(reopened.session(&chat.id).unwrap().last_active.is_none());
+    history.turns.push(Turn {
+        message_times: vec![], context: String::new(), attachments: vec![],
+        prompt: "Recovered".into(), model: "test".into(), entries: vec![], status: Status::Complete,
+    });
+    atomic_json(&legacy, &history).unwrap();
+    let recovered = Library::open(temporary.path()).unwrap();
+    assert!(recovered.session(&chat.id).unwrap().last_active.is_some());
+    assert_ne!(recovered.create_session(None, None).unwrap().id, chat.id);
+}
