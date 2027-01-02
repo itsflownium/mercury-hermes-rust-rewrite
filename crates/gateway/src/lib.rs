@@ -20,6 +20,8 @@ mod native_command_runner;
 mod cpa_status;
 mod ego_commands;
 mod methods;
+#[cfg(feature = "teams-meetings")]
+mod meetings;
 mod permissions;
 mod peer_routes;
 pub use peer_routes::peer_adapter;
@@ -274,6 +276,8 @@ pub struct GatewayConfig {
     pub adapters: Vec<messaging::AdapterConfig>,
     pub stock_adapters: Vec<messaging::StockAdapter>,
     pub teams_plugin: Option<stock_plugins::TeamsPlugin>,
+    #[cfg(feature = "teams-meetings")]
+    pub teams_meetings: Option<stock_plugins::TeamsMeetingsPlugin>,
     pub inbound_adapter: Option<rest::inbound::Adapter>,
     pub worker_plugin: Option<stock_plugins::WorkerPlugin>,
     pub messaging_plugin: Option<stock_plugins::MessagingPlugin>,
@@ -312,6 +316,8 @@ impl GatewayConfig {
             adapters: Vec::new(),
             stock_adapters: Vec::new(),
             teams_plugin: None,
+            #[cfg(feature = "teams-meetings")]
+            teams_meetings: None,
             inbound_adapter: None,
             worker_plugin: None,
             prompt_history: None,
@@ -367,6 +373,10 @@ impl RunningGateway {
     }
     pub async fn stop_adapter(&self, name: &str) -> bool {
         self.shared.messaging.stop(name).await
+    }
+    #[cfg(all(feature = "teams-meetings", any(test, feature = "test-support")))]
+    pub fn hold_meeting_delivery(&self, hold: bool) {
+        self.shared.meetings.hold_delivery(hold);
     }
     pub async fn adapter_settings(&self) -> Result<Vec<messaging::ConnectionSettings>> {
         self.shared.messaging.settings().await
@@ -708,6 +718,8 @@ impl Gateway {
             terminal: terminal::Host::new(),
             telegram,
             messaging,
+            #[cfg(feature = "teams-meetings")]
+            meetings: meetings::Meetings::new(config.teams_meetings),
             creates: Mutex::new(HashMap::new()),
             catalog_edits: Mutex::new(()),
             dotenv_fingerprints: Mutex::new(HashMap::new()),
@@ -755,6 +767,10 @@ impl Gateway {
             };
         }
         let scheduler_task = scheduler::start(shared.clone(), scheduler_store);
+        #[cfg(feature = "teams-meetings")]
+        {
+            meetings::start(shared.clone());
+        }
         shared.skill_curator.note_activity();
         shared.gateway_tasks.spawn(skill_curator::run(shared.clone()));
         plugin_updates::start(shared.clone());
@@ -826,7 +842,7 @@ async fn serve_listener(listener: TcpListener, router: Router, stop: Cancellatio
 }
 
 fn profile_router(shared: Arc<Shared>, adapter: Option<rest::inbound::Adapter>) -> Router {
-    Router::new()
+    let router = Router::new()
             .route("/health", get(health))
             .route("/", get(auth::landing))
             .route("/api/status", get(auth::status))
@@ -860,7 +876,17 @@ fn profile_router(shared: Arc<Shared>, adapter: Option<rest::inbound::Adapter>) 
             .route("/api/webapp/socket-ticket", post(terminal::ticket))
             .route("/api/host-terminal", get(terminal::upgrade))
             .route("/webhooks/{name}", post(webhooks::receive))
-            .route("/api/messaging/webhooks/{key}", get(messaging::webhook_receiver::challenge).post(messaging::webhook_receiver::receive))
+            .route("/api/messaging/webhooks/{key}", get(messaging::webhook_receiver::challenge).post(messaging::webhook_receiver::receive));
+    #[cfg(feature = "teams-meetings")]
+    let router = router.route(
+        "/msgraph/webhook",
+        get(meetings::webhook_validation)
+            .post(meetings::webhook_notification)
+            .layer(axum::extract::DefaultBodyLimit::max(
+                meetings::MAX_WEBHOOK_BODY,
+            )),
+    );
+    router
             .layer(axum::middleware::from_fn(restore_authority_host))
             .with_state(shared)
 }
@@ -984,6 +1010,8 @@ struct Shared {
     terminal: terminal::Host,
     telegram: Arc<telegram_host::Host>,
     messaging: messaging::Host,
+    #[cfg(feature = "teams-meetings")]
+    meetings: meetings::Meetings,
     creates: Mutex<HashMap<String, catalog::CreationReceipt>>,
     catalog_edits: Mutex<()>,
     dotenv_fingerprints: Mutex<HashMap<String, ring::digest::Digest>>,
@@ -1524,59 +1552,16 @@ impl Approval {
     }
 }
 
-#[derive(Debug)]
-struct RpcError {
-    code: i64,
-    message: String,
-    data: Value,
-}
-type RpcResult = std::result::Result<Value, RpcError>;
+mod rpc_error;
+use rpc_error::{RpcError, RpcResult};
+
 impl RpcError {
-    fn new(code: i64, reason: &str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-            data: json!({"reason":reason}),
-        }
-    }
-    fn invalid(message: impl Into<String>) -> Self {
-        Self::new(-32602, "invalid_params", message)
-    }
-    fn unsupported(message: impl Into<String>) -> Self {
-        Self::new(4001, "unsupported_control", message)
-    }
-    fn branch(error: anyhow::Error) -> Self {
-        if error.is::<mercury_library::BranchBusy>() {
-            Self::new(4001, "session_busy", error.to_string())
-        } else {
-            Self::internal(error)
-        }
-    }
-    fn internal(error: impl std::fmt::Display) -> Self {
-        Self::new(-32603, "internal_error", error.to_string())
-    }
-    /// A reused request identity whose request changed. The fields are names
-    /// only: a value may be a credential or a private path, and this text is
-    /// both logged and framed to the client.
-    fn conflict(fields: &[String]) -> Self {
-        Self {
-            code: 4001,
-            message: format!(
-                "Creation request identity was reused with different options; changed: {}",
-                fields.join(", ")
-            ),
-            data: json!({"reason":"request_conflict","fields":fields}),
-        }
-    }
     fn fenced(reason: &str, message: &str, view: &View) -> Self {
         Self {
             code: 4001,
             message: message.into(),
             data: json!({"reason":reason,"revision":view.revision,"execution_generation":view.generation}),
         }
-    }
-    fn value(self) -> Value {
-        json!({"code":self.code,"message":self.message,"data":self.data})
     }
 }
 
@@ -2195,11 +2180,27 @@ impl Shared {
             return peer.canonical && peer.local_native && !peer.scoped()
                 && (method != "room.handoff" || self.hosted_rooms);
         }
+        #[cfg(feature = "teams-meetings")]
+        {
+            if meetings::METHODS.contains(&method) {
+                return peer.canonical && peer.local_native && !peer.scoped() && peer.member.is_none();
+            }
+        }
         (self.mount.is_empty() || method != "profiles.create")
             && peer.grant().is_none_or(|grant| {
                 permissions::handshake(method) || permissions::operation(method)
                     .is_some_and(|op| grant.operations.contains(&op))
             })
+    }
+
+    fn meetings_methods(&self) -> &'static [&'static str] {
+        #[cfg(feature = "teams-meetings")]
+        {
+            if self.meetings.plugin.is_some() {
+                return meetings::METHODS;
+            }
+        }
+        &[]
     }
 
     fn discover(&self, peer: &Peer) -> Value {
@@ -2213,6 +2214,7 @@ impl Shared {
             .chain(self.worker_methods(peer).iter().copied().map(str::to_owned))
             .chain(self.history_methods(peer).iter().copied().map(str::to_owned))
             .chain(self.messaging_plugin_methods(peer).iter().copied().map(str::to_owned))
+            .chain(self.meetings_methods().iter().copied().map(str::to_owned))
             .filter(|method| peer.advertises(method)).filter(|method| self.allows_method(peer, method)).collect();
         let mut result = json!({"implementation":"mercury","version":env!("CARGO_PKG_VERSION"),"protocols":protocols,
             "methods":methods,"limitations":["one running turn per session","event replay is bounded to the current process"]});
@@ -2249,6 +2251,17 @@ impl Shared {
         Ok(())
     }
 
+    async fn dispatch_teams(self: &Arc<Self>, method: &str, params: &Value, peer: &Peer) -> Option<RpcResult> {
+        if teams::METHODS.contains(&method) {
+            return Some(self.teams_method(method, params, peer).await);
+        }
+        #[cfg(feature = "teams-meetings")]
+        if meetings::METHODS.contains(&method) {
+            return Some(meetings::method(self, method, params, peer));
+        }
+        None
+    }
+
     async fn dispatch(self: &Arc<Self>, method: &str, params: &Value, peer: &Peer) -> RpcResult {
         let denied = || RpcError::new(4403, "permission_denied", "Permission denied");
         let bound_profile = peer.principal.as_ref()
@@ -2256,8 +2269,8 @@ impl Shared {
         if !bound_profile || !self.allows_method(peer, method) {
             return Err(denied());
         }
-        if teams::METHODS.contains(&method) {
-            return self.teams_method(method, params, peer).await;
+        if let Some(result) = self.dispatch_teams(method, params, peer).await {
+            return result;
         }
         let roster = roster_sessions::METHODS.contains(&method);
         if let Some(actor) = peer.member && !roster {

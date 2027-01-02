@@ -1,4 +1,5 @@
 use super::*;
+use mercury_engine::free_tier::FreeTier;
 
 // Legacy startup probes are served before a native session exists. Keep the
 // discovery list and the profile handler on the same transport rules.
