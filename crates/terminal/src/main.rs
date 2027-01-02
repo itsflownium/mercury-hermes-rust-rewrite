@@ -75,23 +75,14 @@ fn run(gateway: bool) -> std::io::Result<()> {
     if let Some(code) = mercury_gateway::owner::dispatch_role() {
         std::process::exit(code);
     }
-    // The gateway runs separately. Terminal I/O only needs one executor thread.
-    let mut builder = if gateway {
-        tokio::runtime::Builder::new_multi_thread()
-    } else {
-        tokio::runtime::Builder::new_current_thread()
-    };
-    builder.enable_all().build().and_then(|runtime| {
-        runtime
-            .block_on(async {
-                if gateway {
-                    mercury_gateway::owner::serve(std::env::args().skip(2)).await
-                } else {
-                    #[cfg(windows)]
-                    pipes::isolate_pipes()?;
-                    cli::run().await
-                }
-            })
-            .map_err(std::io::Error::other)
-    })
+    if gateway {
+        return tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?
+            .block_on(mercury_gateway::owner::serve(std::env::args().skip(2)))
+            .map_err(std::io::Error::other);
+    }
+    #[cfg(windows)]
+    pipes::isolate_pipes()?;
+    cli::run().map_err(std::io::Error::other)
 }

@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Write,
+    io::{BufReader, Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -58,9 +58,7 @@ impl DelegationControls {
     pub(crate) fn open(conversation: &Path) -> Result<Self> {
         let path = conversation.join("delegations.json");
         let mut records: BTreeMap<String, Progress> = match fs::File::open(&path) {
-            Ok(file) => {
-                serde_json::from_reader(file).context("Invalid conversation delegations")?
-            }
+            Ok(file) => read_records(file)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(error) => return Err(error).context("Could not read conversation delegations"),
         };
@@ -961,4 +959,35 @@ async fn a_failed_recovery_rewrite_opens_the_conversation_and_reports_it_once() 
     assert!(healed.take_storage_warning().is_none(), "a saved recovery needs no warning");
     let on_disk = fs::read_to_string(directory.path().join("delegations.json")).unwrap();
     assert!(!on_disk.contains("\"running\""), "{on_disk}");
+}
+
+fn read_records(input: impl Read) -> Result<BTreeMap<String, Progress>> {
+    serde_json::from_reader(BufReader::new(input)).context("Invalid conversation delegations")
+}
+
+#[test]
+fn delegation_records_read_in_blocks_and_reject_trailing_data() -> Result<()> {
+    struct Counted<'a>(&'a [u8], usize);
+    impl Read for Counted<'_> {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            self.1 += 1;
+            self.0.read(bytes)
+        }
+    }
+
+    let row = Progress {
+        id: "child".into(),
+        status: "completed".into(),
+        summary: Some("界".repeat(16_384)),
+        ..Default::default()
+    };
+    let rows = BTreeMap::from([(row.id.clone(), row)]);
+    let mut data = serde_json::to_vec(&rows)?;
+    let mut input = Counted(&data, 0);
+    assert_eq!(read_records(&mut input)?, rows);
+    assert!(input.1 <= data.len().div_ceil(4096) + 1);
+    data.extend_from_slice(b"{}");
+    let error = read_records(&data[..]).unwrap_err();
+    assert_eq!(error.to_string(), "Invalid conversation delegations");
+    Ok(())
 }

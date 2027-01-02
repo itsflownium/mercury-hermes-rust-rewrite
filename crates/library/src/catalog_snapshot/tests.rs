@@ -304,3 +304,92 @@ fn reordering_pins_in_another_window_only_changes_the_next_snapshot() {
     assert_eq!(titles(&before), ["A", "B", "Unpinned"]);
     assert_eq!(titles(&after), ["B", "A", "Unpinned"]);
 }
+
+#[test]
+fn authority_filter_preserves_roster_and_hidden_chats_in_catalog_order() {
+    let temporary = tempfile::tempdir().unwrap();
+    let library = Library::open(temporary.path()).unwrap();
+    let ordinary = library.create_session(None, Some("Ordinary")).unwrap();
+    let hidden = library.create_session(None, Some("Hidden")).unwrap();
+    let roster = library.create_session(None, Some("Roster")).unwrap();
+    library
+        .with_catalog(true, |catalog| {
+            find_session_mut(catalog, &hidden.id)?.hidden = true;
+            find_session_mut(catalog, &roster.id)?.bot = Some("fixture".into());
+            find_session_mut(catalog, &roster.id)?.archived = true;
+            Ok(())
+        })
+        .unwrap();
+    let snapshot = library.catalog_snapshot().unwrap();
+    let all = snapshot.authority_sessions();
+    let mut visited = Vec::new();
+    let selected = snapshot.authority_sessions_matching(|directory| {
+        visited.push(directory.to_owned());
+        directory != ordinary.directory
+    });
+    assert_eq!(
+        visited,
+        all.iter()
+            .map(|session| session.directory.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        selected,
+        all.into_iter()
+            .filter(|session| session.id != ordinary.id)
+            .collect::<Vec<_>>()
+    );
+    catalog_probe::reset();
+    assert!(snapshot.authority_sessions_matching(|_| false).is_empty());
+    assert_eq!(catalog_probe::SUMMARY_CLONES.with(std::cell::Cell::get), 0);
+    assert_eq!(snapshot.authority_sessions_matching(|_| true), snapshot.authority_sessions());
+    assert_eq!(catalog_probe::SUMMARY_CLONES.with(std::cell::Cell::get), 6);
+}
+
+#[test]
+#[ignore = "manual authority summary benchmark"]
+fn compare_authority_summary_filtering() {
+    use std::{hint::black_box, time::Instant};
+    let temporary = tempfile::tempdir().unwrap();
+    let library = Library::open(temporary.path()).unwrap();
+    library
+        .with_catalog(true, |catalog| {
+            for _ in 0..500 {
+                let row =
+                    library.new_record(None, Some("Example conversation"), SessionSource::Native);
+                fs::create_dir(temporary.path().join("sessions").join(&row.id))?;
+                catalog.sessions.push(row);
+            }
+            Ok(())
+        })
+        .unwrap();
+    let snapshot = library.catalog_snapshot().unwrap();
+    for include_all in [false, true] {
+        for early in [false, true, true, false] {
+            let start = Instant::now();
+            for _ in 0..1000 {
+                let selected = if early {
+                    snapshot.authority_sessions_matching(|directory| {
+                        black_box(directory);
+                        include_all
+                    })
+                } else {
+                    snapshot
+                        .authority_sessions()
+                        .into_iter()
+                        .filter(|session| {
+                            black_box(&session.directory);
+                            include_all
+                        })
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(selected.len(), if include_all { 500 } else { 0 });
+                black_box(selected);
+            }
+            println!(
+                "early={early} include_all={include_all} catalogs=1000 sessions=500 elapsed_us={}",
+                start.elapsed().as_micros()
+            );
+        }
+    }
+}

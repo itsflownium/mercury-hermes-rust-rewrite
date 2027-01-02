@@ -22,7 +22,7 @@ mod storage_probe;
 pub use import::{
     MessagingPackageStatus,
     Disposition, UpstreamArchive, UpstreamHistory, UpstreamMessage, UpstreamSession, ImportPreview,
-    BatchImportReport, ImportReport, PreviewItem, PreviewKind, ProfileImportReport, preview_upstream_profile, upstream_archive_path,
+    BatchImportReport, ImportReport, PreviewItem, PreviewKind, ProfileReview, ProfileImportReport, preview_upstream_profile, upstream_archive_path,
 };
 pub use branches::{BranchBusy, BranchOrigin};
 pub use catalog_snapshot::CatalogSnapshot;
@@ -336,7 +336,7 @@ impl Library {
             );
         }
         fs::create_dir_all(&sessions)?;
-        library.with_catalog(true, |catalog| {
+        let pending_deletion = library.with_catalog(true, |catalog| {
             // Upgrade the original one-conversation Rust build by copying its
             // transcript. The old conversation and lock file remain untouched.
             if catalog.sessions.is_empty() && !library.has_catalog()? {
@@ -384,9 +384,11 @@ impl Library {
             {
                 bots::release_group_chats(catalog, &groups);
             }
-            Ok(())
+            Ok(!catalog.pending_deletion.is_empty())
         })?;
-        library.finish_deletions()?;
+        if pending_deletion {
+            library.finish_deletions()?;
+        }
         // A rename binds the projection after it moves the folder. One interrupted in between
         // leaves the profile named by its old folder, which the memory host refuses; the repair
         // must not stop a profile from opening when the projection is damaged.
@@ -828,17 +830,21 @@ impl Library {
 
     /// One workspace record, read without decoding the rest of the catalog.
     fn one_project(&self, db_handle: &Connection, id: &str) -> Result<Project> {
+        self.project_record(db_handle, id)?.context("Workspace does not exist in this library")
+    }
+
+    fn project_record(&self, db_handle: &Connection, id: &str) -> Result<Option<Project>> {
         #[cfg(test)]
         catalog_probe::bump(&catalog_probe::RECORD_LOADS);
         let Some(body) = db::read_record(db_handle, CATALOG, "project", id)? else {
-            return Err(anyhow::anyhow!("Workspace does not exist in this library"));
+            return Ok(None);
         };
         let mut project: Project = serde_json::from_str(&body)
             .context("Could not read the native conversation catalog")?;
         ensure!(project.id == id, "Workspace does not exist in this library");
-        project.path = project.primary_path();
+        migrate_project(&mut project);
         validate_projects(std::slice::from_ref(&project))?;
-        Ok(project)
+        Ok(Some(project))
     }
 
     pub fn active_session(&self) -> Result<Option<SessionSummary>> {
@@ -864,6 +870,19 @@ impl Library {
 
     pub fn projects(&self) -> Result<Vec<Project>> {
         self.with_catalog(false, |catalog| Ok(catalog.projects.clone()))
+    }
+
+    /// One workspace record, read without decoding or checking the rest of the catalog.
+    /// A profile whose catalog is still `library.json` (or has none) uses the full path.
+    pub fn project(&self, id: &str) -> Result<Option<Project>> {
+        self.holding_catalog(|| {
+            let Some(db_handle) = self.catalog_database()? else {
+                return self.locked_catalog(false, |catalog| {
+                    Ok(catalog.projects.iter().find(|project| project.id == id).cloned())
+                });
+            };
+            self.project_record(&db_handle, id)
+        })
     }
 
     pub fn add_project(&self, path: &Path) -> Result<Project> {
@@ -1036,11 +1055,17 @@ impl Library {
     }
 
     fn summary(&self, record: &SessionRecord) -> SessionSummary {
+        self.summary_in(record, self.root.join("sessions").join(&record.id))
+    }
+
+    fn summary_in(&self, record: &SessionRecord, directory: PathBuf) -> SessionSummary {
+        #[cfg(test)]
+        catalog_probe::bump(&catalog_probe::SUMMARY_CLONES);
         SessionSummary {
             id: record.id.clone(),
             title: record.title.clone(),
             project_id: record.project_id.clone(),
-            directory: self.root.join("sessions").join(&record.id),
+            directory,
             created_at: record.created_at.clone(),
             updated_at: record.updated_at.clone(),
             last_active: record.last_active.clone(),
@@ -1180,19 +1205,23 @@ impl Catalog {
 /// primary folder. Idempotent; runs on every catalog load.
 fn migrate_project_folders(catalog: &mut Catalog) {
     for project in &mut catalog.projects {
-        if project.folders.is_empty() {
-            project.folders.push(ProjectFolder {
-                path: project.path.clone(),
-                label: None,
-                is_primary: true,
-                added_at: None,
-            });
-        }
-        if !project.folders.iter().any(|folder| folder.is_primary) {
-            project.folders[0].is_primary = true;
-        }
-        project.path = project.primary_path();
+        migrate_project(project);
     }
+}
+
+fn migrate_project(project: &mut Project) {
+    if project.folders.is_empty() {
+        project.folders.push(ProjectFolder {
+            path: project.path.clone(),
+            label: None,
+            is_primary: true,
+            added_at: None,
+        });
+    }
+    if !project.folders.iter().any(|folder| folder.is_primary) {
+        project.folders[0].is_primary = true;
+    }
+    project.path = project.primary_path();
 }
 
 fn validate_version(version: u32) -> Result<()> {
@@ -1421,6 +1450,7 @@ pub(crate) mod catalog_probe {
     use std::cell::Cell;
     thread_local! {
         pub(crate) static RECORD_LOADS: Cell<usize> = const { Cell::new(0) };
+        pub(crate) static SUMMARY_CLONES: Cell<usize> = const { Cell::new(0) };
         pub(crate) static DIRECTORY_CHECKS: Cell<usize> = const { Cell::new(0) };
         pub(crate) static DB_OPENS: Cell<usize> = const { Cell::new(0) };
         pub(crate) static ROWS_SAVED: Cell<usize> = const { Cell::new(0) };
@@ -1430,6 +1460,7 @@ pub(crate) mod catalog_probe {
     }
     pub(crate) fn reset() {
         RECORD_LOADS.with(|c| c.set(0));
+        SUMMARY_CLONES.with(|c| c.set(0));
         DIRECTORY_CHECKS.with(|c| c.set(0));
         DB_OPENS.with(|c| c.set(0));
         ROWS_SAVED.with(|c| c.set(0));

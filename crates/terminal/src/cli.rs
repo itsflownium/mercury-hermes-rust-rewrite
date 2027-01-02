@@ -163,9 +163,11 @@ async fn profile_root(options: &Options) -> Result<PathBuf> {
     Ok(path)
 }
 
-pub async fn run() -> Result<()> {
-    let mut options = Options::parse();
+pub fn run() -> Result<()> {
+    execute(Options::parse())
+}
 
+fn execute(mut options: Options) -> Result<()> {
     if options.oneshot.is_some() {
         options.query = options.oneshot.take();
         options.quiet = true;
@@ -198,6 +200,14 @@ pub async fn run() -> Result<()> {
         }
         _ => {}
     }
+    // Local commands need neither an I/O driver nor a profile.
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(run_profile(options, explicit))
+}
+
+async fn run_profile(mut options: Options, explicit: bool) -> Result<()> {
     let root = profile_root(&options).await?;
     if options.latest {
         options.session = Some("latest".into());
@@ -886,7 +896,7 @@ fn display_event(ui: &mut Ui, busy: &mut bool, event: Event) -> Result<()> {
             ui.session = Some(id);
             let _ = ui.commands.send(Command::Discover);
         }
-        Event::History(text) | Event::Delta(text) => write(&terminal_text(&text))?,
+        Event::History(text) | Event::Delta(text) => write(&text)?,
         Event::Done => return finish_turn(busy, None),
         Event::Error(error) => return finish_turn(busy, Some(&error)),
         Event::Draft(text) => crate::line_input::draft(&text)?,
@@ -1089,6 +1099,16 @@ mod tests {
         assert!(setup_needs_child(&profile, None));
         assert!(setup_needs_child(&profile, Some(base.as_os_str())));
         assert!(!setup_needs_child(&profile, Some(profile.as_os_str())));
+    }
+
+    #[tokio::test]
+    async fn local_commands_do_not_start_an_executor() {
+        // Starting a nested runtime here would panic. Exercise the same
+        // dispatch as the executable, including validation before output.
+        let version = Options::try_parse_from(["mercury-cli", "version"]).unwrap();
+        execute(version).unwrap();
+        let invalid = Options::try_parse_from(["mercury-cli", "--continue", "version"]).unwrap();
+        assert!(execute(invalid).is_err());
     }
 
     #[test]

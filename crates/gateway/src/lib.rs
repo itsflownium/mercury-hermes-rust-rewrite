@@ -72,7 +72,13 @@ pub use status_report::capture_report_environment;
 mod socket_events;
 mod socket_dispatch;
 mod reply_hold;
+mod text_batch;
 mod turn_control;
+impl text_batch::TextChunk for Event {
+    fn text(&mut self) -> Option<&mut String> {
+        match self { Event::Text(text) => Some(text), _ => None }
+    }
+}
 mod client_hello;
 mod worker_executions;
 use authority::{Authority, Claim, Receipt};
@@ -276,6 +282,7 @@ pub struct GatewayConfig {
     pub image_plugin: Option<mercury_engine::media_tools::ImagePlugin>,
     pub optimization_plugin: Option<OptimizationPlugin>,
     pub plugin_tools: Vec<Arc<dyn mercury_engine::plugin_tools::Tool>>,
+    pub mixture_plugin: Option<MixturePlugin>,
     pub peer_adapter: Option<peer_adapter::Loader>,
     pub messaging_audio: Option<Arc<dyn messaging::AudioService>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -313,6 +320,7 @@ impl GatewayConfig {
             image_plugin: None,
             optimization_plugin: None,
             plugin_tools: Vec::new(),
+            mixture_plugin: None,
             peer_adapter: None,
             messaging_audio: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -556,7 +564,7 @@ impl Gateway {
                 }
                 None => {
                     axum::serve(
-                        listener,
+                        interactive_listener(listener),
                         router.into_make_service_with_connect_info::<SocketAddr>(),
                     )
                     .with_graceful_shutdown(stop.cancelled_owned())
@@ -671,6 +679,7 @@ impl Gateway {
             provider,
             optimization_plugin: config.optimization_plugin,
             plugin_tools: config.plugin_tools,
+            mixture_plugin: config.mixture_plugin,
             worker_plugin: config.worker_plugin,
             forward: adapter.forward,
             prompt_history: config.prompt_history,
@@ -796,8 +805,21 @@ async fn bind_gateway(bind: SocketAddr, home: &Path) -> Result<TcpListener> {
     }
 }
 
+fn interactive_listener(
+    listener: TcpListener,
+) -> axum::serve::TapIo<TcpListener, impl FnMut(&mut tokio::net::TcpStream) + Send> {
+    use axum::serve::ListenerExt;
+    // Small status frames can otherwise hold the next text delta until a delayed ACK.
+    listener.tap_io(|stream| {
+        if stream.peer_addr().is_ok_and(|peer| peer.ip().is_loopback()) {
+            // Keep accepting connections on platforms that reject this socket option.
+            let _ = stream.set_nodelay(true);
+        }
+    })
+}
+
 async fn serve_listener(listener: TcpListener, router: Router, stop: CancellationToken) -> Result<()> {
-    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+    axum::serve(interactive_listener(listener), router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(stop.cancelled_owned())
         .await
         .context("Gateway listener failed")
@@ -910,11 +932,15 @@ struct ListFilter {
 }
 
 pub use mercury_engine::prompt_cache::OptimizationPlugin;
+/// Installed by the optional mixture plugin. Core only owns admission and history.
+pub type MixturePlugin = for<'a> fn(&'a Path, &'a str, &'a CancellationToken)
+    -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<mercury_engine::Turn>> + Send + 'a>>;
 
 struct Shared {
     forward: Option<peer_adapter::Forward>,
     optimization_plugin: Option<OptimizationPlugin>,
     plugin_tools: Vec<Arc<dyn mercury_engine::plugin_tools::Tool>>,
+    mixture_plugin: Option<MixturePlugin>,
     worker_plugin: Option<stock_plugins::WorkerPlugin>,
     prompt_history: Option<stock_plugins::PromptHistoryPlugin>,
     routed_submissions: Mutex<authority::RoutedSubmissions>,
@@ -1257,9 +1283,13 @@ impl Settings {
         Ok(())
     }
 
+    fn decode(reader: impl std::io::Read) -> Result<Self> {
+        serde_json::from_reader(std::io::BufReader::new(reader)).context("Invalid gateway session settings")
+    }
+
     fn read_for_move(dir: &Path) -> Result<Self> {
         match File::open(dir.join("gateway.json")) {
-            Ok(file) => serde_json::from_reader(file).context("Invalid gateway session settings"),
+            Ok(file) => Self::decode(file),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
@@ -4235,7 +4265,8 @@ impl Shared {
         self.emit(&session, "message.start", json!({"turn_id":stream.id}));
         self.emit(&session, "session.info", self.info(&session));
         let (tx, rx) = async_channel::bounded(1024);
-        let python = if restricted { None } else { tokio::select! {
+        let mut queue = text_batch::EventQueue::new(rx);
+        let python = if restricted || admission.mixture { None } else { tokio::select! {
             biased;
             _ = cancel.cancelled() => None,
             memory = self.prepare_python_memory(&session, &admission) => memory,
@@ -4249,6 +4280,18 @@ impl Shared {
         let prior = engine.history().clone();
         let (result, mut history, reasoning_summaries, effective_route) = if let Err(error) = preparation {
             (Err(error), prior.clone(), Vec::new(), None)
+        } else if admission.mixture {
+            let mut history = prior.clone();
+            let outcome = match self.mixture_plugin {
+                Some(run) if !restricted && !hosted && admission.group.is_none() => {
+                    run(self.library.root(), &admission.text, &cancel).await.map(|turn| {
+                        history.turns.push(turn);
+                        engine.accept_committed_history(history.clone());
+                    })
+                }
+                _ => Err(anyhow::anyhow!("Mixture unavailable for this conversation")),
+            };
+            (outcome, history, Vec::new(), None)
         } else {
             let target = if let Some(member) = &admission.group {
                 let target = members.get_mut(&member.name).expect("prepared member");
@@ -4309,7 +4352,7 @@ impl Shared {
                                 cancel.cancel();
                             }
                         },
-                        event=rx.recv() => if !restricted && let Ok(event)=event {
+                        event=queue.recv() => if !restricted && let Ok(event)=event {
                             self.handle_worker_event(&session, event, &mut stream, &cancel, hosted);
                         },
                     }
@@ -4338,8 +4381,8 @@ impl Shared {
         };
         feedback_stop.cancel();
         // Cancelled children may still forward events. Reject new sends before the final drain.
-        rx.close();
-        while let Ok(event) = rx.try_recv() {
+        queue.close();
+        while let Some(event) = queue.try_recv() {
             if !restricted {
                 self.handle_worker_event(&session, event, &mut stream, &cancel, hosted);
             }
@@ -4358,19 +4401,7 @@ impl Shared {
         let preparation = engine.take_summary_preparation();
         let mut committing_engine = (hosted || admission.loop_occurrence.is_some()).then_some(engine);
         let unconfirmed_effect = result.as_ref().is_err_and(|error| error.is::<mercury_engine::HostedEffectUnconfirmed>());
-        let (status, error) = match result {
-            Err(error) => ("error", Some(format!("{error:#}"))),
-            Ok(()) => match history.turns.get(initial_count).map(|t| &t.status) {
-                None if cancel.is_cancelled() => ("interrupted", None),
-                Some(Status::Complete) => ("complete", None),
-                Some(Status::Interrupted) => ("interrupted", None),
-                Some(Status::Failed(message)) => ("error", Some(message.clone())),
-                _ => (
-                    "error",
-                    Some("The Rust runtime ended without a terminal status".into()),
-                ),
-            },
-        };
+        let (status, error) = completion_status(result, history.turns.get(initial_count), &cancel);
         // A routine's intentional silence stays in the transcript and the receipt, but it is
         // not a reply a viewer or a replay may receive.
         let (text, quiet) = settled_reply(&stream, history.turns.get(initial_count), status);
@@ -4934,6 +4965,24 @@ fn read_history(dir: &Path) -> Result<History> {
 }
 fn transcript_turn_id(sid: &str, turn_index: usize, receipt: Option<&Receipt>) -> String {
     receipt.map(|receipt| receipt.id.clone()).unwrap_or_else(|| format!("{sid}-turn-{turn_index}"))
+}
+
+fn completion_status(result: Result<()>, turn: Option<&mercury_engine::Turn>, cancel: &CancellationToken)
+    -> (&'static str, Option<String>)
+{
+    match result {
+        Err(error) => ("error", Some(format!("{error:#}"))),
+        Ok(()) => match turn.map(|t| &t.status) {
+            None if cancel.is_cancelled() => ("interrupted", None),
+            Some(Status::Complete) => ("complete", None),
+            Some(Status::Interrupted) => ("interrupted", None),
+            Some(Status::Failed(message)) => ("error", Some(message.clone())),
+            _ => (
+                "error",
+                Some("The Rust runtime ended without a terminal status".into()),
+            ),
+        },
+    }
 }
 
 /// The reply text a viewer may receive and whether the turn was an intentional silence.
@@ -5775,6 +5824,9 @@ mod socket_tests;
 
 #[cfg(test)]
 mod scoped_projection_tests;
+
+#[cfg(test)]
+mod settings_read_tests;
 
 #[cfg(test)]
 fn install_python_fixture(root: &Path, mut record: mercury_engine::plugins::Installed) {
