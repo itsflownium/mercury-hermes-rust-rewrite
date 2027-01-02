@@ -2013,15 +2013,11 @@ impl Shared {
                 view.evicted_through = view.evicted_through.max(event["seq"].as_u64().unwrap_or(0));
             }
         }
-        let frame: Arc<str> = json!({"jsonrpc":"2.0","method":"event","params":params}).to_string().into();
+        let mut frames = socket_events::EventFrames::new(&params, project_event);
         // Queueing is synchronous and ordered with the view.  A lagging subscription
         // is isolated by SocketEvents; it must not close the whole peer connection.
         for peer in lock(&session.peers).values() {
-            let frame = if peer.scoped() {
-                json!({"jsonrpc":"2.0","method":"event","params":project_event(&params, true)}).to_string().into()
-            } else {
-                frame.clone()
-            };
+            let frame = frames.for_peer(peer.scoped());
             peer.events.publish(id, frame, || {
                 json!({"jsonrpc":"2.0","method":"event","params":{
                     "type":"session.replay_gap","session_id":id,
