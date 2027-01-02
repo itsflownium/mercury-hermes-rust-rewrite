@@ -51,7 +51,6 @@ path = "src/lib.rs"
 
 [dependencies.bytemuck]
 version = "1.0"
-features = ["derive"]
 
 [dependencies.cosmic-text]
 version = "0.15"
