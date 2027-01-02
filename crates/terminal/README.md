@@ -2,6 +2,8 @@
 
 Use `mercury-cli chat` for interactive conversations and scripts. It connects to the native Mercury gateway for the selected profile. The gateway owns the model connection, tools, approvals and session history. You can close the client and resume a conversation later.
 
+Help, version, shell completions and the provider list run locally without starting an async runtime or opening a profile. Commands that use a profile run on a single terminal executor thread. The gateway keeps its own multithreaded runtime.
+
 ## Install from a stable release
 
 The first stable release containing the terminal will include a small Rust installer and a compressed CLI package. Until then, use the preview instructions below. The installer fetches the latest stable package over HTTPS, checks its SHA-256 checksum, runs the binary with `--version`, and installs it under `~/.local/bin`. It needs curl, tar and your platform's SHA-256 utility. No Rust toolchain or administrator privileges are required. Checksums verify the download against the same release. They are not independent signatures.
@@ -73,6 +75,8 @@ Chat uses the same native gateway and Reliquary integration as Desktop. Use the 
 ## Interactive chat
 
 On a TTY, `mercury-cli` and `mercury-cli chat` open a full-screen terminal. The Rust layout and keyboard controls draw on the [upstream TUI](https://github.com/NousResearch/hermes-agent/tree/044dc9a0e6f339748ac06c1f18a9d5beb0b0d2f5/ui-tui) under the [upstream license](../../LICENSE-UPSTREAM-AGENT). The terminal runs without a webview or Desktop window. Quit to return to your shell. For the inline editor, set `MERCURY_TUI_INLINE=1`. Mercury also selects the inline editor for `TERM=dumb`.
+
+Completed transcript lines keep their wrapped display rows until the terminal width or theme changes. Selecting a viewport starts from the nearer end of those cached rows, so following the latest output does not scan older scrollback on every redraw. Resizing still reflows the retained transcript and scrolling preserves the displayed row order.
 
 The inline editor displays the part of the draft around the cursor. It shows tabs as four spaces and newlines as `↵` while keeping their original characters in the draft.
 
@@ -192,6 +196,8 @@ Set `SESSION` to the identifier from the session list or the `Session` line on s
 
 Run `mercury-cli chat` in an interactive terminal to open the full-screen editor. Type `/help` for commands or `/status` for the session. Use `/new` to switch to a new conversation, `/cancel` to interrupt the current turn and `/quit` to leave.
 
+Interactive replies and resumed history keep tabs and newlines. The terminal filters other control characters before displaying the text in either editor.
+
 ## Follow a goal
 
 Enter `/goal OBJECTIVE` in chat. Keep the session open to see each turn stream into the conversation. Use `/goal status` to check progress. A completed turn can leave the goal running if there are still criteria to meet. Goals can use multiple model calls. Use `/goal pause` to pause future turns and `/cancel` to interrupt an active turn.
@@ -213,3 +219,7 @@ Choose `once` only for a reviewed action you intend to permit. For a clarificati
 ## Test
 
 `cargo test --locked -p mercury-cli` exercises the editor, rendering and command handling. Process tests use a disposable store, a loopback model and a pseudo-terminal. They do not require a paid model or live messaging account.
+
+Stream regression tests cover UTF-16 offsets, replayed chunks, snapshots and segment changes. The client updates the held UTF-16 length when it appends text and replaces or clears that count together with its streamed reply, avoiding a scan of the entire reply for each chunk.
+
+Run `cargo test --locked -p mercury-cli --bin mercury-cli scrollbar` to check the transcript scrollbar. The renderer tests cover thumb position, exact-fit hiding, and alignment beside wide text and blank rows.

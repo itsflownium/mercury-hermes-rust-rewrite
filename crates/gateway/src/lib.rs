@@ -564,7 +564,7 @@ impl Gateway {
                 }
                 None => {
                     axum::serve(
-                        listener,
+                        interactive_listener(listener),
                         router.into_make_service_with_connect_info::<SocketAddr>(),
                     )
                     .with_graceful_shutdown(stop.cancelled_owned())
@@ -805,8 +805,21 @@ async fn bind_gateway(bind: SocketAddr, home: &Path) -> Result<TcpListener> {
     }
 }
 
+fn interactive_listener(
+    listener: TcpListener,
+) -> axum::serve::TapIo<TcpListener, impl FnMut(&mut tokio::net::TcpStream) + Send> {
+    use axum::serve::ListenerExt;
+    // Small status frames can otherwise hold the next text delta until a delayed ACK.
+    listener.tap_io(|stream| {
+        if stream.peer_addr().is_ok_and(|peer| peer.ip().is_loopback()) {
+            // Keep accepting connections on platforms that reject this socket option.
+            let _ = stream.set_nodelay(true);
+        }
+    })
+}
+
 async fn serve_listener(listener: TcpListener, router: Router, stop: CancellationToken) -> Result<()> {
-    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+    axum::serve(interactive_listener(listener), router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(stop.cancelled_owned())
         .await
         .context("Gateway listener failed")
@@ -1270,9 +1283,13 @@ impl Settings {
         Ok(())
     }
 
+    fn decode(reader: impl std::io::Read) -> Result<Self> {
+        serde_json::from_reader(std::io::BufReader::new(reader)).context("Invalid gateway session settings")
+    }
+
     fn read_for_move(dir: &Path) -> Result<Self> {
         match File::open(dir.join("gateway.json")) {
-            Ok(file) => serde_json::from_reader(file).context("Invalid gateway session settings"),
+            Ok(file) => Self::decode(file),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
@@ -5807,6 +5824,9 @@ mod socket_tests;
 
 #[cfg(test)]
 mod scoped_projection_tests;
+
+#[cfg(test)]
+mod settings_read_tests;
 
 #[cfg(test)]
 fn install_python_fixture(root: &Path, mut record: mercury_engine::plugins::Installed) {

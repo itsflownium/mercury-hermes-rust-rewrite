@@ -151,9 +151,8 @@ impl History {
 
     /// The conversation through its newest finished reply, without the unanswered tail.
     pub(crate) fn settled_prefix(&self) -> Option<Self> {
-        let mut prefix = self.clone();
-        prefix.turns.truncate(self.settled_turns()?);
-        Some(prefix)
+        let end = self.settled_turns()?;
+        Some(Self { version: self.version, turns: self.turns[..end].to_vec(), summary: self.summary.clone() })
     }
 
     /// Keep the first `turns` turns and discard private reasoning when history changes.
@@ -759,6 +758,44 @@ mod storage_tests {
         saved["revision"] = json!(revision);
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join(LEGACY), serde_json::to_vec(&saved).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn settled_prefix_keeps_the_summary_and_completed_turns_without_the_pending_tail() {
+        let mut history = History { turns: vec![running("covered"), running("new reply")],
+            summary: Some(Summary { through: 1, text: "earlier context".into(), compressions: 2 }), ..Default::default() };
+        let expected = history.clone();
+        let mut pending = running("");
+        pending.entries.clear();
+        pending.prompt = "pending question".repeat(1024);
+        history.turns.push(pending);
+        assert_eq!(history.settled_prefix(), Some(expected));
+        assert_eq!(history.turns.len(), 3);
+        assert!(history.turns[2].prompt.starts_with("pending question"));
+        history.summary.as_mut().unwrap().through = 2;
+        assert_eq!(history.settled_prefix(), None, "a summary alone supplies no new finished reply");
+    }
+
+    #[test]
+    #[ignore = "manual pending-history copy measurement"]
+    fn measure_settled_prefix_with_a_large_pending_turn() {
+        let mut pending = running("");
+        pending.entries.clear();
+        pending.context = "pending context ".repeat(1_048_576);
+        let mut history = History { turns: vec![running("settled"), pending], ..Default::default() };
+        for count in [1, 0] {
+            if count == 0 { history.turns.remove(0); }
+            let mut samples = Vec::new();
+            for _ in 0..31 {
+                let start = std::time::Instant::now();
+                let prefix = std::hint::black_box(&history).settled_prefix();
+                let elapsed = start.elapsed();
+                assert_eq!(prefix.map(|h| h.turns.len()), (count > 0).then_some(count));
+                samples.push(elapsed);
+            }
+            samples.sort();
+            println!("pending-history prefix settled={count} median={:?} p95={:?}", samples[15], samples[28]);
+        }
     }
 
     #[test]

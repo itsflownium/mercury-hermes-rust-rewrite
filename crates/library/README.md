@@ -28,6 +28,8 @@ if let Some(chosen) = available.first() {
 
 ## Storage and concurrency
 
+`CatalogSnapshot::authority_sessions_matching` applies a directory predicate before copying summary metadata. It includes hidden, archived and roster chats, preserves catalog order and holds no catalog lock while the predicate runs. Gateway capture uses it to avoid copying metadata for unbound chats while still rereading their settings on each pass.
+
 The default root is `mercury_engine::Session::default_dir()` and can be overridden
 with `MERCURY_DATA_DIR`. Tests pass private temporary directories explicitly.
 
@@ -431,7 +433,11 @@ so callers can show the operator what stayed behind.
 | Source | Review in the destination profile |
 | --- | --- |
 | Feishu/Lark (`feishu`), Weixin (`weixin`), QQ Bot (`qqbot`) | Check catalog availability and the installed package's pin, provenance and enablement. Review the account and routing before reauthorizing. The default gateway build has no live transport for these packages; the optional `feishu` plugin feature provides a native Feishu/Lark transport. The optional `qqbot` plugin feature provides a native QQ Bot transport. |
+| SimpleX (`simplex`) | A bundled stock adapter built with the gateway's optional `simplex` feature, not an upstream catalog package. Upstream SimpleX platform bindings stay behind with the other inactive bindings; configure SimpleX in the destination profile. |
 | DingTalk, WeCom including callback mode, Yuanbao | Unsupported upstream Labs integrations. Leave them inactive. |
+| IRC (`irc`) | A bundled stock adapter built with the gateway's optional `irc` feature, not an upstream catalog package. Upstream IRC platform bindings stay behind with the other inactive bindings; configure IRC in the destination profile. |
+
+The optional ntfy plugin checks its own `ntfy` catalog package in the profile; it is not part of the library import rows above.
 
 The preview checks platform sections in `config.yaml` and legacy
 `gateway.json`, plugin enablement lists, known package directories and

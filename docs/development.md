@@ -185,6 +185,10 @@ A linker map from the same link attributes baseline bytes to archives. The large
 
 `Cargo.lock` contains tungstenite 0.26.2 (through vendored songbird 0.6.1), 0.29.0 (through axum 0.8.9) and 0.30.0. Their linked map attribution was about 165 KB total (0.08% of the executable), so deduplicating them is not material. Both pinning crates are already at their latest release; removing the extra versions would require patching axum and vendored songbird.
 
+## Measure memory capture summary copies
+
+Run `cargo test --locked -p mercury-library --lib authority_filter_preserves_roster_and_hidden_chats_in_catalog_order` to verify that filtering directories before summary construction retains catalog order and roster, hidden and archived chats. A test-only counter checks that excluding every directory copies no summary metadata. The manual `cargo test --locked -p mercury-library --lib compare_authority_summary_filtering -- --ignored --nocapture` alternates filtering before and after summary construction for 500 chats, with both all-included and all-excluded predicates. Those timings isolate in-memory catalog projection, excluding settings reads and full memory reconciliation.
+
 ## Compare matched launcher variants
 
 Run [the launcher comparison](../scripts/measure-launcher-variants.py) from the repository root. It resolves the locked production and build dependency graphs for one target without compiling any variant. Add `--offline` when those dependencies are already cached.
@@ -322,3 +326,7 @@ A signed macOS package with `NOTARY_KEY` set first runs [the notarization prefli
 ## Notes
 
 Use `cargo test --locked --workspace --features mercury-cliproxyapi-launcher/gateway --no-fail-fast` from the repo root after the setup in the README. The CLIProxyAPI launcher feature runs the gateway startup and local environment precedence tests. Live third-party service checks are described with the relevant adapter.
+
+## Measure gateway settings reads
+
+The gateway reads each chat's `gateway.json` afresh during memory reconciliation and session open. Run the focused settings tests with `cargo test --locked -p mercury-gateway-core --lib settings_read_tests`. For a same-process comparison of parsing a saved settings file directly and through the gateway's reader, run `cargo test --locked -p mercury-gateway-core --lib compare_settings_file_reads -- --ignored --nocapture`. The benchmark opens the same file 5,000 times per case, alternates the order and prints underlying read calls and elapsed time. Treat these as warm-cache settings measurements rather than complete gateway startup timings.
