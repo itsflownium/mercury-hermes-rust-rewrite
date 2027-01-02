@@ -700,7 +700,7 @@ impl ProfileSettings {
         let mut room=self.tool_output_bytes.saturating_sub(serde_json::Value::Object(object.clone()).to_string().len());
         for _ in 0..8 {
             let mut candidate=object.clone();
-            let preview=self.preview_text(&text,room,hint).unwrap_or_else(||head_of(&text,room).to_owned());
+            let preview=self.preview_text(text,room,hint).unwrap_or_else(||head_of(text,room).to_owned());
             candidate.insert("output".into(),serde_json::Value::String(preview));
             let encoded=serde_json::Value::Object(candidate).to_string();
             if encoded.len()<=self.tool_output_bytes { return encoded; }
@@ -786,12 +786,12 @@ fn log_hint(data:&serde_json::Value)->Option<String> {
 }
 
 /// The longest string anywhere in a result: the output worth keeping.
-fn largest_text(value:&serde_json::Value)->String {
+fn largest_text(value:&serde_json::Value)->&str {
     match value {
-        serde_json::Value::String(text)=>text.clone(),
-        serde_json::Value::Array(values)=>values.iter().map(largest_text).max_by_key(String::len).unwrap_or_default(),
-        serde_json::Value::Object(values)=>values.values().map(largest_text).max_by_key(String::len).unwrap_or_default(),
-        _=>String::new(),
+        serde_json::Value::String(text)=>text,
+        serde_json::Value::Array(values)=>values.iter().map(largest_text).max_by_key(|text|text.len()).unwrap_or_default(),
+        serde_json::Value::Object(values)=>values.values().map(largest_text).max_by_key(|text|text.len()).unwrap_or_default(),
+        _=>"",
     }
 }
 
@@ -1291,6 +1291,21 @@ mod tool_result_preview_tests {
         assert_eq!(largest_text(&json!({"a":"xx","b":{"c":"longest!"}})), "longest!", "an object is searched");
         assert_eq!(largest_text(&json!({"a":"longest!"})), "longest!", "a plain string is its own text");
         assert_eq!(largest_text(&json!(7)), "", "a result without text has none to keep");
+    }
+
+    #[test]
+    fn compact_preview_selects_borrowed_text_and_keeps_last_equal_length_field() {
+        let data = json!({"a":["same", {"nested":"long"}],"b":{"output":"last"},"c":false});
+        let selected = largest_text(&data);
+        let original = data["b"]["output"].as_str().unwrap();
+        assert_eq!(selected, "last");
+        assert!(std::ptr::eq(selected.as_ptr(), original.as_ptr()), "selection borrows the existing field");
+        let settings = ProfileSettings { tool_output_bytes: 160, ..Default::default() };
+        let preview = settings.compact(&data, None);
+        let preview: serde_json::Value = serde_json::from_str(&preview).unwrap();
+        assert_eq!(preview["output"], "last");
+        assert_eq!(preview["c"], false);
+        assert_eq!(preview["truncated"], true);
     }
 
     #[test]

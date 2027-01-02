@@ -74,16 +74,24 @@ def probe_wheel(directory: Path) -> Path:
     return wheel
 
 
+def probe_environment(root: Path) -> dict[str, str]:
+    # Windows ignores case in os.environ, but its copy is a plain dict with
+    # uppercase names. Look up SystemRoot before copying.
+    system_root = os.environ["SystemRoot"]
+    environment = os.environ.copy()
+    # Do not resolve DLLs or a child interpreter through a developer's Python.
+    environment["PATH"] = str(Path(system_root) / "System32")
+    environment["MERCURY_PACKAGE_PYTHON"] = str(root / "python")
+    for name in ("PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONUSERBASE"):
+        environment.pop(name, None)
+    return environment
+
+
 def verify_runtime(root: Path) -> None:
     if os.name != "nt":
         raise RuntimeError("The packaged runtime probe requires Windows")
     host = root / "mercury-python-host.exe"
-    environment = os.environ.copy()
-    # Do not resolve DLLs or a child interpreter through a developer's Python.
-    environment["PATH"] = str(Path(environment["SystemRoot"]) / "System32")
-    environment["MERCURY_PACKAGE_PYTHON"] = str(root / "python")
-    for name in ("PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONUSERBASE"):
-        environment.pop(name, None)
+    environment = probe_environment(root)
     with tempfile.TemporaryDirectory(prefix="mercury-python-probe-") as temporary:
         work = Path(temporary)
         subprocess.run([str(host), "-c", RUNTIME_PROBE], cwd=work, env=environment, check=True, timeout=90)

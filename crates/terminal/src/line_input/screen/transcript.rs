@@ -1,6 +1,6 @@
 //! Bounded, reflowable display history. The profile gateway owns the durable transcript.
 use super::{Theme, clip};
-use std::collections::VecDeque;
+use std::{borrow::Cow, collections::VecDeque};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -16,6 +16,7 @@ pub(super) struct Transcript {
     pub scroll: usize,
     layout: Option<(usize, String)>,
     cache: VecDeque<Vec<String>>,
+    tail_cache: Option<Vec<String>>,
     height: usize,
     last_height: usize,
 }
@@ -50,6 +51,7 @@ impl Transcript {
     }
 
     pub fn append(&mut self, text: &str) {
+        self.tail_cache = None;
         for part in text.split_inclusive('\n') {
             self.tail.push_str(part.trim_end_matches('\n'));
             if let Some(excess) = self.tail.len().checked_sub(MAX_BYTES) {
@@ -76,23 +78,29 @@ impl Transcript {
         if rows == 0 {
             return vec![];
         }
-        let layout = (width, theme.skin.to_owned());
-        if self.layout.as_ref() != Some(&layout) {
+        if self
+            .layout
+            .as_ref()
+            .is_none_or(|(columns, skin)| *columns != width || skin != theme.skin)
+        {
             self.cache.clear();
+            self.tail_cache = None;
             self.height = 0;
             self.last_height = 0;
-            self.layout = Some(layout);
+            self.layout = Some((width, theme.skin.to_owned()));
         }
         for line in self.lines.iter().skip(self.cache.len()) {
             let rendered = render(&line.raw, line.code, width, theme);
             self.height += rendered.len();
             self.cache.push_back(rendered);
         }
-        let tail = if self.open() {
-            render(&self.tail, self.code, width, theme)
-        } else {
-            vec![]
-        };
+        let tail = self.tail_cache.get_or_insert_with(|| {
+            if self.tail.is_empty() {
+                vec![]
+            } else {
+                render(&self.tail, self.code, width, theme)
+            }
+        });
         // Hold the reader's place while new tokens arrive above the composer.
         let height = self.height + tail.len();
         if self.scroll > 0 && self.last_height > 0 {
@@ -174,7 +182,11 @@ fn render(raw: &str, code: bool, width: usize, theme: &Theme) -> Vec<String> {
         return vec![clip(raw, width)];
     }
     let (marker, text) = body(raw);
-    let text = text.replace('\t', "    ");
+    let text = if text.contains('\t') {
+        Cow::Owned(text.replace('\t', "    "))
+    } else {
+        Cow::Borrowed(text)
+    };
     let fence = text.trim_start().strip_prefix("```");
     let mut output = Vec::new();
     let prefix = match marker {
@@ -194,6 +206,14 @@ fn render(raw: &str, code: bool, width: usize, theme: &Theme) -> Vec<String> {
             format!("╭── {language}")
         };
         output.push(format!("{prefix}{}", theme.border(&clip(&label, limit))));
+        return output;
+    }
+    // Printable ASCII has one cell per byte and no joined graphemes.
+    if !text.is_empty() && text.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
+        for start in (0..text.len()).step_by(limit) {
+            let row = &text[start..start.saturating_add(limit).min(text.len())];
+            output.push(decorate(&prefix, row, start == 0, code, theme));
+        }
         return output;
     }
     let mut buffer = String::new();
@@ -237,6 +257,25 @@ fn decorate(prefix: &str, text: &str, first: bool, code: bool, theme: &Theme) ->
 mod tests {
     use super::*;
     const DARK: Theme<'static> = Theme { skin: "default" };
+
+    #[test]
+    fn printable_rows_keep_marker_styles_boundaries_and_unicode_fallback() {
+        for limit in 2..=96 {
+            for length in [1, limit - 1, limit, limit + 1, 2 * limit, 2 * limit + 1] {
+                let text = "a".repeat(length);
+                let mut expected = vec![String::new()];
+                let marker = DARK.text("❯ ");
+                for (i, chunk) in text.graphemes(true).collect::<Vec<_>>().chunks(limit).enumerate() {
+                    expected.push(decorate(&marker, &chunk.concat(), i == 0, false, &DARK));
+                }
+                assert_eq!(render(&format!("You: {text}"), false, limit + 2, &DARK), expected);
+            }
+        }
+        assert_eq!(render("a\tb", true, 5, &DARK), render("a    b", true, 5, &DARK));
+        assert_eq!(render("a\u{301}界", false, 5, &DARK).len(), 1);
+        assert_eq!(render("👩‍💻ab", false, 4, &DARK).len(), 2);
+        assert_eq!(render("", false, 4, &DARK).len(), 1);
+    }
 
     #[test]
     fn visible_rows_matches_forward_selection_across_header_cache_and_tail() {
@@ -309,6 +348,44 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_streamed_tail_reuses_wrapped_rows() {
+        let mut log = Transcript::default();
+        log.append("Mercury: 界\tpartial reply");
+        let expected = log.window(&[], 12, 100, &DARK);
+        let cached = log.tail_cache.as_ref().unwrap().as_ptr();
+        assert_eq!(log.window(&[], 12, 100, &DARK), expected);
+        assert_eq!(log.tail_cache.as_ref().unwrap().as_ptr(), cached);
+        log.append(" appended");
+        assert!(log.tail_cache.is_none());
+        assert_eq!(
+            log.window(&[], 12, 100, &DARK),
+            render("Mercury: 界\tpartial reply appended", false, 12, &DARK)
+        );
+    }
+
+    #[test]
+    fn streamed_tail_cache_reflows_and_commits_without_stale_formatting() {
+        let mut log = Transcript::default();
+        log.append("```rs\nlet 界 = 42;");
+        for (width, theme) in [(16, DARK), (8, DARK), (8, Theme { skin: "light" })] {
+            let rows = log.window(&[], width, 100, &theme);
+            let mut expected = render("```rs", false, width, &theme);
+            expected.extend(render("let 界 = 42;", true, width, &theme));
+            assert_eq!(rows, expected);
+        }
+        log.append("\n```\nfinished");
+        assert!(log.tail_cache.is_none());
+        let rows = log.window(&[], 16, 100, &DARK);
+        assert_eq!(
+            rows.last().unwrap(),
+            &render("finished", false, 16, &DARK)[0]
+        );
+        log.append("\n");
+        log.window(&[], 16, 100, &DARK);
+        assert!(log.tail_cache.as_ref().unwrap().is_empty());
+    }
+
+    #[test]
     fn formatting_respects_code_blocks_headings_and_wrapped_unicode() {
         let mut log = Transcript::default();
         log.append("☿ Mercury › ");
@@ -336,6 +413,25 @@ mod tests {
         assert_eq!(rows[1], format!("{}{}", DARK.text("❯ "), DARK.text("a")));
         assert_eq!(rows[2], format!("  {}", DARK.text("界")));
         assert_eq!(rows[3], format!("  {}", DARK.text("b")));
+    }
+
+    #[test]
+    fn tabs_keep_the_same_layout_as_four_spaces_in_styled_text() {
+        for raw in [
+            "Mercury: 界\tvalue",
+            "\t# heading",
+            "\t```rs",
+            "\tlet a\t= 42;",
+        ] {
+            for width in [4, 8, 24] {
+                for code in [false, true] {
+                    assert_eq!(
+                        render(raw, code, width, &DARK),
+                        render(&raw.replace('\t', "    "), code, width, &DARK)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -368,6 +464,29 @@ mod tests {
         let rows = log.window(&[], 6, 4, &DARK);
         assert_eq!(log.scroll, 1);
         assert!(rows[0].contains('e'));
+    }
+
+    #[test]
+    fn cached_layout_retains_its_skin_until_width_or_theme_changes() {
+        let mut log = Transcript::default();
+        log.append("Mercury: a wrapped reply\n");
+        let original = log.window(&[], 24, 100, &DARK);
+        let original_skin = log.layout.as_ref().unwrap().1.as_ptr();
+        assert_eq!(log.window(&[], 24, 100, &DARK), original);
+        assert_eq!(log.layout.as_ref().unwrap().1.as_ptr(), original_skin);
+        let light = Theme { skin: "light" };
+        let changed = log.window(&[], 24, 100, &light);
+        let light_skin = log.layout.as_ref().unwrap().1.as_ptr();
+        assert_eq!(
+            changed,
+            render("Mercury: a wrapped reply", false, 24, &light)
+        );
+        assert_ne!(light_skin, original_skin);
+        assert_eq!(log.layout.as_ref().unwrap(), &(24, "light".to_owned()));
+        let narrow = log.window(&[], 8, 100, &light);
+        assert_ne!(log.layout.as_ref().unwrap().1.as_ptr(), light_skin);
+        assert_eq!(log.layout.as_ref().unwrap(), &(8, "light".to_owned()));
+        assert_eq!(narrow, render("Mercury: a wrapped reply", false, 8, &light));
     }
 
     #[test]

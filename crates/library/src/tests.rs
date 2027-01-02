@@ -1749,3 +1749,95 @@ fn single_record_workspace_uses_the_validated_primary_folder() {
     save(&project);
     assert!(library.workspace_for_session(&chat.id).is_err());
 }
+
+struct CatalogReadCounter<R> {
+    inner: R,
+    reads: usize,
+}
+
+impl<R: std::io::Read> std::io::Read for CatalogReadCounter<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.reads += 1;
+        self.inner.read(bytes)
+    }
+}
+
+fn legacy_fixture() -> Catalog {
+    let mut catalog = Catalog::default();
+    for i in 0..500 {
+        catalog.sessions.push(SessionRecord {
+            id: format!("chat-{i}"),
+            title: format!("Example conversation {i}"),
+            project_id: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            last_active: None,
+            bot: None,
+            member_readable: None,
+            roster_audience: None,
+            source: SessionSource::Native,
+            archived: false,
+            hidden: false,
+            pinned: false,
+            parent_id: None,
+            branched_from: None,
+        });
+    }
+    catalog
+}
+
+#[test]
+fn legacy_catalog_reads_are_buffered_and_preserve_records() {
+    let expected = legacy_fixture();
+    let bytes = serde_json::to_vec_pretty(&expected).unwrap();
+    let upper_bound = bytes.len().div_ceil(8192) + 1;
+    let mut reader = CatalogReadCounter {
+        inner: std::io::Cursor::new(bytes),
+        reads: 0,
+    };
+    let parsed = read_legacy_catalog(&mut reader).unwrap();
+    assert_eq!(
+        serde_json::to_value(parsed).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+    assert!(
+        reader.reads <= upper_bound,
+        "{} reads for a catalog requiring at most {upper_bound}",
+        reader.reads
+    );
+}
+
+#[test]
+#[ignore = "manual legacy catalog read benchmark"]
+fn compare_legacy_catalog_file_reads() {
+    use std::{hint::black_box, time::Instant};
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("library.json");
+    let expected = legacy_fixture();
+    let bytes = serde_json::to_vec_pretty(&expected).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let expected = serde_json::to_value(expected).unwrap();
+    for buffered in [false, true, true, false] {
+        let mut reads = 0;
+        let started = Instant::now();
+        for _ in 0..10 {
+            let mut reader = CatalogReadCounter {
+                inner: File::open(&path).unwrap(),
+                reads: 0,
+            };
+            let parsed: Catalog = if buffered {
+                read_legacy_catalog(&mut reader).unwrap()
+            } else {
+                serde_json::from_reader(&mut reader).unwrap()
+            };
+            reads += reader.reads;
+            assert_eq!(serde_json::to_value(&parsed).unwrap(), expected);
+            black_box(parsed);
+        }
+        println!(
+            "buffered={buffered} bytes={} catalogs=10 reads={reads} elapsed_us={}",
+            bytes.len(),
+            started.elapsed().as_micros()
+        );
+    }
+}

@@ -1045,7 +1045,10 @@ mod browser {
         let writer = folder.clone();
         let handle = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(20));
-            std::fs::write(writer.join("new.bin"), b"12345").unwrap();
+            // Publish the completed file the same way the browser does.
+            let partial = writer.join("new.bin.crdownload");
+            std::fs::write(&partial, b"12345").unwrap();
+            std::fs::rename(partial, writer.join("new.bin")).unwrap();
         });
         let (name, bytes) = page::wait_download(&folder, &before, Duration::from_secs(2)).unwrap();
         handle.join().unwrap();

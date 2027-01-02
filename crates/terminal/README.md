@@ -89,6 +89,8 @@ Completed transcript lines keep their wrapped display rows until the terminal wi
 | `?` on an empty line | Show shortcuts. |
 | Ctrl+Q | Leave chat. |
 
+The current streamed line keeps its wrapped display rows between redraws. New text, a terminal width change or a theme change invalidates that cache. Scrolling and editing the composer can reuse the current line without repeating its text layout.
+
 ## Profile plugins
 
 Use the same profile and data directory as Desktop. The gateway checks provenance, permissions and command conflicts. It runs plugin commands locally through the same plugin host and supplies tools and hooks to the agent. The TUI displays terminal output. Desktop web panels remain in Desktop.
@@ -215,6 +217,8 @@ mercury-cli --session "$SESSION" respond --prompt-id "$PROMPT" --generation "$GE
 Choose `once` only for a reviewed action you intend to permit. For a clarification, use `--answer "your answer"` in place of `--choice`. If a response is stale, inspect pending requests again. Run `follow` to read the outcome.
 
 ## Test
+
+Transcript cache tests check that repeated frames reuse their layout key and that width or skin changes rebuild the cached rows with the new layout.
 
 `cargo test --locked -p mercury-cli` exercises the editor, rendering and command handling. Process tests use a disposable store, a loopback model and a pseudo-terminal. They do not require a paid model or live messaging account.
 

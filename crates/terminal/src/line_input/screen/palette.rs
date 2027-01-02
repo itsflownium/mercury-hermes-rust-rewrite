@@ -10,6 +10,13 @@ pub(super) struct Palette {
     dismissed: bool,
 }
 
+fn matches_prefix(name: &str, query: &str) -> bool {
+    if name.is_ascii() {
+        return name.get(..query.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(query));
+    }
+    name.to_lowercase().starts_with(query)
+}
+
 impl Palette {
     pub fn replace(&mut self, entries: Vec<SlashCommand>) {
         self.entries = entries;
@@ -28,7 +35,7 @@ impl Palette {
         let mut matches: Vec<_> = self
             .entries
             .iter()
-            .filter(|c| c.name.to_lowercase().starts_with(&query))
+            .filter(|c| matches_prefix(&c.name, &query))
             .collect();
         if matches.is_empty() && !query.contains(' ') {
             matches.extend(self.entries.iter().filter(|c| {
@@ -134,5 +141,31 @@ impl Palette {
             "─".repeat(width - 3 - hint.width())
         )));
         rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_prefix_matches_unicode_lowercasing_and_preserves_command_spelling() {
+        for name in ["/HELP", "/Help", "/Kelvin", "/İnfo", "/ΣΟΣ", "/écho", "/工具"] {
+            for query in ["/", "/he", "/HELP", "/k", "/i", "/σ", "/é", "/工具", "/longer-name"] {
+                let query = query.to_lowercase();
+                assert_eq!(matches_prefix(name, &query), name.to_lowercase().starts_with(&query));
+            }
+        }
+
+        let mut picker = Palette::default();
+        picker.replace(vec![
+            SlashCommand { name: "/other".into(), description: "Help".into() },
+            SlashCommand { name: "/Help".into(), description: "Commands".into() },
+        ]);
+        let mut editor = Editor::default();
+        editor.replace("/HE".into());
+        let matches = picker.matches(&editor);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].name, "/Help");
     }
 }

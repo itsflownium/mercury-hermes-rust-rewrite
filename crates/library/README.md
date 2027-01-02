@@ -519,3 +519,7 @@ Run `cargo test --locked -p mercury-library` from the repository root. The
 [contributor guide](../../CONTRIBUTING.md#run-your-first-test) walks through a
 single test. The import tests use synthetic SQLite databases and check that
 reading them preserves the source file contents and modification times.
+
+## Measure legacy catalog reads
+
+A profile that still has `library.json` parses the complete legacy catalog before its first SQLite-backed write. The reader buffers file input while preserving catalog validation, locking and the original-file backup. Run `cargo test --locked -p mercury-library --lib legacy_catalog_reads_are_buffered_and_preserve_records` to verify complete decoded records and bounded underlying read calls. The manual comparison `cargo test --locked -p mercury-library --lib compare_legacy_catalog_file_reads -- --ignored --nocapture` alternates direct and buffered reads of a 500-chat catalog. It prints read counts and warm-cache parser timings separately from migration writes and folder validation.
