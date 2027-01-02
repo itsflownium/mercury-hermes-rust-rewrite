@@ -48,7 +48,7 @@ tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 zeroize = { version = "1", optional = true }
 
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 webpki-roots = "1.0"
@@ -58,6 +58,7 @@ webpki-roots = "1.0"
 mercury-gateway-core = { path = ".", features = ["warlock"] }
 mercury-library = { path = "../../library", features = ["test-support"] }
 rcgen = "0.14"
+reqwest = { version = "0.12", default-features = false, features = ["multipart"] }
 mercury-teams-plugin = { path = "../../plugins/teams" }
 
 [target.'cfg(unix)'.dependencies]

@@ -8,9 +8,9 @@ publish = false
 anyhow.workspace = true
 mercury-gateway-core = { path = "../../gateway/core", features = ["voice-codec"] }
 mercury-telegram = { path = "../../telegram" }
-pulldown-cmark = { version = "0.13", default-features = false }
+pulldown-cmark = { version = "0.12", default-features = false }
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 ring = "0.17"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
@@ -23,4 +23,5 @@ unicode-segmentation = "1"
 axum = { version = "0.8", features = ["multipart"] }
 mercury-engine = { path = "../../engine" }
 mercury-gateway-core = { path = "../../gateway/core", features = ["test-support"] }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
 tempfile = "3"
