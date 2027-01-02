@@ -49,6 +49,9 @@ row, so a reply writes its own rows rather than the whole chat, and a chat's tra
 state are saved in one transaction. The database uses WAL, full syncing, and overwrites what is
 deleted. It is readable only by the user's account.
 
+When reading a saved chat, the engine decodes each turn and receipt directly from its SQLite row,
+in order, within one read transaction.
+
 A follow-up turn's chat lookup, folder lookup, workspace lookup and activity update read or rewrite
 only that chat's own catalog record and check only its own folder. They do not decode, validate or
 check every other chat. `Library::project(id)` likewise reads only that project's record, without
