@@ -921,7 +921,7 @@ On Linux, terminal jobs, scheduled scripts and composer commands that run throug
 
 A local owner binds its control socket before restoration. Discovery keeps that connection open within one 15-second startup budget shared by the direct and parent-profile routes. Commands to an attached owner retain their three-second control deadline.
 
-Startup scans the catalog, session settings and durable queue receipts on a blocking worker. The gateway admits eligible queues on its runtime after the scan. A damaged conversation is reported separately so other conversations can recover.
+Startup scans the catalog, session settings and durable queue receipts once on a blocking worker. Python memory recovery and the first readiness sample reuse that scan, and read again only what changed after it. The gateway admits eligible queues on its runtime after the scan. A damaged conversation is reported separately so other conversations can recover.
 
 Conversation content and the gateway's turn records are saved together in the profile's `mercury.db`. Creation identity/model/source/cwd metadata lives alongside it in `gateway.json`; the catalog remains owned by `mercury-library`. The gateway cannot open a conversation while another desktop/process holds its exclusive engine lock; it reports a `session_busy` refusal. Close the other owner before opening that conversation through the gateway. Separate sessions can run concurrently.
 

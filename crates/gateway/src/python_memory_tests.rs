@@ -521,6 +521,7 @@ async fn recovery_identifies_python_work_without_decoding_unrelated_transcripts(
     let pending = library.create_session(None, Some("Pending")).unwrap();
     let unrelated = library.create_session(None, Some("Unrelated")).unwrap();
     let damaged = library.create_session(None, Some("Damaged")).unwrap();
+    let reopened = library.create_session(None, Some("Reopened")).unwrap();
     let receipt = |status: &str| {
         json!({
             "id": "python-receipt", "input_id": null, "text": "saved", "attachments": [],
@@ -544,7 +545,7 @@ async fn recovery_identifies_python_work_without_decoding_unrelated_transcripts(
     writer
         .commit(
             Some(&history),
-            &json!({"version": 1, "generation": 0, "receipts": [pending_receipt]}),
+            &json!({"version": 1, "generation": 0, "receipts": [&pending_receipt]}),
         )
         .unwrap();
     let (writer, mut history) = ConversationWriter::open(&unrelated.directory).unwrap();
@@ -583,12 +584,21 @@ async fn recovery_identifies_python_work_without_decoding_unrelated_transcripts(
     .unwrap();
 
     lock(&gateway.shared.python_memory.pending).clear();
-    gateway.shared.recover_python_work().unwrap();
+    let mut saved = crate::authority::inspect_queues(library.clone(), false).await.unwrap().python;
+    // An interrupted handoff settles when its chat is reopened, after the startup read.
+    let (writer, _) = ConversationWriter::open(&reopened.directory).unwrap();
+    writer
+        .commit(None, &json!({"version": 1, "generation": 0, "receipts": [pending_receipt]}))
+        .unwrap();
+    drop(writer);
+    saved.reopened(&reopened.id);
+    gateway.shared.recover_python_work(saved).unwrap();
     {
         let pending_ids = lock(&gateway.shared.python_memory.pending);
         assert!(pending_ids.contains(&pending.id), "{pending_ids:?}");
         assert!(!pending_ids.contains(&unrelated.id), "{pending_ids:?}");
         assert!(!pending_ids.contains(&damaged.id), "{pending_ids:?}");
+        assert!(pending_ids.contains(&reopened.id), "{pending_ids:?}");
     }
     gateway.shutdown().await.unwrap();
 }

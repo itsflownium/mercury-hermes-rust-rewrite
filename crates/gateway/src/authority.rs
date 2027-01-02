@@ -6,6 +6,8 @@ mod batch;
 pub(crate) use background::Submitter;
 pub(super) use batch::Claim;
 mod recovery;
+#[cfg(test)]
+pub(crate) use recovery::inspect_queues;
 mod prompt_hooks;
 mod receipt;
 mod origin;

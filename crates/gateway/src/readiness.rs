@@ -82,6 +82,12 @@ impl Readiness {
         Self::default()
     }
 
+    /// Startup recovery has just validated the store. The first sample repeats that only if
+    /// something was saved since.
+    pub(super) fn accept_validated_store(&self, validated: Option<StorageMark>) {
+        *crate::lock(&self.validated_store) = validated;
+    }
+
     pub(super) fn unsaved_reply(&self, chat: &str, cause: crate::storage_notice::Cause) {
         let mut failed = crate::lock(&self.unsaved);
         let writes = failed.entry(cause.code()).or_insert_with(|| FailedWrites {

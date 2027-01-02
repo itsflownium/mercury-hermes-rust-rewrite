@@ -403,7 +403,7 @@ fn load_authority_in(read: &rusqlite::Connection, id: &str, authority: Option<St
         && authority.get("receipts").is_some_and(Value::is_null)
     {
         let bodies = read
-            .prepare("SELECT body FROM receipts WHERE conversation = ?1 ORDER BY position")?
+            .prepare_cached("SELECT body FROM receipts WHERE conversation = ?1 ORDER BY position")?
             .query_map([id], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
         let receipts = bodies
@@ -420,10 +420,10 @@ fn load_authority_in(read: &rusqlite::Connection, id: &str, authority: Option<St
 fn load_authority(db: &mut rusqlite::Connection, id: &str) -> Result<Option<Option<Value>>> {
     // One transaction, so that the state and its receipts belong to the same save.
     let read = db.transaction()?;
+    // Startup reads every chat through one connection, so keep both statements prepared.
     let Some(authority) = read
-        .query_row("SELECT authority FROM conversations WHERE id = ?1", [id], |row| {
-            row.get::<_, Option<String>>(0)
-        })
+        .prepare_cached("SELECT authority FROM conversations WHERE id = ?1")?
+        .query_row([id], |row| row.get::<_, Option<String>>(0))
         .optional()?
     else {
         return Ok(None);

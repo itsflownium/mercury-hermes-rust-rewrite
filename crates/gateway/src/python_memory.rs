@@ -43,6 +43,48 @@ impl PythonDelivery {
     }
 }
 
+/// The Python memory state startup noticed while it read every saved chat.
+#[derive(Default)]
+pub(crate) struct SavedWork {
+    existing: BTreeSet<String>,
+    chats: BTreeMap<String, SavedChat>,
+    reopened: Vec<String>,
+}
+
+struct SavedChat {
+    archived: bool,
+    selected: bool,
+    uncertain: Vec<PythonSelection>,
+    needs_work: bool,
+}
+
+impl SavedWork {
+    /// Keep only what recovery needs. Most chats never used Python memory and keep just their ID.
+    pub(crate) fn note(&mut self, summary: &SessionSummary, authority: Option<&Authority>) {
+        self.existing.insert(summary.id.clone());
+        let Some(authority) = authority else { return };
+        let receipts = &authority.receipts;
+        let chat = SavedChat {
+            archived: summary.archived,
+            selected: receipts.iter().any(|receipt| receipt.python_selection.is_some()),
+            uncertain: receipts.iter()
+                .filter(|receipt| receipt.python_delivery == Some(PythonDelivery::Uncertain))
+                .filter_map(|receipt| receipt.python_selection.clone())
+                .collect(),
+            needs_work: receipts.iter()
+                .any(|receipt| receipt.python_delivery.is_some_and(PythonDelivery::needs_work)),
+        };
+        if chat.selected || chat.needs_work {
+            self.chats.insert(summary.id.clone(), chat);
+        }
+    }
+
+    /// Opening a chat settles its interrupted handoffs, so read what it saved afterwards.
+    pub(crate) fn reopened(&mut self, id: &str) {
+        self.reopened.push(id.to_owned());
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum TerminalReason {
@@ -776,11 +818,11 @@ impl Shared {
         }
     }
 
-    pub(super) fn start_python_memory(self: &Arc<Self>) {
+    pub(super) fn start_python_memory(self: &Arc<Self>, saved: SavedWork) {
         let owner = self.clone();
         *lock(&self.python_memory.task) = Some(tokio::spawn(async move {
             let recovery = owner.clone();
-            let result = tokio::task::spawn_blocking(move || recovery.recover_python_work()).await;
+            let result = tokio::task::spawn_blocking(move || recovery.recover_python_work(saved)).await;
             let ready = matches!(result, Ok(Ok(())));
             *lock(&owner.python_memory.recovery) = Some(if ready {
                 Ok(())
@@ -861,44 +903,28 @@ impl Shared {
         }
     }
 
-    fn recover_python_work(&self) -> Result<()> {
-        let summaries = self.library.authority_sessions()?;
-        let mut authorities = mercury_engine::AuthorityReader::open(self.library.root());
+    fn recover_python_work(&self, mut saved: SavedWork) -> Result<()> {
+        for id in std::mem::take(&mut saved.reopened) {
+            saved.chats.remove(&id);
+            if let Ok(summary) = self.library.session(&id)
+                && let Ok(Some(authority)) = mercury_engine::saved_authority(&summary.directory)
+            {
+                saved.note(&summary, serde_json::from_value(authority).ok().as_ref());
+            }
+        }
+        let SavedWork { existing, chats, .. } = saved;
         let configured = self.configured_python();
-        let existing = summaries
-            .iter()
-            .map(|summary| summary.id.clone())
-            .collect::<BTreeSet<_>>();
-        for summary in summaries {
-            let Ok(Some(authority)) = authorities.read(&summary.directory) else {
-                continue;
-            };
-            let Ok(authority) = serde_json::from_value::<Authority>(authority) else {
-                continue;
-            };
+        for (id, chat) in chats {
             if let Some(selection) = &configured
-                && authority.receipts.iter().any(|receipt| {
-                    receipt.python_selection.as_ref() == Some(selection)
-                        && receipt.python_delivery == Some(PythonDelivery::Uncertain)
-                })
+                && chat.uncertain.contains(selection)
             {
                 *lock(&self.python_memory.delivery_warning) = Some(selection.clone());
             }
-            if summary.archived
-                && authority
-                    .receipts
-                    .iter()
-                    .any(|receipt| receipt.python_selection.is_some())
-                && !self.python_source_ended(&summary.id)
-            {
-                self.record_python_fence(&summary.id, TerminalReason::Archive)?;
+            if chat.archived && chat.selected && !self.python_source_ended(&id) {
+                self.record_python_fence(&id, TerminalReason::Archive)?;
             }
-            if authority.receipts.iter().any(|receipt| {
-                receipt
-                    .python_delivery
-                    .is_some_and(PythonDelivery::needs_work)
-            }) {
-                lock(&self.python_memory.pending).insert(summary.id);
+            if chat.needs_work {
+                lock(&self.python_memory.pending).insert(id);
             }
         }
         match fs::read_dir(self.python_fence_dir()) {
@@ -912,6 +938,8 @@ impl Shared {
                     {
                         if !fence.events.contains_key(&TerminalReason::Delete)
                             && !existing.contains(id)
+                            // Recovered work may have made this chat after the startup read.
+                            && self.library.session(id).is_err()
                         {
                             self.record_python_fence(id, TerminalReason::Delete)?;
                         }
