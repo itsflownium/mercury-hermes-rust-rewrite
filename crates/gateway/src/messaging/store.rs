@@ -257,29 +257,35 @@ impl Store {
         root: &Path,
         service: Option<std::sync::Arc<dyn super::AudioService>>,
     ) -> Result<Self> {
-        let connection = mercury_engine::db::open(root)?;
-        connection.execute_batch(TABLES)?;
-        connection.execute_batch(super::media::TABLES)?;
-        connection.execute_batch(effect_store::TABLES)?;
-        connection.execute_batch(super::approvals::TABLES)?;
-        connection.execute_batch(super::approval_card::TABLES)?;
-        connection.execute_batch(super::commands::TABLES)?;
-        connection.execute_batch(super::intake::TABLES)?;
-        connection.execute_batch(super::mutes::TABLES)?;
-        connection.execute_batch(super::prepared_threads::TABLES)?;
-        connection.execute_batch(super::quotes::TABLES)?;
-        connection.execute_batch(super::receiver::TABLES)?;
-        connection.execute_batch(super::timed::TABLES)?;
-        connection.execute_batch(super::input_aliases::TABLES)?;
-        connection.execute_batch(super::producer_results::TABLES)?;
-        connection.execute_batch(super::protection::TABLES)?;
-        connection.execute_batch(super::profile::SCHEMA)?;
-        connection.execute_batch(super::repair::TABLES)?;
-        connection.execute_batch(super::routes::TABLES)?;
-        connection.execute_batch(super::provision::TABLES)?;
-        connection.execute_batch(super::transport::SCHEMA)?;
-        connection.execute_batch(super::wake::TABLES)?;
-        connection.execute("DELETE FROM messaging_enrollment", [])?;
+        let mut connection = mercury_engine::db::open(root)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for schema in [
+            TABLES,
+            super::media::TABLES,
+            effect_store::TABLES,
+            super::approvals::TABLES,
+            super::approval_card::TABLES,
+            super::commands::TABLES,
+            super::intake::TABLES,
+            super::mutes::TABLES,
+            super::prepared_threads::TABLES,
+            super::quotes::TABLES,
+            super::receiver::TABLES,
+            super::timed::TABLES,
+            super::input_aliases::TABLES,
+            super::producer_results::TABLES,
+            super::protection::TABLES,
+            super::profile::SCHEMA,
+            super::repair::TABLES,
+            super::routes::TABLES,
+            super::provision::TABLES,
+            super::transport::SCHEMA,
+            super::wake::TABLES,
+        ] {
+            transaction.execute_batch(schema)?;
+        }
+        transaction.execute("DELETE FROM messaging_enrollment", [])?;
+        transaction.commit()?;
         Ok(Self(Mutex::new(connection), super::media::ProfileAudio::new(root, service)))
     }
 
@@ -1408,5 +1414,43 @@ mod route_notification_tests {
         store.write(|tx| super::super::routes::insert_route(tx, &second)).unwrap();
         store.enqueue_route_notification(&first.id, "notification-run", "original output".into()).unwrap();
         assert!(store.enqueue_route_notification(&second.id, "notification-run", "redirected output".into()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+
+    #[test]
+    fn enrollment_cleanup_failure_rolls_back_schema_repairs() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = Store::open(root.path())?;
+        store.read(|db| {
+            db.execute_batch(
+                "DROP TABLE messaging_gaps;
+                 INSERT INTO messaging_configuration (name,platform,enabled,revision,policy)
+                     VALUES ('fixture','test',1,1,'{}');
+                 INSERT INTO messaging_enrollment (name,lease,revision,expires_at)
+                     VALUES ('fixture','test',1,1);
+                 CREATE TRIGGER reject_cleanup BEFORE DELETE ON messaging_enrollment
+                     BEGIN SELECT RAISE(ABORT, 'cleanup rejected'); END;",
+            )?;
+            Ok(())
+        })?;
+        drop(store);
+
+        assert!(Store::open(root.path()).is_err());
+        let db = mercury_engine::db::open(root.path())?;
+        assert!(!db.table_exists(None, "messaging_gaps")?);
+        assert!(db.prepare("SELECT 1 FROM messaging_enrollment")?.exists([])?);
+        db.execute_batch("DROP TRIGGER reject_cleanup")?;
+        drop(db);
+
+        let repaired = Store::open(root.path())?;
+        repaired.read(|db| {
+            assert!(db.table_exists(None, "messaging_gaps")?);
+            assert!(!db.prepare("SELECT 1 FROM messaging_enrollment")?.exists([])?);
+            Ok(())
+        })
     }
 }

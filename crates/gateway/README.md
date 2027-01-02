@@ -1346,6 +1346,8 @@ For long chats, `session.transcript` and `GET /api/sessions/{id}/messages` turn 
 
 `session.stats` counts stored prompts and entries, including compacted turns. It borrows the history without copying message text, attachments or tool results into JSON. Its timestamps follow the same rules as the transcript. Per-session token information remains unavailable.
 
+The messaging store creates missing tables and indexes and clears enrollment leases from the prior process in one transaction. If startup fails during cleanup, SQLite rolls back the schema changes too. Reopening retries the entire operation with the existing durability settings.
+
 Run the paging and statistics checks with the following commands.
 
 ```sh
