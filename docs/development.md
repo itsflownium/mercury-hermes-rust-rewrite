@@ -271,6 +271,10 @@ Each turn records milliseconds from input submission to acceptance, provider arr
 
 Set `MERCURY_STAGE_TIMINGS=1` for the gateway to print one aggregate `MERCURY_STAGE_TIMINGS` JSON line to stderr when it drains; the harness sets it for its gateway. The line carries a count, total and maximum in microseconds for `admission.hooks`, `admission`, `admission.lock`, `catalog.wait`, `database.wait`, `persistence`, `history.prepare` and `delivery`. Only stage names and durations are kept: prompts, credentials and paths never enter the summary. Disabled, a sample reads no clock and takes no lock.
 
+For terminal draft layout, run `cargo test --locked -p mercury-cli line_input::screen::composer::tests::long_draft_viewport_keeps_only_cursor_rows_and_preserves_wrap_edges -- --exact`. The composer keeps at most eight visible rows, reuses rows while finding the cursor, and stops after the cursor viewport is complete. The regression covers a long multiline draft, cursor movement to the beginning, a soft wrap, a combining mark, a tab and a trailing newline. The existing `wrap_keeps_unicode_cursor_on_the_right_row` test covers wide characters and cursor cell positions.
+
+When measuring draft layout, compare identical text, cursor byte position, terminal width and height. Include a 128 KiB draft with the cursor at both ends, mixed Unicode and tabs, and a short draft. Record allocations and time separately: a cursor near the end still requires scanning its preceding text. Check the rendered rows and cursor coordinates against the same fixture before comparing timings. For live verification, paste the fixture, move Home and End, resize the terminal and confirm that the cursor stays on the same text.
+
 ## Measure macOS executable contributors
 
 Use [the Mach-O report](../scripts/measure-link-map.py) on a thin arm64 or x86_64 executable. Without a map it reports the SHA-256 digest, file size and file-backed sections. Keep the map private because it contains paths and symbol names. The report excludes these and checks that architecture, section addresses and sizes agree. Only use the map created by the same link. Layout checks cannot prove provenance.
