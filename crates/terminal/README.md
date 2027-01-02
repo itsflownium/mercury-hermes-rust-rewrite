@@ -78,6 +78,8 @@ On a TTY, `mercury-cli` and `mercury-cli chat` open a full-screen terminal. The 
 
 Completed transcript lines keep their wrapped display rows until the terminal width or theme changes. Selecting a viewport starts from the nearer end of those cached rows, so following the latest output does not scan older scrollback on every redraw. Resizing still reflows the retained transcript and scrolling preserves the displayed row order.
 
+The inline editor displays the part of the draft around the cursor. It shows tabs as four spaces and newlines as `↵` while keeping their original characters in the draft.
+
 | Key | Action |
 | --- | --- |
 | `/`, F1 or Ctrl+P on an empty line | Open the command picker. Type to filter by name or description. |
