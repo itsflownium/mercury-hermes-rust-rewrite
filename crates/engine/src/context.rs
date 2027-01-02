@@ -108,10 +108,26 @@ fn known_window(model: &str) -> usize {
 }
 
 type WindowKey = (String, String, Option<[u8; 32]>, Option<String>);
+const MAX_WINDOW_ENTRIES: usize = 256;
 static WINDOWS: LazyLock<Mutex<HashMap<WindowKey, usize>>> = LazyLock::new(Default::default);
 
 fn window_key(config: &Config) -> WindowKey {
-    (config.base_url.clone(), config.model.clone(), models::cliproxyapi_scope(config), None)
+    let scope = models::cliproxyapi_scope(config)
+        .or_else(|| models::credential_fingerprint(&config.api_key));
+    (config.base_url.clone(), config.model.clone(), scope, None)
+}
+
+fn insert_window_bounded(
+    windows: &mut HashMap<WindowKey, usize>,
+    key: WindowKey,
+    value: usize,
+    limit: usize,
+) -> usize {
+    if !windows.contains_key(&key) && windows.len() >= limit {
+        windows.clear();
+    }
+    windows.insert(key, value);
+    value
 }
 
 fn route_window_key(provider: &Provider) -> WindowKey {
@@ -143,7 +159,9 @@ async fn window(config: &Config) -> usize {
     };
     if let Some(window) = listed.and_then(|n| usize::try_from(n).ok()).filter(|n| *n >= 1_024) {
         let mut windows = WINDOWS.lock().expect("context windows");
-        *windows.entry(key).or_insert(window)
+        // An overflow reported during the lookup already recorded a lower limit. Keep it.
+        let window = windows.get(&key).copied().unwrap_or(window);
+        insert_window_bounded(&mut windows, key, window, MAX_WINDOW_ENTRIES)
     } else {
         known_window(&config.model)
     }
@@ -184,9 +202,13 @@ pub(crate) fn note_overflow(provider: &Provider, size: usize) -> usize {
     let key = route_window_key(provider);
     let mut windows = WINDOWS.lock().expect("context windows");
     let lowered = (size as f64 * 0.8) as usize;
-    let window = windows.entry(key).or_insert(lowered);
-    *window = (*window).min(lowered).max(1_024);
-    (*window as f64 * FILL) as usize
+    let updated = windows
+        .get(&key)
+        .copied()
+        .map_or(lowered, |existing| existing.min(lowered))
+        .max(1_024);
+    let window = insert_window_bounded(&mut windows, key, updated, MAX_WINDOW_ENTRIES);
+    (window as f64 * FILL) as usize
 }
 
 /// The provider refused the body for its size in bytes. Shrink this request, but leave the
@@ -1068,6 +1090,81 @@ mod tests {
             "compaction must reuse the chat's x-opencode-session");
         assert_ne!(expected, crate::opencode_conversation_session(&profile, &root.path().join("another-conversation")));
         drop(seen);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn context_windows_scope_by_credential_fingerprint_share_keyless_slot_and_stay_bounded() {
+        use axum::{http::HeaderMap, routing::get};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // Bounded insertion keeps in-place updates at capacity and clears when a new key exceeds the cap.
+        let mut bounded = HashMap::new();
+        let k1 = ("http://1".into(), "m".into(), models::credential_fingerprint("k1"), None);
+        let k2 = ("http://2".into(), "m".into(), models::credential_fingerprint("k2"), None);
+        let k3 = ("http://3".into(), "m".into(), None, None);
+        assert_eq!(insert_window_bounded(&mut bounded, k1.clone(), 4_096, 2), 4_096);
+        assert_eq!(insert_window_bounded(&mut bounded, k2.clone(), 8_192, 2), 8_192);
+        assert_eq!(insert_window_bounded(&mut bounded, k1.clone(), 2_048, 2), 2_048);
+        assert_eq!(bounded.len(), 2);
+        assert_eq!(bounded[&k2], 8_192);
+        assert_eq!(insert_window_bounded(&mut bounded, k3.clone(), 16_384, 2), 16_384);
+        assert_eq!(bounded.len(), 1);
+        assert_eq!(bounded[&k3], 16_384);
+
+        let keyless_hits = Arc::new(AtomicUsize::new(0));
+        let hits = keyless_hits.clone();
+        let app = Router::new().route("/v1/models", get(move |headers: HeaderMap| {
+            let hits = hits.clone();
+            async move {
+                let ctx = match headers.get("authorization").and_then(|v| v.to_str().ok()) {
+                    Some("Bearer key-wide") => 262_144,
+                    Some("Bearer key-narrow") => 65_536,
+                    _ => {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        32_768
+                    }
+                };
+                Json(json!({"data": [{"id": "shared-gw", "context_length": ctx}]}))
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let cfg = |api_key: &str| Config {
+            base_url: base_url.clone(),
+            model: "shared-gw".into(),
+            api_key: api_key.into(),
+            kind: Default::default(),
+            commandcode_env_zdr: None,
+            cliproxyapi: None,
+        };
+        let wide = cfg("key-wide");
+        let narrow = cfg("key-narrow");
+        let keyless_a = cfg("");
+        let keyless_b = cfg("   ");
+        assert_eq!(window_key(&keyless_a), window_key(&keyless_b));
+        assert!(window_key(&keyless_a).2.is_none());
+        assert!(window_key(&wide).2.is_some());
+        assert_ne!(window_key(&wide), window_key(&narrow));
+
+        assert_eq!(window(&wide).await, 262_144);
+        assert_eq!(window(&narrow).await, 65_536);
+        assert_eq!(endpoint_window(&wide), 262_144);
+        assert_eq!(endpoint_window(&narrow), 65_536);
+
+        // Overflow on one credential lowers only that credential's window.
+        let wide_provider = Provider::new(wide.clone()).unwrap();
+        let lowered = note_overflow(&wide_provider, 100_000);
+        assert_eq!(lowered, (80_000f64 * FILL) as usize);
+        assert_eq!(endpoint_window(&wide), 80_000);
+        assert_eq!(endpoint_window(&narrow), 65_536);
+
+        // Keyless endpoints share one slot and probe once.
+        assert_eq!(window(&keyless_a).await, 32_768);
+        assert_eq!(window(&keyless_b).await, 32_768);
+        assert_eq!(keyless_hits.load(Ordering::SeqCst), 1, "keyless probes share one memo slot");
         server.abort();
     }
 }
