@@ -739,7 +739,6 @@ async fn interactive(mut ui: Ui, seed: Option<String>) -> Result<()> {
     let terminal = crate::line_input::start(info, &ui.profile, ui.session.as_deref())?;
     let (lines, mut input) = tokio::sync::mpsc::unbounded_channel();
     let reader = tokio::spawn(crate::line_input::read(lines));
-    let _ = ui.commands.send(Command::Discover);
     let result = conversation(&mut ui, &mut input, startup, seed).await;
     drop(input);
     let _ = ui.commands.send(Command::Quit);
@@ -760,8 +759,12 @@ async fn conversation(
     seed: Option<String>,
 ) -> Result<bool> {
     let mut busy = false;
+    // This lookup covers the initial resumed session, which the backend attaches
+    // before handling queued commands. Later attachments request their own lookup.
+    let mut refresh_on_attachment = ui.session.is_none();
+    let _ = ui.commands.send(Command::Discover);
     for event in startup {
-        display_event(ui, &mut busy, event)?;
+        display_event(ui, &mut busy, &mut refresh_on_attachment, event)?;
     }
     if let Some(text) = seed {
         ensure!(!busy, "Cannot seed a conversation with an active turn");
@@ -785,7 +788,7 @@ async fn conversation(
             event=ui.events.recv()=>{
                 let first=event.context("Gateway connection ended")?;
                 for event in batch(ui,first) {
-                    display_event(ui,&mut busy,event)?;
+                    display_event(ui,&mut busy,&mut refresh_on_attachment,event)?;
                 }
             }
         }
@@ -882,7 +885,12 @@ fn finish_turn(busy: &mut bool, error: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn display_event(ui: &mut Ui, busy: &mut bool, event: Event) -> Result<()> {
+fn display_event(
+    ui: &mut Ui,
+    busy: &mut bool,
+    refresh_on_attachment: &mut bool,
+    event: Event,
+) -> Result<()> {
     use crate::line_input::write;
     match event {
         Event::Intro(data) => crate::line_input::context(&data.model, &ui.profile),
@@ -894,7 +902,9 @@ fn display_event(ui: &mut Ui, busy: &mut bool, event: Event) -> Result<()> {
         Event::Session(id) => {
             crate::line_input::session(&id);
             ui.session = Some(id);
-            let _ = ui.commands.send(Command::Discover);
+            if std::mem::replace(refresh_on_attachment, true) {
+                let _ = ui.commands.send(Command::Discover);
+            }
         }
         Event::History(text) | Event::Delta(text) => write(&text)?,
         Event::Done => return finish_turn(busy, None),
@@ -1011,6 +1021,45 @@ fn read_bounded(reader: impl Read) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn interactive_startup_queues_one_catalog_lookup_before_input() {
+        for (selector, attached_at_startup) in [
+            (None, false),
+            (Some("latest"), true),
+            (Some("title"), false),
+        ] {
+            let (mut ui, mut back) = bridge::pair("default".into(), selector.map(str::to_owned));
+            let (lines, mut input) = tokio::sync::mpsc::unbounded_channel();
+            let startup = attached_at_startup
+                .then(|| Event::Session("original".into()))
+                .into_iter()
+                .collect();
+            lines.send("/model".to_owned()).unwrap();
+            let gateway = async {
+                assert_eq!(back.commands.recv().await, Some(Command::Discover));
+                assert_eq!(
+                    back.commands.recv().await,
+                    Some(Command::Slash("/model".into()))
+                );
+                // The terminal can start with fallback banner data before the resume arrives.
+                if selector.is_some() && !attached_at_startup {
+                    back.events.send(Event::Session("original".into())).unwrap();
+                }
+                back.events.send(Event::Session("switched".into())).unwrap();
+                assert_eq!(back.commands.recv().await, Some(Command::Discover));
+                drop(lines);
+            };
+            let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                tokio::join!(conversation(&mut ui, &mut input, startup, None), gateway)
+            })
+            .await
+            .unwrap();
+            assert!(!result.unwrap());
+            assert_eq!(ui.session.as_deref(), Some("switched"));
+            assert!(back.commands.try_recv().is_err());
+        }
+    }
 
     #[test]
     fn only_explicit_interactive_prompts_seed_a_chat() {
