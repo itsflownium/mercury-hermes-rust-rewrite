@@ -21,11 +21,32 @@ pub struct Launch {
     pub alias: String,
     pub plan: Plan,
     pub gpu: bool,
-    /// The one card to use when the computer has separate GPU memory.
-    pub card: Option<Device>,
+    /// The cards to use when the computer has separate GPU memory, largest first.
+    pub cards: Vec<Device>,
+    /// The first card's place among the cards llama.cpp lists, for cards without NVIDIA IDs.
+    pub main_gpu: usize,
+    /// Bytes for each card, or empty to use only the first.
+    pub split: Vec<u64>,
 }
 
 impl Launch {
+    /// The NVIDIA cards llama.cpp may see, in `split` order.
+    fn visible(&self) -> Option<String> {
+        let used = self.split.len().max(1);
+        let ids: Vec<_> = self
+            .cards
+            .iter()
+            .take(used)
+            .filter(|card| card.backend == Backend::Cuda)
+            .collect();
+        (!ids.is_empty()).then(|| {
+            ids.iter()
+                .map(|card| card.uuid.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+    }
+
     fn args(&self, port: u16) -> Vec<OsString> {
         let layers = if self.gpu { "999" } else { "0" };
         let (port, context) = (port.to_string(), self.plan.context.to_string());
@@ -58,16 +79,28 @@ impl Launch {
                 self.plan.cpu_expert_layers.to_string().into(),
             ]);
         }
-        if let Some(card) = self
-            .card
-            .as_ref()
-            .filter(|card| card.backend != Backend::Cuda)
+        if !self.split.is_empty() {
+            let shares: Vec<_> = self
+                .split
+                .iter()
+                .map(|bytes| (bytes / (1024 * 1024)).to_string())
+                .collect();
+            args.extend([
+                "--split-mode".into(),
+                "layer".into(),
+                "--tensor-split".into(),
+                shares.join(",").into(),
+            ]);
+        } else if self
+            .cards
+            .first()
+            .is_some_and(|card| card.backend != Backend::Cuda)
         {
             args.extend([
                 "--split-mode".into(),
                 "none".into(),
                 "--main-gpu".into(),
-                card.index.to_string().into(),
+                self.main_gpu.to_string().into(),
             ]);
         }
         if let Some(projector) = &self.projector {
@@ -96,12 +129,8 @@ impl Engine {
             .stdout(output.try_clone()?)
             .stderr(output)
             .kill_on_drop(true);
-        if let Some(card) = launch
-            .card
-            .as_ref()
-            .filter(|card| card.backend == Backend::Cuda)
-        {
-            command.env("CUDA_VISIBLE_DEVICES", &card.uuid);
+        if let Some(visible) = launch.visible() {
+            command.env("CUDA_VISIBLE_DEVICES", visible);
         }
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -248,7 +277,9 @@ mod tests {
                 ram_bytes: 0,
             },
             gpu,
-            card: None,
+            cards: Vec::new(),
+            main_gpu: 0,
+            split: Vec::new(),
         }
     }
 
@@ -308,6 +339,39 @@ mod tests {
         assert!(!child.wait().unwrap().success());
         assert!(!record_path(&log).exists());
         stop_leftover(&log, Path::new("/bin/sleep"), run).unwrap();
+    }
+
+    #[test]
+    fn cards_are_chosen_by_id_and_split_by_size() {
+        let card = |uuid: &str, backend| Device {
+            index: 3,
+            uuid: uuid.into(),
+            name: "Card".into(),
+            backend,
+            memory_mb: 1,
+        };
+        let mut pair = launch(0, true);
+        pair.cards = vec![card("GPU-a", Backend::Cuda), card("GPU-b", Backend::Cuda)];
+        assert_eq!(pair.visible().unwrap(), "GPU-a");
+        pair.split = vec![3 * 1024 * 1024, 1024 * 1024];
+        assert_eq!(pair.visible().unwrap(), "GPU-a,GPU-b");
+        let args: Vec<_> = pair
+            .args(1)
+            .into_iter()
+            .map(|arg| arg.into_string().unwrap())
+            .collect();
+        assert!(
+            args.join(" ")
+                .contains("--split-mode layer --tensor-split 3,1")
+        );
+        let mut amd = launch(0, true);
+        (amd.cards, amd.main_gpu) = (vec![card("x", Backend::Vulkan)], 1);
+        let args: Vec<_> = amd
+            .args(1)
+            .into_iter()
+            .map(|arg| arg.into_string().unwrap())
+            .collect();
+        assert!(amd.visible().is_none() && args.join(" ").contains("--main-gpu 1"));
     }
 
     /// The test program rejects llama.cpp's arguments and exits, like an engine that cannot load.

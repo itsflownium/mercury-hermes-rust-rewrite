@@ -10,6 +10,7 @@ pub mod gguf;
 pub mod hardware;
 pub mod hardware_vulkan;
 pub mod install;
+pub mod local;
 pub mod offload;
 pub mod policy;
 pub mod pressure;

@@ -12,6 +12,23 @@ pub const PROCESS_QUERY: &[&str] = &[
     "--query-compute-apps=gpu_uuid,pid,used_gpu_memory,process_name",
     "--format=csv,noheader,nounits",
 ];
+pub const ROCM_QUERY: &[&str] = &["rocm-smi", "--showmeminfo", "vram", "--json"];
+pub const XPU_CARD_QUERY: &[&str] = &[
+    "xpu-smi",
+    "--query-gpu=index,uuid,memory.total,memory.used",
+    "--format=csv,noheader,nounits",
+];
+pub const XPU_PROCESS_QUERY: &[&str] = &["xpu-smi", "ps"];
+/// The busiest adapter's memory in bytes. Counter class names are the same in every language.
+pub const WINDOWS_QUERY: &[&str] = &[
+    "powershell.exe",
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    "(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory | Measure-Object DedicatedUsage -Maximum).Maximum",
+];
+/// Without a process list, other programs using more than the share left for them count as real work.
+const OTHERS_MB: u64 = 1536;
 const DESKTOP_MB: u64 = 256;
 const SAFETY_MB: u64 = 512;
 
@@ -82,6 +99,124 @@ fn measure_card(
     }
 }
 
+/// For drivers that cannot list processes. `held_mb` is what loading our model added.
+pub fn estimate(card: &Card, held_mb: u64) -> CardPressure {
+    let others = card.used_mb.saturating_sub(held_mb);
+    CardPressure {
+        available_mb: card
+            .total_mb
+            .saturating_sub(others.max(DESKTOP_MB) + SAFETY_MB),
+        contended: others > OTHERS_MB,
+    }
+}
+
+pub fn parse_rocm(raw: &str) -> Result<Vec<Card>> {
+    let report: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(raw).context("Invalid rocm-smi report")?;
+    let mut cards = Vec::new();
+    for (key, card) in &report {
+        let Some(index) = key
+            .strip_prefix("card")
+            .and_then(|index| index.parse().ok())
+        else {
+            continue;
+        };
+        let field = |name: &str| -> Result<u64> {
+            let value = card[name]
+                .as_str()
+                .with_context(|| format!("rocm-smi reported no {name}"))?;
+            Ok(value
+                .trim()
+                .parse::<u64>()
+                .context("Invalid rocm-smi memory size")?
+                / (1024 * 1024))
+        };
+        let total_mb = field("VRAM Total Memory (B)")?;
+        let used_mb = field("VRAM Total Used Memory (B)")?;
+        cards.push(Card {
+            index,
+            uuid: String::new(),
+            total_mb,
+            used_mb,
+        });
+    }
+    ensure!(!cards.is_empty(), "rocm-smi listed no GPUs");
+    Ok(cards)
+}
+
+/// AMD cards as the Linux driver reports them, which needs no extra tool. `root` is `/sys/class/drm`.
+pub fn read_sysfs(root: &std::path::Path) -> Result<Vec<Card>> {
+    let mut cards = Vec::new();
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(index) = name
+            .strip_prefix("card")
+            .and_then(|index| index.parse().ok())
+        else {
+            continue;
+        };
+        let field = |file: &str| -> Option<u64> {
+            let raw = std::fs::read_to_string(entry.path().join("device").join(file)).ok()?;
+            Some(raw.trim().parse::<u64>().ok()? / (1024 * 1024))
+        };
+        if let (Some(total_mb), Some(used_mb)) =
+            (field("mem_info_vram_total"), field("mem_info_vram_used"))
+        {
+            cards.push(Card {
+                index,
+                uuid: String::new(),
+                total_mb,
+                used_mb,
+            });
+        }
+    }
+    Ok(cards)
+}
+
+/// The one card whose size matches, allowing for tools that round or reserve differently.
+pub fn by_size(cards: &[Card], memory_mb: u64) -> Option<Card> {
+    let mut matching = cards
+        .iter()
+        .filter(|card| card.total_mb.abs_diff(memory_mb) * 20 <= memory_mb);
+    let card = matching.next()?;
+    matching.next().is_none().then(|| card.clone())
+}
+
+/// `xpu-smi ps` rows: PID, command, type, device, shared, memory in KiB, then four loads.
+/// The command may contain spaces, so the other columns are counted from the end.
+pub fn parse_xpu_processes(raw: &str, index: u32, uuid: &str) -> Vec<Process> {
+    raw.lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let tail = fields.len().checked_sub(8).filter(|tail| *tail >= 2)?;
+            let pid = fields[0].parse().ok()?;
+            let device: u32 = fields[tail + 1].parse().ok()?;
+            let used_kib: u64 = fields[tail + 3].parse().ok()?;
+            (device == index).then(|| Process {
+                gpu_uuid: uuid.into(),
+                pid,
+                used_mb: used_kib / 1024,
+                desktop: is_desktop(&fields[1..tail].join(" ")),
+            })
+        })
+        .collect()
+}
+
+fn is_desktop(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        "xorg",
+        "wayland",
+        "gnome-shell",
+        "kwin",
+        "hyprland",
+        "quickshell",
+    ]
+    .iter()
+    .any(|part| name.contains(part))
+}
+
 pub fn parse_cards(raw: &str) -> Result<Vec<Card>> {
     let mut cards = Vec::new();
     for line in raw.lines().filter(|line| !line.trim().is_empty()) {
@@ -108,14 +243,11 @@ pub fn parse_processes(raw: &str) -> Result<Vec<Process>> {
             let [uuid, pid, used, name] = fields[..] else {
                 bail!("Unexpected nvidia-smi process row")
             };
-            let name = name.to_ascii_lowercase();
             Ok(Process {
                 gpu_uuid: uuid.into(),
                 pid: pid.parse().context("Invalid GPU process ID")?,
                 used_mb: used.parse().context("Invalid GPU process memory")?,
-                desktop: ["xorg", "wayland", "gnome-shell", "kwin"]
-                    .iter()
-                    .any(|part| name.contains(part)),
+                desktop: is_desktop(name),
             })
         })
         .collect()
@@ -175,6 +307,65 @@ mod tests {
                 available_mb: 24576 - 4256 - 512,
                 contended: false
             }
+        );
+    }
+
+    #[test]
+    fn a_game_is_noticed_without_a_process_list() {
+        let card = |used_mb| Card {
+            index: 0,
+            uuid: String::new(),
+            total_mb: 16384,
+            used_mb,
+        };
+        let idle = estimate(&card(12600), 12000);
+        assert_eq!(
+            idle,
+            CardPressure {
+                available_mb: 16384 - 600 - 512,
+                contended: false
+            }
+        );
+        let game = estimate(&card(15900), 12000);
+        assert!(game.contended && game.available_mb < 12000);
+        assert!(!estimate(&card(100), 0).contended);
+    }
+
+    #[test]
+    fn amd_cards_are_read_from_either_source() {
+        let raw = r#"{"card0": {"VRAM Total Memory (B)": "17163091968", "VRAM Total Used Memory (B)": "1073741824"}, "system": {}}"#;
+        let cards = parse_rocm(raw).unwrap();
+        assert_eq!((cards[0].total_mb, cards[0].used_mb), (16368, 1024));
+        assert!(parse_rocm("{}").is_err() && parse_rocm(r#"{"card0": {}}"#).is_err());
+        let root = tempfile::tempdir().unwrap();
+        for (name, total) in [("card1", "17163091968"), ("card2", "536870912")] {
+            let device = root.path().join(name).join("device");
+            std::fs::create_dir_all(&device).unwrap();
+            std::fs::write(device.join("mem_info_vram_total"), format!("{total}\n")).unwrap();
+            std::fs::write(device.join("mem_info_vram_used"), "268435456\n").unwrap();
+        }
+        std::fs::create_dir_all(root.path().join("card1-DP-1")).unwrap();
+        let cards = read_sysfs(root.path()).unwrap();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(by_size(&cards, 16384).unwrap().used_mb, 256);
+        assert!(by_size(&cards, 8192).is_none());
+        let twins = [cards[0].clone(), cards[0].clone()];
+        assert!(
+            by_size(&twins, twins[0].total_mb).is_none(),
+            "two equal cards are ambiguous"
+        );
+    }
+
+    #[test]
+    fn intel_processes_keep_commands_with_spaces() {
+        let raw = "PID Command Type DeviceID SHR MEM Cmp% Rnd% Med% Cpy%\n42 /opt/my game/run G 1 0 4194304 1.0 2.0 0 0\n43 kwin_wayland G 1 0 204800 0 0 0 0\n44 other G 0 0 1024 0 0 0 0\n";
+        let found = parse_xpu_processes(raw, 1, "u");
+        assert_eq!(
+            found
+                .iter()
+                .map(|p| (p.pid, p.used_mb, p.desktop))
+                .collect::<Vec<_>>(),
+            [(42, 4096, false), (43, 200, true)]
         );
     }
 

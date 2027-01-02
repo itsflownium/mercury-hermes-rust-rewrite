@@ -1,84 +1,141 @@
 //! Choose a model for this computer, plus the smaller setups to fall back to under pressure.
 use crate::{
     catalog::{MODELS, Model},
-    hardware::{Backend, Hardware, Pool},
-    offload::{CONTEXTS, Memory, Plan, RAM_RESERVE, place},
+    hardware::{Backend, Device, Hardware, Pool},
+    offload::{CONTEXTS, Memory, Plan, RAM_RESERVE, VRAM_RESERVE, place},
     policy::Level,
 };
 use anyhow::{Result, bail};
 
 const MIB: u64 = 1024 * 1024;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Rung {
     pub model: &'static Model,
     pub plan: Plan,
+    /// Bytes on each card, in `cards` order, when one card is not enough. Empty for a single card.
+    pub split: Vec<u64>,
 }
 
 impl Rung {
     /// What the yield policy needs to know. A shared pool is treated as one card.
-    pub fn level(&self, pool: Pool) -> Level {
+    pub fn level(&self, pool: Pool, cards: usize) -> Level {
         let (vram, ram) = (
             self.plan.vram_bytes.div_ceil(MIB),
             self.plan.ram_bytes.div_ceil(MIB),
         );
-        match pool {
-            Pool::Dedicated => Level {
-                vram_mb: vec![vram],
-                ram_mb: ram,
-            },
-            Pool::Unified | Pool::Cpu => Level {
+        if pool != Pool::Dedicated {
+            return Level {
                 vram_mb: vec![ram],
                 ram_mb: 0,
-            },
+            };
+        }
+        let mut vram_mb: Vec<_> = self.split.iter().map(|bytes| bytes.div_ceil(MIB)).collect();
+        if vram_mb.is_empty() {
+            // A single-card setup uses the largest card, which comes first.
+            vram_mb.push(vram);
+        }
+        vram_mb.resize(cards.max(1), 0);
+        Level {
+            vram_mb,
+            ram_mb: ram,
         }
     }
+}
+
+/// The cards a model may use, largest first. Only NVIDIA cards are combined, because only their
+/// IDs tell llama.cpp exactly which cards to use.
+pub fn cards(hardware: &Hardware) -> Vec<Device> {
+    if hardware.pool() != Pool::Dedicated {
+        return Vec::new();
+    }
+    let mut cards = hardware.devices.clone();
+    cards.sort_by_key(|card| std::cmp::Reverse(card.memory_mb));
+    if cards.iter().any(|card| card.backend != Backend::Cuda) {
+        cards.truncate(1);
+    }
+    cards
 }
 
 /// Best setup first. Later entries need less memory, and the same model is kept for as long as
 /// possible: context shrinks before the model does.
 pub fn ladder(hardware: &Hardware) -> Result<Vec<Rung>> {
     let memory = budget(hardware);
-    let Some(best) = best(memory) else {
+    let cards: Vec<_> = cards(hardware)
+        .iter()
+        .map(|card| card.memory_mb * MIB)
+        .collect();
+    let Some(best) = best(memory, &cards) else {
         bail!(too_small())
     };
     let mut rungs: Vec<Rung> = Vec::new();
     for model in MODELS.iter().skip_while(|model| model.id != best.model.id) {
-        for plan in plans(model, memory).filter(|plan| plan.context <= best.plan.context) {
+        for rung in
+            setups(model, memory, &cards).filter(|rung| rung.plan.context <= best.plan.context)
+        {
             if rungs
                 .last()
-                .is_none_or(|last| load(&plan) < load(&last.plan))
+                .is_none_or(|last| load(&rung.plan) < load(&last.plan))
             {
-                rungs.push(Rung { model, plan });
+                rungs.push(rung);
             }
         }
     }
     Ok(rungs)
 }
 
-/// Every context size that fits, largest first.
-fn plans(model: &'static Model, memory: Memory) -> impl Iterator<Item = Plan> {
+/// Every context size that fits, largest first. One card is preferred, then several cards, and
+/// system memory is used only when the cards together are too small.
+fn setups(model: &'static Model, memory: Memory, cards: &[u64]) -> impl Iterator<Item = Rung> {
     CONTEXTS
         .into_iter()
         .filter(|context| *context <= model.max_context)
         .filter_map(move |context| {
-            place(&model.footprint, model.kv_bytes_per_token, context, memory)
+            let one = place(&model.footprint, model.kv_bytes_per_token, context, memory);
+            let (plan, split) = match one {
+                Some(plan) if plan.cpu_expert_layers == 0 => (plan, Vec::new()),
+                one => across(model, context, cards).or(one.map(|plan| (plan, Vec::new())))?,
+            };
+            Some(Rung { model, plan, split })
         })
+}
+
+/// Share a whole model between cards in proportion to their usable memory. Cards hold whole
+/// layers, so each keeps room for one more layer than its share.
+fn across(model: &Model, context: u32, cards: &[u64]) -> Option<(Plan, Vec<u64>)> {
+    if cards.len() < 2 {
+        return None;
+    }
+    let total = model.footprint.total_bytes + model.kv_bytes_per_token * u64::from(context);
+    let layer = total / u64::from(model.footprint.expert_layers.max(1));
+    let usable: Vec<_> = cards
+        .iter()
+        .map(|card| card.saturating_sub(VRAM_RESERVE + layer))
+        .collect();
+    let room: u64 = usable.iter().sum();
+    if total > room {
+        return None;
+    }
+    let share = |card: &u64| (u128::from(total) * u128::from(*card) / u128::from(room)) as u64;
+    let plan = Plan {
+        context,
+        cpu_expert_layers: 0,
+        vram_bytes: total,
+        ram_bytes: 0,
+    };
+    Some((plan, usable.iter().map(share).collect()))
 }
 
 /// Within one model family, running entirely on the GPU beats a larger file that has to be split.
 /// The smaller family is only for computers that cannot run the better one at all.
-fn best(memory: Memory) -> Option<Rung> {
+fn best(memory: Memory, cards: &[u64]) -> Option<Rung> {
     MODELS
         .chunk_by(|a, b| a.repository == b.repository)
         .find_map(|family| {
             let fits = || {
-                family.iter().filter_map(move |model| {
-                    Some(Rung {
-                        model,
-                        plan: plans(model, memory).next()?,
-                    })
-                })
+                family
+                    .iter()
+                    .filter_map(|model| setups(model, memory, cards).next())
             };
             fits()
                 .find(|rung| rung.plan.cpu_expert_layers == 0)
@@ -108,7 +165,7 @@ fn load(plan: &Plan) -> u64 {
     }
 }
 
-/// Splitting one model across several GPUs is not supported yet, so the largest card decides.
+/// What one card can hold. `across` handles several.
 fn budget(hardware: &Hardware) -> Memory {
     let ram = hardware.usable_ram_mb() * MIB;
     match hardware.pool() {
@@ -149,7 +206,6 @@ fn budget(hardware: &Hardware) -> Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hardware::{Backend, Device};
 
     fn computer(ram_gb: u64, card_gb: u64) -> Hardware {
         let device = Device {
@@ -240,5 +296,55 @@ mod tests {
             error.contains("too little memory") && error.contains("7 GB"),
             "{error}"
         );
+    }
+
+    fn several(ram_gb: u64, sizes: &[u64], backend: Backend) -> Hardware {
+        let mut hardware = computer(ram_gb, 1);
+        let card = hardware.devices[0].clone();
+        hardware.devices = sizes
+            .iter()
+            .enumerate()
+            .map(|(at, gb)| Device {
+                index: at as u32,
+                uuid: format!("GPU-{at}"),
+                memory_mb: gb * 1024,
+                backend,
+                ..card.clone()
+            })
+            .collect();
+        hardware
+    }
+
+    #[test]
+    fn two_nvidia_cards_share_a_model_that_one_cannot_hold() {
+        let hardware = several(64, &[16, 24], Backend::Cuda);
+        let best = ladder(&hardware).unwrap().remove(0);
+        assert_eq!((best.plan.cpu_expert_layers, best.split.len()), (0, 2));
+        assert!(best.split.iter().sum::<u64>() <= best.plan.vram_bytes);
+        assert!(
+            best.split[0] > best.split[1],
+            "the larger card comes first and holds more"
+        );
+        for (bytes, card) in best.split.iter().zip(cards(&hardware)) {
+            assert!(*bytes < card.memory_mb * MIB - VRAM_RESERVE);
+        }
+        let level = best.level(Pool::Dedicated, 2);
+        assert_eq!(level.vram_mb.len(), 2);
+    }
+
+    #[test]
+    fn one_card_is_used_when_it_is_enough_or_cards_cannot_be_combined() {
+        let enough = ladder(&several(64, &[96, 96], Backend::Cuda)).unwrap();
+        assert!(enough[0].split.is_empty());
+        assert_eq!(enough[0].level(Pool::Dedicated, 2).vram_mb[1], 0);
+        let amd = several(64, &[24, 24], Backend::Vulkan);
+        assert_eq!(cards(&amd).len(), 1);
+        assert!(
+            ladder(&amd)
+                .unwrap()
+                .iter()
+                .all(|rung| rung.split.is_empty())
+        );
+        assert!(cards(&mac(16)).is_empty());
     }
 }
