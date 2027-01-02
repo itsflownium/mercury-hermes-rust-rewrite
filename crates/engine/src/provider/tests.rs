@@ -1,3 +1,4 @@
+mod auth_status;
 mod interrupted_batch;
 mod model_plugin;
 mod persistent;

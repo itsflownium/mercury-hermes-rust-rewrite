@@ -35,6 +35,7 @@ const TRANSIENT_RETRY_DELAY: Duration = Duration::from_millis(100);
 const MAX_RETRY_WAIT: Duration = Duration::from_millis(300);
 
 mod audio;
+mod auth_status;
 mod checkpoints;
 pub(crate) mod media;
 pub(crate) use checkpoints::RefitRequired;
@@ -1388,7 +1389,7 @@ fn classify_failure(status: Option<reqwest::StatusCode>, value: &Value, message:
             .flatten()
             .any(|code| codes.iter().any(|known| code.eq_ignore_ascii_case(known)))
     };
-    if status == Some(401) { return Authentication; }
+    if status == Some(401) { return auth_status::classify_401(value, message, &has_code); }
     // Command Code/OpenAI-style quota and entitlement codes.
     if status == Some(402) || has_code(&[
         "insufficient_quota", "usage_limit_reached", "quota_exceeded", "billing_hard_limit_reached",
