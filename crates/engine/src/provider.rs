@@ -20,6 +20,7 @@ pub const GOOGLE_AI_STUDIO: &str = "https://generativelanguage.googleapis.com/v1
 pub const MARTLLM: &str = "https://api.martllm.com/v1";
 pub const HARYAI: &str = "https://api.haryai.com/v1";
 pub const TRUSTEDROUTER: &str = "https://api.trustedrouter.com/v1";
+pub const AIAPI_NETWORK: &str = "https://api.aiapi.network/v1";
 pub const CLIPROXYAPI: &str = "http://127.0.0.1:8317/v1";
 pub const OPENCODE_GO: &str = "https://opencode.ai/inference/go";
 pub const COMMANDCODE: &str = "https://api.commandcode.ai/provider/v1";
@@ -247,6 +248,7 @@ impl Config {
                     | "api.martllm.com"
                     | "api.haryai.com"
                     | "api.trustedrouter.com"
+                    | "api.aiapi.network"
             )
         ) {
             ensure!(
@@ -563,6 +565,7 @@ fn official_key_env(base_url: &str) -> Option<&'static str> {
         ("api.martllm.com", "/v1" | "/v1/chat/completions") => Some("MARTLLM_API_KEY"),
         ("api.haryai.com", "/v1" | "/v1/chat/completions") => Some("HARYAI_API_KEY"),
         ("api.trustedrouter.com", "/v1" | "/v1/chat/completions") => Some("TRUSTEDROUTER_API_KEY"),
+        ("api.aiapi.network", "/v1" | "/v1/chat/completions") => Some("AI_API_KEY"),
         ("opencode.ai", "/inference/go" | "/zen/go" | "/zen/go/v1") => Some("OPENCODE_GO_API_KEY"),
         ("api.commandcode.ai", "/provider/v1" | "/provider") => Some("COMMAND_CODE_API_KEY"),
         _ => None,

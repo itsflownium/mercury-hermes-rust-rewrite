@@ -79,6 +79,7 @@ pub(super) enum Preset {
     MartLlm,
     HaryAi,
     TrustedRouter,
+    AiApi,
     OpenCodeGo,
     CommandCode,
     /// An endpoint the user describes from scratch: no name and no address to delete first.
@@ -101,6 +102,7 @@ impl Preset {
             Self::MartLlm => "MartLLM",
             Self::HaryAi => "HaryAI",
             Self::TrustedRouter => "TrustedRouter",
+            Self::AiApi => "AI API (aiapi.network)",
             Self::OpenCodeGo => "OpenCode Go",
             Self::CommandCode => "Command Code",
             Self::Custom => "",
@@ -117,7 +119,7 @@ impl Preset {
         match self {
             Self::Nous => settings::View::Accounts,
             Self::Custom | Self::Ollama | Self::LmStudio | Self::LlamaCpp | Self::Vllm | Self::CliProxyApi => settings::View::CustomEndpoints,
-            Self::Plugin(_) | Self::OpenRouter | Self::OpenAi | Self::Anthropic | Self::GoogleAiStudio | Self::MartLlm | Self::HaryAi | Self::TrustedRouter | Self::OpenCodeGo | Self::CommandCode => settings::View::ApiKeys,
+            Self::Plugin(_) | Self::OpenRouter | Self::OpenAi | Self::Anthropic | Self::GoogleAiStudio | Self::MartLlm | Self::HaryAi | Self::TrustedRouter | Self::AiApi | Self::OpenCodeGo | Self::CommandCode => settings::View::ApiKeys,
         }
     }
     fn kind(self) -> ProviderKind {
@@ -140,6 +142,7 @@ impl Preset {
             Self::MartLlm => mercury_engine::MARTLLM,
             Self::HaryAi => mercury_engine::HARYAI,
             Self::TrustedRouter => mercury_engine::TRUSTEDROUTER,
+            Self::AiApi => mercury_engine::AIAPI_NETWORK,
             Self::OpenCodeGo => OPENCODE_GO,
             Self::CommandCode => mercury_engine::COMMANDCODE,
             Self::Custom => "",
@@ -2001,6 +2004,7 @@ pub(super) fn builtin_api_key_provider(kind: ProviderKind, base_url: &str) -> Op
         "api.martllm.com" => Some("MartLLM"),
         "api.haryai.com" => Some("HaryAI"),
         "api.trustedrouter.com" => Some("TrustedRouter"),
+        "api.aiapi.network" => Some("AI API (aiapi.network)"),
         _ => None,
     }
 }
@@ -2310,6 +2314,7 @@ mod tests {
         assert_eq!((Preset::MartLlm.name(), Preset::MartLlm.base()), ("MartLLM", mercury_engine::MARTLLM));
         assert_eq!((Preset::HaryAi.name(), Preset::HaryAi.base()), ("HaryAI", mercury_engine::HARYAI));
         assert_eq!((Preset::TrustedRouter.name(), Preset::TrustedRouter.base()), ("TrustedRouter", mercury_engine::TRUSTEDROUTER));
+        assert_eq!((Preset::AiApi.name(), Preset::AiApi.base()), ("AI API (aiapi.network)", mercury_engine::AIAPI_NETWORK));
         assert_eq!((Preset::OpenCodeGo.name(), Preset::OpenCodeGo.base()), ("OpenCode Go", OPENCODE_GO));
         assert_eq!((Preset::CommandCode.name(), Preset::CommandCode.base()), ("Command Code", mercury_engine::COMMANDCODE));
         assert_eq!((Preset::Custom.name(), Preset::Custom.base()), ("", ""), "a new endpoint starts empty");
@@ -2377,6 +2382,21 @@ mod tests {
             assert_eq!(app.config.base_url, mercury_engine::TRUSTEDROUTER);
             assert_eq!(app.models.endpoint_name, "TrustedRouter");
             assert_eq!(provider_label(&app), "TrustedRouter");
+        });
+    }
+
+    #[test]
+    fn aiapi_network_preset_selects_api_keys_view_and_base_url() {
+        crate::interaction_tests::isolated_ui_test(|| {
+            let (mut app, _) = crate::Mercury::new();
+            app.portal_connected = false;
+            app.models.endpoints.clear();
+            let _ = app.update(Message::Models(Action::Preset(Preset::AiApi)));
+            assert_eq!(app.settings_view, settings::View::ApiKeys);
+            assert_eq!(app.config.kind, ProviderKind::Auto);
+            assert_eq!(app.config.base_url, mercury_engine::AIAPI_NETWORK);
+            assert_eq!(app.models.endpoint_name, "AI API (aiapi.network)");
+            assert_eq!(provider_label(&app), "AI API (aiapi.network)");
         });
     }
 
@@ -2740,6 +2760,7 @@ mod tests {
                 ("https://api.martllm.com/v1", "MartLLM"),
                 ("https://api.haryai.com/v1", "HaryAI"),
                 ("https://api.trustedrouter.com/v1", "TrustedRouter"),
+                ("https://api.aiapi.network/v1", "AI API (aiapi.network)"),
                 ("https://example.test/v1", "Custom endpoint"),
             ] {
                 app.config.base_url = base.into();

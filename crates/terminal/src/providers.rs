@@ -1,8 +1,8 @@
 //! Explicit terminal provider selection. Credentials stay out of argv and listings.
 use anyhow::{Context, Result, ensure};
 use mercury_engine::{
-    ANTHROPIC, CLIPROXYAPI, COMMANDCODE, Config, GOOGLE_AI_STUDIO, HARYAI, MARTLLM, OPENAI,
-    OPENCODE_GO, OPENROUTER, ProviderKind,
+    AIAPI_NETWORK, ANTHROPIC, CLIPROXYAPI, COMMANDCODE, Config, GOOGLE_AI_STUDIO, HARYAI, MARTLLM,
+    OPENAI, OPENCODE_GO, OPENROUTER, ProviderKind,
 };
 use std::path::Path;
 
@@ -69,6 +69,13 @@ pub(crate) const PRESETS: &[Preset] = &[
         title: "HaryAI",
         url: HARYAI,
         key: Some("HARYAI_API_KEY"),
+        kind: ProviderKind::Auto,
+    },
+    Preset {
+        id: "aiapi-network",
+        title: "AI API (aiapi.network)",
+        url: AIAPI_NETWORK,
+        key: Some("AI_API_KEY"),
         kind: ProviderKind::Auto,
     },
     Preset {

@@ -498,6 +498,11 @@ fn endpoint_detection_preserves_explicit_paths_and_supports_ipv6_loopback() {
             "https://api.trustedrouter.com/v1/chat/completions",
         ),
         (
+            AIAPI_NETWORK,
+            Protocol::OpenAi,
+            "https://api.aiapi.network/v1/chat/completions",
+        ),
+        (
             "https://api.anthropic.com",
             Protocol::Anthropic,
             "https://api.anthropic.com/v1/messages",
@@ -565,6 +570,11 @@ fn credential_fallback_is_limited_to_exact_official_origins_and_paths() {
         official_key_env("https://api.trustedrouter.com/v1/chat/completions"),
         Some("TRUSTEDROUTER_API_KEY")
     );
+    assert_eq!(official_key_env(AIAPI_NETWORK), Some("AI_API_KEY"));
+    assert_eq!(
+        official_key_env("https://api.aiapi.network/v1/chat/completions"),
+        Some("AI_API_KEY")
+    );
     assert_eq!(official_key_env(OPENCODE_GO), Some("OPENCODE_GO_API_KEY"));
     assert_eq!(official_key_env("https://opencode.ai/zen/go/v1/"), Some("OPENCODE_GO_API_KEY"));
     for base in [
@@ -578,6 +588,9 @@ fn credential_fallback_is_limited_to_exact_official_origins_and_paths() {
         "https://generativelanguage.googleapis.com/v1beta/models",
         "https://api.trustedrouter.com/custom",
         "https://api.trustedrouter.com.evil.example/v1",
+        "https://api.aiapi.network:444/v1",
+        "https://api.aiapi.network/v1/models",
+        "https://api.aiapi.network.evil.example/v1",
         crate::portal::INFERENCE,
     ] {
         assert_eq!(official_key_env(base), None);
