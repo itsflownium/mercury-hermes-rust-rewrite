@@ -17,7 +17,7 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 futures-util = "0.3"
-tokio-tungstenite = "0.30"
+tokio-tungstenite = "0.29"
 
 [[test]]
 name = "editor"
