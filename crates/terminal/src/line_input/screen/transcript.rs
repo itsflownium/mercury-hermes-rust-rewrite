@@ -208,6 +208,14 @@ fn render(raw: &str, code: bool, width: usize, theme: &Theme) -> Vec<String> {
         output.push(format!("{prefix}{}", theme.border(&clip(&label, limit))));
         return output;
     }
+    // Printable ASCII has one cell per byte and no joined graphemes.
+    if !text.is_empty() && text.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
+        for start in (0..text.len()).step_by(limit) {
+            let row = &text[start..start.saturating_add(limit).min(text.len())];
+            output.push(decorate(&prefix, row, start == 0, code, theme));
+        }
+        return output;
+    }
     let mut buffer = String::new();
     let mut used = 0;
     for cluster in text.graphemes(true) {
@@ -249,6 +257,25 @@ fn decorate(prefix: &str, text: &str, first: bool, code: bool, theme: &Theme) ->
 mod tests {
     use super::*;
     const DARK: Theme<'static> = Theme { skin: "default" };
+
+    #[test]
+    fn printable_rows_keep_marker_styles_boundaries_and_unicode_fallback() {
+        for limit in 2..=96 {
+            for length in [1, limit - 1, limit, limit + 1, 2 * limit, 2 * limit + 1] {
+                let text = "a".repeat(length);
+                let mut expected = vec![String::new()];
+                let marker = DARK.text("❯ ");
+                for (i, chunk) in text.graphemes(true).collect::<Vec<_>>().chunks(limit).enumerate() {
+                    expected.push(decorate(&marker, &chunk.concat(), i == 0, false, &DARK));
+                }
+                assert_eq!(render(&format!("You: {text}"), false, limit + 2, &DARK), expected);
+            }
+        }
+        assert_eq!(render("a\tb", true, 5, &DARK), render("a    b", true, 5, &DARK));
+        assert_eq!(render("a\u{301}界", false, 5, &DARK).len(), 1);
+        assert_eq!(render("👩‍💻ab", false, 4, &DARK).len(), 2);
+        assert_eq!(render("", false, 4, &DARK).len(), 1);
+    }
 
     #[test]
     fn visible_rows_matches_forward_selection_across_header_cache_and_tail() {
