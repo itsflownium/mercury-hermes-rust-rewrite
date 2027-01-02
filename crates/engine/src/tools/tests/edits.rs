@@ -264,18 +264,79 @@ fn redaction_allows_an_approved_patch_to_ordinary_files() -> Result<()> {
 #[test]
 fn unread_partial_and_masked_inputs_are_not_overwritten() -> Result<()> {
     let (root, context) = workspace();
+    let profile = tempfile::tempdir().unwrap();
     let file = root.path().join("first");
-    let mut approved = context.with_write_approval(true);
-    let args = json!({"files":[edit("first","one","replacement")]});
-    fs::write(&file, "one\nBearer example12345\n")?;
-    assert!(invoke("patch", &args, &approved).is_err());
+    let mut approved = context
+        .with_checkpoints(profile.path(), true, 8)?
+        .with_write_approval(true);
+    let edit_first_line = json!({"files":[edit("first","one","replacement")]});
+    let original = concat!(
+        "one\n",
+        "db=postgres://admin:s3cr3t@db.local:5432/app\n",
+        "jwt=eyJabcdefghij1234.eyJklmnopqrst5678.uvwxyz90123456\n",
+        "key=fc-0123456789abcdef0123456789abcdef\n",
+    );
+    fs::write(&file, original)?;
+    assert!(invoke("patch", &edit_first_line, &approved).is_err());
     invoke("read_file", &json!({"path":"first","limit":1}), &approved)?;
-    assert!(invoke("patch", &args, &approved).is_err());
+    assert!(invoke("patch", &edit_first_line, &approved).is_err());
     read(&approved, "first");
     approved.redact_secrets = true;
-    let error = invoke("patch", &args, &approved).unwrap_err();
-    assert!(error.to_string().contains("masked credentials"));
-    assert_eq!(fs::read(&file)?, b"one\nBearer example12345\n");
+
+    // Editing an unrelated line keeps all masked values intact and succeeds; rollback restores original.
+    let patched = invoke("patch", &edit_first_line, &approved)?;
+    assert_eq!(patched["verified"], true);
+    let expected = original.replacen("one\n", "replacement\n", 1);
+    assert_eq!(fs::read_to_string(&file)?, expected);
+    let checkpoint_id = patched["files"][0]["checkpoint_id"].as_str().unwrap();
+    let store = crate::checkpoint::Store::open(profile.path(), 8)?;
+    let plan = store.prepare_restore(checkpoint_id)?;
+    store.restore(&plan, true)?;
+    assert_eq!(fs::read_to_string(&file)?, original);
+
+    // Deleting or altering a masked value is refused via patch, write_file, and multi-file patch.
+    read(&approved, "first");
+    let alter_secret = json!({"files":[{"path":"first","hunks":[{"line":2,"remove":["db=postgres://admin:s3cr3t@db.local:5432/app"],"insert":["db=postgres://admin:changed@db.local:5432/app"]}]}]});
+    let error = invoke("patch", &alter_secret, &approved).unwrap_err();
+    assert!(error.to_string().contains("masked credentials"), "{error}");
+    assert_eq!(fs::read_to_string(&file)?, original);
+
+    let delete_secret = json!({"path":"first","content":"one\n"});
+    let error = invoke("write_file", &delete_secret, &approved).unwrap_err();
+    assert!(error.to_string().contains("masked credentials"), "{error}");
+    assert_eq!(fs::read_to_string(&file)?, original);
+
+    let insert_marker = json!({"files":[edit("first","one","[REDACTED]")]});
+    let error = invoke("patch", &insert_marker, &approved).unwrap_err();
+    assert!(error.to_string().contains("masked credentials"), "{error}");
+    assert_eq!(fs::read_to_string(&file)?, original);
+
+    let second = root.path().join("second");
+    fs::write(&second, "two\n")?;
+    read(&approved, "second");
+    let multi_bad = json!({"files":[
+        edit("second", "two", "changed"),
+        {"path":"first","hunks":[{"line":4,"remove":["key=fc-0123456789abcdef0123456789abcdef"],"insert":["key=[REDACTED]"]}]}
+    ]});
+    let error = invoke("patch", &multi_bad, &approved).unwrap_err();
+    assert!(error.to_string().contains("masked credentials"), "{error}");
+    assert_eq!(fs::read_to_string(&second)?, "two\n", "multi-file patch must not write file 1 when file 2 fails");
+    assert_eq!(fs::read_to_string(&file)?, original);
+
+    // A file that already contained the literal word `[REDACTED]` alongside a secret can still be edited.
+    let with_existing_marker = format!("# values display as [REDACTED]\n{original}");
+    fs::write(&file, &with_existing_marker)?;
+    read(&approved, "first");
+    let edit_comment = json!({"files":[{"path":"first","hunks":[{"line":1,"remove":["# values display as [REDACTED]"],"insert":["# values show as [REDACTED]"]}]}]});
+    let ok = invoke("patch", &edit_comment, &approved)?;
+    assert_eq!(ok["verified"], true);
+    assert_eq!(
+        fs::read_to_string(&file)?,
+        format!("# values show as [REDACTED]\n{original}")
+    );
+    let add_second_marker = json!({"files":[{"path":"first","hunks":[{"line":2,"remove":["one"],"insert":["[REDACTED]"]}]}]});
+    let error = invoke("patch", &add_second_marker, &approved).unwrap_err();
+    assert!(error.to_string().contains("masked credentials"), "{error}");
     Ok(())
 }
 

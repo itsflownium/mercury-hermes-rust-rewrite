@@ -27,7 +27,7 @@ pub(crate) fn scope(directory: &Path, profile: &Path, surface: &str) -> String {
 
 pub(crate) fn safe_tool_definition(spec: &Value, credentials: &[String]) -> bool {
     match spec {
-        Value::String(text) => !crate::privacy::contains_secret(text)
+        Value::String(text) => !crate::privacy::contains_definition_secret(text)
             && !credentials.iter().any(|key| !key.is_empty() && text.contains(key)),
         Value::Object(fields) => fields.iter().all(|(key, value)| {
             !credentials.iter().any(|secret| !secret.is_empty() && key.contains(secret))
@@ -342,6 +342,25 @@ mod tests {
         add_tools(&mut secret, "media", [spec("web_search", "token sk-live-secret")]);
         let refreshed = refresh_profile_tools(snapshot(), &secret, None, &["sk-live-secret".into()]);
         assert!(refreshed.tools.is_empty());
+    }
+
+    #[test]
+    fn tool_definitions_keep_example_url_logins_and_reject_actual_tokens() {
+        let doc = spec(
+            "db_connect",
+            "Connect using a DSN such as postgres://user:pass@host:5432/app",
+        );
+        assert!(safe_tool_definition(&doc, &[]));
+        let leaked_token = spec(
+            "db_connect",
+            "Default key fc-0123456789abcdef0123456789abcdef",
+        );
+        assert!(!safe_tool_definition(&leaked_token, &[]));
+        let leaked_jwt = spec(
+            "db_connect",
+            "Token eyJabcdefghij1234.eyJklmnopqrst5678.uvwxyz90123456",
+        );
+        assert!(!safe_tool_definition(&leaked_jwt, &[]));
     }
 
 }

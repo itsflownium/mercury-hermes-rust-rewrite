@@ -1307,13 +1307,6 @@ fn current_file(context: &Context, path: &Path) -> Result<Option<ExistingFile>> 
                 "Destination is not a regular file"
             );
             let observed = observed_version(context, path)?;
-            if context.redact_secrets
-                && crate::privacy::contains_secret(std::str::from_utf8(&observed)?)
-            {
-                anyhow::bail!(
-                    "The existing file contains masked credentials. Edit it manually to preserve its original values."
-                );
-            }
             ensure!(
                 read_text(context, path)?.as_bytes() == observed,
                 "File changed since it was read. File was left untouched; read it again and merge your changes"
@@ -1326,8 +1319,25 @@ fn current_file(context: &Context, path: &Path) -> Result<Option<ExistingFile>> 
     Ok(existing)
 }
 
+fn check_preserved_secrets(
+    context: &Context,
+    existing: Option<&ExistingFile>,
+    content: &str,
+) -> Result<()> {
+    if context.redact_secrets
+        && let Some((observed, _)) = existing
+        && !crate::privacy::preserves_masked_secrets(std::str::from_utf8(observed)?, content)
+    {
+        anyhow::bail!(
+            "The existing file contains masked credentials. Edit it manually to preserve its original values."
+        );
+    }
+    Ok(())
+}
+
 fn write_file(context: &Context, path: &Path, content: &str) -> Result<Value> {
     let existing = current_file(context, path)?;
+    check_preserved_secrets(context, existing.as_ref(), content)?;
     let checkpoint = if let Some(store) = &context.checkpoints {
         let before = existing
             .as_ref()
@@ -1392,6 +1402,7 @@ fn prepare_patch(
         let content = file
             .apply(before)
             .with_context(|| format!("Cannot patch {}", display(&path)))?;
+        check_preserved_secrets(context, Some(&original), &content)?;
         ensure!(
             content.len() <= MAX_WRITE_BYTES,
             "Patched file exceeds the 64 KiB write limit"
