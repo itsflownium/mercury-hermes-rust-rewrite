@@ -64,14 +64,24 @@ fn trim_value(value: &str) -> String {
     }
     v
 }
-/// `path[:start[-end]]`, the path possibly quoted.
+/// `path[:start[-end]]`, the path possibly quoted. Zero or reversed ranges
+/// (`:0`, `:0-5`, `:3-1`, `:1-0`) are ignored so the reference falls back to the full file.
 fn file_value(value: &str) -> (String, Option<usize>, Option<usize>) {
     let quoted = ['`', '"', '\''].iter().find_map(|q| value.strip_prefix(*q).and_then(|rest| rest.find(*q).map(|end| (rest[..end].to_owned(), &rest[end + 1..]))));
     let (path, tail) = match quoted { Some((p, t)) => (p, t.to_owned()), None => match value.rsplit_once(':') {
         Some((p, r)) if !r.is_empty() && r.split('-').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) => (p.to_owned(), format!(":{r}")),
         _ => (value.to_owned(), String::new()) } };
     let mut range = tail.trim_start_matches(':').split('-').filter_map(|n| n.parse().ok());
-    (path, range.next(), range.next())
+    let (start, end) = valid_line_range(range.next(), range.next());
+    (path, start, end)
+}
+
+fn valid_line_range(start: Option<usize>, end: Option<usize>) -> (Option<usize>, Option<usize>) {
+    match (start, end) {
+        (Some(a), Some(b)) if a >= 1 && b >= a => (Some(a), Some(b)),
+        (Some(a), None) if a >= 1 => (Some(a), None),
+        _ => (None, None),
+    }
 }
 
 fn resolve(workspace: &Path, target: &str, homes: &ProfileHomes) -> Result<PathBuf, String> {
@@ -120,7 +130,7 @@ fn expand_file(r: &Reference, workspace: &Path, allow_placeholder: bool, homes: 
         // A range reads only up to its last line, and inlines at most the size limit.
         Some(a) => {
             let mut reader = std::io::BufReader::new(std::fs::File::open(&path).map_err(|e| e.to_string())?);
-            let (first, last) = (a.max(1), end.unwrap_or(a).max(a.max(1)));
+            let (first, last) = (a, end.unwrap_or(a));
             let (mut lines, mut kept, mut line, mut number) = (Vec::new(), 0u64, Vec::new(), 0);
             while number < last && kept <= MAX_FILE_BYTES {
                 if !read_line_capped(&mut reader, &mut line, MAX_FILE_BYTES as usize).map_err(|e| e.to_string())? { break; }
@@ -587,6 +597,43 @@ mod tests {
         for cut in [page(&format!("{kept}é tail"), false), page(&format!("<p>{kept}&eacute; tail</p>"), true)] {
             let cut = cut.unwrap();
             assert!(cut.ends_with(&format!("tokens)\n{kept}\n… (truncated)")), "{}", &cut[cut.len() - 40..]);
+        }
+    }
+
+    #[test]
+    fn zero_and_reversed_file_line_ranges_fall_back_to_full_file_with_size_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().canonicalize().unwrap();
+        let homes = ProfileHomes::default();
+        std::fs::write(workspace.join("notes.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+        let reference = |value: &str| Reference { raw: format!("@file:{value}"), kind: "file".into(), value: value.into() };
+
+        for invalid in ["notes.txt:0", "notes.txt:0-5", "notes.txt:3-1", "notes.txt:1-0"] {
+            assert_eq!(file_value(invalid), ("notes.txt".into(), None, None), "{invalid}");
+            let body = expand_file(&reference(invalid), &workspace, true, &homes).unwrap();
+            assert!(body.contains("one\ntwo\nthree\nfour\n"), "{invalid}: {body}");
+        }
+
+        // Valid single-line and inclusive ranges still stream only their window.
+        assert_eq!(file_value("notes.txt:2"), ("notes.txt".into(), Some(2), None));
+        assert_eq!(file_value("notes.txt:2-2"), ("notes.txt".into(), Some(2), Some(2)));
+        assert_eq!(file_value("notes.txt:2-3"), ("notes.txt".into(), Some(2), Some(3)));
+        let single = expand_file(&reference("notes.txt:2"), &workspace, true, &homes).unwrap();
+        assert!(single.contains("    2 two") && !single.contains("three"), "{single}");
+        let window = expand_file(&reference("notes.txt:2-3"), &workspace, true, &homes).unwrap();
+        assert!(window.contains("    2 two\n    3 three") && !window.contains("four"), "{window}");
+
+        // An invalid range on an oversized file triggers the full-file size guard rather than streaming.
+        let mut big = String::new();
+        while big.len() <= MAX_FILE_BYTES as usize {
+            big.push_str("filler line\n");
+        }
+        std::fs::write(workspace.join("big.log"), &big).unwrap();
+        for invalid in ["big.log:0", "big.log:3-1"] {
+            let placeholder = expand_file(&reference(invalid), &workspace, true, &homes).unwrap();
+            assert!(placeholder.contains("too large to inline"), "{invalid}: {placeholder}");
+            let refused = expand_file(&reference(invalid), &workspace, false, &homes).unwrap_err();
+            assert_eq!(refused, "select a line range within this file", "{invalid}");
         }
     }
 }
