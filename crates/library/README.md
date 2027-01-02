@@ -439,6 +439,8 @@ so callers can show the operator what stayed behind.
 
 The optional ntfy plugin checks its own `ntfy` catalog package in the profile; it is not part of the library import rows above.
 
+The optional `line` gateway feature registers a native LINE transport. Creating a LINE connection requires the `line` catalog package to be installed, trusted and enabled in the profile; the import preview does not yet inventory LINE bindings.
+
 The preview checks platform sections in `config.yaml` and legacy
 `gateway.json`, plugin enablement lists, known package directories and
 `.env` variable names. The same package names work in lists and under
