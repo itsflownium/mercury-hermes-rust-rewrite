@@ -30,6 +30,8 @@
 
 Compared [Hermes Desktop 1.0.0](https://hermes-assets.nousresearch.com/releases/tag/rc.3-v1.0.0/HermesBundled-1.0.0-win-x64.msixbundle) with [Mercury build 1050](https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/tag/v0.2.0-main.1050). The [macOS idle CPU figures](benchmarks/results) are from the Mercury v0.1.0 run.
 
+Local Apple Silicon fixtures for unmerged changes measured an overflowing terminal frame at 21.09 → 11.29 µs and a single live session-list row at 522.23 → 32.02 µs. See the [macOS candidate benchmark report](docs/macos-candidate-benchmarks.md) for workloads, baselines and measurement limits.
+
 ![Mercury drafts a meeting-notes skill with /learn, you review and approve it on the Skills page, then it follows it in a fresh chat](assets/docs/mercury-learn-demo.gif)
 
 ## Downloads
