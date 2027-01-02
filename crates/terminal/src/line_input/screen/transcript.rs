@@ -105,27 +105,50 @@ impl Transcript {
         let extra = total.saturating_sub(rows);
         self.scroll = self.scroll.min(extra);
         let first = extra - self.scroll;
-        let mut result: Vec<_> = header
-            .iter()
-            .chain(self.cache.iter().flatten())
-            .chain(tail.iter())
-            .skip(first)
-            .take(rows)
-            .cloned()
-            .collect();
+        let mut result = visible_rows(
+            header
+                .iter()
+                .chain(self.cache.iter().flatten())
+                .chain(tail.iter()),
+            first,
+            total,
+            rows,
+        );
         if extra > 0 && width > 3 {
             let thumb = (rows * rows / total).max(1);
             let start = first * (rows - thumb) / extra;
+            let handle = theme.accent("┃");
+            let mut track = None;
             for (i, line) in result.iter_mut().enumerate() {
                 let padding = width.saturating_sub(super::super::display_width(line));
-                line.push_str(&" ".repeat(padding));
-                line.push_str(&if (start..start + thumb).contains(&i) {
-                    theme.accent("┃")
+                let marker = if (start..start + thumb).contains(&i) {
+                    &handle
                 } else {
-                    theme.muted("│")
-                });
+                    track.get_or_insert_with(|| theme.muted("│"))
+                };
+                line.reserve(padding);
+                line.reserve(marker.len());
+                line.extend(std::iter::repeat_n(' ', padding));
+                line.push_str(marker);
             }
         }
+        result
+    }
+}
+
+fn visible_rows<'a>(
+    lines: impl DoubleEndedIterator<Item = &'a String>,
+    first: usize,
+    total: usize,
+    rows: usize,
+) -> Vec<String> {
+    let count = rows.min(total.saturating_sub(first));
+    let after = total.saturating_sub(first).saturating_sub(count);
+    if first <= after {
+        lines.skip(first).take(count).cloned().collect()
+    } else {
+        let mut result: Vec<_> = lines.rev().skip(after).take(count).cloned().collect();
+        result.reverse();
         result
     }
 }
@@ -243,6 +266,43 @@ mod tests {
     }
 
     #[test]
+    fn visible_rows_matches_forward_selection_across_header_cache_and_tail() {
+        let header = ["header".to_owned()];
+        let cache = [
+            vec!["first".to_owned(), "wrapped".to_owned()],
+            vec![],
+            vec!["last".to_owned()],
+        ];
+        let tail = ["streaming".to_owned()];
+        let lines = || {
+            header
+                .iter()
+                .chain(cache.iter().flatten())
+                .chain(tail.iter())
+        };
+        for first in 0..=5 {
+            for rows in 0..=6 {
+                let expected: Vec<_> = lines().skip(first).take(rows).cloned().collect();
+                assert_eq!(visible_rows(lines(), first, 5, rows), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn visible_rows_visits_the_nearest_end_of_large_scrollback() {
+        let cache: Vec<_> = (0..MAX_LINES).map(|i| vec![i.to_string()]).collect();
+        for (first, visited) in [(0, 24), (2, 26), (MAX_LINES - 26, 26), (MAX_LINES - 24, 24)] {
+            let mut count = 0;
+            let lines = cache.iter().flatten().inspect(|_| count += 1);
+            let result = visible_rows(lines, first, MAX_LINES, 24);
+            assert_eq!(count, visited);
+            assert_eq!(result.len(), 24);
+            assert_eq!(result[0], first.to_string());
+            assert_eq!(result[23], (first + 23).to_string());
+        }
+    }
+
+    #[test]
     fn streaming_reflows_the_current_reply_and_reuses_complete_lines() {
         let mut log = Transcript::default();
         log.append("You: hello\nMercury: ");
@@ -335,6 +395,37 @@ mod tests {
         let rows = log.window(&[], 6, 4, &DARK);
         assert_eq!(log.scroll, 1);
         assert!(rows[0].contains('e'));
+    }
+
+    #[test]
+    fn scrollbar_keeps_padding_and_styles_at_both_scroll_limits() {
+        let theme = Theme { skin: "light" };
+        let header = [theme.code("👩‍💻ab"), theme.error("12345678")];
+        let mut log = Transcript::default();
+        log.append("You: test\n");
+        log.scroll_by(1);
+        assert_eq!(
+            log.window(&header, 8, 3, &theme),
+            [
+                format!("{}    {}", header[0], theme.accent("┃")),
+                format!("{}{}", header[1], theme.accent("┃")),
+                format!("        {}", theme.muted("│")),
+            ]
+        );
+        log.scroll_by(-1);
+        assert_eq!(
+            log.window(&header, 8, 3, &theme),
+            [
+                format!("{}{}", header[1], theme.muted("│")),
+                format!("        {}", theme.accent("┃")),
+                format!(
+                    "{}{}  {}",
+                    theme.text("❯ "),
+                    theme.text("test"),
+                    theme.accent("┃")
+                ),
+            ]
+        );
     }
 
     #[test]
