@@ -783,15 +783,12 @@ fn clip_line(line:&str,columns:usize)->String {
 
 /// The first `bytes` of `text`, never inside a character.
 fn head_of(text:&str,bytes:usize)->&str {
-    let end=text.char_indices().map(|(index,ch)|index+ch.len_utf8())
-        .take_while(|&end|end<=bytes).last().unwrap_or_default();
-    &text[..end]
+    &text[..text.floor_char_boundary(bytes)]
 }
 
 /// The last `bytes` of `text`, never inside a character.
 fn tail_of(text:&str,bytes:usize)->&str {
-    let start=text.char_indices().map(|(index,_)|index).find(|&index|text.len()-index<=bytes).unwrap_or(text.len());
-    &text[start..]
+    &text[text.ceil_char_boundary(text.len().saturating_sub(bytes))..]
 }
 
 /// Name the retained process log only when the result carries a handle
@@ -1122,6 +1119,24 @@ mod tool_result_preview_tests {
         assert_eq!(settings.bound_tool_result(text.clone()), text, "an ordinary result is untouched");
         let plain = settings.bound_tool_result("plain tool text".into());
         assert_eq!(plain, "plain tool text", "a non-JSON result below the budget is untouched");
+    }
+
+    #[test]
+    fn preview_slices_use_the_largest_complete_utf8_range_within_budget() {
+        for text in ["", "aé界🚀", "🚀界éa", "e\u{301}👩‍💻"] {
+            for bytes in (0..=text.len()).chain([usize::MAX]) {
+                let head = head_of(text, bytes);
+                let tail = tail_of(text, bytes);
+                assert!(head.len() <= bytes && text.starts_with(head));
+                assert!(tail.len() <= bytes && text.ends_with(tail));
+                if let Some(next) = text[head.len()..].chars().next() {
+                    assert!(head.len() + next.len_utf8() > bytes);
+                }
+                if let Some(prev) = text[..text.len() - tail.len()].chars().next_back() {
+                    assert!(tail.len() + prev.len_utf8() > bytes);
+                }
+            }
+        }
     }
 
     #[test]
