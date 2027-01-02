@@ -738,16 +738,33 @@ fn string_bytes(value:&serde_json::Value)->usize {
 
 /// The serialized envelope with every string emptied: the bytes no window can use.
 fn overhead(value:&serde_json::Value)->usize {
-    fn blank(value:&serde_json::Value)->serde_json::Value {
-        match value {
-            serde_json::Value::String(_)=>String::new().into(),
-            serde_json::Value::Array(values)=>values.iter().map(blank).collect::<Vec<_>>().into(),
-            serde_json::Value::Object(values)=>values.iter()
-                .map(|(key,value)|(key.clone(),blank(value))).collect::<serde_json::Map<_,_>>().into(),
-            _=>value.clone(),
+    struct Envelope<'a>(&'a serde_json::Value);
+    impl Serialize for Envelope<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            match self.0 {
+                serde_json::Value::String(_) => serializer.serialize_str(""),
+                serde_json::Value::Array(items) => serializer.collect_seq(items.iter().map(Envelope)),
+                serde_json::Value::Object(fields) => {
+                    serializer.collect_map(fields.iter().map(|(key, value)| (key, Envelope(value))))
+                }
+                scalar => scalar.serialize(serializer),
+            }
         }
     }
-    blank(value).to_string().len()
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, &Envelope(value)).expect("counting a JSON value cannot fail");
+    count.0
 }
 
 /// One line within the profile's character limit, both of its ends kept.
@@ -1254,6 +1271,21 @@ mod tool_result_preview_tests {
         assert_eq!(shown["exit_code"], 1, "the exit status survives the floor");
         assert_eq!(shown["pid"], 4242, "the process id survives the floor");
         assert!(shown["output"].as_str().is_some_and(|text| text.contains("omitted")), "{bounded}");
+    }
+
+    #[test]
+    fn preview_envelope_counts_escaped_keys_and_mixed_nested_fields() {
+        let data = json!({
+            "界\"\n": ["long".repeat(8192), null, false, -12.5, {"\\": "more"}],
+            "empty": [[], {}, ""]
+        });
+        let expected = json!({
+            "界\"\n": ["", null, false, -12.5, {"\\": ""}],
+            "empty": [[], {}, ""]
+        });
+        assert_eq!(overhead(&data), expected.to_string().len());
+        assert_eq!(overhead(&json!("top level")), 2);
+        assert_eq!(overhead(&json!(u64::MAX)), u64::MAX.to_string().len());
     }
 
     #[test]
