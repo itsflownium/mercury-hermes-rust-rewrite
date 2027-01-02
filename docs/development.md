@@ -312,6 +312,35 @@ Start with the repository release settings, then repeat in separate shells with 
 
 The ranked rows charge each live range to the object that emitted it. The archive suffix distinguishes builds of the same crate. Zero-fill, zero-length aliases and dead symbols contribute nothing. Bytes without a named range and bytes outside sections are reported separately. Inlining, generic instantiations and LTO can move code between owners. A row alone cannot establish how many bytes removing a dependency would save.
 
+## Measure Linux terminal executable size
+
+Linux terminal release packages use Thin LTO in addition to the workspace size settings.
+The development profile, other terminal targets and Desktop packaging keep their existing settings.
+At `2488265d`, the Linux x86-64 CLI built with the locked dependencies on Ubuntu 24.04,
+rustc 1.101.0 and a 16-vCPU AMD EPYC Genoa VM measured 100,725,472 bytes with the workspace
+profile and 94,501,760 bytes with `CARGO_PROFILE_RELEASE_LTO=thin`, a 6,223,712-byte reduction.
+Neither build changes the selected features, stripping or panic behavior.
+
+The clean builds took 3 minutes 41 seconds and 6 minutes 29 seconds respectively. Other
+builds were active, and the Cargo job limits differed, so these elapsed times describe the
+experiment rather than a controlled estimate of compilation overhead. Thin LTO adds final
+link work. Use a separate target directory to reproduce it and record first reply, cancellation
+and throughput before adopting it on another target. The Windows Desktop comparison above
+does not support enabling LTO for every shipped executable.
+
+The gzip-compressed executable at level 6 measured 42,099,595 bytes before and
+39,653,290 bytes with Thin LTO. These are compressed executable sizes, excluding the
+tar container and notices in a full distribution. Warm `--version` medians were 5.40 ms
+and 5.21 ms across 60 interleaved samples under concurrent build load. These timings
+do not establish a latency improvement.
+
+Both comparison executables dynamically link the same system `libopus.so.0`, found by
+the native build script on this VM. A portable package with a different Opus linkage
+needs its own baseline and measurements. Both executables passed the version and
+provider-inventory smoke checks. A 30-turn loopback run measured median submission to
+first text at 46.66 ms and 46.95 ms, with five cancellation and follow-up checks passing
+on each. This supports a size saving without demonstrating faster chat delivery.
+
 ## Refresh the desktop guide captures
 
 For Chinese captures, start with a separate empty `MERCURY_DATA_DIR` for each script. Put `{"language":"zh-Hans"}` or `{"language":"zh-Hant"}` in its `appearance-preferences.json`, set `MERCURY_SHOTS` to an empty output directory and `HERMES_HOME` to a disposable upstream home. Run `cargo test --locked -p mercury-desktop --lib -- screens::capture_screens --exact --ignored`. Compare the welcome screen, model setup, command picker and compact settings layout in both sets.
