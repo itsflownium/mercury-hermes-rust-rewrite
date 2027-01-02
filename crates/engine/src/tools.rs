@@ -549,7 +549,7 @@ enum Operation {
 
 fn decode<T: DeserializeOwned>(args: &Value) -> Result<T> {
     ensure!(args.is_object(), "Tool arguments must be a JSON object");
-    serde_json::from_value(args.clone()).context("Invalid tool arguments")
+    T::deserialize(args).context("Invalid tool arguments")
 }
 
 fn parse(name: &str, args: &Value, context: &Context) -> Result<Operation> {
