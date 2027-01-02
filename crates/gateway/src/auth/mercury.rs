@@ -1,7 +1,7 @@
 //! Stock identity verification and browser-to-Desktop approval.
 use super::*;
 use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
-use std::io::Write;
+use std::io::{BufReader, Write};
 
 #[cfg(test)]
 mod tests;
@@ -295,7 +295,7 @@ impl OAuth {
         let owner_path = root.join(OWNER_FILE);
         let owner = match File::open(&owner_path) {
             Ok(file) => {
-                let identity: VerifiedIdentity = serde_json::from_reader(file)
+                let identity: VerifiedIdentity = serde_json::from_reader(BufReader::new(file))
                     .context("Could not read the profile's Mercury OAuth owner")?;
                 ensure!(
                     identity.issuer == ISSUER && valid_subject(&identity.subject),

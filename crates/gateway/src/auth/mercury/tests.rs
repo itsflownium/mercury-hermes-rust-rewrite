@@ -15,6 +15,35 @@ const REDIRECT: &str = "http://127.0.0.1:48352/callback";
 const STATE: &str = "2487a11cf9ef2b9607d079febc8326d95d615c8a41a";
 const VERIFIER: &str = "e6e8d52ae66be4134b1b4f8422bf9297104080d7538";
 
+#[test]
+fn startup_restores_the_saved_oauth_owner_and_refuses_invalid_records() {
+    let home = tempfile::tempdir().unwrap();
+    let load = || OAuth::load(home.path(), Some("http://127.0.0.1:1"));
+    let owner = load().unwrap();
+    assert!(!owner.enrolled());
+    let expected = VerifiedIdentity {
+        issuer: ISSUER.into(),
+        subject: "x".repeat(255),
+    };
+    assert!(owner.enroll(&expected).unwrap());
+    assert_eq!(load().unwrap().owner(), Some(expected));
+
+    let path = home.path().join(OWNER_FILE);
+    for (record, message) in [
+        ("{", "Could not read the profile's Mercury OAuth owner"),
+        (
+            r#"{"issuer":"https://accounts.google.com","subject":""}"#,
+            "Invalid Mercury OAuth owner identity",
+        ),
+    ] {
+        fs::write(&path, record).unwrap();
+        let Err(error) = load() else {
+            panic!("invalid owner must refuse startup");
+        };
+        assert_eq!(error.to_string(), message);
+    }
+}
+
 struct ProviderRequest {
     nonce: String,
     redirect: String,
